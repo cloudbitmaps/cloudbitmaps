@@ -176,10 +176,12 @@
     current = i;
     var s = STATES[i];
 
+    // Roving focus: only the selected tab is in the Tab order; the arrow keys move between the others.
     tabs.forEach(function (t, n) {
       var on = n === i;
       t.classList.toggle('is-on', on);
       t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
     });
     beats.forEach(function (b, n) {
       b.classList.toggle('is-on', n === i);
@@ -294,16 +296,36 @@
   });
 
   // Arrow keys, but only while the replay has focus — hijacking them page-wide would break normal scrolling.
+  // Home and End only on the rail, as a tab list takes them; there, focus follows the selected tab.
   root.addEventListener('keydown', function (e) {
+    var onRail = tabs.indexOf(e.target) !== -1;
     if (e.key === 'ArrowRight') {
       setPlaying(false);
       show(current + 1, { animate: true });
-      e.preventDefault();
     } else if (e.key === 'ArrowLeft') {
       setPlaying(false);
       show(current - 1, { animate: false });
-      e.preventDefault();
+    } else if (onRail && (e.key === 'Home' || e.key === 'End')) {
+      setPlaying(false);
+      show(e.key === 'Home' ? 0 : STATES.length - 1, { animate: false });
+    } else {
+      return;
     }
+    e.preventDefault();
+    if (onRail) tabs[current].focus();
+  });
+
+  // The tab semantics exist only with the script: without it the rail is hidden and all four beats are read in
+  // order, so the beats become tab panels here rather than in the markup.
+  tabs.forEach(function (t, n) {
+    var beat = beats[n];
+    if (!beat) return;
+    t.id = 'beat-tab-' + n;
+    beat.id = 'beat-' + n;
+    t.setAttribute('aria-controls', beat.id);
+    beat.setAttribute('role', 'tabpanel');
+    beat.setAttribute('aria-labelledby', t.id);
+    beat.tabIndex = 0;
   });
 
   controls.hidden = false;
