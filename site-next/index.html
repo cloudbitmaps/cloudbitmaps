@@ -636,7 +636,7 @@
           </div>
           <div class="cb-cell cb-caveat">
             <h3 class="label">Latency is one run on one client</h3>
-            <p>A cold intersect sharing 100 chunks took 99.80 ms at the median from inside us-east-1, in the run of 2026-10-06 with a client of 128 sockets. 24.6 ms is the recorded run on the in-memory drivers, not a round trip to a bucket.</p>
+            <p>A cold intersect sharing 100 chunks took 104.88 ms at the median from inside us-east-1, in the run of 2026-10-13 with a client of 128 sockets. 24.6 ms is the recorded run on the in-memory drivers, not a round trip to a bucket.</p>
           </div>
           <div class="cb-cell cb-caveat">
             <h3 class="label">The prices are AWS list prices, in <span class="u">us-east-1</span></h3>
@@ -682,7 +682,7 @@
               <p class="cb-body">
                 Our cache tier is in-process RAM, but a miss is a ranged <code>GET</code> against object storage. A
                 sub-millisecond tail needs the whole set resident — that is a different machine — and an S3 read from
-                inside the region took about 26 ms at the median in the run of 2026-10-06.
+                inside the region took about 29 ms at the median in the run of 2026-10-13.
               </p>
             </div>
             <div class="cb-fit-item">
