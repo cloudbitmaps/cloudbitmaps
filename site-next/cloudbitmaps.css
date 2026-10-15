@@ -148,8 +148,9 @@ strong {
   color: var(--cb-ink);
 }
 
+/* Italic as well as ink: emphasis carried by colour alone is lost to a reader who cannot tell the two apart. */
 em {
-  font-style: normal;
+  font-style: italic;
   color: var(--cb-ink);
 }
 
