@@ -44,8 +44,8 @@ Any other key is refused by name.
 | `connectionString` and `container` | build a container client for you |
 | `containerClient` | your own container-scoped client, instead of the two above; giving both is refused |
 | `prefix` | a key prefix for everything this store writes |
-| `blockBytes` | the staged block size (default 8 MiB; the upload buffers one block at a time) |
-| `maxObjectBytes` | the largest blob (default `blockBytes` × 50,000, about 400 GiB) |
+| `blockBytes` | the staged block size (default 8 MiB; the upload buffers one block at a time). Above Azure's 4,000 MiB block limit is a `ValidationError` |
+| `maxObjectBytes` | the largest blob (default `blockBytes` × 50,000, about 390 GiB). Above 50,000 blocks of 4,000 MiB, about 190.7 TiB, is a `ValidationError` |
 | `readTimeoutMs` | how long each read request may take, its body included, before it is cut off with a `TransientError` the store's read retry repeats (default `0`, off) |
 | `conditionalDelete` | whether the service applies `ifMatch` on a Delete Blob: the registry then removes a deleted row rather than leaving a tombstone every full listing reads, and the storage half deletes an erasure's holder only while it is the blob the erasure read, by its ETag. On by default: Azure Blob applies the precondition, and so does Azurite. A blob with a snapshot refuses the delete (`409 SnapshotsPresent`), which the sweep counts in `purgeFaults`. Needs a role that may delete blobs on the registry prefix |
 
@@ -70,6 +70,7 @@ Any other key is refused by name.
   read) that has not finished, body included, in that many ms is aborted and throws `TransientError`, which the
   store's read retry runs again. It is off unless you set it. The clock starts at the call into the SDK, so waiting
   for a socket or a credential's token counts. Writes, deletes and listings are not timed.
+- **An error the driver throws carries no credential.** The SDK keeps the signed request on `err.request` and `err.response.request`. An SDK error that carries its transport, and every error in its `cause` chain, is thrown as a copy without them: a native error with the same prototype (`instanceof RestError` holds), message, stack, `code`, `statusCode` and `details`, and no function or accessor property. The live error is never changed, and an error with no transport and no credential in its text is thrown as it is. An `Authorization` header line, a `SharedKey` or `Bearer` value, a SAS `sig=` value (percent-encoded, JSON-escaped or quoted too) and the signature Azure quotes in a 403 body are replaced by `[redacted]` in the copy's text, and so is the value under a credential key; a credential in another form is not recognised, and a text too large for these patterns is replaced whole.
 - **Price it with `storage.requestsPerSizedRead: 2`.** A pointer read is one GET here, as on S3 and GCS, but a
   segment's tail read is two requests, its properties and then its bytes, because Azure Blob takes no suffix range. The download is conditional on the properties' ETag, so a blob
   replaced between the two is read again once, and a second replacement is a `TransientError`. Set it in the pricing profile you give `estimateCost` or `groundedReport` from `@cloudbitmaps/tools`, and leave

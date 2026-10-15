@@ -311,8 +311,8 @@ export async function loadParts(
 - **It costs the requests of one load.** The parts never touch storage: they are bytes in your processes, so one part
   or eight make the same requests. A segment's first load is 2 PUT + 3 GET, pointer included, for a single-part
   object. A multipart load, one whose union is large enough to be uploaded in parts, makes 5 PUT-class + 3 GET. Both
-  are [measured](../benchmarks.md#the-in-region-run--run-2026-10-06-9d36b), on a 1.05 MB and a 12.6 MB segment. A
-  reload and a steady load at `keep: 12` are [measured](../benchmarks.md#the-in-region-run--run-2026-10-06-9d36b) too.
+  are [measured](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d), on a 1.05 MB and a 12.6 MB segment. A
+  reload and a steady load at `keep: 12` are [measured](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d) too.
 - **When this is not enough.** A segment too large for one process to hold, as its union and its serialization
   together, is not served by this recipe.
 
@@ -854,11 +854,14 @@ To write many results over the same operands, see [many outputs from one pass](#
 
 A refresh that writes hundreds of segments, each a different `and` / `or` / `andNot` over the same stored operands,
 costs a lot as `*Into` calls: each one reads its operands again, and a nested expression needs a scratch segment per
-inner group, a published generation each. `store.materializeMany` computes the outputs together. It reads each
-operand's chunks once per group of outputs, for every output of the group that uses them (one group when the outputs fit the
-memory budget, more when they do not), evaluates every output chunk by chunk, and publishes each as the
-`*Into` it replaces would, to a `dest` of its own. An operand is a name: one segment given under two names is read
-twice, so name each segment once and use that name in every output.
+inner group, a published generation each. `store.materializeMany` computes the outputs together. It reads each operand's
+chunks once per group of outputs, for every output of the group that uses them (one group when the outputs fit the
+memory budget, more when they do not), evaluates every output chunk by chunk, and publishes each as the `*Into` it
+replaces would, to a `dest` of its own. An operand is a name: one segment given under two names is read twice, so name
+each segment once and use that name in every output. Every operand and every `dest` must be a segment made by the
+store the call runs on, as for `intersect`, `union`, `andNot` and the `*Into` verbs: a segment of another store, of a
+second store object over the same backend, or of another installed copy of `@cloudbitmaps/roaring` is refused with a
+`ValidationError` before any request. Open each with this store's `segment()`.
 
 ```ts
 const run = await store.materializeMany({

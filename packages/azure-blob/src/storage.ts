@@ -67,6 +67,7 @@ import {
 } from './azure-errors';
 import { collect } from './body';
 import { resolveReadTimeoutMs, timedRead } from './read-timeout';
+import { scrubCredentials } from './scrub-error';
 import { newWriteId, storedWriteId, writeIdMetadata } from './write-id';
 
 /** Flush threshold for staged uploads: the sink buffers until `pending` reaches this, then stages it as one
@@ -91,7 +92,7 @@ export interface AzureBlobStorageDriverOptions {
   /** Optional blob-name prefix under which all objects live (e.g. `cloudbitmaps/`). */
   readonly prefix?: string;
   /**
-   * Largest blob this driver will write/advertise. Default = `blockBytes × 50,000` (≈ 400 GiB at the default
+   * Largest blob this driver will write/advertise. Default = `blockBytes × 50,000` (≈ 390 GiB at the default
    * 8 MiB block) — the honest ceiling reachable within Azure's 50,000-block limit. Set it higher and
    * `blockBytes` auto-grows so 50,000 blocks still cover it (raising peak write memory to ~one block).
    */
@@ -380,7 +381,7 @@ export class AzureBlobStorageDriver implements IStorageDriver {
    */
   private mapError(err: unknown): unknown {
     return toTransient(
-      asMissingContainer(err, this.container.containerName),
+      asMissingContainer(scrubCredentials(err), this.container.containerName),
       isTransient,
       transientFaultMessage,
     );

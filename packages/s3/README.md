@@ -50,7 +50,8 @@ It builds its own client from your usual AWS credentials. Any other key is refus
 
 - **The bucket must honor conditional writes**: `If-None-Match: *` for a write-once generation and `If-Match` for the
   pointer. AWS S3 does, and the test suite runs against MinIO. Another S3-compatible service that ignores the headers
-  turns write-once into overwrite, so check yours before you depend on it.
+  turns write-once into overwrite, so check yours before you depend on it. It must also be strongly consistent: a read
+  or a listing made after a write or a delete returns sees it. AWS S3 is.
 - **Use `@aws-sdk/client-s3` 3.700.0 or later** if you pin the SDK or pass your own `client`. This floor is a
   correctness floor, not a preference. An SDK sends only the conditional headers it models, and drops one it does
   not, without an error. `If-None-Match`, which write-once is built on, is modelled from 3.641.0: measured against
@@ -87,6 +88,11 @@ It builds its own client from your usual AWS credentials. Any other key is refus
   For the writes and listings, give your client a timeout of its own.
 
 The [production checklist](https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/production.md) covers each item, with a sample IAM policy, and the ones every backend shares: a request timeout on your client for the requests the library does not time, backups of the data and the registry, and a schedule for your loads.
+- **An error the driver throws carries no credential.** The AWS SDK keeps the response it got on the error
+  (`$response`), and through its socket the request it sent, with the signed `Authorization` header and
+  `x-amz-security-token`. An SDK error the driver throws, or keeps as a `cause`, is a copy without them that keeps its
+  prototype, name, message, stack, status, code and request id, so classification is unchanged, and a credential header
+  or header line left in its plain data is redacted. The live error is never changed.
 
 ## Documentation
 

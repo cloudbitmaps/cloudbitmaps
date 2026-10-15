@@ -80,14 +80,15 @@ segments together, sum their sizes into one report, checking each for `null` fir
 a sum would hide a segment that was not measured. If your store sets `cache.genTtlMs`, pass the same value as
 `workload.genTtlMs`: the model prices the pointer refresh at the store's default, 2 s, unless you do.
 
-Rates are a pluggable `PricingProfile` — `{ name, storage: { getPerMillion, putPerMillion, storagePerGiBMonth },
-redis }`, default `AWS_US_EAST_1_ONDEMAND` (`aws-us-east-1-ondemand`) from the fact-checked published pricing; override it for your
-region/cloud. [What it compares against](#what-it-compares-against) covers `redis`. The report is honest: `verdict` always includes the lose-zone, and `assumptions.notes`
-lists the model's simplifications (same-region egress free; request cost from your supplied workload rates —
-deriving it from live metrics is a later refinement; how many GETs each intersection was priced at; and, when you
-leave `loadsPerMonth` or `hotSegments` unset, that **loads** or **the pointer refresh are not modeled** — disclosed
-rather than silently under-counted; what a retirement and a purge were priced at, when you set `retirementsPerMonth` or
-`purgesPerMonth`; and, last, which Redis it compared with and how it priced it).
+Rates are a pluggable `PricingProfile` — `{ name, storage: { getPerMillion, putPerMillion, storagePerGiBMonth,
+requestsPerPointerRead?, requestsPerSizedRead? }, redis }`, default `AWS_US_EAST_1_ONDEMAND` (`aws-us-east-1-ondemand`)
+from the fact-checked published pricing; override it for your region/cloud. [What it compares
+against](#what-it-compares-against) covers `redis`. The report is honest: `verdict` always includes the lose-zone, and
+`assumptions.notes` lists the model's simplifications (same-region egress free; request cost from your supplied workload
+rates, not derived from live metrics; how many GETs each intersection was priced at; and, when you leave `loadsPerMonth`
+or `hotSegments` unset, that **loads** or **the pointer refresh are not modeled** — disclosed rather than silently
+under-counted; what a retirement and a purge were priced at, when you set `retirementsPerMonth` or `purgesPerMonth`;
+and, last, which Redis it compared with and how it priced it).
 
 ### What it compares against
 
@@ -136,7 +137,7 @@ it is a property of three inputs, and of the data size, which sets the Redis:
   operands included), its pointer and then its index in one read of the object's tail, before the chunk range requests it
   makes (`chunksPerIntersect`). `chunksPerIntersect` counts chunk range requests, not chunks: chunks that lie within 256 KiB of each other are read in
   one request. Two segments whose shared chunks each need r range requests make 4 + 2r GETs: 6 GETs, $2.40 per million
-  at the default GET price, when the 100 shared chunks lie together and take one range each (measured on S3 in region: [the run](../benchmarks.md#the-in-region-run--run-2026-10-06-9d36b) made 6).
+  at the default GET price, when the 100 shared chunks lie together and take one range each (measured on S3 in region: [the run](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d) made 6).
   An `exclude` of an intersect of two or more segments is read in batches of the surviving keys it holds, half of
   `concurrency` keys (16 of 32 by default) a batch. Where the survivors' chunks sit together in the exclude's object, 1,000
   surviving keys cost the exclude itself 63 range requests, where reading each key on its own makes 1,000, and the whole
@@ -188,8 +189,8 @@ it is a property of three inputs, and of the data size, which sets the Redis:
   generations, at any `keep` from 1 to 64, and about $12.34 per million single-part loads at the default prices
   (derived from the counted kinds, weighted as every 16 generations make them: 15 loads that delete by name and one
   that lists). The requests are counted by the engine's tests at every `keep` from 1 to 64
-  ([the run](../benchmarks.md#the-in-region-run--run-2026-10-06-9d36b) measured each kind of load at `keep: 12` on an
-  earlier release, whose loads that collect made one GET fewer, without the read after the delete); a segment's first two loads collect
+  ([the run](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d) measured each kind of load at `keep: 12` on
+  `0.21.0`, each in the requests counted here); a segment's first two loads collect
   nothing and make fewer requests, and the first load onto a row with no summary of its current generation (one a
   rollback left when it could not open the key, one a registry of your own stores without one, or one this store cannot use) reads that
   generation's index, a tail read, in place of the check that its object is there. A publish
@@ -252,8 +253,13 @@ no read of the segment can open) renews the segment's registry row before it del
 each such delete, and once more after the last: on a segment with no generation yet, `4 + n` registry reads and 1
 write for `n` objects, where an erasure that deletes nothing reads the row once (counted at the registry the S3, GCS
 and Azure Blob drivers share). The collection an erasure runs below the pointer reads the row once more after its last
-delete too.
-That is paid once per affected segment, since the next run finds nothing to delete. A renewal that gets no answer
+delete too. An erasure that finds the id only in generations below the pointer, on a row whose ledger of known
+generations names what it deletes, writes the row once before its first delete, to take those names out of the ledger:
+7 registry reads and 1 write, 6 reads and no write when the ledger names nothing it deletes, and 7 reads and no write on
+a row with no usable ledger (counted at the registry the S3, GCS and Azure Blob drivers share, over an in-memory
+store, for a segment with one older generation that holds the id). Each of these is paid once per affected segment,
+since the next run finds nothing to delete. The ledger write moves the row's token, so a load running on that segment
+at that moment is refused (`superseded`). A renewal that gets no answer
 waits up to 3.5 s in all before it gives up, within one segment, and `eraseSubject` erases 8 segments at once by
 default. A renewal on a segment with a generation moves its `pointerId`, so each store reading it opens its current
 generation again once, at its next refresh: one tail read where the generation is cleartext and its row has a summary (which sizes the read to take the index), and a
@@ -301,7 +307,7 @@ set `storage.requestsPerSizedRead: 2` and leave `requestsPerPointerRead` at 1; a
 S3 and GCS keep both defaults. Each count above is held to the engine by a test that counts its requests, on S3's
 request shape, and each backend's own tests pin the requests it makes (a pointer read in one everywhere; a tail read in
 one on GCS and two on Azure Blob), so the model moves when the engine does. The
-[benchmarks page](../benchmarks.md#the-in-region-run--run-2026-10-06-9d36b) has the request shapes measured
+[benchmarks page](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d) has the request shapes measured
 on real S3.
 
 **See it at three sizes.** [What it costs at your size](sizing.md) prices a small, a medium and a large deployment

@@ -23,21 +23,29 @@ Three words appear everywhere:
 
 ## Install & entry points
 
+On npm 12 and pnpm 10 and later, a dependency's install script runs only if you allow it, and `roaring` needs its one
+script to fetch its native binary. Allow it first: add these two top-level keys to your `package.json` (create one with
+`pnpm init` or `npm init -y` if you have none):
+`{ "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }`. npm 11 runs the script but
+warns until you allow it the same way; pnpm 9 needs nothing extra. Then install:
+
 ```bash
 pnpm add @cloudbitmaps/roaring    # the store, with in-memory and local-disk backends
 pnpm add @cloudbitmaps/s3         # the storage you have: or @cloudbitmaps/gcs, or @cloudbitmaps/azure-blob
 ```
 
-On npm 12 and pnpm 10 and later, allow `roaring`'s one install script first, or the install exits 0 and the package
-throws at `import`. Put this in your `package.json`: `{ "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }`.
-npm 11 runs the script but warns until you allow it the same way; pnpm 9 needs nothing extra.
+Installed before allowing it? The install exited 0 and the package throws at `import`. Add the setting, then run
+`pnpm rebuild roaring` (or `npm rebuild roaring`) to run the script that was skipped (see
+[Troubleshooting](docs/guide/getting-started.md#cannot-find-module-buildreleaseroaringnode-after-a-successful-install)).
 
 **ESM-only, Node ≥ 22.12.** For CommonJS, Jest and TypeScript details, see
 [CommonJS, Jest and TypeScript](docs/guide/getting-started.md#commonjs-jest-and-typescript).
 
 You install two packages: `@cloudbitmaps/roaring` (the store) and one storage package for your cloud. Each storage
 package depends on its cloud SDK, so installing it is the whole step. `@cloudbitmaps/core`, the engine underneath,
-arrives on its own and you never install it. The family is six packages, released together at one version:
+arrives on its own and you never install it. Install one copy of `@cloudbitmaps/roaring` in a process; a combine
+refuses a segment of another store, and a segment of another copy always belongs to another store.
+The family is six packages, released together at one version:
 
 | Package | What it is | Install it |
 |---|---|---|
@@ -95,7 +103,7 @@ You pass one **backend** as `storage`. It decides where generations and pointers
 |---|---|---|
 | `MemoryStorage` | `@cloudbitmaps/roaring` | Tests and a first look. Gone when the process exits. |
 | `LocalFsStorage` | `@cloudbitmaps/roaring` | One process on one folder: a laptop or a CI job. |
-| `S3Storage` | `@cloudbitmaps/s3` | Production. The validated one, on AWS S3. It also runs against MinIO, which the tests use, and any S3-compatible service that honors conditional writes. |
+| `S3Storage` | `@cloudbitmaps/s3` | Production. The validated one, on AWS S3. It also runs against MinIO, which the tests use, and any S3-compatible service that honors conditional writes and is strongly consistent: a read or a listing made after a write or a delete returns sees it. |
 | `GcsStorage` | `@cloudbitmaps/gcs` | Google Cloud Storage. Passes the conformance suites; outside the validated envelope. |
 | `AzureBlobStorage` | `@cloudbitmaps/azure-blob` | Azure Blob Storage. Passes the conformance suites; outside the validated envelope. |
 
@@ -159,19 +167,19 @@ explains these, S3's request rate and overlap, with the charts; [what it costs a
 
 ## What it costs on real AWS
 
-A cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks made 6 GETs and took 99.80 ms at the median,
-**$2.40 per million** at list prices. The requests are measured: run [`2026-10-06-9d36b`](bench/calibration/2026-10-06-9d36b.md),
-made on 2026-10-06 from AWS CloudShell in `us-east-1` on the published packages, with the pointer in the same
+A cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks made 6 GETs and took 104.88 ms at the median,
+**$2.40 per million** at list prices. The requests are measured: run [`2026-10-13-b329d`](bench/calibration/2026-10-13-b329d.md),
+made on 2026-10-13 from AWS CloudShell in `us-east-1` on the published packages, with the pointer in the same
 bucket as the data.
 
 | Operation | Cost | Kind |
 |---|---|---|
 | Cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks: 6 GETs | **$2.40 / million** | measured requests at list prices |
 | A segment's first `store.load()`: 2 PUT + 3 GET, pointer included | **$11.20 / million** | measured requests at list prices |
-| A steady `store.load()` at `keep: 12`, deleting a generation by name: 2 PUT + 5 GET and a free delete | **$12.00 / million** | counted requests at list prices |
+| A steady `store.load()` at `keep: 12`, deleting a generation by name: 2 PUT + 5 GET and a free delete | **$12.00 / million** | measured requests at list prices |
 
 Run from inside the region with a client of 128 sockets, a cold `count()` is one request at
-27.19 ms, a single-part load ran at 5,443,673 bytes a second, and an `andNot` against ten excludes made 33 GETs in 351.64 ms. The
+26.98 ms, a single-part load ran at 5,729,675 bytes a second, and an `andNot` against ten excludes made 33 GETs in 297.13 ms. The
 [benchmarks page](docs/benchmarks.md#real-cloud-calibration--aws) says exactly what it did and did not measure.
 
 ## Your data stays yours
@@ -270,8 +278,11 @@ bitmap of up to 65,536 ids, and it is the unit of storage and transfer: you neve
 
 **Intersection.** To find the ids in both of two huge segments, CloudBitmaps reads the two small chunk indexes,
 aligns their keys, and fetches only the chunks present in both. Two 100 MB segments overlapping in 5% of chunks
-transfer about 10 MB of chunks, not 200 MB (arithmetic, for chunks of equal size). An `exclude` list is read only at
-the keys that survived.
+need about 10 MB of chunks, not 200 MB (arithmetic, for chunks of equal size). When those chunks lie together, that is
+about what is read. When they are spread over the objects, the reads merge chunks within 256 KiB of each other (up to
+1 MiB a request), so they make far fewer requests but fetch most of each object: free inside the bucket's region on S3
+Standard, billed across regions ([the overlap tables](docs/guide/sizing.md#how-much-the-overlap-matters)). An `exclude`
+list is read only at the keys that survived.
 
 More: [Loading in depth](docs/guide/loading.md), [Reading in depth](docs/guide/reading.md) and [Before production](docs/guide/production.md).
 
@@ -306,5 +317,6 @@ operating manual (`CLAUDE.md` is a symlink to it).
 
 ## License
 
-**Apache-2.0.** The `@cloudbitmaps` scope is where the packages publish, and the CloudBitmaps name is trademarked
-at the public launch.
+**Apache-2.0.** The `@cloudbitmaps` scope is where the packages publish. The license does not grant permission to use
+the CloudBitmaps name beyond reasonable and customary use in describing where the work comes from and reproducing the
+content of the [`NOTICE`](NOTICE) file ([section 6](LICENSE)).
