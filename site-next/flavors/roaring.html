@@ -436,10 +436,10 @@
             <span class="call">count</span>, <span class="call">iterate</span>) answers empty rather
             than erroring, and a combine that names it as an operand refuses with a
             <span class="m">ValidationError</span> unless you pass
-            <span class="m">allowAbsentOperands: true</span>. There is no
-            daemon and no lifecycle worker &mdash; the only scheduled work is the retention sweep
-            you trigger yourself (<span class="call">retireExpired</span>). A load collects the
-            generations it supersedes itself, and an <span class="m">*Into</span> does when you pass
+            <span class="m">allowAbsentOperands: true</span>. There is no daemon and no lifecycle
+            worker &mdash; the only scheduled work is the retention sweep you trigger yourself
+            (<span class="call">retireExpired</span>). A load collects the generations it supersedes
+            itself, and an <span class="m">*Into</span> does when you pass
             <span class="m">keep</span>.
           </p>
         </div>
@@ -615,8 +615,8 @@
               locked-down build that forbids compilation &mdash; it compiles from source or does not
               install. Native addons <em>do</em> load on Deno, Bun and Lambda; what they cannot
               enter is an isolate runtime such as Cloudflare Workers. The codec is what stops it
-              there, not the engine: core's main entry imports no Node builtin. Edge runtimes are not supported,
-              and none will be claimed until CI runs the suite inside one.
+              there, not the engine: core's main entry imports no Node builtin. Edge runtimes are
+              not supported, and none will be claimed until CI runs the suite inside one.
             </p>
           </div>
           <div class="limit">
