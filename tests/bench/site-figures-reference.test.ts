@@ -10,6 +10,11 @@ import { fileURLToPath } from 'node:url';
  * changed, and expects it to fail.
  */
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..');
+// The release the pages carry, and the minor before it, so a bump of the packages needs no edit here.
+const VERSION = (
+  JSON.parse(readFileSync(join(ROOT, 'packages/core/package.json'), 'utf8')) as { version: string }
+).version;
+const PREVIOUS = `0.${Number(VERSION.split('.')[1]) - 1}.0`;
 const SCRIPT = join(ROOT, 'scripts', 'site-figures.cjs');
 const requireFromScript = createRequire(SCRIPT);
 /** Both trees: `site/`, which Pages publishes, and `site-next/`, the display-tier rebuild beside it until it replaces it. */
@@ -183,8 +188,8 @@ describe("site:figures holds site-next/'s homepage to its sources", () => {
     ],
     [
       'a licence package.json does not have',
-      'CloudBitmaps · v0.21.0 · Apache-2.0',
-      'CloudBitmaps · v0.21.0 · MIT',
+      `CloudBitmaps · v${VERSION} · Apache-2.0`,
+      `CloudBitmaps · v${VERSION} · MIT`,
       'states the licence MIT',
     ],
     [
@@ -283,8 +288,8 @@ describe("site:figures holds site-next/'s homepage to its sources", () => {
     ],
     [
       "the previous release's version in the footer",
-      'CloudBitmaps · v0.21.0 · Apache-2.0',
-      'CloudBitmaps · v0.20.0 · Apache-2.0',
+      `CloudBitmaps · v${VERSION} · Apache-2.0`,
+      `CloudBitmaps · v${PREVIOUS} · Apache-2.0`,
       'footer reads',
     ],
     [
@@ -473,8 +478,7 @@ describe("site:figures holds site-next/'s homepage to its sources", () => {
   });
 
   it("does not read a check's element copied into the title, which no reader sees as markup", () => {
-    const eyebrow =
-      '<p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v0.21.0</span></p>';
+    const eyebrow = `<p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v${VERSION}</span></p>`;
     const r = siteFigures('site-next', {
       [PAGE]: html
         .replace(eyebrow, () => '<p class="label is-x">Distributed, cloud-native bitmaps</p>')
