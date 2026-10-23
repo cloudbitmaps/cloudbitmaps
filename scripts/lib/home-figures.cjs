@@ -1523,8 +1523,8 @@ function checkHome(ctx) {
           String(gets),
         ],
         [
-          'Requests per first load',
-          "measured · a segment's first store.load() on S3, pointer included",
+          'Requests per first single-part load',
+          "measured · a segment's first single-part store.load() on S3, pointer included",
           `${puts} PUT + ${writeGets} GET`,
         ],
         [
@@ -1547,7 +1547,7 @@ function checkHome(ctx) {
         ['At rest', `${sizeGiB} GiB × $${storeGiB}`, atRestMo],
         ['Cold A ∩ B, per million', `${gets} GETs × ${usd2(getM)}`, coldPerM],
         [
-          "A segment's first store.load(), per million",
+          "A segment's first single-part store.load(), per million",
           `${puts} PUT at ${usd2(putM)} + ${writeGets} GET at ${usd2(getM)}`,
           sbFigure(WRITE_1M),
         ],
@@ -1748,7 +1748,7 @@ function checkHome(ctx) {
     "the fit band's latency item",
     /<h3>You need a sub-millisecond p99\.<\/h3>\s*<p class="cb-body">([\s\S]*?)<\/p>/,
     'Our cache tier is in-process RAM, but a miss is a ranged GET against object storage. A sub-millisecond ' +
-      `tail needs the whole set resident — that is a different machine — and an S3 read from ${sb?.remote ? 'outside' : 'inside'} the ` +
+      `tail needs the whole set resident — that is a different machine — and a ranged chunk GET from ${sb?.remote ? 'outside' : 'inside'} the ` +
       `region took about ${readMs} ms at the median in the run of ${sb?.runId.slice(0, 10)}.`,
   );
   exact(

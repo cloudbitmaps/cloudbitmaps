@@ -111,7 +111,7 @@
       <section class="cb-stack is-hero">
         <div class="cb-grid12">
           <div class="cb-hero-copy">
-            <p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v0.21.0</span></p>
+            <p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v0.23.0</span></p>
             <h1>Big bitmaps on object storage.</h1>
             <p class="cb-standfirst">No daemon. No second service. One bucket.</p>
             <p class="cb-lede">
@@ -253,7 +253,7 @@
           </div>
           <div class="cb-op">
             <div class="cb-op-head">
-              <p class="label is-ours">CloudBitmaps <span class="u">v0.21.0</span></p>
+              <p class="label is-ours">CloudBitmaps <span class="u">v0.23.0</span></p>
               <h3>Your bucket</h3>
             </div>
             <div class="cb-op-rows">
@@ -496,7 +496,7 @@
                   <td>6</td>
                 </tr>
                 <tr>
-                  <th scope="row">Requests per first load<span class="cb-note">measured · a segment's first store.load() on S3, pointer included</span></th>
+                  <th scope="row">Requests per first single-part load<span class="cb-note">measured · a segment's first single-part store.load() on S3, pointer included</span></th>
                   <td>2 PUT + 3 GET</td>
                 </tr>
                 <tr>
@@ -520,7 +520,7 @@
                 <tr><th scope="row">At rest<span class="cb-note">1.2 GiB × $0.023</span></th><td>$0.03/mo</td></tr>
                 <tr><th scope="row">Cold <span class="m">A&nbsp;∩&nbsp;B</span>, per million<span class="cb-note">6 GETs × $0.40</span></th><td>$2.40</td></tr>
                 <tr>
-                  <th scope="row">A segment's first <span class="m">store.load()</span>, per million<span class="cb-note">2 PUT at $5.00 + 3 GET at $0.40</span></th>
+                  <th scope="row">A segment's first single-part <span class="m">store.load()</span>, per million<span class="cb-note">2 PUT at $5.00 + 3 GET at $0.40</span></th>
                   <td>$11.20</td>
                 </tr>
                 <tr><th scope="row">Against that line<span class="cb-note">$0.0276 ÷ $346</span></th><td>0.008%</td></tr>
@@ -681,7 +681,7 @@
               <h3>You need a sub-millisecond p99.</h3>
               <p class="cb-body">
                 Our cache tier is in-process RAM, but a miss is a ranged <code>GET</code> against object storage. A
-                sub-millisecond tail needs the whole set resident — that is a different machine — and an S3 read from
+                sub-millisecond tail needs the whole set resident — that is a different machine — and a ranged chunk GET from
                 inside the region took about 29 ms at the median in the run of 2026-10-13.
               </p>
             </div>
@@ -733,7 +733,7 @@
                   <p class="label">Install</p>
                   <p class="label">A codec and a storage</p>
                 </div>
-                <pre class="cb-pre"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</code><span class="c"># the memory and local-filesystem drivers ship in core</span><span class="c"># on GCS or Azure Blob, swap @cloudbitmaps/s3 for @cloudbitmaps/gcs or @cloudbitmaps/azure-blob</span><span class="c"># to price a store: @cloudbitmaps/tools</span></pre>
+                <pre class="cb-pre"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</code><span class="c"># newer npm and pnpm: allow roaring's install script first (see the install guide)</span><span class="c"># the memory and local-filesystem drivers ship in core</span><span class="c"># on GCS or Azure Blob, swap @cloudbitmaps/s3 for @cloudbitmaps/gcs or @cloudbitmaps/azure-blob</span><span class="c"># to price a store: @cloudbitmaps/tools</span></pre>
               </div>
               <div class="cb-cell">
                 <p class="label">Six read calls</p>
@@ -750,7 +750,7 @@
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.21.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
         <a href="flavors.html">Flavors</a>
         <a href="architecture.html">Architecture</a>
         <a href="usage.html">Usage</a>

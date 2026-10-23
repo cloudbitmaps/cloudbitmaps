@@ -90,7 +90,7 @@
       <section>
         <div class="hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">Usage · <span class="u">@cloudbitmaps/roaring v0.21.0</span></p>
+            <p class="eyebrow">Usage · <span class="u">@cloudbitmaps/roaring v0.23.0</span></p>
             <h1>Zero setup, then the same code in production.</h1>
             <p class="hero-lede">
               The in-memory drivers need nothing — no bucket, no credentials. Swap them for S3 later and
@@ -110,6 +110,7 @@
           <aside class="install">
             <div class="install-head label"><span>Install &amp; verify</span><span>OIDC + SLSA</span></div>
             <pre tabindex="0"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
+<span class="c"># npm 12 and pnpm 10+: allow roaring's install script first (see the install guide)</span>
 
 <span class="c"># the tarball came from the commit it claims</span>
 npm audit signatures</code></pre>
@@ -186,7 +187,7 @@ npm audit signatures</code></pre>
           <strong>Everything else the store takes is optional.</strong> <span class="m">cache</span> bounds
           memory and read staleness. <span class="m">encryption: { keystore }</span> encrypts a segment at rest
           from its first generation — <span class="m">InProcessKeystore</span> ships in the package, or bring your
-          own <span class="m">IKeystore</span> — and needs a backend, because the wrapped key lives in the
+          own <span class="m">IKeystore</span>, the port <span class="m">@cloudbitmaps/core/driver-kit</span> exports — and needs a backend, because the wrapped key lives in the
           pointer's row. <span class="m">budget: { maxRequests }</span> caps the chunk fetches one count, iterate
           or combine may fan out into, and the segments one subject scan may reach — 1,000,000 by default — and
           refuses the call before it fans out; <span class="m">false</span> lifts it. <span class="m">retry</span>
@@ -230,7 +231,8 @@ npm audit signatures</code></pre>
                     the bounds you set in <span class="m">guard: { minCardinality, minRetained, maxGrowth }</span>,
                     so branch on <span class="m">published</span>. Grouped by chunk first, so it bills
                     <strong>per object, not per id</strong>.
-                    On S3, a segment's first load makes 2 PUT-class and 3 GET requests, measured; it lists the
+                    On S3, a segment's first single-part load makes 2 PUT-class
+                    and 3 GET requests, measured, and a multipart load made 5 PUT-class and 3 GET; it lists the
                     segment only every 16th generation (at any <span class="m">keep</span> up to 64), and S3 bills a listing at the PUT rate.
                   </td>
                   <td class="num">2 PUT + 3 GET</td>
@@ -358,11 +360,15 @@ npm audit signatures</code></pre>
                 <tr>
                   <th scope="row"><span class="m">store.rollback(ref, generation)</span></th>
                   <td class="from">
-                    Moves the pointer <strong>back</strong> to a generation still in the bucket —
-                    <span class="m">store.generations(ref)</span> lists them. The one pointer move that is not
-                    forward, and only an operator makes it: it deletes nothing, refuses a generation that is gone,
-                    refuses one above the current pointer, which may never have been published, and records
-                    <span class="m">segment.rollback</span> on the audit sink you pass it.
+                    Moves the pointer to a generation still in the bucket that its row knows it published —
+                    back, or forward again onto one an earlier rollback left
+                    (<span class="m">store.generations(ref)</span> lists them). The one pointer move that is not
+                    forward-only, and only an operator makes it: it deletes nothing, refuses a generation that is gone,
+                    refuses one its row does not know it published (such as a load that wrote its object
+                    and died before the publish), outside the two cases the pointer alone decides, with a
+                    <span class="m">ValidationError</span> unless you pass
+                    <span class="m">allowUnknown: true</span>,
+                    and records <span class="m">segment.rollback</span> on the audit sink you pass it.
                   </td>
                   <td class="num">registry + two listings</td>
                 </tr>
@@ -380,7 +386,8 @@ npm audit signatures</code></pre>
                   <td class="from">
                     Writes every registered segment that is not destroyed out as cross-language
                     <span class="m">roaring</span> or newline-delimited <span class="m">ndjson</span>, using
-                    only public read APIs; a crypto-shredded or dropped segment is listed in <span class="m">manifest.skipped</span>,
+                    only public read APIs; a destroyed segment (crypto-shredded, destroyed in the clear
+                    or dropped) is listed in <span class="m">manifest.skipped</span>,
                     not read. The one-command exit, and there is a CLI that wraps it.
                   </td>
                   <td class="num">storage</td>
@@ -772,11 +779,12 @@ bill.redisCrossover.readsPerSec;  <span class="c">// against a Redis sized to th
               <a class="btn" href="architecture.html">How it works</a>
               <a class="btn" href="benchmarks.html">Benchmarks</a>
             </div>
-            <p class="meta">Apache-2.0 · v0.21.0 · zero-dependency core · 4 storage drivers</p>
+            <p class="meta">Apache-2.0 · v0.23.0 · zero-dependency core · 4 storage drivers</p>
           </div>
           <div class="install">
             <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
             <pre tabindex="0"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
+<span class="c"># npm 12 and pnpm 10+: allow roaring's install script first (see the install guide)</span>
 
 <span class="c"># the codec you want, and the storage you have.</span>
 <span class="c"># also: @cloudbitmaps/gcs, @cloudbitmaps/azure-blob</span>
@@ -789,7 +797,7 @@ bill.redisCrossover.readsPerSec;  <span class="c">// against a Redis sized to th
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.21.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
         <a href="demo.html">Demo</a>
         <a href="flavors.html">Flavors</a>
         <a href="architecture.html">Architecture</a>

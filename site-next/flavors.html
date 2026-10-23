@@ -155,7 +155,7 @@
                     <a href="flavors/roaring.html" class="m">@cloudbitmaps/roaring</a>
                     <span class="row-sub">Adaptive containers — array, bitset, run</span>
                   </th>
-                  <td><span class="status">Shipped · <span class="u">v0.21.0</span></span></td>
+                  <td><span class="status">Shipped · <span class="u">v0.23.0</span></span></td>
                   <td class="from">
                     Ids are sparse or clustered and adaptive containers do real compression work. The default:
                     if you are moving off Redis sets, start here.
@@ -199,8 +199,9 @@
             </table>
           </div>
           <p class="tpanel-foot">
-            Adding a flavor is <strong>one row here and one figure on its own page</strong>. Nothing else on
-            the site changes, because nothing else depends on the codec.
+            The flavors are the ones this project ships, and a new one is <strong>one row here and one figure on
+            its own page</strong>. The codec seam is internal to the engine, so there is no supported way to
+            add a flavor from outside.
           </p>
         </div>
       </section>
@@ -220,7 +221,7 @@
             <p class="label">Cost</p>
             <p>
               <strong>$2.40</strong> per million cold intersects of two segments sharing 100 of 1,999 chunks (6 GETs,
-              measured on S3), and <strong>$11.20</strong> per million first
+              measured on S3), and <strong>$11.20</strong> per million first single-part
               <span class="m">store.load()</span> calls (2 PUT + 3 GET, measured on S3), pointer included, against
               <strong>$346/mo</strong> standing for a three-node Redis-HA cluster. Billed by the request either way — a codec
               changes bytes, not the pricing model.
@@ -239,7 +240,8 @@
             <p>
               <strong>No flavor fixes this.</strong> Sub-millisecond p99 on a working set that fits a bounded
               cache is a different machine; a membership check that misses the cache costs one ranged
-              GET against object storage, where a RAM store costs a memory read. Use Redis.
+              GET against object storage, once the segment's pointer and index are read, where a RAM store
+              costs a memory read. Use Redis.
             </p>
           </div>
           <!-- The card names the API surface rather than just saying there is one, which would leave a reader to
@@ -256,10 +258,10 @@
               result as a new generation of a destination segment instead of returning it. <span class="m">iterate</span>
               and every combine also read an id range, <span class="m">{ after, through }</span>, fetching only the
               chunks it overlaps. Data arrives the one way whichever you pick — <span class="m">store.load</span>,
-              one immutable object then a compare-and-swap of the pointer. A flavor is a
-              <span class="m">CodecInterface</span>: the engine hands it each chunk's bytes, above the same four
+              one immutable object then a compare-and-swap of the pointer. A flavor is the
+              codec the engine builds its bitmaps through: the engine hands it each chunk's bytes, above the same four
               drivers and two tiers, and every call on this card is the engine's, so no flavor changes its
-              signature.
+              signature. The engine's main entry is internal, so the codec seam is not a public extension point.
             </p>
           </div>
         </div>
@@ -279,11 +281,12 @@
               <a class="btn btn-primary" href="flavors/roaring.html">How Roaring works →</a>
               <a class="btn" href="architecture.html">The engine underneath</a>
             </div>
-            <p class="meta">Apache-2.0 · v0.21.0 · zero-dependency core · 4 storage drivers</p>
+            <p class="meta">Apache-2.0 · v0.23.0 · zero-dependency core · 4 storage drivers</p>
           </div>
           <div class="install">
             <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
             <pre tabindex="0"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
+<span class="c"># npm 12 and pnpm 10+: allow roaring's install script first (see the install guide)</span>
 
 <span class="c"># the codec, and the storage you have —</span>
 <span class="c"># or @cloudbitmaps/gcs · @cloudbitmaps/azure-blob</span>
@@ -296,7 +299,7 @@
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.21.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
         <a href="demo.html">Demo</a>
         <a href="architecture.html">Architecture</a>
         <a href="usage.html">Usage</a>
