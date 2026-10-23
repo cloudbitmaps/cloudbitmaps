@@ -6,19 +6,23 @@
  * object-store registry that gives an S3-shaped service compare-and-swap semantics. A subpath is how a
  * separate package reaches them without reaching into core's source.
  *
- * WHY A SUBPATH AND NOT THE MAIN ENTRY. Two reasons pull the same way. The main entry is what a flavor
- * builds on, and none of it needs `ObjectStoreRegistry`, so widening that entry here would move in the
- * opposite direction of keeping it to what a flavor uses. And a driver's contract deserves to be a deliberate list rather than whatever core
- * happens to export: everything below is imported by at least one driver or the flavor's export CLI today, so
- * the surface is the real dependency and not a guess. A third-party driver builds against exactly this.
+ * WHY A SUBPATH AND NOT THE MAIN ENTRY. The main entry is the engine the flavor builds on, and it is internal:
+ * outside the stability promise, free to change in any minor release. A driver's contract has to be public, and
+ * it deserves to be a deliberate list rather than whatever core happens to export: the ports a driver implements,
+ * the errors it throws, the helpers it builds on, and every type those signatures name. A third-party driver
+ * builds against exactly this.
  *
  * It is versioned public API. Anything added here is something we support; anything removed is a breaking
  * change for a driver package — including ours, which is the point of making it explicit.
  *
- * Not quite self-sufficient, and worth saying rather than letting someone discover it: a registry driver
- * that does NOT extend `ObjectStoreRegistry` needs `Token`, `RegCaps`, `RegistryRecord`, `NewRegistryRecord`,
- * `RegistryPatch` and `RegistryWriteOptions` to write `IRegistryDriver`'s method signatures, and those come from
- * `@cloudbitmaps/core`'s main entry. The contract is this subpath PLUS those record types.
+ * It is the one home of the driver contracts, and it is complete: every type a signature here names is exported
+ * here too, but for the brand symbols, which no driver names: a backend writes the store's brand as
+ * `[STORAGE_BACKEND]`, and the errors carry their own. A registry driver that does not extend `ObjectStoreRegistry`
+ * writes `IRegistryDriver`'s method signatures from the record types below, a read source of your own implements
+ * `StorageChunkSource`, and a keystore implements `IKeystore`, each without importing `@cloudbitmaps/core`'s main
+ * entry. `@cloudbitmaps/roaring` names these types in its own signatures (`CloudRoaringOptions['storage']`,
+ * `EncryptionOptions['keystore']`) and does not re-export them: an application that has to name one imports it from
+ * here.
  *
  * WHAT A DRIVER MUST DO. The port doc comments (`IStorageDriver`, `IRegistryDriver`) carry the full list, each with
  * the caller that depends on it. In short:
@@ -40,8 +44,20 @@
  *    takes a write as its own when the row's `pointerId`, which names the writer of the write that last set the
  *    pointer, is a token it was told. A registry that wraps or extends another and overrides `create` or
  *    `compareAndSwap` either passes `options` through to the write it forwards, or sets `reportsWriteTokens` to
- *    `false`. One that does neither reads every write of its own that landed after an error or a lost answer as not its
- *    own (`superseded`), and deletes nothing.
+ *    `false`. One that does neither reads a write of its own that landed and then met a conflict as not its own
+ *    (`superseded`), and takes every `TransientError` of its writes, a throttle and a lost answer alike, for a fault
+ *    before sending: the publish throws it at once, with no read of the row and no fresh write. Either way it deletes
+ *    nothing.
+ *    A publish relies on the report coming first, both ways. A write that faults after its report may have landed, and
+ *    is settled by reading the row. A `TransientError` before any report is taken for a fault before sending, such as
+ *    the driver's own read of the row: the publish throws it at once, with no read of the row and no fresh write. So
+ *    nothing that can land is sent before the report, a client's own resend included.
+ *    A driver whose client may have sent a write more than once raises every conflict it cannot prove the write did not
+ *    land before (another writer's write found on the read-back, a compare-and-swap that finds the row gone, a
+ *    read-back that finds nothing) with `unsettledConflict`, so a load refused after it reports `unanswered: true`; a
+ *    conflict that proves it (a write sent once, a check made before sending) is a plain `WriteConflictError`. A
+ *    registry that wraps another rethrows the conflict it was given, unchanged: the check that reads the mark is
+ *    internal. The registry conformance suite does not test this mark.
  *  - Either: never replay a conditional write without telling the replay apart (send it once, or recognise your
  *    own write on the read-back), and raise a transient fault as `TransientError`.
  *
@@ -59,6 +75,7 @@ export type {
   GenKey,
   IRegistryDriver,
   IStorageDriver,
+  LifecycleVerdict,
   SegmentRef,
   StorageBackend,
   StorageCaps,
@@ -67,28 +84,67 @@ export type {
 } from './core/ports';
 export { brandAsBackend, STORAGE_BACKEND } from './core/ports';
 
-// The metrics sink a store hands a backend that implements `StorageBackend.attachMetrics`, and the event union it emits to.
-export type { IMetricsSink, MetricEvent } from './core/metrics';
+// The registry row and what a registry driver's methods take and return: the record, a new row, a patch, the write
+// options, the capabilities, and the types a row's fields are made of. `GenerationMetadata` is a row summary's, and
+// `@cloudbitmaps/roaring` exports it too, for a load's `metadata`.
+export type {
+  ClearRegistrySummary,
+  GenerationMetadata,
+  GovernanceMeta,
+  KnownGeneration,
+  LeaseEntry,
+  NewRegistryRecord,
+  RegCaps,
+  RegistryPatch,
+  RegistryRecord,
+  RegistryStatus,
+  RegistrySummary,
+  RegistryWriteOptions,
+  SealedRegistrySummary,
+  Token,
+} from './core/ports';
 
-// The typed errors a driver must throw, and the predicates that classify one.
+// The read-source port: a store takes a `StorageChunkSource` of your own as its `storage`, and these are the types its
+// methods name.
+export type {
+  ChunkRead,
+  ChunkRef,
+  GenerationSummary,
+  ReadChunksOptions,
+  SegmentSize,
+  StorageChunkSource,
+} from './core/ports';
+
+// The keystore port: what a store's `encryption.keystore` implements, the wrapped key a row stores, and the cipher a
+// keystore hands back for a segment's key.
+export type { Aead, AeadSealed, IKeystore, WrappedDek } from './core/crypto';
+
+// The randomness `ObjectStoreRegistry` draws its tokens from, when a test injects it.
+export type { Entropy } from './core/determinism';
+
+// The metrics sink a store hands a backend that implements `StorageBackend.attachMetrics`, the event union it emits
+// to, and the operation names an event carries.
+export type { IMetricsSink, MetricEvent, MetricOpName } from './core/metrics';
+
+// The typed errors a driver must throw, the class they extend, `errorKind`, which classifies one, and
+// `unsettledConflict`, a registry's conflict that may follow its own write's landing.
 //
 // In an ordinary install `instanceof` holds: every package here leaves `@cloudbitmaps/core` external, so one
-// copy of these classes is shared. Throw and catch them normally. The predicates matter where that stops
+// copy of these classes is shared. Throw and catch them normally. `errorKind` matters where that stops
 // being true — a bundler that inlines core into two outputs, two major versions side by side in one tree, a
-// worker or vm realm — because each is `Symbol.for`-branded and so identifies the error by brand rather than
-// by prototype identity. Prefer them in library code that cannot see how it will be bundled.
+// worker or vm realm — because each error is `Symbol.for`-branded and so is identified by brand rather than
+// by prototype identity. Prefer it in library code that cannot see how it will be bundled.
 export {
+  CloudRoaringError,
+  errorKind,
   IntegrityError,
-  isIntegrityError,
-  isNotFoundError,
-  isTransientError,
-  isValidationError,
-  isWriteConflictError,
   NotFoundError,
   TransientError,
+  unsettledConflict,
   ValidationError,
   WriteConflictError,
 } from './core/errors';
+export type { ErrorKind } from './core/errors';
 
 // A row's `pointerId`: the fields a read resolves through, whether a patch renews it, the patch that renews it alone,
 // and the read of it that refuses a row without one. A registry that builds its own records applies the same rule:
@@ -130,7 +186,14 @@ export {
 } from './drivers/_shared/object-keys';
 
 // Option checks a backend or driver applies to its constructor's options, each refusing with `ValidationError`.
-export { refuseUnknownOptions, requireBool, requirePositiveInt } from './drivers/_shared/options';
+export {
+  checkDeleteOptions,
+  checkRegistryWriteOptions,
+  refuseUnknownOptions,
+  requireBool,
+  requireNonEmptyString,
+  requirePositiveInt,
+} from './drivers/_shared/options';
 
 // A fault's classification: a connection Node reports as failed or cut off, and the hand-off of a transient fault as
 // `TransientError`. A driver's reading of its own service's statuses and codes stays the driver's.

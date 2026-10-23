@@ -358,6 +358,35 @@ const REFUSED_CLAIMS: ReadonlyArray<{ readonly claim: RegExp; readonly why: stri
     claim: new RegExp(g('does not yet cover these verbs'), 'i'), // read in plain text, its bold gone
     why: 'the load guard covers the *Into verbs',
   },
+  // A registry marks a conflict that may follow its own write's landing with `unsettledConflict`, and a load refused
+  // after one carries `unanswered: true`. No page may say the driver cannot tell the publish, or that such a refusal
+  // carries no flag. Of a registry that sends each row write once (S3, GCS), the true sentence is that its conflicts
+  // carry none: say "a conflict from the S3 or GCS registry carries none".
+  {
+    claim: new RegExp(g('no way to tell the publish that a conflict may follow'), 'i'),
+    why: 'a registry marks such a conflict with `unsettledConflict`, and the publish reports it',
+  },
+  // This entry has no tail, so it also refuses a true sentence of the same shape: a guard's refusal comes before any
+  // write. A true sentence names the case: "a guard's refusal is never marked", or "a conflict on S3 or GCS, each row
+  // write sent once, carries none".
+  {
+    claim: new RegExp(
+      g(
+        String.raw`(?:event does not carry|(?:refusal )?event carries no|refusal carries no|does not set) \`?unanswered: true\`?`,
+      ),
+      'i',
+    ),
+    why: 'on Azure Blob a refusal after a conflict of a row write carries `unanswered: true`',
+  },
+  {
+    claim: new RegExp(
+      g(
+        String.raw`\`?unanswered: true\`? marks a refusal that follows a registry write that got no answer`,
+      ),
+      'i',
+    ),
+    why: 'a refusal after a conflict its registry marks carries `unanswered: true` too, not only one after a write with no answer',
+  },
   // No page (the guide, the privacy notes, a shipped doc-comment, a test) may call a store with no timed refresh a
   // pin ("pin forever", "pins the generation for its lifetime"), because such a store still moves on: its reader
   // cache evicting the segment, a read finding the generation it holds swept, and an invalidation (its own `load`,
@@ -640,6 +669,19 @@ const REFUSED_CLAIMS: ReadonlyArray<{ readonly claim: RegExp; readonly why: stri
     why: 'a registry write that gets no answer is settled by reading the row, and sent again as a bounded fresh compare-and-swap when it is unchanged; only a fault that read does not settle is reported',
   },
   {
+    claim: new RegExp(g('and the pointer was not moved'), 'i'),
+    why: "a rollback's swap that met a conflict may have landed, and the conflict says this rollback could not confirm its swap is the one the row shows, not that it was not moved",
+  },
+  {
+    claim: new RegExp(
+      g(
+        String.raw`row that changed after \`?rollback\`? read it throws \`?WriteConflictError\`? and moves nothing`,
+      ),
+      'i',
+    ),
+    why: "a rollback's swap that met a conflict may have landed: say that it records no move, not that it moves nothing",
+  },
+  {
     claim: new RegExp(
       g(String.raw`(?:is|are) what the S3 driver and the single-request GCS upload do(?=[;,.])`),
       'i',
@@ -848,6 +890,44 @@ const REFUSED_CLAIMS: ReadonlyArray<{ readonly claim: RegExp; readonly why: stri
       'i',
     ),
     why: '`segment.collect` is also emitted, with no `fromGeneration` and no ledger entry, by an erasure that found the id in nothing it could search and deleted only objects no read of the segment can open: define the event so it covers that case, and count only one that names a `fromGeneration` as a per-subject receipt',
+  },
+  // A destroyed row is written by three routes: a crypto-shred, a cleartext destroy (its objects stay readable in the
+  // bucket) and a drop. No page may equate "destroyed" with "crypto-shredded", or call every generation of one unreadable.
+  {
+    claim: new RegExp(g(String.raw`destroyed\`? \(crypto-shredded\)`), 'i'),
+    why: 'a destroyed row is a crypto-shred, a cleartext destroy or a drop: say "destroyed", or name all three (crypto-shredded, destroyed in the clear or dropped)',
+  },
+  {
+    claim: new RegExp(g('every generation of it is unreadable'), 'i'),
+    why: 'a cleartext destroy leaves its objects readable from the bucket: say that no generation resolves through a destroyed row',
+  },
+  // The routes to a destroyed row are three: a crypto-shred, a cleartext destroy (its objects stay readable) and a
+  // drop. A true sentence names all three ("left by a crypto-shred, a cleartext destroy or a drop"), or says
+  // "destroyed". This refuses the two-route forms this repo has carried: a definition that gives the tombstone to
+  // the crypto-shred alone (after "is", so a sentence about a crypto-shred's own tombstone passes), "the mark a
+  // crypto-shred leaves", "post-crypto-shred tombstone", and a list that names the crypto-shred and the drop in either
+  // order, with or without a retirement between them. A list stands down when the clause goes on, within 60 characters
+  // and the sentence, to name the cleartext route, and after "encrypted" (a cleartext destroy never applies there).
+  // Known limits: other word orders and other nouns than those listed are not seen ("a crypto-shred, retired or
+  // dropped", "shredded or erased"), and a list that names the cleartext route more than 60 characters on is refused.
+  {
+    claim: new RegExp(
+      g(
+        String.raw`\bis the tombstone left by a crypto-shred\b(?!,)` +
+          String.raw`|\bthe mark a crypto-shred leaves\b(?!,)` +
+          String.raw`|\bpost-crypto-shred tombstone\b` +
+          String.raw`|\bCrypto-shredded \(\`?destroyed\`?\) segments\b` +
+          String.raw`|\bdrop or crypto-shred tombstone\b` +
+          String.raw`|\btombstone a crypto-shred or a hand-run drop wrote\b` +
+          String.raw`|\btombstone a hand-run \`?dropSegment\`? or a crypto-shred\b` +
+          String.raw`|(?<!\bencrypted\b[^.;]{0,60})(?:\bcrypto-shredded or dropped\b` +
+          String.raw`|\bdropped,? (?:retired,? )?or (?:crypto-)?shredded\b` +
+          String.raw`|\bcrypto-shred(?:'s)? or a drop's tombstone\b)` +
+          String.raw`(?![^.;]{0,60}\b(?:in the clear|cleartext))`,
+      ),
+      'i',
+    ),
+    why: 'a destroyed row is also written by a cleartext destroy (its objects stay readable): name all three, "crypto-shredded, destroyed in the clear or dropped", or say "destroyed"',
   },
 ];
 
@@ -1407,6 +1487,27 @@ describe('no document claims behaviour this library does not have', () => {
     '`segment.collect` (a subject erasure that found the id only outside the\ncurrent generation and deleted the generations holding it, rewriting none)',
     '| `segment.collect` | No generation in the bucket holds the erased id, and nothing was rewritten: the id was only in generations no reader resolves |',
     '`segment.rewrite` or `segment.collect` (with its ledger) for a per-subject\nerasure',
+    // A destroyed row equated with a crypto-shred, and its generations called unreadable.
+    'segment "x" is destroyed (crypto-shredded) — refusing to write',
+    'a `destroyed` (crypto-shredded) row, where advancing the pointer',
+    'a destroyed\n   * (crypto-shredded) segment is skipped',
+    '`destroyed`\n// (crypto-shredded) segments are skipped',
+    'every generation of it is unreadable',
+    'refused: every generation of\n   * it is unreadable, so a rollback',
+    'since every generation\n> of it is unreadable',
+    '`destroyed` is the tombstone left by a crypto-shred; the segment reads as empty',
+    'a record\'s `status: "destroyed"`, the mark a crypto-shred leaves)',
+    'the post-crypto-shred tombstone',
+    'a segment that was crypto-shredded or dropped',
+    'A crypto-shredded\n   * or dropped segment is skipped',
+    "a `destroyed` row (a crypto-shred's or a drop's tombstone)",
+    'A tombstone a hand-run `dropSegment` or a crypto-shred left is never purged',
+    // The forms this change removed.
+    'on a `destroyed` segment (a drop or crypto-shred tombstone) every generation is garbage',
+    'refuses an operand that names no segment, or one dropped, retired or shredded',
+    'Crypto-shredded (`destroyed`) segments are skipped',
+    'so a tombstone a crypto-shred or a hand-run drop wrote is never purged',
+    'a segment that was dropped or crypto-shredded',
   ])('catches the refused form %j', (text) => {
     expect(hitsIn('x.md', text)).not.toEqual([]);
   });
@@ -1604,6 +1705,24 @@ describe('no document claims behaviour this library does not have', () => {
     '`segment.collect` (a subject erasure that rewrote nothing and deleted objects no reader resolves: the generations holding the id, when it found the id only outside the current generation)',
     'No generation in the bucket holds the erased id, and nothing was rewritten. With a `fromGeneration`, the id was only in generations no reader resolves.',
     '`segment.rewrite`, or a `segment.collect` that names a `fromGeneration`, with its ledger entry, for a per-subject erasure',
+    // A destroyed row as it is: three routes, and what is true of all of them.
+    'a destroyed segment (crypto-shredded, destroyed in the clear or dropped)',
+    'segment "x" is destroyed — no generation resolves through a destroyed row',
+    'the objects are unreadable once no retained copy of the row holds the key',
+    'A crypto-shredded segment (encrypted) is destroyed; its objects are unreadable without the key.',
+    '`destroyed` is the tombstone left by a crypto-shred, a cleartext destroy or a drop',
+    'the mark a crypto-shred, a cleartext destroy or a drop leaves',
+    'a segment that was crypto-shredded, destroyed in the clear or dropped',
+    'a crypto-shred or a drop clears it with the key material',
+    // True sentences about one route, or about all three in another order.
+    'The tombstone left by a crypto-shred holds no wrapped key and no summary.',
+    'An encrypted segment that was crypto-shredded or dropped has no wrapped key on its row.',
+    "On an encrypted segment, the row is a crypto-shred's or a drop's tombstone, and holds no key.",
+    'A key the tombstone left by a crypto-shred no longer holds stays in its retained copies.',
+    'A segment that was crypto-shredded or dropped, or destroyed in the clear with `allowCleartext`, resolves no generation.',
+    "The row is a crypto-shred's or a drop's tombstone, or a cleartext destroy's, and resolves no generation.",
+    'The tombstone a crypto-shred, a drop or a cleartext destroy leaves holds no lease.',
+    "A crypto-shred's tombstone deleted is a lost attestation.",
   ])('leaves %j alone', (text) => {
     expect(hitsIn('x.md', text)).toEqual([]);
   });
@@ -1831,33 +1950,36 @@ describe('no document claims behaviour this library does not have', () => {
       // scans such a line once per unit, so each must scan it once. The last two work the quote pairing and the rules
       // hardest.
       //
-      // Judged by how the time grows, not by a wall-clock bound: each shape is read at a quarter of the length and at
-      // the full length, in this process, so a loaded machine slows both alike. Four times the input is about four
-      // times the time for a single scan and sixteen for a scan per unit. The two lengths are read in turn, five times
-      // over, and a reading is the least of its five, so a pause or a spell of load reaches both lengths alike and one
-      // slow run does not decide it. The growth counts against a shape only when it is over 6, where a single scan
-      // measures about 4, and the full-length reading is over 20 ms, a floor that keeps load noise on a reading of a
-      // few milliseconds from failing it. A scan per unit grows by sixteen, though a fixed cost per call hides part of
-      // it at this length, so a shape that scans a part of the line twice shows well under that. What the test catches
-      // is a scan that goes quadratic or worse. Several shapes read in a few milliseconds even at full length, and a
-      // regression that leaves one of them under the floor is not seen.
+      // Judged by how the time grows, not by a wall-clock bound: each shape is read at an eighth of the length and at
+      // the full length, in this process, so a loaded machine slows both alike. Eight times the input is about eight
+      // times the time for a single scan and sixty-four for a scan per unit. The two lengths are read in turn, six
+      // times over, and a reading is the least of its six, so a pause or a spell of load reaches both lengths alike and
+      // one slow run does not decide it. The growth counts against a shape only when it is over 16 and the
+      // full-length reading is over 20 ms, a floor that keeps load noise on a reading of a few milliseconds from
+      // failing it. Measured, a single scan grows 6.5 to 8.6 times, so 16 leaves about twice that for load. Planted
+      // scans per unit (a retry from each bracket, star, doc-comment link, quote or run of blanks) grew 20 to 54
+      // times, at least 1.25 times the limit. A fixed cost per call hides part of a quadratic growth at this length,
+      // so a shape that scans a part of the line twice shows well under the full sixty-four. What the test catches is
+      // a scan that goes quadratic or worse and adds, at full length, more than about one and a half times the shape's
+      // linear reading; a smaller quadratic term on top of a heavy shape's linear time is not seen. Several shapes read in a few milliseconds
+      // even at full length, and a regression that leaves one of them under the floor is not seen.
       const FULL = 40_960;
       const expectLinear = (what: string, build: (length: number) => string): void => {
-        const quarter = build(FULL / 4);
+        const eighth = build(FULL / 8);
         const full = build(FULL);
         let small = Infinity;
         let large = Infinity;
-        for (let run = 0; run < 5; run++) {
+        for (let run = 0; run < 6; run++) {
           let started = performance.now();
-          hitsIn('x.md', quarter);
+          hitsIn('x.md', eighth);
           small = Math.min(small, performance.now() - started);
           started = performance.now();
           hitsIn('x.md', full);
           large = Math.min(large, performance.now() - started);
         }
         const growth = large / Math.max(small, 1);
-        const verdict = `${what}: ${small.toFixed(1)} ms at a quarter, ${large.toFixed(1)} ms at full, ${growth.toFixed(1)}x`;
-        expect(large > 20 && growth > 6, verdict).toBe(false);
+        const verdict = `${what}: ${small.toFixed(1)} ms at an eighth, ${large.toFixed(1)} ms at full, ${growth.toFixed(1)}x`;
+        expect(large > 20 && growth > 16, verdict).toBe(false);
       };
       for (const unit of [
         '[a ',

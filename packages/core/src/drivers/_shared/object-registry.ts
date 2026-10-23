@@ -62,12 +62,16 @@
  * untrusted). **Recovery:** read the named object, and either restore a valid envelope or delete it; nothing
  * else is damaged, and discovery resumes on its own.
  */
+import { checkRegistryWriteOptions } from './options';
 import {
   IntegrityError,
   TransientError,
   ValidationError,
   WriteConflictError,
+  isTransientError,
+  isUnsettledConflict,
   isWriteConflictError,
+  unsettledConflict,
 } from '@/core/errors';
 import type {
   IRegistryDriver,
@@ -123,6 +127,7 @@ const LIST_READ_CONCURRENCY = 48;
  * `GetObject`, GCS bytes and `generation` from one GET, and Azure Blob bytes and `ETag` from one GET.
  */
 export class ObjectVersionRaced extends Error {
+  /** Builds the error naming the object whose pinned version vanished. */
   constructor(objectKey: string) {
     super(`registry object was overwritten mid-read: ${objectKey}`);
     this.name = 'ObjectVersionRaced';
@@ -138,6 +143,7 @@ const isVersionRaced = (err: unknown): boolean =>
 
 /** One object as read, with the opaque version that fences a later conditional write. */
 export interface ObjectRow {
+  /** The object's bytes. */
   readonly bytes: Uint8Array;
   /** The store's version fence — an S3/Azure ETag, a GCS generation. Opaque to this class. */
   readonly version: string;
@@ -171,6 +177,12 @@ export interface ObjectRegistryStore {
    * the row it just wrote and its precondition fails, which would read as a lost race. Send it once, or store a
    * write id with the row and treat a conflict whose stored row carries it as success. Retryable faults throw
    * {@link TransientError}.
+   *
+   * A store whose client may have sent the write more than once throws every conflict it cannot prove the write did not
+   * land before as `unsettledConflict` (from the driver kit), not a plain {@link WriteConflictError}: the read-back can
+   * find another writer's write over a row this write landed on, or the row gone after it landed. The registry passes
+   * the mark through, and a load refused after it reports `unanswered: true`. A store that sends the write once throws
+   * the plain conflict.
    */
   write(key: string, body: Uint8Array, expect: 'absent' | { version: string }): Promise<void>;
   /** Every object key under `prefix`, paginated internally. */
@@ -182,7 +194,9 @@ export interface ObjectRegistryStore {
    *
    * Sending it again after a lost response is safe, unlike a write: the precondition names one version, so a second
    * copy can remove nothing the first was not allowed to. A copy that meets its own landed delete fails the
-   * precondition and reports a conflict; the registry re-reads, and finds the row gone.
+   * precondition and reports a conflict; the registry re-reads and finds the row gone. An unfenced delete then returns,
+   * and one fenced on a token reports the conflict, which its caller settles by reading the row (the retention sweep
+   * does).
    *
    * The registry calls it only when {@link conditionalDelete} is `true`.
    */
@@ -205,6 +219,10 @@ interface ObservedRow extends ObjectRow {
   readonly key: string;
 }
 
+/**
+ * A registry driver over any object store with conditional writes: one small JSON object per segment, fenced by the
+ * store's own preconditions, so a deployment can run on one bucket.
+ */
 export class ObjectStoreRegistry implements IRegistryDriver {
   /**
    * `entropy` draws the random parts of every token: a new row's incarnation id, and each write's own part. It
@@ -218,6 +236,10 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     private readonly entropy: Entropy = webCryptoEntropy,
   ) {}
 
+  /**
+   * Strong reads, always. `canWrite` is `false` when the runtime has no source of random bytes for tokens, and
+   * `conditionalDelete` is `true` when the store deletes a row only while it is still the version read.
+   */
   capabilities(): RegCaps {
     const conditionalDelete = this.removesRows();
     return entropyIsAvailable(this.entropy)
@@ -246,11 +268,17 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     return row.env.record;
   }
 
+  /**
+   * Write a new row, create-only over none or over a tombstone. `held: null` is the publish's contract: its caller read
+   * the row absent. A direct caller that passes it over a tombstone may see a conflict when the read-back after the
+   * lost create faults, though no live row exists.
+   */
   async create(
     ref: SegmentRef,
     record: NewRegistryRecord,
     options?: RegistryWriteOptions,
   ): Promise<{ token: Token }> {
+    checkRegistryWriteOptions(options);
     const checked = validateNewRegistryRecord(record);
     const key = registryObjectKey(this.prefix, ref);
     let lost: unknown;
@@ -264,9 +292,21 @@ export class ObjectStoreRegistry implements IRegistryDriver {
         lost = err;
       }
     }
-    const current = await this.readRow(key);
+    let current: ReadRow | null;
+    try {
+      current = await this.readRow(key);
+    } catch (err) {
+      // The read only tells a live row from a tombstone. A fault on it leaves the write's own answer standing: the
+      // conflict, as it was, with its mark if it has one. The publish reads the row again at its next attempt.
+      if (lost !== undefined && isTransientError(err)) throw lost;
+      throw err;
+    }
     if (current !== null && !current.env.deleted) {
-      throw new WriteConflictError(`registry row already exists for segment ${ref.segment}`);
+      // The create-only write's own conflict, if it was one that may have landed, keeps that mark over this message.
+      const message = `registry row already exists for segment ${ref.segment}`;
+      throw isUnsettledConflict(lost)
+        ? unsettledConflict(message)
+        : new WriteConflictError(message);
     }
     // No row at all now: the create-only write lost to something that has gone since, and it is not sent again.
     if (lost !== undefined && current === null) throw lost;
@@ -300,6 +340,7 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     patch: RegistryPatch,
     options?: RegistryWriteOptions,
   ): Promise<{ token: Token }> {
+    checkRegistryWriteOptions(options);
     const checked = validateRegistryPatch(patch);
     const key = registryObjectKey(this.prefix, ref);
     // The row the caller read, as this registry read it, when it is the row `expected` names; otherwise read it now.

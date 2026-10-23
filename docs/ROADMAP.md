@@ -36,7 +36,7 @@ registry row per segment, no background process. Every roaring-based engine that
 into immutable segments rather than mutating a stored bitmap per call; that is the shape this library builds.
 Per-call freshness, if there is demand, would be immutable delta generations on the same bucket.
 
-Where each piece sits today. A bare **shipped** is in the latest release or earlier; anything on `main` after it is
+Where each piece sits today. A bare **shipped** is in `0.23.0` or earlier; anything on `main` after it is
 marked with the release it is to ship in, and sits under `[Unreleased]` in the [changelog](../CHANGELOG.md#unreleased):
 
 | | Status |
@@ -44,18 +44,18 @@ marked with the release it is to ship in, and sits under `[Unreleased]` in the [
 | Loads, reads, chunk-skipping combines, `*Into` materialization, subject erasure as a rewrite, crypto-shred, disposal, retention, the DR check, export | **shipped** — [below](#shipped-today) |
 | Wider read windows (`concurrency` 32), concurrent cold reads of one chunk sharing one request (point reads and chunk-by-chunk sources only), erasure read-ahead, `andNot` excludes read in the same round trip, and an oversized index entry refused at open | **shipped** — measured on S3 in-region by run `2026-10-13-b329d`: the `andNot` against ten excludes took 297.13 ms and the cold intersect 104.88 ms ([the run, on the benchmarks page](benchmarks.md#the-in-region-run--run-2026-10-13-b329d)) |
 | Coalesced chunk reads — combines and `iterate` read each operand's chunks as ranges through the optional `getChunks` port method | **shipped, measured on S3 in-region** by run `2026-10-13-b329d` — chunks within 256 KiB of each other are one range request, up to 1 MiB, and each is checked as before; a cold intersect of two segments sharing 100 chunks that lie together took 104.88 ms at the median and made 6 GETs, $2.40 per million, and an `andNot` against ten excludes took 297.13 ms and made 33, as [`bench/range-counts.cjs`](../bench/range-counts.cjs) counts from the engine and CI holds it to; `concurrency` counts range requests held ahead per operand; spread layouts read most of an object (a range of 1,022,196 bytes, against 51,600 when the chunks lie together), which matters outside the bucket's region. `iterate`'s 3 GETs are [expected, not measured](benchmarks.md#expected-not-measured): the run did not time it |
-| `*Into` written from the combine's chunks, through `loadSegmentChunks` | **shipped** — `intersectInto`, `unionInto` and `andNotInto` hand each chunk's result to the encoder as the bitmap it is, so no id is built for a value; the generation is byte for byte what the ids would write, and the load writes only bitmaps the store's codec made |
+| `*Into` written from the combine's chunks, through `loadSegmentChunks` | **shipped** — `intersectInto`, `unionInto` and `andNotInto` hand each chunk's result to the encoder as the bitmap it is, so no id is built for a value; the generation holds chunk for chunk what the ids would write (its footer carries its own write identity), and the load writes only bitmaps the store's codec made |
 | `materializeMany`: many `*Into` outputs, each operand read once per group | **shipped** — a batch of expression outputs (`and`, `or`, `andNot`, nested) over named stored operands, each published as an `*Into` would publish it, with every operand chunk read once per group, stored operands pinned for the call, every pinned operand an output subtracts re-checked before the publishes, and a resident-bytes memory budget that regroups. Its request counts are the engine's, counted in memory, not measured on S3, and it is outside the [validated envelope](#the-validated-envelope--whats-proven-and-what-isnt) like the `*Into` verbs. [Guide](guide/loading.md#many-outputs-from-one-pass-materializemany) |
 | `materializeMany` with a feed: operands that arrive as records in chunk-key order | **shipped** — conditions too many to hold or store are fed to the batch as records, one chunk key resident at a time, beside stored operands; every record is checked before the pass sees it, a bad feed (or an early-ended one, caught by `counts`) refuses every fed output and publishes none, a declared name that never appears is refused unless it may be empty, the call runs as one group under a required budget enforced while the feed is read, and an erasure in the store refuses a fed call. Counted in memory, not measured on S3. [Guide](guide/loading.md#operands-that-arrive-as-records-a-feed) |
 | A set the caller holds, as an operand of `materializeMany` | **shipped: through the feed only** — a set you hold is fed as a one-name feed, the guide's recipe ([a set you hold](guide/loading.md#a-set-you-hold-feed-it)) |
 | `materializeMany({ dryRun: true })`: a refresh looked at before any of it is live | **shipped** — every output computed and judged against its `dest` as its publish would be, with nothing written; each result says how many ids it would hold, what its `dest` holds now, and the bound its publish would be refused for. The guide shows how to publish what was reviewed, with the erasure caveat of a replayed feed ([a dry run](guide/loading.md#look-before-you-publish-a-dry-run)) |
 | `materializeMany` reported to the metrics sink | **shipped** — one `op` event named `materializeMany` per call, and a `storage.get` event per range request it sends, as the `*Into` verbs report; no `cache` event, since the call never looks the cache up ([observability](guide/observability.md)) |
 | A deadline on a set — `setRetention` with `retireExpired`, or a check where you read | **shipped** — `store.segment(name, options)` takes `{ namespace }` only, a plain object, and refuses any other key, `expiresAt` included, with `ValidationError`, so a deadline is never dropped in silence ([a deadline on a set](guide/retention.md#a-deadline-on-a-set)) |
-| A registry write sent on the row the load read | **shipped** — a publish passes the row it read, so the S3, GCS and Azure Blob registries send their conditional write with no read of the row first; the store's own condition still refuses a row another writer changed; measured on S3 in-region by run `2026-10-13-b329d`: a segment's first load made 2 PUT + 3 GET ([the run](benchmarks.md#the-in-region-run--run-2026-10-13-b329d)) |
+| A registry write sent on the row the load read | **shipped** — [a publish passes the row it read](guide/correctness.md#write-goes-out-on-the-row-read), so the S3, GCS and Azure Blob registries send their conditional write with no read of the row first; the store's own condition still refuses a row another writer changed; measured on S3 in-region by run `2026-10-13-b329d`: a segment's first single-part load made 2 PUT + 3 GET, and a multipart one 5 PUT-class + 3 GET ([the run](benchmarks.md#the-in-region-run--run-2026-10-13-b329d)) |
 | Loaded-store benchmarks — load throughput, intersect latency | **partly owed**: the rest is below. What is measured, on S3 in-region by run `2026-10-13-b329d` from AWS CloudShell in `us-east-1`: a single-part load ran at 2.72 million ids a second, a segment's first single-part `store.load()` made 2 PUT + 3 GET, $11.20 per million at the default prices, and each kind of steady `store.load()` at `keep: 12` had its requests measured, on the release the run installed — the [benchmarks page](benchmarks.md#the-in-region-run--run-2026-10-13-b329d) publishes it, and the [report](../bench/calibration/2026-10-13-b329d.md) explains every figure. Run `2026-10-07-88cd3` measured cold combines and the `*Into` verbs on the large suite's operands ([benchmarks](benchmarks.md#large-operands--run-2026-10-07-88cd3)). Still owed: a steady `store.load()` at a `keep` other than 12 on S3, Lambda cold start, `materializeMany` on S3, other combine shapes, and in-region GCS and Azure runs. The **RSS ceiling** is measured and published — it needs no cloud account, because a cgroup limit is enforceable locally |
-| `load()` with the empty guard and `guard: { minCardinality, minRetained, maxGrowth }` | **shipped** — `store.load(ref, ids)` is the write path in one call: next generation → write → guard → publish → collect. A refusal is reported (`published: false` + `reason`), not thrown, unless a rollback moved the pointer onto the object the refusal deleted, which throws `NotFoundError` ([a rollback that races a collection](guide/loading.md#a-rollback-that-races-a-collection)); and it deletes the object it wrote while the segment's row is unchanged, changed only in its leases, or `destroyed`, and, once one read of its footer matches, while the row is gone or holds key material over a cleartext object; once another write has changed the row, it leaves the object for collection, and until it goes a rollback onto it needs `allowUnknown` ([an orphan is collected later](guide/loading.md#how-it-stays-correct)). It reads the segment's row once, checks that its next number is free instead of listing for it, and at any `keep` up to 64 collects by name, deleting the generations its publish pushed out of the window that its row records and listing the segment only every 16th generation: a steady load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests, held by a test and measured on S3 at `keep: 12` only, by run `2026-10-13-b329d` |
-| `guard.maxGrowth`: a ceiling on how much a load may grow a segment | **shipped** — the ceiling to `minRetained`'s floor, for a source that lands duplicated or joined on the wrong key: a generation larger than `maxGrowth` times the current one is refused with `reason: 'max-growth'`, on `load`, the `*Into` verbs and each `materializeMany` output. It does not judge a first load or a load onto an empty segment, and setting it reads the current size and fences the publish on it, `allowEmpty: true` or not ([when a load is refused](guide/loading.md#when-a-load-is-refused)) |
-| A load from a bitmap — `{ bitmap }`, `{ serialized }` | **shipped** — a caller holding the result as an in-memory Roaring bitmap loads it as one: the bytes are checked before anything is written, the chunks are cut from the bitmap's own containers with no per-id work, and the generation is byte for byte the one its ids write. `deserializePortable(bytes)` decodes portable bytes through the same check, for bytes that crossed a process boundary. Its time against the id path is measured by `pnpm bench:load-input`, whose figures are not recorded yet |
+| `load()` with the empty guard and `guard: { minCardinality, minRetained, maxGrowth }` | **shipped** — `store.load(ref, ids)` is the write path in one call: next generation → write → guard → publish → collect. A refusal is reported (`published: false` + `reason`), not thrown, unless a rollback moved the pointer onto the object the refusal deleted, which throws `NotFoundError` ([a rollback that races a collection](guide/correctness.md#a-rollback-that-races-a-collection)); and it deletes the object it wrote while the segment's row is unchanged, changed only in its leases, or `destroyed`, and, once one read of its footer matches, while the row is gone or holds key material over a cleartext object; once another write has changed the row, it leaves the object for collection, and until it goes a rollback onto it needs `allowUnknown` ([an orphan is collected later](guide/correctness.md#how-a-load-stays-correct)). It reads the segment's row once, checks that its next number is free instead of listing for it, and at any `keep` up to 64 collects by name, deleting the generations its publish pushed out of the window that its row records and listing the segment only every 16th generation: a steady single-part load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests, held by a test and measured on S3 at `keep: 12` only, by run `2026-10-13-b329d` |
+| `guard.maxGrowth`: a ceiling on how much a load may grow a segment | **shipped** — the ceiling to `minRetained`'s floor, for a source that lands duplicated or joined on the wrong key: a generation larger than `maxGrowth` times the current one is refused with `reason: 'max-growth'`, on `load`, the `*Into` verbs and each `materializeMany` output. It does not judge a first load or a load onto an empty segment, and setting it reads the current size and fences the publish on it, `allowEmpty: true` or not ([when a load is refused](guide/correctness.md#when-a-load-is-refused)) |
+| A load from a bitmap — `{ bitmap }`, `{ serialized }` | **shipped** — a caller holding the result as an in-memory Roaring bitmap loads it as one: the bytes are checked before anything is written, the chunks are cut from the bitmap's own containers with no per-id work, and the generation holds chunk for chunk what its ids write (its footer carries its own write identity). `deserializePortable(bytes)` decodes portable bytes through the same check, for bytes that crossed a process boundary, into a `ReadonlyBitmap` of the library's own (`size`, `has`, ascending iteration, `serialize('portable')`). Its time against the id path is measured by `pnpm bench:load-input`, whose figures are not recorded yet |
 | Registry rows at schema 5: a ledger of the generations a row made current (`knownGens`), a random token for every write, and the row's `pointerId` | **shipped** — a row carries an optional summary of its current generation that names the generation's object by its fingerprint (its size and checksum) and records `tailBytes` (a cold open of a cleartext generation sizes its tail read from it, so a wide segment's index comes in one request), the ledger of the generations it made current with each object's footer checksum (the window its loads keep, drawn from the order they were made current, the generations a live lease holds, and what a rollback left), its live leases (`leases`), a token with a random incarnation id and a random part for every write, and `pointerId`, the token of the last write that named a field a read resolves through (the pointer, the status, the keys or the summary), at any value. A reader keys what it caches on the generation with the row's `pointerId`, so a lease or a retention write leaves its caches warm, and every open of a row with a summary holds the object to its fingerprint. A store reads rows stamped 5 only: a row stamped 1 to 4 is refused with `UnsupportedError`, and moving a store means loading its segments into a new prefix ([export your data](guide/export.md)) |
 | A generation's metadata, and a row that describes its current generation — `metadata` on `load` and the `*Into` verbs | **shipped** — [below](#the-loaded-store) |
 | A cold `count()` in one request, and `seg.stat()` | **shipped** — [below](#the-loaded-store) |
@@ -63,7 +63,7 @@ marked with the release it is to ship in, and sits under `[Unreleased]` in the [
 | A throttled write sent again, and a registry write that gets no answer settled by reading the row | **shipped** — [below](#the-loaded-store) |
 | A purged registry row removed for good, and `scan: 'index'` that purges as well as retires | **shipped**, where the registry reports `conditionalDelete` — [below](#security--data-protection) |
 | Read timeouts on S3, GCS and Azure Blob (`readTimeoutMs`) | **shipped**, off unless set |
-| `generations()` + `rollback()` | **shipped** — see what a segment has been and put the pointer back, the one write that is not forward-only. Refuses a target the row's `knownGens` does not name and one whose footer checksum is not the recorded one (with or without a key), unless `allowUnknown` is passed, which is audited; a collected target, a crypto-shredded segment; rolling to the current generation checks its object is there and is the recorded one, and a swap that gets no answer is settled by reading the row |
+| `generations()` + `rollback()` | **shipped** — see what a segment has been and put the pointer back, the one write that is not forward-only. Refuses a target the row's `knownGens` does not name and one whose footer checksum is not the recorded one (with or without a key), unless `allowUnknown` is passed, which is audited; a collected target, a destroyed segment (crypto-shredded, destroyed in the clear or dropped); rolling to the current generation checks its object is there and is the recorded one, and [a swap that met a conflict or got no answer is settled by reading the row](guide/correctness.md#rollback-settles-its-swap), by the write token on a registry that reports them |
 | No character rules on names | **shipped** — a name is any non-empty string; each storage layer escapes what it cannot take literally rather than the library rejecting it, Windows device names like `con` and names ending in a dot included on the local filesystem. Three limits remain: 256 characters once encoded for storage, where escaping makes a name longer than it looks (anything outside `[A-Za-z0-9._-]`, and on the local filesystem the device names and trailing dots above); well-formed UTF-16, since an unpaired surrogate has no UTF-8 encoding; and a namespace starting with `cbm.due.`, which the retention index keeps its own rows in and every fleet-wide scan skips |
 | `exists()` + `segments()` | **shipped** — `exists()` is one point read of the registry, and `segments()` streams the registry's own enumeration, namespace-scoped, admin-path. Neither is inferred from `count()`, which cannot tell *never loaded* from *loaded and empty*, and neither needs a list of names kept beside the store |
 | Extending the load guard to the `*Into` verbs | **shipped** — a materialization routes through the same guarded write path as `load()`, so an empty or implausible combine is refused (`published: false` + `reason`) instead of replacing `dest`. `allowEmpty: true` publishes an empty result where emptying the destination is the intent; `guard: { minCardinality, minRetained, maxGrowth }` adds the plausibility bounds, judged against what `dest` held |
@@ -89,8 +89,12 @@ pnpm add @cloudbitmaps/roaring @cloudbitmaps/s3   # roaring on AWS: one bucket, 
 # npm i @cloudbitmaps/roaring @cloudbitmaps/s3     # the same, with npm
 ```
 
+On npm 12 and pnpm 10 and later, allow `roaring`'s install script first; see the
+[Install section of the getting-started guide](guide/getting-started.md#install).
+
 `@cloudbitmaps/core` — the codec-agnostic engine, with **zero runtime dependencies and no cloud SDK** —
-is a dependency of both and is never installed directly. The storage drivers are their own packages
+is a dependency of both, installed directly only to name a driver port's type from `@cloudbitmaps/core/driver-kit`
+([the storage interfaces](guide/api-reference.md#the-storage-interfaces-used-to-type-storage--registry) say how, or how to derive the type instead). The storage drivers are their own packages
 (`@cloudbitmaps/s3` · `/gcs` · `/azure-blob`), each depending on its SDK for real. `@cloudbitmaps/tools`, the offline
 cost model, is an optional sixth package that needs neither a flavor nor a driver.
 
@@ -103,16 +107,20 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   length), writes it as one write-once object, judges it against the guard, and publishes it with a
   compare-and-swap on the registry row. A load that finds a row fences on the row's token, and one that finds none
   on that absence, guarded or not; a default load also fences on the pointer it judged; and a duplicate publish is an
-  idempotent no-op. A segment larger than
-  RAM wants the external-merge bulk load listed under [Planned](#planned--exploring). A load also takes a whole
+  idempotent no-op. Ids that already ascend load with `sorted: true` (shipped in 0.23.0), which writes them one chunk at a time while the
+  object uploads, so the load holds one chunk and the writer's index (up to about 7 MiB, about 8 MiB for an encrypted
+  segment, derived) whatever the segment's size, and writes the same object, byte for byte under the same write
+  identity; an error the ids raise reaches the caller as the very object raised. Unsorted ids for a segment larger than
+  RAM want the external-merge bulk
+  load listed under [Planned](#planned--exploring). A load also takes a whole
   bitmap, `{ bitmap }` (anything with `serialize('portable')`) or `{ serialized }` portable Roaring bytes: checked
   structurally and safely deserialized before anything is written, then written from the bitmap's own containers,
-  never id by id, into the bytes the same ids write. A byte array passed as ids is refused rather than loaded byte
+  never id by id, into chunks holding what the same ids write. A byte array passed as ids is refused rather than loaded byte
   by byte.
 - **A throttled write is sent again, and never lands twice**. On S3 and GCS a write-once object the service answers
-  as throttled (`503 SlowDown`; `429` or `503`) is sent again, up to three more times with backoff, and a random write
+  as throttled (`503` or a bare `429` on S3; `429` or `503` on GCS) is sent again, up to three more times with backoff ([why that is safe](guide/correctness.md#object-write-resent); [the SDK's own retry](guide/correctness.md#sdk-retry)), and a random write
   id in its metadata tells a first send that landed from another writer's object; on Azure Blob the client's retry does
-  the same, with the same id. A registry row is sent once by the driver. When its write gets no answer, the load reads
+  the same, with the same id. On S3 and GCS a registry row is sent once by the driver; on Azure Blob the client's retry can replay it, and a replay that meets a conflict is read back by its id, which is not definitive for a row. When its write gets no answer, the load reads
   the row and reports its own landed write as published (proved by the tokens the registry reported for the writes it
   sent, or, on a registry of your own that does not report tokens, by the object's footer); and when the row is as it
   was, the load sends a fresh compare-and-swap from the version it read, at most three times with backoff on the
@@ -124,8 +132,8 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   past the fresh one) and, for the objects, against MinIO and fake-gcs-server with the throttle injected at the client.
   **Not yet captured** from the real services: whether S3, GCS and Azure apply a request they answered as throttled is
   not documented, so correctness rests on the write id, the write's token and the registry's fence, never on that, and
-  the in-region calibration is where real throttle answers are measured. **Known limit:** a bare `429` from an
-  S3-compatible service is not retried and not classified transient on S3.
+  the in-region calibration is where real throttle answers are measured. A bare `429` from an
+  S3-compatible service counts as a throttle on S3, as a `503` does.
 - **Metadata on a generation, and a row that describes its current generation**. `load` and the `*Into` verbs take a
   small record of your own (`metadata`: string keys, string or finite-number values, at most 1,024 bytes as canonical
   JSON), checked before the first request and stored in the generation's object. The write that moves the pointer also
@@ -134,7 +142,7 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   it over, a shred and a drop clear the summary, and a guarded load sizes the current generation from it and opens no
   object for that. A load that does so looks for the current object with one zero-byte read before it deletes by name,
   so a segment whose current object was removed from outside keeps the one generation left to roll back to; that look
-  stands in for the tail read, so a steady load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests
+  stands in for the tail read, so a steady single-part load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests
   (held by a test, and measured on S3 at `keep: 12` only). **Proven against** the in-memory and local-file drivers and the real registry
   protocol over counting stores, with every decision mutation-checked.
 - **A one-request cold `count()`, and `stat()`**. A cold `count()` is the pointer read and nothing else: the row records
@@ -178,7 +186,7 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   on every admin path, and a default-on per-operation **request budget** that fails with `BudgetExceededError`
   rather than quietly running up a bill. Every registry scan has a ceiling by default: the DR consistency check,
   the retention sweep and `eraseNamespace` refuse past `maxScanSegments` (250,000 rows by default), and the subject scans
-  (`subjectReport`, `eraseSubject`) refuse past the request budget, `budget.maxRequests`, which `eraseSubject` also charges for each superseded generation it opens. `budget: false`, on the
+  (`subjectReport`, `eraseSubject`) refuse past the request budget, `budget.maxRequests`, which `eraseSubject` also charges for each superseded generation it opens, and both for each object they open under a destroyed segment. `budget: false`, on the
   call or on the store, lifts that ceiling, and a subject scan then holds every row it lists.
 - **Immutable, generation-keyed objects.** `segment.<gen>.crbm` + one registry pointer, never overwritten in
   place. A load takes the next number past both the pointer and whatever is in the bucket, so a crashed
@@ -200,21 +208,25 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   envelope-wrapped per-segment DEKs under operator-held KEKs, AAD binding each ciphertext to its
   `(namespace, segment, generation, chunk)`, KEK rotation, and an offline recovery KEK. Keys stay in your
   process; no cloud KMS dependency is forced on you.
-- **Subject erasure as a rewrite.** `eraseSubject` finds every registered segment an id is in, rewrites each
-  one's current generation without the id (read through the coalesced chunk stream, at most 4 ranges ahead of the writer, one bit cleared), publishes it fenced on the generation it streamed,
-  and deletes every generation that held the bit before returning, above the pointer as well as below it, and a
+- **Subject erasure as a rewrite.** `eraseSubject` finds every registered segment an id is in, [rewrites each
+  one's current generation without the id](guide/correctness.md#erasure-is-a-rewrite) (read through the coalesced
+  chunk stream, at most 4 ranges ahead of the writer, one bit cleared), [publishes it fenced on the generation it
+  streamed](guide/correctness.md#which-fence), and [deletes every generation that held the
+  bit](guide/correctness.md#every-holder-goes) before returning, above the pointer as well as below it, and a
   first load's object on a segment with no generation yet —
-  **physical deletion on return**, with a
+  **physical deletion on return** for every segment its ledger reports `erased: true`, with a
   per-segment ledger and an audit event per segment erased: `segment.rewrite`, or `segment.collect` where only other
   generations held the id, which is also emitted, with no `fromGeneration`, for a segment where the erasure deleted only
-  objects no read of it can open. `subjectReport` is the read side (access). What a
+  objects no read of it can open. `subjectReport` is the read side (access), and it finds the objects a cleartext destroy left, which the erasure deletes. What a
   rewrite cannot reach — backups, replicas, noncurrent versions — is what crypto-shred is for. A holder an erasure
   deletes by name, above the pointer or on a segment with no generation yet, is deleted only while it is the object
   the erasure read, on a storage driver that reports
   `conditionalDelete` (in-memory, Azure Blob, S3 on an AWS host, GCS when set), so a load that took its number since
-  keeps its generation ([the limits](guide/erasure.md#how-it-stays-correct)); the local-filesystem driver cannot.
-- **Crypto-shred erasure** — `destroySegment` / `eraseNamespace` discard the DEK for immediate, verifiable
-  destruction that survives immutable backups and WORM.
+  keeps its generation ([the limits](guide/correctness.md#how-an-erasure-stays-correct)); the local-filesystem driver cannot.
+- **Crypto-shred erasure** — `destroySegment` / `eraseNamespace` remove the wrapped DEK from the segment's current
+  registry row in one compare-and-swap, which reaches immutable backups and WORM copies of the objects once no
+  retained copy of the row holds it, or once every KEK that wrapped it is destroyed
+  ([encryption & DR](guide/disaster-recovery.md#encryption--dr)).
 - **Segment disposal** — `store.dropSegment` retires a segment and *reclaims its storage*: tombstone first, then
   every Storage generation, so a failure part-way leaves orphaned bytes and never a wrong answer. Works on
   cleartext (crypto-shred needs a key); on an encrypted segment it does both. `dryRun` previews. This is the
@@ -276,7 +288,8 @@ Two things worth knowing before you pick:
   `If-None-Match`/`If-Match` — so the compare-and-swap is enforced by the service, not by the client. Each reads a
   pointer in one GET, whose version fence comes back with the bytes, so a pointer read costs the same on all three. A
   segment's tail read is one request on S3 and GCS, and two on Azure Blob, which takes no suffix range. To keep
-  the pointer off the object store entirely, implement `IRegistryDriver` against a database you already run.
+  the pointer off the object store entirely, implement `IRegistryDriver` against a database you already run (the port
+  and its record types are in `@cloudbitmaps/core/driver-kit`).
 - **A registry is optional only for a cleartext, read-only store**, which list-scans the bucket for the latest
   generation. Encrypted segments, the `*Into` verbs and every lifecycle helper need one.
 
@@ -288,7 +301,7 @@ envelope**:
 | | Inside the envelope | Outside it (use with your own testing) |
 | --- | --- | --- |
 | **Workload** | read-mostly over loaded generations; loads as a batch job (a cron, a pipeline step, a Lambda on a schedule) | anything that needs per-call mutation — there is no write verb; micro-batch into a load |
-| **Scale** | up to ~100K segments; reads and combines of operands up to 10,000,000 ids on S3 (run `2026-10-07-88cd3`), the largest with published evidence, and loads up to the 12,582,912-id segments the calibration run wrote and did not read | larger segments, which a load holds in RAM as their distinct ids (an external-merge bulk load is planned), and ids past 2³²−1, which want the reserved 64-bit format |
+| **Scale** | up to ~100K segments; reads and combines of operands up to 10,000,000 ids on S3 (run `2026-10-07-88cd3`), the largest with published evidence, and loads up to the 12,582,912-id segments the calibration run wrote and did not read | larger segments: an unsorted load holds them in RAM as their distinct ids (an external-merge bulk load is planned), and a sorted one (`sorted: true`, shipped in 0.23.0) holds one chunk and the writer's index, measured in a unit test up to 10,000,000 ids and not yet run on a cloud; and ids past 2³²−1, which want the reserved 64-bit format |
 | **Backends** | S3 storage — the validated tier | the GCS and Azure Blob registries and storage: conformance-passing and correctness-clean, but not envelope-validated. The S3 registry has a published in-region run, for cost and latency: the 2026-10-13 calibration run kept its pointer in the same bucket as the data |
 | **Tenancy / region** | single-tenant, single-region | multi-tenant isolation; multi-region active/active |
 | **Cost figures** | the **in-region run `2026-10-13-b329d`** (`us-east-1`, from CloudShell: a cold intersect and a load, pointer included, and their latency) and the **large run `2026-10-07-88cd3`** (combines and the `*Into` verbs on the large suite's operands, their requests and latency) — published prices applied to wire-metered requests — plus the estimator, all with published methodology | the invoice itself; Lambda cold start; `materializeMany` on S3; other combine shapes; and GCS and Azure on a real account |
@@ -312,7 +325,7 @@ between here and there:
 1. **Real-cloud calibration — measured on S3, in-region.**
    The [in-region run](benchmarks.md#the-in-region-run--run-2026-10-13-b329d) of 2026-10-13 is published:
    40 of 40 cold intersects exact, with every request counted;
-   single-part loads at 2.72 million ids a second, a segment's first load in 2 PUT + 3 GET, and a steady load at `keep: 12`, each kind of it in the requests the benchmarks page lists. Its
+   single-part loads at 2.72 million ids a second, a segment's first single-part load in 2 PUT + 3 GET, and a steady load at `keep: 12`, each kind of it in the requests the benchmarks page lists. Its
    [report](../bench/calibration/2026-10-13-b329d.md) explains every figure, and a gate holds each one to the
    run's committed results file. Its rounds sit above the engine's rounds model, which assumes no socket limit; the run did not vary its client's 128 sockets, and no stage held more than 11 requests in flight, so it does not say why. What remains: a
    **Lambda** run for the serverless figure with cold-start and init included, which needs a run from inside a
@@ -352,14 +365,19 @@ between here and there:
    supports and not what it merely happens to reach: the due-index scheduler, `.crbm` construction internals,
    object-key layout and defaults stated in prose are not importable. `1.0` freezes the format; a small surface is
    the other half of that promise, and a name is far cheaper to *add* later than to take away. A symbol stays when
-   a public type or field needs it to be produced, parsed or consumed, which is why `aadFor`, `checkBudget` and
-   `readRetentionPolicy` are exported, and that is the test worth applying to any surface reduction. The API
-   reference guard runs in both directions.
+   a public type or field needs it to be produced, parsed or consumed, which is why `readRetentionPolicy` is
+   exported (a registry row's `retention` field is public, and this is its supported parse), and that is the test
+   worth applying to any surface reduction. The API reference guard runs in both directions. `@cloudbitmaps/core`'s
+   main entry has since become internal, outside the stability promise and out of the signature snapshot; the public
+   surface is `@cloudbitmaps/roaring`, the drivers, the tools and `@cloudbitmaps/core/driver-kit`. `@cloudbitmaps/roaring`
+   exports the names an application uses and nothing else, and driver-kit is the one home of the driver
+   contracts: every type a driver, a registry, a read source or a keystore of your own names is exported there.
 6. **A public docs + site pass leading with the loaded store's strengths — ✅ Shipped.** The README, the guide,
    the API reference and the site lead with what this is: one bucket, immutable generations, cheap
    chunk-skipping reads from anywhere. A gate derives the site's driver counts from the driver classes in the
    code, and another refuses a count of third-party dependencies that does not name the package it counts.
-7. **`.crbm` format freeze** — the format already reserves space for 64-bit IDs and stamps a schema version on
+7. **`.crbm` format freeze** — [the format reference](format.md) documents the layout, the registry row and the questions
+   the freeze review decides; the format already reserves space for 64-bit IDs and stamps a schema version on
    the registry row; freezing it is what makes cross-language ports and long-lived data safe. The row is at schema
    5: an optional cached summary of the current generation (its id count,
    its object's fingerprint, its tail size and its metadata, sealed on an encrypted segment), a ledger of the
@@ -371,6 +389,9 @@ between here and there:
    The object format stays 1.0: a generation written with metadata carries it in an extension block of typed
    sections, flagged in its footer (a reader skips a section type it does not know); a generation without metadata has
    no block and no flag.
+   Every generation's footer also carries a random write identity: the `indexNonce` field holds the index's AEAD
+   nonce on an encrypted generation and 12 bytes its writer drew on a cleartext one, covered by the footer checksum, so
+   two loads of the same ids are two objects with two fingerprints.
 8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.
 9. **Closing the named deferrals.** None of these is built:
    - self-healing disaster recovery;
@@ -379,18 +400,63 @@ between here and there:
    - an unscoped listing that skips the due index's pointers before reading them;
    - `generations({ describe: true })`, which would open every listed generation to describe it;
    - an `op` metric for `store.load`, which the metrics sink does not time;
-   - the reconcile of an unanswered registry write, for the writes of `setRetention` and a crypto-shred; the publish
-     of a load, an `*Into` or an erasure's rewrite, and the write an erasure makes to the row before it deletes an
-     object a load may still publish, settle one by reading the row. A `rollback` reads the row too, and goes on from a
-     swap the row shows landed, but does not send again one the row shows did not land: it throws the
-     `TransientError`;
+   - sending a lifecycle write again when the row shows it did not land. Every write reads back its row or its object
+     when it gets no answer ([how a row write is settled](guide/correctness.md#row-write-settled),
+     [what each helper settles](guide/correctness.md#settle-by-read-back)) and goes on from one that landed.
+     Only the publish of a load, an `*Into` or an erasure's rewrite, and an erasure's write to the row, send one again
+     ([publish is forward-only](guide/correctness.md#publish-is-forward-only)). The others throw the `TransientError`,
+     and a re-run is safe: a crypto-shred, a drop's tombstone, `setRetention`, `clearRetention`, a rollback's move and
+     move back, a sweep's deletes, and a storage delete;
+   - a record of a crypto-shred whose answer and read-back were both lost. The tombstone does not say which call wrote it
+     or that it was a crypto-shred, so the re-run answers `'already'` and emits no `segment.erase`;
+   - a delete that lands after the read that checked it, and a registry that reports no write tokens. Both end as the fault the call reports; running the call again is safe;
+   - a rollback's move back restores the ledger the row had before the move, so a ledger-only write made in between (a
+     prune) is undone with it;
    - a `rollback` with no key at hand (no keystore, or one that cannot open the key) below the pointer of an encrypted
      segment whose row has no usable `knownGens`, or onto a number below a full list's oldest entry, which opens nothing:
      it checks that the object is in the bucket and, from its footer, that it is encrypted exactly when the row has
      keys, so it can still move onto an object sealed under a key no row holds, which then fails every read and which
      `checkConsistency` does not flag. Every other target is held to the row's recorded footer checksum, or needs
      `allowUnknown` and the key;
-   - the parts stretch, under [Planned](#planned--exploring).
+   - the parts stretch, under [Planned](#planned--exploring);
+   - the lifecycle check's gaps (the check shipped in 0.23.0). An abort-incomplete-upload rule on one namespace's keys silences that advice for every
+     namespace of the store. On GCS a `403` that is a billing or network-perimeter refusal gets the permission advice,
+     which would not fix it. With no `prefix` it judges every rule it can read as if it covered the store, with no match
+     against the key layout. S3's separate Intelligent-Tiering archive configuration is not read;
+   - `preflight()`'s accepted limits (`preflight()` shipped in 0.23.0). Its cleanup delete after a failed write is unconditional, and a conflict whose
+     error cannot be read counts as a failure rather than another run's object, so a probe left at the same 48-bit
+     number by another run can be removed. A
+     listing pages through every leftover probe and names the first few. A `LocalFsStorage` host path can appear in an
+     `EACCES` detail. The steps that follow a failed write read `no object was written`, which a write that lost its response
+     could contradict;
+   - the one round trip between a tombstone collection's last re-proof of the row and its delete by number: a name
+     purged and created again inside it can lose a generation under that number, and the pass does not see it, since
+     no read of the row follows its last delete. Only a conditional delete from the listing's object
+     versions closes it. A read of the row after the last delete, held to the row's incarnation, would report the loss
+     rather than prevent it: today a loss after an earlier delete shows at the next re-proof as a changed row, a lost
+     race; after the last it is unseen, and if the re-created name still has objects the sweep counts a purge fault
+     (the tombstone's objects were still there after its collection), while with none left its row delete loses its
+     fence and is a lost race. On a registry whose tokens carry no incarnation id (none that this library ships), a
+     name purged, created again and itself destroyed, sharing one creation stamp, is accepted as the tombstone a pass was
+     asked for: its leftovers are deleted, which the collection rule allows, but the erasure's event names them as the
+     asked-for row's, since the event carries no incarnation to tell the two apart;
+   - on Azure Blob a load that loses an ordinary race at the registry carries `unanswered: true` on its
+     `segment.load-refused` event too, since the driver cannot see its client's retry and so marks every conflict of a
+     row write as one that may follow the write's own landing. A narrower mark would read the counter in the row's token
+     (tokens are `incarnation.counter.write`): after a compare-and-swap's conflict, a row at counter n+1 under another
+     token in the same incarnation proves this write did not land, from a read the publish already makes. That holds for
+     a compare-and-swap only: a create starts a new incarnation, so it has no counter to compare. The SDK exposes no
+     request counter to read instead;
+   - on Azure Blob a create's only condition is `ifNoneMatch: '*'`, its client's retry sends it again, and a success has
+     no read-back. Inside the retry window after a `setRetention`, a retirement and its purge, the replay finds the row
+     absent and creates it again with the token it was first written with and, on a first load that minted a key, the
+     wrapped key a shred removed, and the load reports itself published. Rare, since only the retention sweep deletes a
+     segment row. To fix;
+   - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
+     and the collection spares what the row names): they should decline quietly when the row changed;
+   - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass
+     started on an active row) searches again under the tombstone and merges the two passes without checking that both
+     saw one incarnation of the name, so a purge and re-creation between them mixes `collected` and `fromGeneration` from two.
 
    Multi-tenant isolation is tracked separately, post-`1.0`.
 10. **The cost model in a package of its own — ✅ Shipped.** `estimateCost`,
@@ -417,20 +483,43 @@ None of these are committed and none have dates. If one matters to you,
 [open an issue](https://github.com/cloudbitmaps/cloudbitmaps/issues) and say so — that's the single best way to
 move it up.
 
+- **A construction-time check that refuses mixed `@cloudbitmaps/*` versions.** Today a flavor beside a driver of another version installs with no warning and fails to compile (two copies of `core`). A check when the store is built could refuse it at run time with a message naming both versions, or an exact `peerDependencies` entry could make the install itself refuse. Considered in a later release.
+- **Answer an encrypted leftover object from its first tail read.** The search `subjectReport` and `eraseSubject` make
+  under a destroyed segment reads an encrypted object's tail twice (the open, then the footer that says it is
+  encrypted), 20 reads for a crypto-shred that left 10 objects, paid by every report that scopes it for as long as the
+  objects stay. The footer is already in the first tail read, so one read would halve it in the report and the erasure
+  alike.
+- **A fenced in-place update of a segment from its own content.** Today an `*Into` into one of its own sources, and a
+  `load` of ids read from the segment it writes, are refused, because a result built from a stale view must not replace
+  another writer's newer load; the way to update a segment is to write a new one and point readers at it. The planned
+  form reads the source at a pin and publishes only if the segment is still at the generation it read, a conflict
+  otherwise.
+- **A plain copy verb.** Copying a segment into another is `materializeMany` with the segment as its one operand today,
+  which reads once at one instant but is a batch call; a single verb would say it directly.
 - **`analyze` — try it on your own data before adopting anything.** Point a command at a file of your IDs and it
   measures what actually matters (cardinality, compressed size, and above all **chunk density**), then tells you
   the object size, the read cost and the monthly figure that follow — **offline, with no cloud account and
   nothing created**. Today's cost tooling can only answer that once you're already a user, which is backwards. It
   would also answer what the native Roaring addon is buying you on your particular ids &mdash; which is a real
   question, since the answer ranges from 543x to nothing.
+- **A data key per generation.** A segment seals every generation under one data key for its whole life, so the count
+  of seals under that key grows with every load and erasure rewrite, and a full-width segment reloaded every few minutes
+  passes the 2³² seals below which a repeated random nonce is negligibly unlikely
+  ([how many seals one key takes](guide/correctness.md#seal-count)). Deriving a key per generation from the segment's
+  key bounds each key to one generation's seals. It changes how a generation is sealed and the keystore port, so it is
+  decided at the `1.0` format freeze, not before.
+- **A scope of its own for un-namespaced segments.** A segment loaded with no `namespace` is reached by
+  `subjectReport`, `eraseSubject` and `retireExpired` only when the call covers every namespace (`allNamespaces: true`,
+  or no `namespace` on a sweep), because the registry port cannot list the absent namespace alone, and `'_default'`
+  names an ordinary namespace. A scope for just those segments needs a filter on the registry port.
 - **Multi-region active/active** — region-local by design for the `1.0` line; not ruled out beyond it.
 - **A ledger that tells a generation a load published from one a seed recorded.** A rollback refuses a generation the
   row's `knownGens` does not name, but a publish over a row with no usable ledger seeds one from the bucket, an orphan or
-  stray included, so a rollback accepts a seeded orphan as it accepts any known generation. An object's footer names its
-  bytes, not the load that wrote it, and a load of the same ids writes the same bytes, so the ledger's footer checksum
-  cannot tell a generation a load published from a same-bytes object another write stored under its number
-  ([an orphan is collected later](guide/loading.md#how-it-stays-correct)). Telling them apart takes an identity each
-  write carries.
+  stray included, so a rollback accepts a seeded orphan as it accepts any known generation. A footer now names one write
+  (it carries a write identity), so the ledger's footer checksum tells a generation from another write's object under
+  its number, but a ledger seeded from the bucket records an orphan's footer as it records any other
+  ([an orphan is collected later](guide/correctness.md#how-a-load-stays-correct)). Telling a published generation from a seeded
+  orphan takes a record of which load published it.
 - **One generation from parts built in several processes.** Several workers, each owning a disjoint range of the id
   space, publishing one generation together without re-encoding. The format already allows it (a chunk's checksum
   and its encryption are bound to the chunk, not its position); what it needs is a server-side compose on every
@@ -438,7 +527,8 @@ move it up.
   process it needs nothing: `RoaringBitmap32.orMany` over the parts, then one load, as the
   [loading guide](guide/loading.md#what-a-load-accepts) shows.
 - **The billions-of-IDs axis** — 64-bit IDs (space is already reserved in the format) plus an external-merge
-  bulk load that never buffers the distinct set.
+  bulk load that never buffers the distinct set of unsorted ids (ids that already ascend need none: `sorted: true`,
+  shipped in 0.23.0).
 - **Language ports** — Go, Python, Rust reading and writing the same `.crbm` objects. Strictly *after* the
   format freeze; a port before then would be a compatibility trap. One concrete requirement a port must meet:
   storage generations contain **run containers**. Runs are part of the standard portable Roaring format, but a
@@ -463,10 +553,17 @@ move it up.
   the prerequisite for the edge-runtime item below. It is deliberately queued *behind* the loaded store's own
   work — the benchmarks, `load()`, the docs pass — and it ships only if the measured decode throughput is
   acceptable against the native addon on the shapes the benchmarks cover. Research, not a commitment.
+- **Route a load's bitmap input by shape, with the codec switch.** A bare bitmap passed where ids go is recognised by
+  class today (`roaring`'s `RoaringBitmap32`, or what `deserializePortable` returned), so it loads from its containers
+  and not id by id. When the codec behind `deserializePortable` can change, recognise it by shape (an object with
+  `serialize('portable')`) instead, or a bare `RoaringBitmap32` passed as ids loses that fast path.
 - **Membership from an edge runtime — explicitly *not* supported today, and being explored.** A Cloudflare
   Worker answering "is id N in segment S?" against a storage generation in R2 is two ranged reads and a decode,
-  which is the access pattern this format was designed for. What stops it is not the engine: `core/` imports no
-  `node:*` builtin and has zero runtime dependencies, so the seam already loads in a V8 isolate. It is the
+  which is the access pattern this format was designed for. What stops it is not the engine: core's main entry,
+  with every module it reaches, imports no `node:*` builtin and has zero runtime dependencies, and `pnpm smoke` loads
+  the built entry, bundled for a platform with no builtin, in a `node:vm` context holding only web-platform globals,
+  with string code generation off and random values, timers and `fetch` refused at global scope (two rules Workers
+  documents), on every CI run. That is as close to an isolate as CI gets today, and it is a load, not a run. It is the
   **codec** — `roaring` is a native C++ addon, and no isolate can load one under any compatibility flag. So the
   first piece is a dependency-free JavaScript **reader** for the standard portable Roaring format, which is in
   the tree, is checked against the native library on 200 randomly-shaped bitmaps plus every container
@@ -474,7 +571,10 @@ move it up.
   is **not exported, not wired into anything, and not something you can use yet**. Read-only by
   design: loads stay in Node, where the native codec is the right tool. **We will not claim this works on any
   runtime until CI runs the conformance suite inside that runtime**: what a runtime can load is easy to get
-  wrong, and a claim is not a test.
+  wrong, and a claim is not a test. Running the conformance suite inside an isolate also needs an in-memory backend that
+  loads there. `MemoryStorage` hashes with `node:crypto`, so it is exported by `@cloudbitmaps/core/node` and not the
+  main entry. Porting that hash to Web Crypto and returning the backend to the main entry means re-measuring the two
+  benches that time loads onto it, since the hash would then settle on the thread pool.
 - **Incremental writes, if there is demand** — immutable delta generations on the same bucket, read as base ∪ deltas at
   chunk granularity; never a mutable row store. Nothing is queued; an issue describing a workload that genuinely
   cannot micro-batch into a load is what would move it.

@@ -1,15 +1,18 @@
 import { nextGeneration } from '@/core/generation-gc';
 import { publishGeneration } from '../helpers/publish';
 import { randomBytes } from 'node:crypto';
-import { CloudRoaring, CrbmStorageChunkSource, destroySegment, eraseNamespace } from '@/index';
+import { CloudRoaring, destroySegment, eraseNamespace } from '@/index';
+import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { roaringCodec } from '@/roaring-codec';
 import { KeyUnavailableError, ValidationError, WriteConflictError } from '@/core/errors';
-import type { IKeystore, SegmentRef } from '@/index';
+import type { SegmentRef } from '@/index';
+import type { IKeystore } from '@cloudbitmaps/core/driver-kit';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { eraseIdFromSegment } from '@cloudbitmaps/core';
 import type { EraseIdDeps } from '@cloudbitmaps/core';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
+import { testEntropy } from '../helpers/entropy';
 
 const SEG: SegmentRef = { segment: 's' };
 const k = (): Uint8Array => randomBytes(32);
@@ -25,7 +28,13 @@ const k = (): Uint8Array => randomBytes(32);
 function world(keystore?: IKeystore) {
   const storage = new MemoryStorageDriver();
   const registry = new MemoryRegistryDriver();
-  const deps: EraseIdDeps = { storage, registry, keystore, codec: roaringCodec };
+  const deps: EraseIdDeps = {
+    storage,
+    registry,
+    keystore,
+    entropy: testEntropy,
+    codec: roaringCodec,
+  };
   const store = (ks = keystore): CloudRoaring =>
     new CloudRoaring({
       storage: new CrbmStorageChunkSource(storage, { registry, keystore: ks }),
@@ -53,7 +62,8 @@ async function members(store: CloudRoaring, ref: SegmentRef = SEG): Promise<numb
  * erasure rewrite. That is what makes crypto-shred a single, total act: one key covers every generation the
  * segment has ever had, so discarding it makes all of them unreadable at once. If a write ever minted a second
  * DEK instead, shredding would leave whichever generations used the other key perfectly readable, and
- * `destroySegment`'s attestation ("unreadable everywhere, backups included") would be false.
+ * `destroySegment`'s attestation (the `segment.erase` receipt of a key shred, which leaves the objects unreadable once
+ * no retained copy of the row holds the key) would be false.
  *
  * These cases therefore assert the same thing from three directions: the wrapped-DEK list on the row never
  * changes, every generation still decrypts with the one key, and a reader without the keystore can read none
@@ -108,8 +118,8 @@ describe('encryption lifecycle — one DEK per segment, across every generation'
 
     // The trap this closes: writing a CLEARTEXT generation onto a row that still advertises wrapped DEKs.
     // `destroySegment` keys `cryptoShredded` off the presence of those wrappings, so shredding that segment
-    // would emit `segment.erase` — "unreadable everywhere, backups included" — over bytes that stay readable
-    // from any copy. Over-attestation is the one failure an audit trail exists to prevent.
+    // would emit `segment.erase` — the receipt of a key shred, which leaves the objects unreadable once no retained copy of the row holds the key — over bytes
+    // that stay readable from any copy. Over-attestation is the one failure an audit trail exists to prevent.
     await expect(
       bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 1 }, [9], { registry: w.registry }),
     ).rejects.toBeInstanceOf(KeyUnavailableError);
@@ -151,7 +161,7 @@ describe('encryption lifecycle — one DEK per segment, across every generation'
     await w.load([1, 2]);
     await expect(
       eraseIdFromSegment(SEG, 1, { ...w.deps, requireEncryption: true }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    ).rejects.toBeInstanceOf(KeyUnavailableError);
     expect((await w.registry.get(SEG))!.currentGen).toBe(0);
   });
 });
@@ -169,7 +179,7 @@ describe('crypto-shred — destroySegment / eraseNamespace', () => {
 
     const rec = (await w.registry.get(SEG))!;
     expect(rec.status).toBe('destroyed');
-    expect(rec.wrappedDeks).toBeUndefined(); // the key is gone — the .crbm bytes are unreadable forever
+    expect(rec.wrappedDeks).toBeUndefined(); // the key is gone from the current row — no read through it decrypts
 
     // Reads empty even though we still hold the KEK: there is no DEK left to unwrap. Note the objects are
     // still in the bucket (that is `dropSegment`'s job) — this is unreadability, not reclamation.
@@ -211,7 +221,16 @@ describe('crypto-shred — destroySegment / eraseNamespace', () => {
     });
 
     await expect(
-      destroySegment(SEG, { ...w.deps, registry: contended }, { confirmSegment: 's' }),
+      destroySegment(
+        SEG,
+        // A clock that does not wait: the documented call waits out lease churn on the system clock by default.
+        {
+          ...w.deps,
+          registry: contended,
+          clock: { sleep: (): Promise<void> => Promise.resolve() },
+        },
+        { confirmSegment: 's' },
+      ),
     ).rejects.toBeInstanceOf(WriteConflictError);
 
     const rec = (await w.registry.get(SEG))!;
@@ -246,7 +265,7 @@ describe('crypto-shred — destroySegment / eraseNamespace', () => {
 
     const again = await destroySegment(SEG, w.deps, { confirmSegment: 's' });
     // `destroyed: true` (the state is what was asked for) but NOT a fresh crypto-shred — there was no key left
-    // to discard, and an audit trail that recorded a second irreversible destruction would be lying.
+    // to discard, and an audit trail that recorded a second key destruction would be lying.
     expect(again).toMatchObject({ destroyed: true, cryptoShredded: false, reason: 'already' });
   });
 
@@ -284,7 +303,11 @@ describe('crypto-shred — destroySegment / eraseNamespace', () => {
       },
     });
 
-    const { destroyed } = await eraseNamespace('ns', { registry }, { confirmNamespace: 'ns' });
+    const { destroyed } = await eraseNamespace(
+      'ns',
+      { registry, clock: { sleep: (): Promise<void> => Promise.resolve() } },
+      { confirmNamespace: 'ns' },
+    );
 
     // The ledger is COMPLETE — every segment appears, including the one that failed.
     expect(destroyed.map((d) => d.segment).sort()).toEqual(['a', 'b', 'c']);
@@ -322,7 +345,7 @@ describe('crypto-shred — destroySegment / eraseNamespace', () => {
     expect((await w.registry.get(SEG))!.status).toBe('active');
 
     // Opting in writes the tombstone, but is honest that no key was discarded: the bytes stay readable from
-    // any copy, so this is not the irreversible erasure `cryptoShredded` attests to.
+    // any copy, so this is not the key shred `cryptoShredded` attests to.
     const opted = await destroySegment(SEG, w.deps, { confirmSegment: 's', allowCleartext: true });
     expect(opted).toMatchObject({ destroyed: true, cryptoShredded: false });
   });

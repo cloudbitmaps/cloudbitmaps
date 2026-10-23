@@ -1,10 +1,6 @@
-import {
-  CloudRoaring,
-  CrbmStorageChunkSource,
-  MIN_EXPIRES_AT_MS,
-  destroySegment,
-  readRetentionPolicy,
-} from '@/index';
+import { CloudRoaring, destroySegment, readRetentionPolicy } from '@/index';
+import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
+import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { UnsupportedError, ValidationError, WriteConflictError } from '@/core/errors';
 import type { SegmentRef } from '@/index';
@@ -219,7 +215,7 @@ describe('setRetention / getRetention / clearRetention', () => {
       await w.registry.create(SEG, { currentGen: 0, wrappedDeks: minted.wrapped });
       await destroySegment(SEG, { registry: w.registry }, { confirmSegment: 's' });
 
-      // A tombstone has nothing left to retire; a policy on one would have a sweep "retiring" it forever.
+      // A sweep never retires a tombstone (it purges only its own, by their stamp), so a policy on one would never act.
       await expect(w.store().setRetention(SEG, { expiresAt: FUTURE })).rejects.toBeInstanceOf(
         ValidationError,
       );

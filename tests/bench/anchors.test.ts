@@ -3,13 +3,9 @@ vi.mock('@/core/crbm/reader', async (original) =>
   (await import('../helpers/chunks-not-kept')).withoutKeptChunks(await original()),
 );
 
-import { writeCrbmGeneration } from '@/core/crbm-write';
-import {
-  CloudRoaring,
-  CountingMetricsSink,
-  CrbmStorageChunkSource,
-  type MetricsSnapshot,
-} from '@/index';
+import { writeCrbmGeneration } from '../helpers/crbm-write';
+import { CloudRoaring, CountingMetricsSink, type MetricsSnapshot } from '@/index';
+import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import {
   AWS_US_EAST_1_ONDEMAND,
   ONE_REDIS_HA_CLUSTER,

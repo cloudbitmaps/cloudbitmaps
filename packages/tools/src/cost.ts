@@ -57,7 +57,12 @@ function deepFreeze<T>(value: T): Readonly<T> {
 
 /** Pluggable rate card. Rates differ by cloud/region/term and drift over time; the formulas don't. */
 export interface PricingProfile {
+  /** The rate card's name, which a report quotes as `assumptions.pricingName`. */
   readonly name: string;
+  /**
+   * The object-storage rates: GET and PUT requests per million, storage per GiB-month, and how many requests a pointer
+   * read and a sized read take.
+   */
   readonly storage: {
     /** Object GET (per **million** requests). A ranged GET bills as a full GET. */
     readonly getPerMillion: number;
@@ -93,6 +98,10 @@ export interface PricingProfile {
 
 /** One node type a Redis cluster can be built from, as its cloud prices it. */
 export interface RedisNodeType {
+  /**
+   * The node type's name as its cloud gives it, such as `cache.r6g.large`, which a report quotes in
+   * `redisBaseline.cluster.nodeType`.
+   */
   readonly name: string;
   /** Memory, in GiB, as the cloud publishes it for the node type. */
   readonly memoryGiB: number;
@@ -120,6 +129,7 @@ export interface RedisNodeType {
 export interface RedisSizing {
   /** Where the prices come from, and when; the report's notes quote it. */
   readonly source: string;
+  /** The node types the cheapest cluster is chosen from. */
   readonly nodeTypes: readonly RedisNodeType[];
   /** Replicas per shard. AWS's best practice is 2; Multi-AZ needs at least 1. */
   readonly replicasPerShard: number;
@@ -192,6 +202,7 @@ export interface Workload {
    * read.
    */
   readonly readsPerSec?: number;
+  /** Intersections per second, sustained. Default 0. */
   readonly intersectsPerSec?: number;
   /** Cache hit rate in `[0, 1]` — hits are free; only misses cost. Default 0. */
   readonly cacheHitRate?: number;
@@ -246,8 +257,8 @@ export interface Workload {
    * place of the check that its object is there. A publish that loses a race to another writer
    * reads the pointer again, and a load whose check finds the number taken (a crashed load's object, or the
    * generations a rollback left above the pointer) lists the segment's objects to number past them and to collect,
-   * two PUT-class requests on S3 and two more pointer reads. So does every load whose `keep` is above 64, which lists
-   * to collect: one more PUT-class request and two more pointer reads than the model counts. The counts
+   * two PUT-class requests on S3 and two more pointer reads, and one check fewer. So does every load whose `keep` is above 64, which lists
+   * to collect: one more PUT-class request and two more pointer reads than the model counts, and one check fewer. The counts
    * are a cleartext segment's: an encrypted segment's load reads its row once more, after its ids and before it
    * unwraps the key, one more GET ($0.40 per million at the default prices) that the model leaves out, beside the
    * key-management calls it does not price either.
@@ -306,7 +317,14 @@ export interface Workload {
 
 /** One (group of) segment(s) for planning. `count` = how many like this (default 1). */
 export interface SegmentSizing {
+  /**
+   * The segment's stored size in bytes. When both are given it wins over `cardinality`; when neither is,
+   * {@link estimateCost} refuses the segment (pass `sizeBytes: 0` for one that stores nothing).
+   */
   readonly sizeBytes?: number;
+  /**
+   * The number of ids, used only when `sizeBytes` is absent, at 2 bytes an id, which is more than a dense bitmap needs.
+   */
   readonly cardinality?: number;
   /** Number of segments with these characteristics. Default 1. */
   readonly count?: number;
@@ -314,13 +332,17 @@ export interface SegmentSizing {
 
 /** What {@link estimateCost} takes: the segments to price, and optionally the workload and the rate card. */
 export interface EstimateInput {
+  /** The segments to price, each a group of like segments. */
   readonly segments: readonly SegmentSizing[];
+  /** The sustained access pattern. Absent, every rate is 0 and only storage is priced. */
   readonly workload?: Workload;
+  /** The rate card. Defaults to `AWS_US_EAST_1_ONDEMAND`. */
   readonly pricing?: PricingProfile;
 }
 
 /** A store's monthly cost on object storage beside an always-on Redis, with the assumptions and the verdict. */
 export interface CostReport {
+  /** The pay-per-use cost per month in USD: the part of it each operation costs, and the total. */
   readonly monthlyUSD: {
     readonly byOp: {
       readonly reads: number;
@@ -374,8 +396,17 @@ export interface CostReport {
    * `cacheHitRate: 0` with no refresh modeled.
    */
   readonly redisCrossover: { readonly readsPerSec: number };
+  /**
+   * `'win-big'` when the total is at most a tenth of the Redis baseline, `'win'` when it is under it, and `'lose-zone'`
+   * when it is not.
+   */
   readonly verdict: 'win-big' | 'win' | 'lose-zone';
+  /** The verdict in a sentence: the total, the Redis it was compared with, and what dominates the cost. */
   readonly rationale: string;
+  /**
+   * What the figures rest on: the cache hit rate used, the rate card's name, whether the size was measured, and notes
+   * in words.
+   */
   readonly assumptions: {
     readonly cacheHitRate: number;
     readonly pricingName: string;
@@ -409,9 +440,11 @@ const GIB = 1024 ** 3;
  * that the next generation number is free, on every load, and that the current generation's object is there, before
  * the collection deletes by name, so on every load but the listing one. `tests/tools/cost.test.ts` holds these to the
  * engine over sixteen consecutive loads at a `keep` of 1, 2, 12 and 64. A load whose `keep` is above 64 records no list
- * and lists on every load, and so does the first load of a row that records none, and one whose check meets an object:
- * one more PUT-class request and two more pointer reads than these, and one check fewer. This model prices the first
- * kind and not the others.
+ * and lists on every load: one more PUT-class request and two more pointer reads than these, and one check fewer. A load
+ * whose check meets an object lists twice, to number past it and to collect, and so does the first load of a row that
+ * records none, which also reads a footer for each generation its seed keeps: two more PUT-class requests than these,
+ * two more pointer reads, and one check fewer. This model prices none of these: it counts the load described first, at
+ * a `keep` from 1 to 64.
  */
 const STORE_LOAD_PUT_CLASS = 1 + 1 / LIST_COLLECTION_CADENCE;
 const STORE_LOAD_POINTER_READS = 3 + 2 / LIST_COLLECTION_CADENCE;
@@ -443,13 +476,17 @@ export const RETENTION_SWEEP_REQUESTS = deepFreeze({
   },
 }) satisfies Readonly<Record<string, Readonly<Record<string, SweepRequests>>>>;
 
+/** A value as a refusal prints it: a string quoted, so `'5'` is not mistaken for `5`, and anything else as it reads. */
+const lit = (value: unknown): string =>
+  typeof value === 'string' ? JSON.stringify(value) : String(value);
+
 /** A count of requests for a note: at most two decimals, none when it is whole. */
 const shown = (n: number): string => String(Number(n.toFixed(2)));
 
 /** Fail-fast at the boundary: reject non-finite / negative inputs rather than leak NaN into the report. */
 function requireFiniteNonNeg(n: number | undefined, field: string): number {
   if (n === undefined || !Number.isFinite(n) || n < 0) {
-    throw new ValidationError(`${field} must be a finite number >= 0; got ${n}`);
+    throw new ValidationError(`${field} must be a finite number >= 0; got ${lit(n)}`);
   }
   return n;
 }
@@ -487,7 +524,7 @@ function validateSizing(sizing: RedisSizing | undefined): asserts sizing is Redi
   }
   if (!Number.isInteger(sizing.replicasPerShard) || sizing.replicasPerShard < 0) {
     throw new ValidationError(
-      `${at}.replicasPerShard must be an integer >= 0; got ${sizing.replicasPerShard}`,
+      `${at}.replicasPerShard must be an integer >= 0; got ${lit(sizing.replicasPerShard)}`,
     );
   }
   const reserved = requireFiniteNonNeg(
@@ -495,7 +532,7 @@ function validateSizing(sizing: RedisSizing | undefined): asserts sizing is Redi
     `${at}.reservedMemoryFraction`,
   );
   if (reserved >= 1) {
-    throw new ValidationError(`${at}.reservedMemoryFraction must be below 1; got ${reserved}`);
+    throw new ValidationError(`${at}.reservedMemoryFraction must be below 1; got ${lit(reserved)}`);
   }
   const names = new Set<string>();
   for (const n of sizing.nodeTypes) {
@@ -511,7 +548,9 @@ function validateSizing(sizing: RedisSizing | undefined): asserts sizing is Redi
     requireFiniteNonNeg(n.ssdGiB ?? 0, `${row}.ssdGiB`);
     requireFiniteNonNeg(n.hourlyUSD, `${row}.hourlyUSD`);
     if (n.maxShards !== undefined && (!Number.isInteger(n.maxShards) || n.maxShards < 1)) {
-      throw new ValidationError(`${row}.maxShards must be an integer >= 1; got ${n.maxShards}`);
+      throw new ValidationError(
+        `${row}.maxShards must be an integer >= 1; got ${lit(n.maxShards)}`,
+      );
     }
     // A memory so small that the reserve leaves nothing would size any data at infinite shards.
     if (!(usableGiB(sizing, n) > 0)) {
@@ -702,7 +741,7 @@ function buildReport(input: {
   // A fraction: 95 meant as 95% would otherwise read as 1, every read a hit.
   if ((input.workload.cacheHitRate ?? 0) > 1) {
     throw new ValidationError(
-      `cacheHitRate must be a fraction from 0 to 1; got ${String(input.workload.cacheHitRate)}`,
+      `cacheHitRate must be a fraction from 0 to 1; got ${lit(input.workload.cacheHitRate)}`,
     );
   }
   const cacheHitRate = clamp01(
@@ -728,7 +767,7 @@ function buildReport(input: {
   );
   if (operandsPerIntersect < 1) {
     throw new ValidationError(
-      `operandsPerIntersect must be at least 1, since an intersection reads its operands; got ${operandsPerIntersect}`,
+      `operandsPerIntersect must be at least 1, since an intersection reads its operands; got ${lit(operandsPerIntersect)}`,
     );
   }
   const hotSegments = requireFiniteNonNeg(input.workload.hotSegments ?? 0, 'hotSegments');
@@ -737,7 +776,7 @@ function buildReport(input: {
     'readerProcesses',
   );
   if (readerProcesses < 1) {
-    throw new ValidationError(`readerProcesses must be at least 1; got ${readerProcesses}`);
+    throw new ValidationError(`readerProcesses must be at least 1; got ${lit(readerProcesses)}`);
   }
   const genTtlMs = requireFiniteNonNeg(
     input.workload.genTtlMs ?? DEFAULT_CURRENT_GEN_TTL_MS,
@@ -750,7 +789,7 @@ function buildReport(input: {
   const purgesPerMonth = requireFiniteNonNeg(input.workload.purgesPerMonth ?? 0, 'purgesPerMonth');
   const conditionalDelete = input.workload.conditionalDelete ?? true;
   if (typeof conditionalDelete !== 'boolean') {
-    throw new ValidationError(`conditionalDelete must be a boolean; got ${conditionalDelete}`);
+    throw new ValidationError(`conditionalDelete must be a boolean; got ${lit(conditionalDelete)}`);
   }
 
   // Per-request unit costs (USD). Same-region egress is free; internet egress not modeled.
@@ -1143,6 +1182,15 @@ export function estimateCost(input: EstimateInput): CostReport {
   let storageBytes = 0;
   let sizesFromCardinality = false;
   for (const [i, spec] of input.segments.entries()) {
+    // A segment with no size would be priced at $0 of storage and still reported as a win, which is a bill nobody asked for.
+    if (spec.sizeBytes === undefined && spec.cardinality === undefined) {
+      throw new ValidationError(
+        `estimateCost: segments[${i}] needs sizeBytes or cardinality (pass sizeBytes: 0 to price a segment with no storage)`,
+      );
+    }
+    // Both are checked when given, though `sizeBytes` wins over `cardinality`: a bad one is a mistake either way.
+    if (spec.cardinality !== undefined)
+      requireFiniteNonNeg(spec.cardinality, 'segment.cardinality');
     const count = requireFiniteNonNeg(spec.count ?? 1, 'segment.count');
     if (!Number.isInteger(count)) {
       throw new ValidationError(

@@ -6,10 +6,16 @@ import { loadSegment } from '@/core/load';
 import { rollbackSegment } from '@/core/rollback';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { RecordingAuditSink } from '@/index';
-import type { Clock, IRegistryDriver, IStorageDriver, RegistryRecord } from '@/index';
+import type { Clock } from '@/index';
+import type {
+  IRegistryDriver,
+  IStorageDriver,
+  RegistryRecord,
+} from '@cloudbitmaps/core/driver-kit';
 import { roaringCodec } from '@/roaring-codec';
 import { sameIncarnation } from '@/core/token';
 import { REF, X, clock, gate, generations } from '../helpers/retaken-number-race';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * A rollback that lands between a delete loop's read of the row and its delete. Every loop that deletes generations
@@ -34,7 +40,11 @@ type Gate = ReturnType<typeof gate>;
 function world() {
   const storage = new MemoryStorageDriver();
   const registry = new MemoryRegistryDriver();
-  return { storage, registry, deps: { storage, registry, codec: roaringCodec, clock } };
+  return {
+    storage,
+    registry,
+    deps: { storage, registry, entropy: testEntropy, codec: roaringCodec, clock },
+  };
 }
 type World = ReturnType<typeof world>;
 

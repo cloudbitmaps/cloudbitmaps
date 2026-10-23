@@ -30,12 +30,17 @@ import { roaringCodec } from '@/roaring-codec';
 import { CloudRoaring } from '@/index';
 import { CountingObjectStore } from '../helpers/counting';
 import { tokenParts } from '../helpers/tokens';
+import { testEntropy } from '../helpers/entropy';
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const T0 = 1_790_000_000_000;
-/** The consumer's numbers: a 72 h retention, and a 14-day grace before a tombstone is purged. */
-const RETENTION = 3 * DAY;
-const GRACE = 14 * DAY;
+/**
+ * A two-day retention, and a ten-day grace before a tombstone is purged. The grace must stay longer than a day, the
+ * default: several tests move between day buckets inside it, and with one day they would pass without doing so.
+ */
+const RETENTION = 2 * DAY;
+const GRACE = 10 * DAY;
 
 /** A registry over a counting store, storage in memory, and a clock the test moves. */
 function world(options: { conditionalDelete?: boolean } = {}) {
@@ -108,14 +113,14 @@ describe('the done-when: a full sweep costs what is live and in its grace, not w
     expect(retired.retired).toBe(N);
 
     // Mid-grace, the tombstones are still rows, and a sweep reads each: proportional to the grace-period rows.
-    w.advance(7 * DAY);
+    w.advance(GRACE / 2);
     const midGrace = await readsOf(w, () =>
       retireExpired(w.deps, { namespace: ns, now: w.now(), tombstoneGraceMs: GRACE }),
     );
     expect(midGrace.result.scanned).toBe(N + 1);
     expect(midGrace.reads).toBe(N + 1);
 
-    w.advance(7 * DAY);
+    w.advance(GRACE / 2);
     const purged = await retireExpired(w.deps, {
       namespace: ns,
       now: w.now(),
@@ -338,7 +343,7 @@ describe('races and faults: the purge removes only the row it judged', () => {
     expect(left).toEqual([0]);
   });
 
-  it('a delete that lands and loses its response is a fault: nothing else is deleted, and the next sweep settles it', async () => {
+  it('a delete that lands and loses its response is reported as the purge it was, and its pointer goes with it', async () => {
     const w = world();
     const ref = { namespace: 'n', segment: 'day' };
     const tomb = await due(w, ref);
@@ -349,17 +354,8 @@ describe('races and faults: the purge removes only the row it judged', () => {
       now: w.now(),
       tombstoneGraceMs: GRACE,
     });
-    expect(first.entries).toEqual([
-      { ...ref, action: 'skipped', reason: 'failed: connection reset after the delete' },
-    ]);
-    // The outcome was not known, so the pointer was left for the next sweep to find.
-    expect(await bucketRows(w, pointerDay)).toHaveLength(1);
-    const next = await retireExpired(w.deps, {
-      scan: 'index',
-      now: w.now(),
-      tombstoneGraceMs: GRACE,
-    });
-    expect(next.entries).toEqual([]); // the row had gone: the pointer is litter, and is removed
+    expect(first.entries).toEqual([{ ...ref, action: 'purged-tombstone' }]);
+    expect(first.purgeFaults).toBe(0);
     expect(await bucketRows(w, pointerDay)).toEqual([]);
     expect(registryObjects(w)).toBe(0);
   });
@@ -409,8 +405,9 @@ describe('races and faults: the purge removes only the row it judged', () => {
             straddled = true;
             // While this load writes, the segment expires, is retired, purged, and loaded anew by someone else.
             w.advance(RETENTION + 1);
-            await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: 0 });
-            await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: 0 });
+            await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: HOUR });
+            w.advance(HOUR);
+            await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: HOUR });
             expect(await w.registry.get(ref)).toBeNull();
             await store.load(ref, [7]);
           }
@@ -1065,27 +1062,6 @@ describe('a purge pointer that outlives its row is removed by the unscoped fleet
     expect(registryObjects(w)).toBe(0);
   });
 
-  it('a delete that landed and lost its response: the next unscoped scan finds the pointer to nothing and removes it', async () => {
-    const w = world();
-    const ref = { namespace: 'n', segment: 'day' };
-    const filedUnder = await retired(w, ref, GRACE);
-    w.advance(GRACE);
-    w.store.landThenFailDelete = new TransientError('connection reset after the delete');
-    const first = await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: GRACE });
-    expect(first.entries).toEqual([
-      { ...ref, action: 'skipped', reason: 'failed: connection reset after the delete' },
-    ]);
-    expect(await w.registry.get(ref)).toBeNull(); // it landed
-    expect(await bucketRows(w, filedUnder)).toHaveLength(1); // outcome unknown, so the pointer was kept
-
-    const next = await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: GRACE });
-    expect(next.entries).toEqual([]);
-    expect(await bucketRows(w, filedUnder)).toEqual([]);
-    expect(registryObjects(w)).toBe(0);
-    const after = await readsOf(w, () => retireExpired(w.deps, { now: w.now() }));
-    expect(after.reads).toBe(0); // read once, and gone
-  });
-
   it('a pointer older than the lookback, which no index scan reaches, is removed by the unscoped fleet scan', async () => {
     const w = world();
     const ref = { namespace: 'n', segment: 'day' };
@@ -1257,7 +1233,11 @@ describe('a load that collects by name meets a row the purge removed', () => {
     if (expiresAt !== undefined)
       await setSegmentRetention(ref, { registry: w.registry }, { expiresAt });
     for (let g = 0; g < 5; g++) {
-      const r = await loadSegment(ref, idsOf(g), { ...w.deps, codec: roaringCodec });
+      const r = await loadSegment(ref, idsOf(g), {
+        ...w.deps,
+        entropy: testEntropy,
+        codec: roaringCodec,
+      });
       expect(r).toMatchObject({ generation: g, published: true });
     }
     expect(await present(w)).toEqual([3, 4]);
@@ -1285,6 +1265,7 @@ describe('a load that collects by name meets a row the purge removed', () => {
     const r = await loadSegment(ref, idsOf(5), {
       storage: w.storage,
       registry,
+      entropy: testEntropy,
       codec: roaringCodec,
     });
     expect(r).toMatchObject({ generation: 5, published: true, collected: [] });
@@ -1301,6 +1282,7 @@ describe('a load that collects by name meets a row the purge removed', () => {
     const r = await loadSegment(ref, idsOf(5), {
       storage: w.storage,
       registry,
+      entropy: testEntropy,
       codec: roaringCodec,
     });
     expect(r).toMatchObject({ generation: 5, published: true, collected: [] });
@@ -1312,15 +1294,17 @@ describe('a load that collects by name meets a row the purge removed', () => {
     await atFour(w, T0 + RETENTION);
     w.advance(RETENTION + 1);
     const registry = afterPublish(w, async () => {
-      // A retirement drops the segment (tombstone, then every object), and with no grace the next sweep purges the row.
-      await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: 0 });
-      const purged = await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: 0 });
+      // A retirement drops the segment (tombstone, then every object), and with the shortest grace the sweep an hour later purges the row.
+      await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: HOUR });
+      w.advance(HOUR);
+      const purged = await retireExpired(w.deps, { now: w.now(), tombstoneGraceMs: HOUR });
       expect(purged.tombstonesPurged).toBe(1);
       expect(await w.registry.get(ref)).toBeNull();
     });
     const r = await loadSegment(ref, idsOf(5), {
       storage: w.storage,
       registry,
+      entropy: testEntropy,
       codec: roaringCodec,
     });
     expect(r).toMatchObject({ generation: 5, published: true, collected: [] });

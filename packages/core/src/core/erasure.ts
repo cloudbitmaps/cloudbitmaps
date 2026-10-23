@@ -1,43 +1,75 @@
 /**
  * Whole-segment erasure: crypto-shred (`destroySegment`, `eraseNamespace`) and disposal (`dropSegment`).
  *
- * GDPR "right to erasure" on immutable, backed-up storage: you can't delete a `.crbm` object from every
- * backup, but you can **delete its key**. `destroySegment` drops the segment's wrapped DEK(s) from the registry
- * (a CAS to a `destroyed` tombstone) — the encrypted Storage bytes are then permanently unreadable, everywhere,
- * forever. **Immediate + irreversible**, so it's gated behind an explicit confirmation (name the exact
- * segment/namespace). A `destroyed` segment reads as empty (its DEK is gone). Only works on an **encrypted**
- * segment; a cleartext segment has no key to shred.
+ * GDPR "right to erasure" on immutable, backed-up storage: you can't delete a `.crbm` object from every backup, but you
+ * can **delete its key**. `destroySegment` drops the segment's wrapped DEK(s) from its current registry row (a CAS to a
+ * `destroyed` tombstone). Every copy of the encrypted Storage bytes, backups and WORM copies included, is then
+ * unreadable once no retained copy of the row still holds the wrapped key (a noncurrent version, a backup or a
+ * point-in-time copy of the row), or once every KEK that wrapped it is destroyed; until then a registry restore to a
+ * point before the shred makes the segment readable again. **Immediate**, and it cannot be undone through the library
+ * (a registry restore to before it can), so it's gated behind an explicit confirmation (the
+ * segment's name; the namespace is not checked, so build the ref's `namespace` from a value you have checked). A `destroyed` segment reads as empty: no generation resolves through a destroyed row. Only an
+ * **encrypted** segment is crypto-shredded; a cleartext one has no key to shred, and `allowCleartext` tombstones it
+ * with its objects left readable.
  *
- * The tombstone is also the fence every writer respects: a load refuses
- * a `destroyed` row, so a load racing an erasure cannot resurrect the segment. A single id's erasure is a different
- * operation — `eraseIdFromSegment` rewrites the generation without it.
+ * The tombstone is also the fence every writer respects: a load refuses a `destroyed` row, so a load racing an erasure
+ * cannot resurrect the segment. A single id's erasure is a different operation — `eraseIdFromSegment` rewrites the
+ * generation without it.
  */
-import { type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
+import { type AuditEvent, type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField } from './token';
 import { mapWithConcurrency } from './concurrency';
 import { generationsOf } from './generation-list';
-import { ValidationError, WriteConflictError, isWriteConflictError } from './errors';
+import { refuseUnknownOptions, requireBool } from './check';
+import {
+  ValidationError,
+  WriteConflictError,
+  isTransientError,
+  isWriteConflictError,
+} from './errors';
 import { casRetry } from './cas-retry';
+import { deleteSettled, readBack, writeTokens } from './settle';
 import type { ChurnDeps } from './leases';
-import type { IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRef, Token } from './ports';
+import type {
+  IStorageDriver,
+  IRegistryDriver,
+  RegistryPatch,
+  RegistryRecord,
+  SegmentRef,
+  Token,
+} from './ports';
 import { validateUserNamespace, validateUserRef } from './validate';
 import { DEFAULT_MAX_SCAN_SEGMENTS, drainRegistry } from './registry-scan';
 import { withoutSweepMark } from './retention';
 
+/**
+ * What the erasure calls need: the registry whose rows they tombstone, and, optionally, the clock and rng they wait out
+ * lease churn with.
+ */
 export interface EraseDeps extends ChurnDeps {
+  /** The registry holding the segments' rows. */
   readonly registry: IRegistryDriver;
 }
 
+/**
+ * What destroying one segment did: a crypto-shred, a cleartext tombstone (the bytes stay readable), nothing for a
+ * segment already destroyed or absent, or, with `destroyed: false` and a `reason`, a segment left as it was, which may
+ * still hold data. The result of `destroySegment`, and one entry of what `eraseNamespace` returns.
+ */
 export interface DestroyResult {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /** True iff the segment is now a `destroyed` tombstone (incl. the idempotent already-destroyed case). */
   readonly destroyed: boolean;
   /**
    * True iff **this call** performed a genuine crypto-shred — an encrypted segment whose wrapped DEK(s) were
-   * dropped, so its Storage bytes are now permanently unreadable. False for a cleartext tombstone (bytes remain
-   * readable), for the idempotent already-destroyed case, and for an absent segment. This is what the
-   * `segment.erase` audit event keys off — a cleartext "erase" is not an irreversible destruction.
+   * dropped from its current registry row, so its Storage bytes, in any copy, are unreadable once no retained copy
+   * of the row holds the key, or every KEK that wrapped it is destroyed. False for a cleartext tombstone (bytes
+   * remain readable), for the idempotent already-destroyed case, and for an absent segment. This is what the
+   * `segment.erase` audit event keys off — a cleartext "erase" destroys no key. A shred that throws `TransientError`
+   * after its read-back also failed may have landed; its re-run answers `'already'` with `cryptoShredded: false`.
    */
   readonly cryptoShredded: boolean;
   /**
@@ -48,6 +80,9 @@ export interface DestroyResult {
    *
    * The last two come with `destroyed: false` and mean **the segment still holds data**. A namespace erase
    * returns them rather than throwing, so its entries have to be inspected — see {@link eraseNamespace}.
+   *
+   * A shred that throws `TransientError` after its read-back also failed may have landed; its re-run answers
+   * `'already'` with `cryptoShredded: false`.
    */
   readonly reason?: string;
 }
@@ -71,17 +106,62 @@ const ERASE_CONCURRENCY = 8;
 const MAX_STORAGE_SWEEPS = 3;
 
 /**
- * Crypto-shred one segment. **Irreversible.** `confirmSegment` must equal `ref.segment` (a guard against an
- * accidental destroy — you must name the exact segment). A non-encrypted segment is rejected unless you opt in
- * via `allowCleartext` (there's no key to shred; its Storage bytes stay readable — the tombstone only stops the
- * segment resolving).
+ * Refuse `deps` with no registry driver before anything is read: a misspelt `registry` key, or none, would leave it
+ * undefined, and an untyped `TypeError` at the first read. Other keys are the caller's own wiring and are left alone.
+ */
+function checkEraseDeps(name: string, deps: unknown): void {
+  const registry =
+    deps === null || typeof deps !== 'object'
+      ? undefined
+      : (deps as { registry?: { get?: unknown } | null }).registry;
+  if (registry === undefined || registry === null || typeof registry.get !== 'function') {
+    throw new ValidationError(
+      `${name}: \`deps.registry\` must be a registry driver, such as \`backend.registry\``,
+    );
+  }
+}
+
+/**
+ * Refuse a drop's options before anything is read. Internal, but the facade and the sweep reach it: a `dryRun` that is
+ * the string `'true'` must not drop for real.
+ */
+function checkDropOptions(options: { dryRun?: boolean; audit?: IAuditSink }): void {
+  refuseUnknownOptions('dropSegment', options, ['confirmSegment', 'dryRun', 'audit']);
+  requireBool('dropSegment: `dryRun`', options.dryRun);
+  checkedAuditSink(options.audit, 'dropSegment');
+}
+
+/** The options `destroySegment` takes. */
+const DESTROY_SEGMENT_KEYS = ['confirmSegment', 'allowCleartext', 'audit'] as const;
+
+/** The options `eraseNamespace` takes. */
+const ERASE_NAMESPACE_KEYS = [
+  'confirmNamespace',
+  'allowCleartext',
+  'audit',
+  'maxScanSegments',
+] as const;
+
+/**
+ * Crypto-shred one segment. It cannot be undone through the library (a registry restore to a point before it can).
+ * `confirmSegment` must equal `ref.segment` (a guard against an accidental destroy of another name; it checks the
+ * name only, not the namespace, so build the ref's `namespace` from a value you have checked). A non-encrypted segment is rejected unless you opt in via `allowCleartext` (there's no key to shred; its
+ * Storage bytes stay readable — the tombstone only stops the segment resolving).
+ *
+ * The options are `confirmSegment`, `allowCleartext` and `audit`. Any other key (`dryRun`, which this call does not
+ * take, included) and an `allowCleartext` that is not a boolean throw `ValidationError` before the registry is read.
  */
 export async function destroySegment(
   ref: SegmentRef,
   deps: EraseDeps,
   options: { confirmSegment: string; allowCleartext?: boolean; audit?: IAuditSink },
 ): Promise<DestroyResult> {
-  validateUserRef(ref);
+  validateUserRef(ref, 'destroySegment');
+  // Before the registry is read: a `dryRun` (which this call does not take) must not shred, nor a string for
+  // `allowCleartext` be read as true.
+  checkEraseDeps('destroySegment', deps);
+  refuseUnknownOptions('destroySegment', options, DESTROY_SEGMENT_KEYS);
+  requireBool('destroySegment: `allowCleartext`', options.allowCleartext);
   checkedAuditSink(options.audit, 'destroySegment');
   if (options.confirmSegment !== ref.segment) {
     throw new ValidationError(
@@ -92,7 +172,7 @@ export async function destroySegment(
     allowCleartext: options.allowCleartext ?? false,
   });
   // Audit only a genuine crypto-shred — not the idempotent already-destroyed/absent no-ops, and not a
-  // cleartext tombstone (whose Storage bytes stay readable, so it is not an irreversible erasure).
+  // cleartext tombstone (whose Storage bytes stay readable, so it destroys no key).
   if (result.cryptoShredded) {
     safeAudit(options.audit ?? NOOP_AUDIT).onEvent({
       kind: 'segment.erase',
@@ -100,19 +180,39 @@ export async function destroySegment(
       segment: ref.segment,
       ...incarnationField(token),
     });
+  } else if (isCleartextTombstone(result)) {
+    safeAudit(options.audit ?? NOOP_AUDIT).onEvent(tombstoneEvent(ref, token));
   }
   return result;
 }
 
+/** Whether a shred's result is a cleartext tombstone this call wrote: destroyed, no key shredded, no reason it was not fresh. */
+function isCleartextTombstone(result: DestroyResult): boolean {
+  return result.destroyed && !result.cryptoShredded && result.reason === undefined;
+}
+
+/** The event for a tombstone written over a segment that held no key: it is recorded, and it is not an erasure receipt. */
+function tombstoneEvent(ref: SegmentRef, token: Token | undefined): AuditEvent {
+  return {
+    kind: 'segment.tombstone',
+    namespace: ref.namespace,
+    segment: ref.segment,
+    ...incarnationField(token),
+    objectsReadable: true,
+  };
+}
+
 /**
- * Crypto-shred every segment in a namespace. **Irreversible.** `confirmNamespace` must equal `namespace`.
- * Returns a per-segment result (skips cleartext segments unless `allowCleartext`).
+ * Crypto-shred every segment in a namespace. It cannot be undone through the library (a registry restore to a point
+ * before it can). `confirmNamespace` must equal `namespace`. Returns a per-segment result (skips cleartext segments
+ * unless `allowCleartext`).
  *
  * **Bounded.** It lists the whole namespace before it destroys anything, and holds the listing resident, so the
- * listing is capped at `maxScanSegments` (default {@link DEFAULT_MAX_SCAN_SEGMENTS}, 250,000), the ceiling every
+ * listing is capped at `maxScanSegments` (default 250,000), the ceiling every
  * other fleet scan keeps. A namespace over it throws `BudgetExceededError` **before any segment is destroyed**,
  * never part-way through; raise `maxScanSegments` when the namespace really is that large and the memory is there.
  * A `maxScanSegments` that is not a safe whole number of at least 1 throws `ValidationError`, again before anything is destroyed.
+ * So does any option it does not take (`dryRun` included) and an `allowCleartext` that is not a boolean.
  */
 export async function eraseNamespace(
   namespace: string,
@@ -128,6 +228,9 @@ export async function eraseNamespace(
     throw new ValidationError('eraseNamespace: namespace must be a non-empty string');
   }
   validateUserNamespace(namespace);
+  checkEraseDeps('eraseNamespace', deps);
+  refuseUnknownOptions('eraseNamespace', options, ERASE_NAMESPACE_KEYS);
+  requireBool('eraseNamespace: `allowCleartext`', options.allowCleartext);
   checkedAuditSink(options.audit, 'eraseNamespace');
   if (options.confirmNamespace !== namespace) {
     throw new ValidationError(
@@ -135,10 +238,12 @@ export async function eraseNamespace(
     );
   }
   // The whole listing is drained, and bounded, before the first segment is destroyed: a namespace over the
-  // ceiling is refused with nothing erased, not abandoned part-way through an irreversible loop.
+  // ceiling is refused with nothing erased, not abandoned part-way through a loop the library cannot undo.
   const rows = await drainRegistry(deps.registry, {
     namespace,
-    maxScanSegments: options.maxScanSegments ?? DEFAULT_MAX_SCAN_SEGMENTS,
+    // Only an absent value means the default: a `null` or a malformed one is refused, as a malformed `budget` is.
+    maxScanSegments:
+      options.maxScanSegments === undefined ? DEFAULT_MAX_SCAN_SEGMENTS : options.maxScanSegments,
     op: 'eraseNamespace',
     narrowable: false, // already one namespace: the only remedy is a higher ceiling
   });
@@ -193,6 +298,8 @@ export async function eraseNamespace(
         segment: ref.segment,
         ...incarnationField(token),
       });
+    } else if (isCleartextTombstone(result)) {
+      audit.onEvent(tombstoneEvent(ref, token));
     }
     return result;
   });
@@ -210,8 +317,11 @@ export interface DropDeps extends EraseDeps {
   readonly storage: IStorageDriver;
 }
 
+/** What `dropSegment` did to one segment, or, on a dry run, would do. */
 export interface DropResult {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /**
    * **True iff this segment is now empty as a result of this call — or already was.** This is the field a
@@ -245,14 +355,16 @@ export interface DropResult {
   readonly wouldDelete?: readonly number[];
   /**
    * On a dry run, whether the real drop would **also** crypto-shred (i.e. the segment is encrypted).
-   * `undefined` on a real run. This is the one fact in the preview that is irreversible *everywhere*, backups
-   * included — a dry run that did not surface it was previewing the recoverable half only.
+   * `undefined` on a real run. This is the one fact in the preview that reaches every copy of the objects, backups
+   * and WORM copies included (once no retained copy of the row holds the key, or every KEK that wrapped it is
+   * destroyed) — a dry run that did not surface it would preview the recoverable half only.
    */
   readonly wouldCryptoShred?: boolean;
   /**
-   * True iff the segment was encrypted and its wrapped DEK(s) were dropped as part of this call — so its bytes
-   * are unreadable *everywhere*, backups included, not merely deleted from the bucket. Deleting an object does
-   * not reach a noncurrent version, a replica, or a PITR snapshot; discarding the key does.
+   * True iff the segment was encrypted and its wrapped DEK(s) were dropped from its current registry row as part of
+   * this call — so its bytes are unreadable in every copy, backups included, once no retained copy of the row holds
+   * the key or every KEK that wrapped it is destroyed, not merely deleted from the bucket. Deleting an object does
+   * not reach a noncurrent version, a replica, or a PITR snapshot; removing the key does, on those terms.
    */
   readonly cryptoShredded: boolean;
   /**
@@ -268,14 +380,17 @@ export interface DropResult {
 }
 
 /**
- * **Dispose of a segment: tombstone it, then delete its Storage objects.** Irreversible.
+ * **Dispose of a segment: tombstone it, then delete its Storage objects.** It cannot be undone through the library
+ * (a restore from the registry's and the bucket's versions or backups can).
  *
  * WHY THIS EXISTS, given {@link destroySegment} already erases. Because `destroySegment` answers a *compliance*
  * question and this one answers an *operational* question, and they are not the same:
  *
- * - `destroySegment` **crypto-shreds** — it discards the key so the bytes are unreadable everywhere including
- *   immutable backups, which is the only erasure that survives WORM. But it **leaves the objects in the
- *   bucket**, still billed, and it *requires* encryption because a cleartext segment has no key to discard.
+ * - `destroySegment` **crypto-shreds** — it removes the key from the segment's current registry row, so the bytes
+ *   are unreadable everywhere, immutable backups included, once no retained copy of the row holds the key or every
+ *   KEK that wrapped it is destroyed: the only erasure that reaches WORM copies of the objects. But it **leaves the
+ *   objects in the bucket**, still billed, and it *requires* encryption because a cleartext segment has no key to
+ *   discard.
  * - `dropSegment` **removes the storage**. It works on a cleartext segment, and on an encrypted one it *also*
  *   drops the DEKs, so it is a strict superset there.
  *
@@ -348,8 +463,8 @@ export async function dropSegmentFor(
   options: { confirmSegment: string; dryRun?: boolean; audit?: IAuditSink },
   sweep: SweepDrop | undefined,
 ): Promise<DropResult | null> {
-  validateUserRef(ref);
-  checkedAuditSink(options.audit, 'dropSegment');
+  validateUserRef(ref, 'dropSegment');
+  checkDropOptions(options);
   if (options.confirmSegment !== ref.segment) {
     throw new ValidationError(
       `dropSegment: confirmSegment must equal the segment name "${ref.segment}" (guard against accidental deletion)`,
@@ -412,20 +527,7 @@ export async function dropSegmentFor(
         reason: 'absent',
       };
     }
-    try {
-      const tombstone = await deps.registry.create(ref, {
-        // The max listed generation, so the row is consistent with what is on disk if anything reads it before
-        // the sweep finishes. It is a tombstone, so no reader resolves through it either way.
-        currentGen: orphans[orphans.length - 1]!,
-        status: 'destroyed',
-      });
-      shred = { ...shred, destroyed: true, reason: undefined, token: tombstone.token };
-    } catch (err) {
-      if (!isWriteConflictError(err)) throw err;
-      // A row appeared between our `get` and our `create` — that is the racing writer we were trying to fence,
-      // and it won. Fall back into the normal path, which now has a row to CAS into a tombstone.
-      shred = await shredSegment(ref, deps, { allowCleartext: true, op: 'dropSegment' });
-    }
+    shred = await claimIdentity(ref, deps, orphans[orphans.length - 1]!, shred);
   }
 
   // `segment.erase` ONLY on a genuine crypto-shred — exactly the condition `destroySegment` uses, and
@@ -433,17 +535,18 @@ export async function dropSegmentFor(
   //
   // Adding that disjunct would be wrong in a way that matters. Four documents — including
   // `docs/guide/dashboards.md`, which calls this event the compliance *receipt* — define `segment.erase` as
-  // proof of an irreversible crypto-shred: bytes unreadable everywhere, backups included. Deleting an object is
-  // a weaker guarantee, because a noncurrent version, a cross-region replica or a PITR snapshot still holds the
-  // cleartext. Emitting one event for both would make a compliance dashboard **over-attest**, which is the one
-  // failure an audit trail exists to prevent.
+  // proof of a crypto-shred: the key gone from the segment's current row, which reaches every copy of the objects,
+  // backups included, once no retained copy of the row holds it. Deleting an object is a weaker guarantee, because
+  // a noncurrent version, a cross-region replica or a PITR snapshot still holds the cleartext. Emitting one event
+  // for both would make a compliance dashboard **over-attest**, which is the one failure an audit trail exists to
+  // prevent.
   //
   // The cleartext case is NOT silent — it emits `segment.dispose` after the sweep (below). That kind exists
   // precisely so this one does not have to lie: disposal is attested as disposal, shredding as shredding, and an
   // encrypted drop emits both because both genuinely happened.
   //
-  // And it goes out BEFORE the Storage sweep, not after. A genuine crypto-shred is complete the moment
-  // `shredSegment` returns — the DEK wrappings are gone and the bytes are unreadable everywhere. If the sweep
+  // And it goes out BEFORE the Storage sweep, not after. The library's part of a genuine crypto-shred is done the
+  // moment `shredSegment` returns — the DEK wrappings are gone from the current row. If the sweep
   // then throws (a Storage driver that cannot list), emitting afterwards would mean **no receipt for a destruction
   // that really happened** — the exact mirror of the over-attestation above, and just as wrong. Both directions
   // of a false audit trail are defects; only one of them was obvious.
@@ -469,7 +572,7 @@ export async function dropSegmentFor(
     if (present.length === 0) break;
     const outcomes = await mapWithConcurrency(present, ERASE_CONCURRENCY, async (generation) => {
       try {
-        await deps.storage.delete({ ...ref, generation });
+        await deleteSettled(deps.storage, { ...ref, generation }, undefined, undefined, deps);
         return generation;
       } catch {
         // Leave it orphaned. The segment already reads as empty, so this is a billing problem, not a
@@ -508,11 +611,55 @@ export async function dropSegmentFor(
   return {
     ...base,
     dropped: shred.destroyed,
-    generationsDeleted,
+    generationsDeleted: generationsDeleted.sort((a, b) => a - b),
     generationsRemaining,
     cryptoShredded: shred.cryptoShredded,
     reason: shred.reason,
   };
+}
+
+/**
+ * Write the tombstone of a segment that has objects and no row, so a writer racing the drop is fenced before anything is
+ * deleted; `shred` is the absent result it turns into a destroyed one.
+ *
+ * A create that got no answer, or met a conflict that may follow its own landing, is settled by the row: a tombstone
+ * carrying a token this call sent is this call's own. Without tokens (a registry that does not report them) nothing can
+ * be told: a conflict goes on as below and a fault is thrown as it is.
+ */
+async function claimIdentity(
+  ref: SegmentRef,
+  deps: DropDeps,
+  newestGeneration: number,
+  shred: Shred,
+): Promise<Shred> {
+  const createTokens = writeTokens(deps.registry);
+  try {
+    const tombstone = await deps.registry.create(
+      ref,
+      {
+        // The max listed generation, so the row is consistent with what is on disk if anything reads it before
+        // the sweep finishes. It is a tombstone, so no reader resolves through it either way.
+        currentGen: newestGeneration,
+        status: 'destroyed',
+      },
+      createTokens.options,
+    );
+    return { ...shred, destroyed: true, reason: undefined, token: tombstone.token };
+  } catch (err) {
+    if (!isWriteConflictError(err) && !isTransientError(err)) throw err;
+    if (createTokens.sent === undefined && isTransientError(err)) throw err;
+    const now = isTransientError(err)
+      ? await readBack(() => deps.registry.get(ref), err, deps)
+      : await deps.registry.get(ref);
+    if (now?.status === 'destroyed' && createTokens.wrote(now)) {
+      return { ...shred, destroyed: true, reason: undefined, token: now.token };
+    }
+    // Nothing landed: a re-run is safe.
+    if (isTransientError(err) && now === null) throw err;
+    // A row appeared between our `get` and our `create` — that is the racing writer we were trying to fence,
+    // and it won. Fall back into the normal path, which now has a row to CAS into a tombstone.
+    return shredSegment(ref, deps, { allowCleartext: true, op: 'dropSegment' });
+  }
 }
 
 /** What a shred is told: whether a cleartext segment may be tombstoned, which command's name its errors carry, and the sweep it serves. */
@@ -548,9 +695,22 @@ async function shredSegment(
 ): Promise<Shred | null> {
   const { allowCleartext, op = 'destroySegment', sweep } = options;
   const base = { segment: ref.segment, namespace: ref.namespace };
+  // Whether the row each swap of this call was sent against held wrappings, by the token the swap carries: the
+  // tombstone it leaves has that token as its `pointerId`, so a tombstone found with one of them is this call's own
+  // shred, and says whether it was a crypto-shred, which the tombstone itself does not.
+  const encryptedBy = new Map<Token, boolean>();
+  let sentEncrypted = false;
+  const tokens = writeTokens(deps.registry, (token) => void encryptedBy.set(token, sentEncrypted));
+  const ownShred = (row: RegistryRecord | null): Shred | null => {
+    if (row === null || row.status !== 'destroyed') return null;
+    const encrypted = encryptedBy.get(row.pointerId);
+    return encrypted === undefined
+      ? null
+      : { ...base, destroyed: true, cryptoShredded: encrypted, token: row.token };
+  };
   // A shred is never optional, so a row that readers keep writing the leases of does not wear its attempts out: `casRetry`
   // waits out a race lost to a lease write without using an attempt, up to the churn bound.
-  return casRetry(
+  const shred = casRetry(
     deps,
     ref,
     {
@@ -559,6 +719,11 @@ async function shredSegment(
         new WriteConflictError(`${op}: contention shredding "${ref.segment}" — retry`),
     },
     async (record) => {
+      // A swap of this call that landed and came back as a conflict (a client's replay that met another writer's write
+      // over the tombstone, or a registry's conflict that follows its own write): the row shows it, before anything
+      // else is asked of the row.
+      const own = ownShred(record);
+      if (own !== null) return own;
       // A sweep retires only the row it judged expired: one purged or destroyed meanwhile is not its to claim, and one
       // whose policy changed is not expired any more.
       if (
@@ -585,28 +750,76 @@ async function shredSegment(
         return { ...base, destroyed: false, cryptoShredded: false, reason: 'cleartext' };
       }
       const unmarked = sweep === undefined ? withoutSweepMark(record.retention) : null;
-      const tombstone = await deps.registry.compareAndSwap(ref, record.token, {
-        status: 'destroyed',
-        wrappedDeks: undefined, // ← the crypto-shred: the only copy of the DEK wrappings is gone
-        keyId: undefined,
-        // The current generation's cached count and metadata go with it: sealed, they cannot be opened without
-        // the wrappings; clear, they would outlive the segment on its tombstone.
-        summary: undefined,
-        // A tombstone holds nothing: a lease names a generation of a segment that now resolves none, and the ledger
-        // vouches for objects of a segment no read resolves, which the pointer staying put would otherwise keep.
-        knownGens: undefined,
-        leases: undefined,
-        // A sweep's mark, in this same write, so no other tombstone ever carries it: any other tombstone write removes
-        // one a restored or hand-edited row carried.
-        ...(sweep !== undefined
-          ? { retention: sweep.stamp(record.retention) }
-          : unmarked === null
-            ? {}
-            : { retention: unmarked }),
-      });
+      sentEncrypted = encrypted;
+      let tombstone: { readonly token: Token };
+      try {
+        tombstone = await deps.registry.compareAndSwap(
+          ref,
+          record.token,
+          tombstonePatch(record, sweep, unmarked),
+          tokens.options,
+        );
+      } catch (err) {
+        // A swap that got no answer may have landed, and what the caller is told, and what the audit trail records,
+        // has to follow what the row says. Without tokens (a registry that does not report them) nothing can be
+        // told, and the fault is thrown as it is.
+        if (!isTransientError(err) || tokens.sent === undefined) throw err;
+        const now = await readBack(() => deps.registry.get(ref), err, deps);
+        const landed = ownShred(now);
+        if (landed !== null) return landed;
+        // The row is as it was read: the swap did not land (or is still on its way, which the fence settles). A re-run
+        // is safe.
+        if (now !== null && now.token === record.token) throw err;
+        // Another writer moved the row on, so the swap can never land: decide again from the row as it is now.
+        const moved = new WriteConflictError(
+          `${op}: the row of "${ref.segment}" changed while its shred got no answer`,
+        );
+        moved.cause = err;
+        throw moved;
+      }
       // A genuine crypto-shred only when there were wrappings to drop; a cleartext opt-in tombstone leaves the
-      // Storage bytes readable, so it is not an irreversible destruction (and does not emit `segment.erase`).
+      // Storage bytes readable, so it destroys no key (and does not emit `segment.erase`).
       return { ...base, destroyed: true, cryptoShredded: encrypted, token: tombstone.token };
     },
   );
+  try {
+    return await shred;
+  } catch (err) {
+    // A swap of this call that landed on the last attempt and came back as a conflict is not contention: the row says
+    // so.
+    if (isWriteConflictError(err)) {
+      const own = ownShred(await deps.registry.get(ref).catch(() => null));
+      if (own !== null) return own;
+    }
+    throw err;
+  }
+}
+
+/** The patch that turns a row into a tombstone: the one shred write. */
+function tombstonePatch(
+  record: RegistryRecord,
+  sweep: SweepDrop | undefined,
+  unmarked: RegistryRecord['retention'] | null,
+): RegistryPatch {
+  return {
+    status: 'destroyed',
+    // ← the crypto-shred: the current row's DEK wrappings are gone (earlier versions and backups of the row keep
+    // theirs)
+    wrappedDeks: undefined,
+    keyId: undefined,
+    // The current generation's cached count and metadata go with it: sealed, they cannot be opened without
+    // the wrappings; clear, they would outlive the segment on its tombstone.
+    summary: undefined,
+    // A tombstone holds nothing: a lease names a generation of a segment that now resolves none, and the ledger
+    // vouches for objects of a segment no read resolves, which the pointer staying put would otherwise keep.
+    knownGens: undefined,
+    leases: undefined,
+    // A sweep's mark, in this same write, so no other tombstone ever carries it: any other tombstone write removes
+    // one a restored or hand-edited row carried.
+    ...(sweep !== undefined
+      ? { retention: sweep.stamp(record.retention) }
+      : unmarked === null
+        ? {}
+        : { retention: unmarked }),
+  };
 }

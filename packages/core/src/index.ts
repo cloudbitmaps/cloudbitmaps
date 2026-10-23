@@ -1,25 +1,27 @@
 /**
  * `@cloudbitmaps/core` — the codec-agnostic cloud engine behind the @cloudbitmaps family.
  *
- * Everything here is **independent of any bitmap codec**: the read engine, the SDK-free storage backends, the `.crbm`
+ * Everything here is **independent of any bitmap codec**: the read engine, the `.crbm`
  * format, the loaded store's write path (`loadSegment`: write, guard, publish, collect), encryption/crypto-shred, the registry,
  * the budget/consistency/eject machinery. Bitmaps are only ever constructed and combined through the
  * {@link CodecInterface} seam, so a *flavor* package (`@cloudbitmaps/roaring` today) supplies the codec and a
  * facade on top.
  *
- * **You normally install a flavor, not this package** — `pnpm add @cloudbitmaps/roaring` pulls this in
- * transitively and re-exports, by name, what an application uses, so `@cloudbitmaps/roaring` is the one name to
- * know. The engine, the standalone forms of the store's methods and the retry and budget internals stay here:
- * depend on `core` directly only when authoring a new flavor or a driver.
+ * **This entry is internal.** It is the engine `@cloudbitmaps/roaring` and the storage-driver packages import, and it is
+ * outside the stability promise: it can change in any release, and a change to it gets no CHANGELOG Breaking
+ * entry. Install `@cloudbitmaps/roaring` and a driver; `@cloudbitmaps/roaring` re-exports, by name, what an application
+ * uses. The public entry of this package is `@cloudbitmaps/core/driver-kit`, the contract for writing a driver.
+ *
+ * The drivers that need a Node builtin (the in-memory and local-filesystem backends, the in-process cipher and
+ * keystore) are exported by `@cloudbitmaps/core/node`, so nothing this entry reaches imports a `node:*` builtin.
  *
  * Nothing in here may import a flavor package — the dependency arrow is one-way (flavor → core), so core stays
  * publishable on its own and every codec reuses one driver set with zero duplication.
  */
 
 // ---------------------------------------------------------------------------------------------------
-// The flavor-author kit: the pieces a facade (codec + store wrapper) composes. These are *not* what an
-// application calls — an app uses the flavor's `CloudRoaring` facade — but a flavor/driver author needs them,
-// which is precisely core's audience.
+// The engine pieces a facade (codec + store wrapper) composes. These are *not* what an application calls: an app
+// uses the flavor's `CloudRoaring` facade.
 // ---------------------------------------------------------------------------------------------------
 export { SegmentEngine } from './core/engine';
 export type { EngineDeps, CombineOptions as EngineCombineOptions, IdRange } from './core/engine';
@@ -33,21 +35,18 @@ export { splitId } from './core/bit-route';
 export { mapWithConcurrency } from './core/concurrency';
 export { resolveBudget, resolvePerOpBudget, checkBudget, collectWithinBudget } from './core/budget';
 export { segmentExists, listSegments } from './core/discover';
+// The ref check the flavor's store runs before any call that takes a segment ref.
+export { refuseUnknownRefKeys } from './core/validate';
 export type { SegmentInfo } from './core/discover';
-// Driver-kit: the token shape a registry driver needs, and the key helpers the conformance fakes use.
-export type { Token } from './core/ports';
+// The key helper the conformance fakes use.
 export { segmentKey } from './core/keys';
 
 // ---------------------------------------------------------------------------------------------------
-// The public surface. An application reaches most of these through its flavor package, which re-exports the ones it
-// needs by name; the rest of this entry is the flavor-author kit above and the standalone forms of the store's methods.
+// What the flavor re-exports by name to applications, and the standalone forms of the store's methods that our own
+// packages call.
 // `isStorageBackend` tests the brand a backend class carries.
 export { isStorageBackend } from './core/ports';
 // ---------------------------------------------------------------------------------------------------
-// The two SDK-free backends: each states its location once, so the objects and the pointer cannot be
-// mismatched. Their cloud siblings ship in their own packages, where the SDK does.
-export { LocalFsStorage, MemoryStorage } from './drivers/backends';
-export type { LocalFsStorageOptions, MemoryStorageOptions } from './drivers/backends';
 // A storage source over the `.crbm` generations in an `IStorageDriver`.
 export { CrbmStorageChunkSource } from './core/crbm-storage-source';
 export type {
@@ -74,23 +73,23 @@ export type { PinnedAt } from './core/pinned-storage-source';
 // the one whose last step gets left out when it is composed by hand.
 export { judgeLoad, loadSegment, loadSegmentChunks } from './core/load';
 // A batch combine: many outputs, each an expression over named stored operands, computed in one chunk-ordered pass.
-// The store's `materializeMany` runs it; the free functions are for a flavor or driver author.
+// The store's `materializeMany` runs it.
 export { compileCombineMany, rebindCombineMany, runCombineMany } from './core/combine-many';
 export type {
-  CombineExpr,
   CombineManyDeps,
   CombineManyFeed,
-  CombineManyFeedRecord,
   CombineManyOperand,
-  CombineManyOperandStats,
   CombineManyOutcome,
   CombineManyOutput,
-  CombineManyOutputStats,
   CombineManyRequest,
   CombineManyRun,
-  CombineManyStats,
   CombineManyWrite,
   CompiledCombineMany,
+  Expr,
+  MaterializeManyFeedRecord,
+  MaterializeManyOperandStats,
+  MaterializeManyOutputStats,
+  MaterializeManyStats,
 } from './core/combine-many';
 export type {
   LoadDeps,
@@ -107,40 +106,14 @@ export { decodeSerialized } from './core/load-input';
 // and the one no automatic path performs — forward-only is right for a writer and wrong for an operator.
 export { listGenerations, rollbackSegment } from './core/rollback';
 export type { GenerationListDeps, GenerationEntry, RollbackResult } from './core/rollback';
-export { eraseIdFromSegment } from './core/erase-id';
-export type { EraseIdDeps, EraseIdResult } from './core/erase-id';
+export { eraseIdFromSegment, findIdUnderTombstone } from './core/erase-id';
+export type { EraseIdDeps, EraseIdResult, SearchDeps } from './core/erase-id';
 // The bitmap-codec seam — the engine is codec-agnostic behind these; roaring is the flagship.
 export type { CodecInterface, CodecBitmap, EncodedChunk } from './core/codec';
 export type { Clock, Entropy, Rng } from './core/determinism';
-export type {
-  StorageChunkSource,
-  IStorageDriver,
-  StorageCaps,
-  StorageDeleteOptions,
-  TailRead,
-  ChunkRef,
-  ChunkRead,
-  ReadChunksOptions,
-  SegmentRef,
-  GenKey,
-  IRegistryDriver,
-  StorageBackend,
-  RegistryRecord,
-  NewRegistryRecord,
-  RegistryPatch,
-  RegistryStatus,
-  RegistrySummary,
-  RegistryWriteOptions,
-  LeaseEntry,
-  KnownGeneration,
-  ClearRegistrySummary,
-  SealedRegistrySummary,
-  GenerationMetadata,
-  GenerationSummary,
-  RegCaps,
-  GovernanceMeta,
-  SegmentSize,
-} from './core/ports';
+// The driver ports and the registry's record types are exported from `@cloudbitmaps/core/driver-kit`, their one home;
+// these two are also what the flavor's own signatures name, so it re-exports them from here.
+export type { SegmentRef, GenerationMetadata } from './core/ports';
 export {
   CloudRoaringError,
   ValidationError,
@@ -155,43 +128,31 @@ export {
   LeaseExpiredError,
   LeaseLimitError,
   StaleOperandError,
-  // Copy-safe predicates. On an ordinary install `instanceof` holds everywhere — every package in the family
+  // Copy-safe classification. On an ordinary install `instanceof` holds everywhere — every package in the family
   // is published with `@cloudbitmaps/core` left external, so one copy of these classes is shared and you can
-  // catch them however you normally would. Prefer these where that stops being true and nothing here can
+  // catch them however you normally would. Prefer `errorKind` where that stops being true and nothing here can
   // control it: a consumer's bundler inlining core into two outputs, two majors resolved side by side, or an
-  // error crossing a worker or vm realm. Each matches a `Symbol.for` brand, which is the same symbol in every
+  // error crossing a worker or vm realm. It reads a `Symbol.for` brand, which is the same symbol in every
   // copy and every realm where a class object is not. The `instanceof` failure is silent — it simply stops
-  // matching — which is why library code that cannot see how it will be bundled should reach for these.
-  isCloudRoaringError,
-  isWriteConflictError,
-  isTransientError,
-  isNotFoundError,
-  isIntegrityError,
-  isValidationError,
-  isLeaseExpiredError,
-  isLeaseLimitError,
-  isStaleOperandError,
-  isUnsupportedError,
-  isCapabilityError,
-  isBudgetExceededError,
-  isKeyUnavailableError,
+  // matching — which is why library code that cannot see how it will be bundled should reach for it.
+  errorKind,
 } from './core/errors';
 
-// Encryption-at-rest: the injected crypto seams (`core/`, crypto-free) + the default in-process AES-256-GCM
-// implementation (`node:crypto`, outside core). KMS/Vault adapters are future optional packages against
-// `IKeystore`. See the encryption guide for key-management guidance.
-export type { Aead, AeadSealed, IKeystore, WrappedDek, CrbmCrypto } from './core/crypto';
+// Encryption-at-rest: the `.crbm` reader's crypto pair (`core/`, crypto-free). The default in-process AES-256-GCM
+// implementation needs `node:crypto`, so `@cloudbitmaps/core/node` exports it. The keystore port (`IKeystore`,
+// `Aead`, `AeadSealed`, `WrappedDek`) is exported from `@cloudbitmaps/core/driver-kit`; KMS/Vault adapters are
+// future optional packages against it. See the encryption guide for key-management guidance.
+export type { CrbmCrypto } from './core/crypto';
 // The AAD builder. NOT for an `Aead` implementor — they are handed the associated data. This is for the
 // other seam: `CrbmCrypto` requires an `aadFor` member, and `CrbmReader.open` takes one, so tooling that reads an
 // ENCRYPTED archive has to construct it. Without this the only way to do that is to re-derive an undocumented
 // byte layout, where a mistake is an `IntegrityError` indistinguishable from real corruption.
 export { aadFor } from './core/crypto';
-export { NodeAead, InProcessKeystore } from './drivers/crypto';
-export type { InProcessKeystoreOptions } from './drivers/crypto';
 
-// Crypto-shred erasure: delete a segment's key → its encrypted Storage bytes are unrecoverable. `dropSegment` is
-// the operational sibling: it deletes the objects, so it works on cleartext and actually reclaims the storage —
-// where crypto-shred makes bytes unreadable but leaves them billed.
+// Crypto-shred erasure: delete a segment's key from its current row → its encrypted Storage bytes are unrecoverable
+// once no retained copy of the row holds it. `dropSegment` is the operational sibling: it deletes the objects, so it
+// works on cleartext and actually reclaims the storage — where crypto-shred makes bytes unreadable but leaves them
+// billed.
 export { destroySegment, dropSegment, eraseNamespace } from './core/erasure';
 export type { DropDeps, DropResult, EraseDeps, DestroyResult } from './core/erasure';
 
@@ -219,6 +180,9 @@ export type { RetentionPolicy, RetentionDeps, SetRetentionResult } from './core/
 // Storage ordering is load-bearing and lives there). A call, never a daemon — the operator owns the heartbeat that
 // runs it.
 export { retireExpired } from './core/retention-sweep';
+// The first-run check behind `store.preflight()`, and the types of its answer.
+export { runPreflight } from './core/preflight';
+export type { PreflightCheck, PreflightDeps, PreflightResult } from './core/preflight';
 
 // `excludingReservedRows` is the filter a fleet-wide pass must apply — the due index stores its state AS
 // registry rows, so an unscoped `registry.list()` returns bookkeeping rows alongside real segments and a
@@ -242,6 +206,7 @@ export type {
 // Denial-of-wallet budget: per-op request ceiling → `BudgetExceededError`.
 export { DEFAULT_BUDGET } from './core/budget';
 export type { Budget, BudgetOption } from './core/budget';
+export type { ErrorKind } from './core/errors';
 
 // Cross-tier DR consistency check: `store.checkConsistency()` (or this function over your own storage +
 // registry drivers) detects a torn restore where `currentGen` points at a `.crbm` that isn't present.
@@ -284,7 +249,7 @@ export type { RetryingOptions } from './drivers/retry/retrying-chunk-source';
 export { CrbmReader } from './core/crbm/reader';
 export type { CrbmReaderOptions } from './core/crbm/reader';
 export { BufferReader } from './core/blob';
-export type { BlobReader, BlobSink } from './core/blob';
+export type { BlobReader } from './core/blob';
 
 // Observability: the injected metrics seam + a no-op default + a counting sink. Emit typed events
 // (storage/cache/retry/intersect/op) to your stack; see the observability guide.

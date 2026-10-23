@@ -22,6 +22,7 @@ const PKG = '@cloudbitmaps/roaring';
 const CORE = '@cloudbitmaps/core';
 const S3 = '@cloudbitmaps/s3';
 const TOOLS = '@cloudbitmaps/tools';
+const DRIVER_KIT = '@cloudbitmaps/core/driver-kit';
 /**
  * The packages whose whole job is to name a cloud SDK. Everything else must not.
  *
@@ -149,7 +150,9 @@ function assertSubpathsResolveWithoutExports(pkgDir) {
   const { readFileSync, existsSync } = require('node:fs');
   const root = path.join(__dirname, '..', 'packages', pkgDir);
   const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const subpaths = Object.keys(manifest.exports ?? {}).filter((k) => k !== '.');
+  const subpaths = Object.keys(manifest.exports ?? {}).filter(
+    (k) => k !== '.' && k !== './package.json', // the manifest is a file with no types
+  );
   if (subpaths.length === 0) return;
   const tv = manifest.typesVersions?.['*'] ?? {};
   const missing = [];
@@ -173,11 +176,335 @@ function assertSubpathsResolveWithoutExports(pkgDir) {
   console.log(`  subpaths resolve without exports: @cloudbitmaps/${pkgDir} (${subpaths.length})`);
 }
 
+/**
+ * A package ships only the declarations the TypeScript compiler loads for a consumer, and every one it loads is
+ * there.
+ *
+ * `scripts/build.mjs` prunes with its own walk (`scripts/lib/reachable-declarations.cjs`), and a walk cannot catch
+ * its own bug, so this does not reuse it. It builds one program that imports every `exports` entry of every
+ * package by name, under NodeNext, Bundler and Node10 resolution with `skipLibCheck` off, and fails on
+ *   (a) any diagnostic inside a package's `dist/` — a reachable declaration deleted by mistake shows as TS2307;
+ *   (b) any diagnostic in the probe itself — a lost entry shows there, as TS7016 or TS2307 on its import;
+ *   (c) any shipped `.d.ts` that no resolution mode loaded — a stray the prune missed;
+ *   (d) any loaded file outside this checkout. A worktree nested in another checkout can resolve a package
+ *       through the outer `node_modules`, so a lost entry would load the outer build's file and raise no
+ *       diagnostic; this rule turns that silent pass into a failure.
+ * It checks only the `typesVersions` range its own TypeScript version selects; the walk reads every range.
+ * It lives here, after the build, because it reads `dist/`; the test suite runs before the build in CI.
+ */
+function assertDeclarationsMatchWhatTscLoads() {
+  const fs = require('node:fs');
+  const ts = require('typescript');
+  const root = path.join(__dirname, '..');
+  const dists = packageDirs().map((d) => path.join(root, 'packages', d, 'dist'));
+  for (const dist of dists) {
+    if (!fs.existsSync(dist))
+      throw new Error(`${dist}: dist/ is missing, so its declarations cannot be checked.`);
+  }
+  const specs = packageDirs().flatMap((d) => entriesOf(d));
+  const probeText = specs.map((spec, i) => `export * as m${i} from '${spec}';`).join('\n');
+  // One key per file for every comparison: the compiler names files in its own form (forward slashes, and on
+  // Windows a drive letter in either case), the filesystem walk in the platform's, so both go through the canonical
+  // real path, lower-cased where the filesystem ignores case.
+  const key = (f) => {
+    let p;
+    try {
+      p = fs.realpathSync.native(f);
+    } catch {
+      p = path.resolve(f);
+    }
+    return process.platform === 'win32' ? p.toLowerCase() : p;
+  };
+  const distKeys = dists.map((d) => key(d) + path.sep);
+  const inDist = (f) => distKeys.some((d) => key(f).startsWith(d));
+  const modes = consumerModes(ts);
+  const loadedAnywhere = new Map(); // key -> the file name tsc gave
+  const rootKey = key(root) + path.sep;
+  const problems = [];
+  for (const [mode, [module, moduleResolution, ext]] of Object.entries(modes)) {
+    const probe = path.join(root, `__declarations_probe__${ext}`);
+    // tsc hands the host its own spelling of the probe's name (forward slashes on Windows): compare keys.
+    const probeKey = key(probe);
+    const isProbe = (f) => key(f) === probeKey;
+    const options = consumerOptions(ts, root, module, moduleResolution);
+    const host = ts.createCompilerHost(options, true);
+    const { fileExists, readFile, getSourceFile } = host;
+    host.fileExists = (f) => isProbe(f) || fileExists.call(host, f);
+    host.readFile = (f) => (isProbe(f) ? probeText : readFile.call(host, f));
+    host.getSourceFile = (f, ...rest) =>
+      isProbe(f)
+        ? ts.createSourceFile(f, probeText, rest[0], true)
+        : getSourceFile.call(host, f, ...rest);
+    const program = ts.createProgram([probe], options, host);
+    for (const sf of program.getSourceFiles()) {
+      if (isProbe(sf.fileName)) continue;
+      const k = key(sf.fileName);
+      loadedAnywhere.set(k, sf.fileName);
+      // A worktree nested in another checkout can resolve a missing entry through the outer checkout's node_modules,
+      // into ITS dist/, and then no diagnostic appears: a file from outside this checkout is a failure in itself.
+      if (!k.startsWith(rootKey))
+        problems.push(`[${mode}] loaded from outside this checkout: ${sf.fileName}`);
+    }
+    const diagnostics = [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+      ...program.getSyntacticDiagnostics(),
+      ...program.getSemanticDiagnostics(),
+    ].filter((d) => !d.file || isProbe(d.file.fileName) || inDist(d.file.fileName));
+    for (const d of diagnostics) {
+      const where = d.file ? path.relative(root, d.file.fileName) : '(program)';
+      problems.push(
+        `[${mode}] TS${d.code} ${where}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
+      );
+    }
+  }
+  const shipped = dists.flatMap((dist) => declarationFiles(dist).map((f) => path.join(dist, f)));
+  // A key that no longer matches would make the diagnostics filter above keep nothing from dist/, a silent pass.
+  const outside = shipped.filter((f) => !inDist(f));
+  if (outside.length > 0) {
+    throw new Error(
+      `smoke: path keys disagree; ${outside.length} shipped declaration(s) not seen inside a dist/`,
+    );
+  }
+  for (const file of shipped.filter((f) => !loadedAnywhere.has(key(f))).sort()) {
+    problems.push(`stray, loaded by no resolution mode: ${path.relative(root, file)}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `shipped declarations differ from what a consumer's compiler loads (${problems.length}):\n  ` +
+        problems.join('\n  '),
+    );
+  }
+  console.log(
+    `  shipped declarations == what tsc loads (nodenext, bundler, node10): ${shipped.length} file(s), ` +
+      `${specs.length} entries`,
+  );
+}
+
+/** The three ways a consumer's compiler resolves a package: `[module, moduleResolution, the probe's extension]`. */
+function consumerModes(ts) {
+  return {
+    nodenext: [ts.ModuleKind.NodeNext, ts.ModuleResolutionKind.NodeNext, '.mts'],
+    bundler: [ts.ModuleKind.ESNext, ts.ModuleResolutionKind.Bundler, '.mts'],
+    node10: [ts.ModuleKind.CommonJS, ts.ModuleResolutionKind.Node10, '.ts'],
+  };
+}
+
+/** A strict consumer's compiler options, `skipLibCheck` off, for one of `consumerModes`. */
+function consumerOptions(ts, root, module, moduleResolution) {
+  return {
+    noEmit: true,
+    strict: true,
+    skipLibCheck: false,
+    module,
+    moduleResolution,
+    target: ts.ScriptTarget.ES2022,
+    lib: ['lib.es2022.d.ts'],
+    types: ['node'],
+    typeRoots: [path.join(root, 'node_modules', '@types')],
+  };
+}
+
+/** Where the typed fixture lives, relative to the repository root. */
+const TYPED_SURFACE = path.join('tests', 'smoke', 'typed-surface.ts');
+
+/** The names `@cloudbitmaps/roaring` stopped exporting, which `tests/docs/retired-names.test.ts` holds to its own list. */
+const LEFT_THE_FLAVOR = path.join('tests', 'docs', 'left-the-flavor.json');
+
+/** The page whose block of derived port types is compiled whole, and the alias that marks the block. */
+const DERIVED_FORMS_PAGE = path.join('docs', 'guide', 'api-reference.md');
+const DERIVED_FORMS_MARK = "type Storage = CloudRoaringOptions['storage'];";
+
+/**
+ * The API reference's block of derived port types, as a probe that compiles it whole and holds each alias to the port
+ * its trailing comment names: `type Storage = CloudRoaringOptions['storage']; // StorageBackend | …` must be exactly that
+ * union of `@cloudbitmaps/core/driver-kit`'s types. `{ text, where(line) }`, or a problem when the block is not there.
+ */
+function derivedFormsProbe(root) {
+  const { derivedForms, pageText } = require('./doc-imports.cjs');
+  const blocks = derivedForms(pageText(root, DERIVED_FORMS_PAGE), DERIVED_FORMS_MARK);
+  if (blocks.length !== 1)
+    return {
+      problem: `${DERIVED_FORMS_PAGE}: ${blocks.length} blocks declare \`${DERIVED_FORMS_MARK}\`, not one`,
+    };
+  const { body, firstLine, aliases } = blocks[0];
+  const lines = body.split('\n');
+  if (aliases.length < 4)
+    return {
+      problem: `${DERIVED_FORMS_PAGE}:${firstLine}: the block holds ${aliases.length} aliases with their port, fewer than 4`,
+    };
+  const ports = [...new Set(aliases.flatMap((a) => a.port.match(/[A-Z][\w$]*/g) ?? []))].sort();
+  const checks = [
+    `import type { ${ports.join(', ')} } from '${DRIVER_KIT}';`,
+    'type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;',
+    ...aliases.map((a, i) => `export const __port_${i}: Same<${a.name}, ${a.port}> = true;`),
+  ];
+  // A diagnostic in the block is at its own line; one in a check at the line of the alias it checks.
+  const where = (line) =>
+    `${DERIVED_FORMS_PAGE}:${firstLine + (line < lines.length ? line : (aliases[line - lines.length - 1]?.line ?? 0))}`;
+  return { text: `${body}${checks.join('\n')}\n`, where };
+}
+
+/**
+ * What a reader copies compiles against the built packages, and the flavor's types are the ones the typed fixture
+ * names.
+ *
+ * Every import from a workspace package on the pages a reader copies samples from (the README, the guides, the package
+ * READMEs and the site; `scripts/doc-imports.cjs` finds them) is compiled on its own, and so are
+ * `tests/smoke/typed-surface.ts` and the API reference's block of derived port types, under NodeNext, Bundler and
+ * Node10 resolution with `skipLibCheck` off, as one program per mode resolving the packages by name, as a consumer
+ * does. It fails on
+ *   (a) any diagnostic in a page's import: a name the package does not export is TS2305 or TS2724, a specifier no
+ *       package declares TS2307; each is reported at the page and line the import starts on, and a name the flavor
+ *       stopped exporting is said to be one;
+ *   (b) a line that starts an import of a workspace package which does not parse, at its page and line;
+ *   (c) any diagnostic in the fixture: a kept type the flavor stops exporting, or a typed field that changes type;
+ *   (d) any diagnostic in the derived-forms block, an alias that is not exactly the port its comment names among them;
+ *   (e) a type `@cloudbitmaps/roaring` exports that the fixture does not name, so the fixture stays a list of all of
+ *       them, unless it is a name the flavor stopped exporting, which is reported as one to remove;
+ *   (f) fewer imports than a floor, so a scanner that stops matching fails rather than compiling nothing.
+ * The imports are compiled alone, not the samples around them. It lives here because it reads `dist/`.
+ */
+function assertDocImportsCompile() {
+  const fs = require('node:fs');
+  const ts = require('typescript');
+  const { docImportPages, docImports, pageText, unparsedImports } = require('./doc-imports.cjs');
+  const root = path.join(__dirname, '..');
+  const retired = new Set(JSON.parse(fs.readFileSync(path.join(root, LEFT_THE_FLAVOR), 'utf8')));
+  const pages = docImportPages(root).map((page) => ({ page, text: pageText(root, page) }));
+  const imports = pages.flatMap(({ page, text }) => docImports(text).map((i) => ({ page, ...i })));
+  const FLOOR = 50;
+  if (imports.length < FLOOR) {
+    throw new Error(
+      `smoke: found ${imports.length} imports in the docs, fewer than ${FLOOR}: the scan in scripts/doc-imports.cjs ` +
+        'stopped matching, or samples were removed; if they were removed on purpose, lower FLOOR in scripts/smoke.cjs',
+    );
+  }
+  const problems = pages.flatMap(({ page, text }) =>
+    unparsedImports(text).map(
+      (u) =>
+        `${page}:${u.line} starts an import of a workspace package that does not parse: ${u.text}`,
+    ),
+  );
+  const derived = derivedFormsProbe(root);
+  if (derived.problem !== undefined) problems.push(derived.problem);
+  const fixture = fs.readFileSync(path.join(root, TYPED_SURFACE), 'utf8');
+  /** A compiler message, and what to do when it names a name the flavor stopped exporting. */
+  const say = (message) => {
+    const name = [...message.matchAll(/'([A-Za-z_$][\w$]*)'/g)]
+      .map((m) => m[1])
+      .find((n) => retired.has(n));
+    return name === undefined
+      ? message
+      : `${message} (${name} left ${PKG}; ${LEFT_THE_FLAVOR} lists it, and tests/docs/retired-names.test.ts says what to use instead)`;
+  };
+  for (const [mode, [module, moduleResolution, ext]] of Object.entries(consumerModes(ts))) {
+    // One virtual file per import, so two pages importing one name do not collide, one for the fixture and one for the
+    // derived forms, each at the root so a package resolves by name through the root `node_modules`.
+    const virtual = new Map(); // path.resolve(file) -> { text, where(line) }
+    imports.forEach((imp, i) => {
+      virtual.set(path.resolve(root, `__doc_import_${i}__${ext}`), {
+        text: `${imp.statement}\n`,
+        where: (line) => `${imp.page}:${imp.line + line}`,
+      });
+    });
+    const fixtureFile = path.resolve(root, `__typed_surface__${ext}`);
+    virtual.set(fixtureFile, { text: fixture, where: (line) => `${TYPED_SURFACE}:${line + 1}` });
+    if (derived.text !== undefined)
+      virtual.set(path.resolve(root, `__derived_forms__${ext}`), {
+        text: derived.text,
+        where: derived.where,
+      });
+    const options = consumerOptions(ts, root, module, moduleResolution);
+    const host = ts.createCompilerHost(options, true);
+    const { fileExists, readFile, getSourceFile } = host;
+    const own = (f) => virtual.get(path.resolve(f));
+    host.fileExists = (f) => own(f) !== undefined || fileExists.call(host, f);
+    host.readFile = (f) => own(f)?.text ?? readFile.call(host, f);
+    host.getSourceFile = (f, ...rest) => {
+      const v = own(f);
+      return v !== undefined
+        ? ts.createSourceFile(f, v.text, rest[0], true)
+        : getSourceFile.call(host, f, ...rest);
+    };
+    const program = ts.createProgram([...virtual.keys()], options, host);
+    const diagnostics = [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+      ...program.getSyntacticDiagnostics(),
+      ...program.getSemanticDiagnostics(),
+    ].filter((d) => !d.file || own(d.file.fileName) !== undefined);
+    for (const d of diagnostics) {
+      const where = d.file
+        ? own(d.file.fileName).where(d.file.getLineAndCharacterOfPosition(d.start ?? 0).line)
+        : '(program)';
+      problems.push(
+        `[${mode}] ${where} TS${d.code}: ${say(ts.flattenDiagnosticMessageText(d.messageText, ' '))}`,
+      );
+    }
+    if (mode === 'nodenext')
+      problems.push(...typesTheFixtureLeavesOut(ts, program, fixtureFile, retired));
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `the docs' imports, the derived forms or the typed fixture do not compile against the built packages (${problems.length}):\n  ` +
+        problems.join('\n  '),
+    );
+  }
+  console.log(
+    `  docs' imports + derived forms + typed fixture compile (nodenext, bundler, node10): ${imports.length} import(s)`,
+  );
+}
+
+/**
+ * Each type `@cloudbitmaps/roaring` exports that the fixture's imports from it do not name: one to add to the fixture,
+ * or, when it is a name the flavor stopped exporting (`retired`), an export to remove.
+ */
+function typesTheFixtureLeavesOut(ts, program, fixtureFile, retired) {
+  const checker = program.getTypeChecker();
+  const sf = program.getSourceFile(fixtureFile);
+  const named = new Set();
+  let flavor;
+  for (const st of sf?.statements ?? []) {
+    if (!ts.isImportDeclaration(st) || st.moduleSpecifier.text !== PKG) continue;
+    flavor ??= checker.getSymbolAtLocation(st.moduleSpecifier);
+    const bindings = st.importClause?.namedBindings;
+    if (bindings !== undefined && ts.isNamedImports(bindings))
+      for (const el of bindings.elements) named.add((el.propertyName ?? el.name).text);
+  }
+  if (flavor === undefined) return [`${TYPED_SURFACE}: imports nothing from ${PKG}`];
+  const typesOnly = checker
+    .getExportsOfModule(flavor)
+    .filter((e) => {
+      const target = e.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(e) : e;
+      return (
+        (target.flags & ts.SymbolFlags.Type) !== 0 && (target.flags & ts.SymbolFlags.Value) === 0
+      );
+    })
+    .map((e) => e.name);
+  if (typesOnly.length < 50)
+    return [`${PKG}: only ${typesOnly.length} type exports read; the read is broken`];
+  return typesOnly
+    .filter((name) => !named.has(name))
+    .sort()
+    .map((name) =>
+      retired.has(name)
+        ? `${PKG} exports ${name}, a name it stopped exporting (${LEFT_THE_FLAVOR}); remove the export, and do not add it to ${TYPED_SURFACE}`
+        : `${TYPED_SURFACE}: does not name ${name}, a type ${PKG} exports; add it to the list`,
+    );
+}
+
 /** Every package directory in the workspace. */
 function packageDirs() {
   return require('node:fs')
     .readdirSync(path.join(__dirname, '..', 'packages'), { withFileTypes: true })
-    .filter((e) => e.isDirectory())
+    .filter(
+      (e) =>
+        e.isDirectory() &&
+        require('node:fs').existsSync(
+          path.join(__dirname, '..', 'packages', e.name, 'package.json'),
+        ),
+    )
     .map((e) => e.name)
     .sort();
 }
@@ -191,9 +518,9 @@ function entriesOf(pkgDir) {
     ),
   );
   const name = manifest.name;
-  return Object.keys(manifest.exports ?? { '.': null }).map((k) =>
-    k === '.' ? name : `${name}/${k.replace(/^\.\//, '')}`,
-  );
+  return Object.keys(manifest.exports ?? { '.': null })
+    .filter((k) => k !== './package.json') // a file, not a module: `assertManifestResolves` covers it
+    .map((k) => (k === '.' ? name : `${name}/${k.replace(/^\.\//, '')}`));
 }
 
 // The loaded store's whole write path in one call: `store.load()` encodes the ids into one immutable
@@ -223,7 +550,7 @@ async function exerciseCore(label, m) {
  * refusal is the `ValidationError` core exports: it takes core's public entry, external like every package's, so one
  * copy of core serves both.
  */
-function exerciseTools(label, tools, core, storageBytes) {
+function exerciseTools(label, tools, core, flavor, storageBytes) {
   for (const name of ['estimateCost', 'groundedReport', 'AWS_US_EAST_1_ONDEMAND']) {
     if (tools[name] == null) throw new Error(`${label}: ${TOOLS} is missing export ${name}`);
   }
@@ -236,7 +563,7 @@ function exerciseTools(label, tools, core, storageBytes) {
   } catch (e) {
     caught = e;
   }
-  if (!(caught instanceof core.ValidationError) || !core.isValidationError(caught))
+  if (!(caught instanceof core.ValidationError) || flavor.errorKind(caught) !== 'ValidationError')
     throw new Error(
       `${label}: ${TOOLS}'s refusal is not core's ValidationError, so it carries its own copy of core`,
     );
@@ -257,7 +584,7 @@ async function sizeThroughStat(m) {
  *
  * When two copies of the error classes are in play, a driver throws a *different* class object than the code
  * catching it would `instanceof`-check, and the check silently stops matching — defeating transient-retry
- * and publish-race handling with no error of its own. The brand-based predicates must classify the error
+ * and publish-race handling with no error of its own. The brand-based `errorKind` must classify the error
  * anyway. This asserts that against the BUILT packages, where the whole test suite — one source graph —
  * cannot see it. Trigger: the S3 backend validates its `prefix` synchronously in the constructor and
  * throws a ValidationError from its own copy.
@@ -267,21 +594,24 @@ async function sizeThroughStat(m) {
  * mismatch — replacing every `Symbol.for(…)` with `Symbol(…)` in the built chunk leaves a format check green.
  *
  * Nor the PACKAGE boundary: the build marks `@cloudbitmaps/*` external, and `assertPackagesShareOneCopy`
- * asserts one copy of core across the packages, so `instanceof` holds and the identity the predicates
- * defend is the one a normal install already has.
+ * asserts one copy of core across the packages, so `instanceof` holds and the identity `errorKind`
+ * defends is the one a normal install already has.
  *
- * So what these checks pin is that the predicates are WIRED UP across a real package boundary — that the
- * built `@cloudbitmaps/s3` throws something the built `@cloudbitmaps/core` classifies. They do NOT pin the
- * brand's registration: switching a `Symbol.for(…)` to a plain `Symbol(…)` does not turn them red. With one
- * shared copy of core the brand is a single module-level constant that the throwing class and the reading
- * predicate both close over, so symbol identity holds whether or not the symbol is registered, and every
+ * So what these checks pin is that `errorKind` is WIRED UP across a real package boundary — that the
+ * built `@cloudbitmaps/s3` throws something `errorKind` classifies, from the flavor and from driver-kit. They do NOT pin
+ * the brand's registration: switching a `Symbol.for(…)` to a plain `Symbol(…)` does not turn them red. With one
+ * shared copy of core the brand is a single module-level constant that the throwing class and `errorKind`
+ * both close over, so symbol identity holds whether or not the symbol is registered, and every
  * assertion below stays green. That property is asserted directly, against the global registry, in
- * `tests/core/error-predicates.test.ts` — which is where a claim a build cannot reproduce belongs.
+ * `tests/core/error-kind.test.ts` — which is where a claim a build cannot reproduce belongs.
  *
  * Keep both legs running anyway: a future build change that stops sharing the ESM chunk is then covered
  * without anyone remembering to add it.
  */
-function exerciseCrossBundleErrors(label, coreMod, driverMod, storeMod = coreMod) {
+function exerciseCrossBundleErrors(
+  label,
+  { core: coreMod, driver: driverMod, flavor: storeMod, driverKit },
+) {
   let caught;
   try {
     new driverMod.S3Storage({ bucket: 'b', region: 'us-east-1', prefix: '..' });
@@ -290,12 +620,31 @@ function exerciseCrossBundleErrors(label, coreMod, driverMod, storeMod = coreMod
   }
   if (caught === undefined)
     throw new Error(`${label}: expected a ValidationError from the /s3 bundle`);
-  if (!coreMod.isValidationError(caught) || !coreMod.isCloudRoaringError(caught)) {
+  // `errorKind` as the flavor exports it and as the driver kit does, the two a consumer and a driver author call.
+  for (const [from, errorKind] of [
+    ['the flavor', storeMod.errorKind],
+    ['driver-kit', driverKit.errorKind],
+  ]) {
+    if (errorKind(caught) !== 'ValidationError') {
+      throw new Error(
+        `${label}: errorKind from ${from} failed to classify a driver-bundle error — cross-bundle brand broken`,
+      );
+    }
+  }
+  console.log(`  cross-bundle errorKind OK: ${label}`);
+
+  // A registry driver's marked conflict is still a conflict to the flavor, and carries the registered mark a publish
+  // built from another copy of core reads.
+  const unsettled = driverKit.unsettledConflict('smoke');
+  if (
+    storeMod.errorKind(unsettled) !== 'WriteConflictError' ||
+    unsettled[Symbol.for('cloudbitmaps.error.unsettled-conflict')] !== true
+  ) {
     throw new Error(
-      `${label}: core predicates failed to classify a driver-bundle error — cross-bundle brand broken`,
+      `${label}: unsettledConflict from driver-kit is not a marked WriteConflictError`,
     );
   }
-  console.log(`  cross-bundle error predicates OK: ${label}`);
+  console.log(`  cross-bundle unsettledConflict OK: ${label}`);
 
   // Same boundary, second brand. A backend built in the driver bundle must be recognised by the store —
   // the whole reason the brand is a registered `Symbol.for` and not a class check or a module-local symbol.
@@ -328,7 +677,7 @@ function exerciseCrossBundleErrors(label, coreMod, driverMod, storeMod = coreMod
  * published `.d.ts` asserts an `extends` that is false at runtime. Nothing else notices —
  * lint, typecheck and the whole suite compile one source graph and cannot see it.
  *
- * The `Symbol.for` predicates stay the documented way to classify an error even so, because a consumer can
+ * `errorKind`, which reads the `Symbol.for` brands, stays the documented way to classify an error even so, because a consumer can
  * still end up with two copies through version skew between our packages, and there `instanceof` fails.
  */
 function assertPackagesShareOneCopy(coreMod, flavorMod, driverMod) {
@@ -372,6 +721,11 @@ function assertPackagesShareOneCopy(coreMod, flavorMod, driverMod) {
  *
  * The same sweep runs over every other package that is not a driver, `@cloudbitmaps/tools` among them.
  *
+ * THE BUILTIN HALF. Core's main entry names no cloud SDK AND imports no `node:*` builtin, so it loads where no builtin
+ * exists (a V8 isolate); `assertEntryBuiltinFree` holds that for core's main entry, `driver-kit` and the tools, by a
+ * specifier scan of every reachable built file and a load of the entry bundled for a platform with no builtin, in a
+ * context with web globals only. `@cloudbitmaps/core/node` is the one core entry that may reach a builtin.
+ *
  * WHAT IS NOT. The three driver packages, which name an SDK because that is what they are for. The boundary is
  * a package name, so this is a list of packages to skip rather than a path prefix to avoid, and core is
  * SDK-free unconditionally.
@@ -398,41 +752,67 @@ function declarationFiles(dist) {
   return out;
 }
 
-function assertEntrySdkFree(pkgDir) {
+/**
+ * Everything `entryFile` (a path relative to `dist`) can reach, followed TRANSITIVELY and through lazy `import()` as
+ * well as static `from`.
+ *
+ * One level of static imports would miss a chunk imported by a chunk, or a lazy `import()`; this walk keeps holding
+ * if either ever appears.
+ */
+function reachableFrom(dist, entryFile) {
   const { readFileSync, statSync } = require('node:fs');
+  const read = (f) => readFileSync(path.join(dist, f), 'utf8');
+  const seen = new Set();
+  const queue = [entryFile];
+  while (queue.length > 0) {
+    const rel = queue.shift();
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    for (const spec of allSpecifiers(read(rel))) {
+      const next = path.normalize(path.join(path.dirname(rel), spec));
+      // Stay inside dist/, and only follow real files. Without the first check a stray `../package.json`
+      // would be read and reported as a leak, naming the SDKs in `peerDependencies` — an accusation about
+      // a file that is not even shipped. Without the second, a directory specifier passes `existsSync`
+      // and then throws EISDIR out of `readFileSync`, which names no gate and no cause.
+      if (next.startsWith('..')) continue;
+      if (!statSync(path.join(dist, next), { throwIfNoEntry: false })?.isFile()) continue;
+      queue.push(next);
+    }
+  }
+  return [...seen];
+}
+
+/** The built file of each `exports` entry of a package, relative to `dist` and with forward slashes. */
+function distEntryFilesOf(pkgDir) {
+  const manifest = JSON.parse(
+    require('node:fs').readFileSync(
+      path.join(__dirname, '..', 'packages', pkgDir, 'package.json'),
+      'utf8',
+    ),
+  );
+  return Object.entries(manifest.exports ?? {})
+    .filter(([key]) => key !== './package.json') // a file, not a built entry
+    .map(([key, target]) => ({
+      key,
+      file: path.posix.normalize(target.default).replace(/^dist\//, ''),
+    }));
+}
+
+function assertEntrySdkFree(pkgDir) {
+  const { readFileSync } = require('node:fs');
   const dist = path.join(__dirname, '..', 'packages', pkgDir, 'dist');
   const read = (f) => readFileSync(path.join(dist, f), 'utf8');
 
-  // Everything the main entry can reach, followed TRANSITIVELY and through lazy `import()` as well as
-  // static `from`.
-  //
-  // One level of static imports would miss a chunk imported by a chunk, or a lazy `import()`; this walk keeps
-  // holding if either ever appears. Neither does today: there is not one dynamic import in either package's
-  // source, which is why both entries report 2 reachable modules.
-  //
   // Scoping is a package boundary rather than a chunk boundary: an SDK lives in a driver PACKAGE, which this
   // walk never enters, so there is no driver-only chunk inside core or the flavor for it to have to avoid.
-  const reachable = (entry) => {
-    const seen = new Set();
-    const queue = [entry];
-    while (queue.length > 0) {
-      const rel = queue.shift();
-      if (seen.has(rel)) continue;
-      seen.add(rel);
-      for (const spec of allSpecifiers(read(rel))) {
-        const next = path.normalize(path.join(path.dirname(rel), spec));
-        // Stay inside dist/, and only follow real files. Without the first check a stray `../package.json`
-        // would be read and reported as a leak, naming the SDKs in `peerDependencies` — an accusation about
-        // a file that is not even shipped. Without the second, a directory specifier passes `existsSync`
-        // and then throws EISDIR out of `readFileSync`, which names no gate and no cause.
-        if (next.startsWith('..')) continue;
-        if (!statSync(path.join(dist, next), { throwIfNoEntry: false })?.isFile()) continue;
-        queue.push(next);
-      }
-    }
-    return [...seen];
-  };
-  const entryGraph = reachable('index.js');
+  const indexGraph = reachableFrom(dist, 'index.js');
+  // Every entry, not `index.js` alone: a subpath such as core's `/node` holds code the flavor loads at run time.
+  const entryGraph = [
+    ...new Set([
+      ...indexGraph,
+      ...distEntryFilesOf(pkgDir).flatMap((e) => reachableFrom(dist, e.file)),
+    ]),
+  ];
 
   // `chunkNames: 'chunk-[hash]'` in scripts/build.mjs is an undocumented contract with the literal below.
   // Rename it there and this walk would quietly cover less, so make that loud instead.
@@ -442,7 +822,7 @@ function assertEntrySdkFree(pkgDir) {
   // file already covers the whole reachable graph. Requiring a chunk unconditionally would turn every
   // single-entry package — the flavor is one — into a false alarm saying the build had stopped splitting.
   const entryCount = entriesOf(pkgDir).length;
-  if (entryCount > 1 && !entryGraph.some((f) => path.basename(f).startsWith('chunk-'))) {
+  if (entryCount > 1 && !indexGraph.some((f) => path.basename(f).startsWith('chunk-'))) {
     throw new Error(
       `@cloudbitmaps/${pkgDir}: dist/index.js reaches no ./chunk-* file although the package declares ` +
         `${entryCount} entries, so the chunk walk covers nothing. Either the build stopped splitting, or ` +
@@ -455,17 +835,117 @@ function assertEntrySdkFree(pkgDir) {
     if (hits.length > 0) {
       throw new Error(
         `@cloudbitmaps/${pkgDir}: dist/${file} names a cloud SDK (${hits.join(', ')}).\n` +
-          `  The main entry must stay SDK-free so \`npm i\` pulls only the backends a consumer actually uses.\n` +
+          `  An entry outside a driver package must stay SDK-free so \`npm i\` pulls only the backends a consumer actually uses.\n` +
           `  A driver is reached ONLY through its own package (@cloudbitmaps/s3, /gcs, /azure-blob), and the\n` +
-          `  main entry must not name the SDK at all — not statically, not via \`import()\`, not in a type.\n` +
-          `  If a main-entry module needs driver behaviour, put the behaviour behind a port in core/ports and\n` +
+          `  no such entry may name the SDK at all — not statically, not via \`import()\`, not in a type.\n` +
+          `  If a module of such an entry needs driver behaviour, put the behaviour behind a port in core/ports and\n` +
           `  let the caller inject a driver they imported themselves.`,
       );
     }
   }
   console.log(
-    `  main entry SDK-free: @cloudbitmaps/${pkgDir} ` +
+    `  entries SDK-free: @cloudbitmaps/${pkgDir} ` +
       `(${entryGraph.length} reachable module(s), ${declarationFiles(dist).length} .d.ts)`,
+  );
+}
+
+/**
+ * The built entries that must load where no Node builtin exists (a V8 isolate): core's main entry and `driver-kit`, and
+ * the offline tools. `@cloudbitmaps/core/node` is the one core entry that may reach a builtin, and is not listed.
+ */
+const RUNTIME_NEUTRAL_ENTRIES = [
+  ['core', 'index.js'],
+  ['core', 'driver-kit.js'],
+  ['tools', 'index.js'],
+];
+
+/** The import specifier of a built entry file: `index.js` is the package, any other is a subpath of it. */
+function specifierOfEntry(pkgDir, entryFile) {
+  const name = `@cloudbitmaps/${pkgDir}`;
+  return entryFile === 'index.js' ? name : `${name}/${entryFile.replace(/\.js$/, '')}`;
+}
+
+/**
+ * Hard invariant 7, the builtin half, against the BUILT files: no module `entryFile` reaches names a `node:*`
+ * specifier, and the entry, bundled for a platform with no builtin, loads in a context holding web globals only and
+ * exposes exactly the names the real entry does. Each layer catches what the other cannot; see `builtin-free.cjs`.
+ */
+async function assertEntryBuiltinFree(pkgDir, entryFile) {
+  const { readFileSync } = require('node:fs');
+  const { findBuiltinSpecifiers, loadWithoutNode } = require('./builtin-free.cjs');
+  const dist = path.join(__dirname, '..', 'packages', pkgDir, 'dist');
+  const specifier = specifierOfEntry(pkgDir, entryFile);
+  const graph = reachableFrom(dist, entryFile);
+  for (const file of graph) {
+    const hits = findBuiltinSpecifiers(readFileSync(path.join(dist, file), 'utf8'));
+    if (hits.length > 0) {
+      throw new Error(
+        `${specifier}: dist/${file} imports a Node builtin (${hits.join(', ')}).\n` +
+          `  A module ${specifier} reaches imports a Node builtin, so it does not load where no builtin exists.\n` +
+          (pkgDir === 'core'
+            ? `  Export it from @cloudbitmaps/core/node (or put it behind a port), never from this entry.`
+            : `  Use an injected seam instead; @cloudbitmaps/${pkgDir} may not import a builtin or core's /node.`),
+      );
+    }
+  }
+  const { exports: loaded } = await loadWithoutNode(path.join(dist, entryFile));
+  const real = Object.keys(await import(specifier)).sort();
+  if (JSON.stringify([...loaded].sort()) !== JSON.stringify(real)) {
+    throw new Error(
+      `${specifier}: the bundle loaded with no Node builtin exposes ${loaded.length} export(s), the real entry ` +
+        `${real.length}, so the neutral load did not cover the whole entry.`,
+    );
+  }
+  console.log(
+    `  entry builtin-free: ${specifier} (${graph.length} reachable module(s), ` +
+      `loads with no Node builtin, ${loaded.length} exports)`,
+  );
+}
+
+/**
+ * Every `exports` entry of a gated package is on the list, but core's `./node`, so a new subpath cannot skip the gate
+ * unnoticed.
+ */
+function assertRuntimeNeutralCoversGatedPackages() {
+  for (const pkgDir of [...new Set(RUNTIME_NEUTRAL_ENTRIES.map(([pkg]) => pkg))]) {
+    const wanted = distEntryFilesOf(pkgDir)
+      .filter(({ key }) => !(pkgDir === 'core' && key === './node'))
+      .map(({ file }) => file)
+      .sort();
+    const listed = RUNTIME_NEUTRAL_ENTRIES.filter(([pkg]) => pkg === pkgDir)
+      .map(([, file]) => file)
+      .sort();
+    if (JSON.stringify(wanted) !== JSON.stringify(listed)) {
+      throw new Error(
+        `RUNTIME_NEUTRAL_ENTRIES lists @cloudbitmaps/${pkgDir} entries [${listed.join(', ')}] but its manifest ` +
+          `exports [${wanted.join(', ')}] (core's ./node aside). Add the new entry to the list, so it is checked to ` +
+          `load with no Node builtin.`,
+      );
+    }
+  }
+}
+
+/**
+ * No declaration the flavor ships imports the `roaring` package, so no public signature can name one of its types.
+ * `deserializePortable` returns the library's own `ReadonlyBitmap`; a signature that named `roaring`'s class again
+ * would put `import ... from 'roaring'`, or a `/// <reference types="roaring" />` directive, back into the emitted
+ * `.d.ts`, and a consumer without that package's types would see `any`.
+ */
+function assertNoRoaringTypesInDeclarations(pkgDir) {
+  const { readFileSync } = require('node:fs');
+  const { namesPackage } = require('./dts-specifiers.cjs');
+  const dist = path.join(__dirname, '..', 'packages', pkgDir, 'dist');
+  const files = declarationFiles(dist);
+  for (const file of files) {
+    if (namesPackage(readFileSync(path.join(dist, file), 'utf8'), 'roaring')) {
+      throw new Error(
+        `@cloudbitmaps/${pkgDir}: dist/${file} imports the \`roaring\` package. No public signature may name one ` +
+          `of its types: return the library's own type (see \`ReadonlyBitmap\`).`,
+      );
+    }
+  }
+  console.log(
+    `  no roaring import in the shipped declarations: @cloudbitmaps/${pkgDir} (${files.length} .d.ts)`,
   );
 }
 
@@ -533,7 +1013,31 @@ function assertRanLikeDirect(bin, how, viaLink, direct, out) {
   }
 }
 
+/**
+ * The family ships as one set, and every package can be found by `require.resolve('<name>/package.json')`.
+ *
+ * The manifest rules are in `scripts/lib/family-manifest.cjs` (the tarball scan applies the same rules to the
+ * packed manifests); this adds the check that the resolution works through the package name, the way a
+ * consumer's tool does it.
+ */
+function assertManifestResolves(pkgDir, familyNames) {
+  const { readFileSync } = require('node:fs');
+  const { manifestProblems } = require('./lib/family-manifest.cjs');
+  const file = path.join(__dirname, '..', 'packages', pkgDir, 'package.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  const problems = manifestProblems(manifest, familyNames, { source: true });
+  const resolved = require.resolve(`${manifest.name}/package.json`);
+  if (require('node:fs').realpathSync(resolved) !== require('node:fs').realpathSync(file)) {
+    problems.push(`${manifest.name}/package.json resolves to ${resolved}, not ${file}`);
+  }
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+  console.log(`  manifest OK: ${manifest.name}`);
+}
+
 async function main() {
+  // First, so a lost or stray declaration is reported by the compiler, not by the narrower checks below.
+  assertDeclarationsMatchWhatTscLoads();
+  assertDocImportsCompile();
   for (const pkgDir of packageDirs()) {
     for (const specifier of entriesOf(pkgDir)) {
       await import(specifier); // ESM `import` condition
@@ -556,25 +1060,57 @@ async function main() {
     'esm',
     await import(TOOLS),
     await import(CORE),
+    await import(PKG),
     await sizeThroughStat(await import(PKG)),
   );
-  exerciseTools('cjs', require(TOOLS), require(CORE), await sizeThroughStat(require(PKG)));
+  exerciseTools(
+    'cjs',
+    require(TOOLS),
+    require(CORE),
+    require(PKG),
+    await sizeThroughStat(require(PKG)),
+  );
 
   // Same-package legs: cheap consistency, and cover for a future build that stops sharing the ESM chunk.
-  exerciseCrossBundleErrors('esm', await import(CORE), await import(S3), await import(PKG));
-  exerciseCrossBundleErrors('cjs', require(CORE), require(S3), require(PKG));
+  exerciseCrossBundleErrors('esm', {
+    core: await import(CORE),
+    driver: await import(S3),
+    flavor: await import(PKG),
+    driverKit: await import(DRIVER_KIT),
+  });
+  exerciseCrossBundleErrors('cjs', {
+    core: require(CORE),
+    driver: require(S3),
+    flavor: require(PKG),
+    driverKit: require(DRIVER_KIT),
+  });
   // The leg that can actually fail: two separately bundled packages, each with its own class copy.
   assertPackagesShareOneCopy(require(CORE), require(PKG), require(S3));
+  const familyNames = packageDirs().map(
+    (d) =>
+      JSON.parse(
+        require('node:fs').readFileSync(
+          path.join(__dirname, '..', 'packages', d, 'package.json'),
+          'utf8',
+        ),
+      ).name,
+  );
   for (const pkgDir of packageDirs()) {
+    assertManifestResolves(pkgDir, familyNames);
     // The SDK sweep skips the driver packages — naming an SDK is what they exist for. The specifier check
     // does not: they publish `.d.ts` like everything else.
     if (!DRIVER_PACKAGES.includes(pkgDir)) assertEntrySdkFree(pkgDir);
+    if (pkgDir === 'roaring') assertNoRoaringTypesInDeclarations(pkgDir);
     assertDtsSpecifiers(pkgDir);
     assertSubpathsResolveWithoutExports(pkgDir);
   }
+  assertRuntimeNeutralCoversGatedPackages();
+  for (const [pkgDir, entryFile] of RUNTIME_NEUTRAL_ENTRIES) {
+    await assertEntryBuiltinFree(pkgDir, entryFile);
+  }
 
   console.log(
-    'smoke: ESM + CJS import (via exports map) + roaring round-trip + cross-bundle errors + SDK-free entries OK',
+    'smoke: ESM + CJS import (via exports map) + roaring round-trip + cross-bundle errors + SDK-free and builtin-free entries OK',
   );
 }
 

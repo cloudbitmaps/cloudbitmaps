@@ -59,9 +59,34 @@ export const HEAVY_SIZES = {
   },
   /** Native bitmaps measured per chunk cardinality, one fresh process each; only the 3,000 and 20,000 cases use it. */
   combineLedgerSamples: { full: 8_000, reduced: 4_000, file: 'core/combine-ledger.test.ts' },
+  /** Seeded interleavings of an erasure and the loads in flight, checked for the erased id served after `erased: true`. */
+  eraseFenceFuzzRuns: {
+    full: 40_000,
+    reduced: 1_000,
+    file: 'core/erase-fence-fuzz.property.test.ts',
+  },
+  /** Ids in the largest of the sorted load's three heap tiers (the other two are a tenth and a hundredth of it). */
+  sortedLoadHeapIds: {
+    full: 10_000_000,
+    reduced: 1_000_000,
+    file: 'core/load-sorted-heap.test.ts',
+  },
+  /** Cases for each property of the codec oracle (sets, combines, operation sequences; the several-chunk one runs half). */
+  codecOracleProperties: { full: 200, reduced: 40, file: 'roaring/codec-oracle.test.ts' },
+  /** Subsets the codec oracle tries in each small window: 2^16 at full strength, 2^12 on a pull request. */
+  codecOracleSubsets: { full: 65_536, reduced: 4_096, file: 'roaring/codec-oracle.test.ts' },
+  /** Mutated payloads the hostile-bytes fuzz holds every codec to the structural check on. */
+  codecOracleMutations: {
+    full: 100_000,
+    reduced: 10_000,
+    file: 'roaring/codec-oracle-hostile.test.ts',
+  },
 } as const;
 
 export type HeavyName = keyof typeof HEAVY_SIZES;
+
+/** The environment assignment that gives a command the full size, for a line that tells a reader how to replay a run. */
+export const FULL_STRENGTH_ASSIGNMENT = 'CB_TEST_STRENGTH=full';
 
 /** Whether this run is the full-strength one. Read once, here, at import. */
 export const FULL_STRENGTH: boolean = (() => {

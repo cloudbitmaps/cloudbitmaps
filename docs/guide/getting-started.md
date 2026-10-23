@@ -11,26 +11,46 @@ New to the words? [The words these docs use](#the-words-these-docs-use) is at th
 
 ## Install
 
-In a new folder, run `pnpm init` (or `npm init -y`). On npm 12 and pnpm 10 and later, a dependency's install script
-runs only if you allow it, and `roaring` needs its one script to fetch its native binary, so add these two keys to that
-`package.json` before you install:
+In a new folder, run `pnpm init` (or `npm init -y`). Newer clients run a dependency's install script only if you allow
+it, and `roaring` needs its one script to fetch its native binary, so allow it before you install:
 
-```json
-{ "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }
-```
+- **npm 12:** add this to `package.json`. npm 11 runs the script but warns until you allow it the same way.
 
-npm 11 runs the script but warns until you allow it the same way; pnpm 9 needs nothing extra. Then:
+  ```json
+  { "allowScripts": { "roaring": true } }
+  ```
+
+- **pnpm 11 and later:** put this in a `pnpm-workspace.yaml` beside the `package.json`. Those versions no longer read
+  the `package.json` `pnpm` key (they warn about it on every command), so leave it out.
+
+  ```yaml
+  allowBuilds:
+    roaring: true
+  ```
+
+- **pnpm 10:** add this to `package.json`.
+
+  ```json
+  { "pnpm": { "onlyBuiltDependencies": ["roaring"] } }
+  ```
+
+- **pnpm 9:** nothing extra.
+
+Then:
 
 ```bash
 pnpm add @cloudbitmaps/roaring              # the store; includes in-memory and local-disk backends
-pnpm add @cloudbitmaps/s3                   # only when you move to S3 (or /gcs, or /azure-blob)
+pnpm add @cloudbitmaps/s3                   # only when you move to S3 (or /gcs, or /azure-blob); give it the version @cloudbitmaps/roaring is at
 ```
 
-If you installed before adding the keys, the install exited 0 and the package throws at `import`: add them, then run
+Install the same version of every `@cloudbitmaps/*` package. The six release together at one version, and each one pins the exact version of `@cloudbitmaps/core` it was built with, so a flavor and a driver of different versions are two copies of `core`. A mix, such as a later `pnpm add @cloudbitmaps/s3` run beside an older `roaring`, installs with no warning and puts two copies of `core` in your tree. `new CloudRoaring({ storage: new S3Storage(...) })` then fails to compile with `TS2322 ... Property '[STORAGE_BACKEND_BRAND]' is missing`, and `instanceof` does not hold across the copies (`errorKind(err)` still classifies an error). `npm ls @cloudbitmaps/core` shows the copies; `pnpm up --latest '@cloudbitmaps/*'`, or `npm install @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z` with the same `X.Y.Z`, aligns them. Mixed minor versions always did this; mixed patch versions now do too.
+
+If you installed before allowing it, the package throws at `import` (the install exited 0, or 1 on pnpm 11 and later): allow it, then run
 `pnpm rebuild roaring` (or `npm rebuild roaring`) to run the script that was skipped.
 
 `@cloudbitmaps/roaring` is the package you import from. `@cloudbitmaps/core` is the engine underneath; it arrives on
-its own and you never install or import it. Install one copy of `@cloudbitmaps/roaring` in a process; a combine
+its own, and you install or import it only to name a driver port's type, such as `IStorageDriver`, which
+`@cloudbitmaps/core/driver-kit` exports ([the storage interfaces](api-reference.md#the-storage-interfaces-used-to-type-storage--registry)). Install one copy of `@cloudbitmaps/roaring` in a process; a combine
 refuses a segment of another store, and a segment of another copy always belongs to another store.
 
 The packages are **ES modules only and need Node 22.12 or later.** Use `import`. `require()` works too, on the same
@@ -93,8 +113,10 @@ await store.load({ segment: 'active-this-week' }, [1, 2, 3]);
 // A new process that opens the same folder reads the same set.
 ```
 
-`LocalFsStorage` creates its files owner-only (`0600`) and its directories `0700`, whatever the process umask, so another user of the machine cannot read or list your segments; a missing parent of the root is created with the default mode, an existing directory keeps the mode it has, a registry row is always rewritten `0600`, and Windows ignores modes. It is for one process on one folder: two processes on the same folder do not protect each other from
-writing at once. Use it for a laptop, a test or a single CI job. For anything shared, use a bucket.
+`LocalFsStorage` creates its files owner-only (at most `0600`) and its directories at most `0700`: the process umask can only narrow them, so another user of the machine cannot read or list your segments; a missing parent of the root is created with the default mode, an existing directory keeps the mode it has, a registry row is always rewritten owner-only, and Windows ignores modes. It is for one process on one folder: two processes on the same folder do not protect each other from
+writing at once. Use it for a laptop, a test or a single CI job. For anything shared, use a bucket. A delete removes the file and
+leaves its directory, so a dropped namespace, and the preflight probe's `cbm.due.preflight` folder, stay as empty
+directories.
 
 Names keep their case, but a case-insensitive filesystem (the macOS and Windows default) would open one file for
 `TenantA` and `tenanta`. `LocalFsStorage` compares the name it finds on disk exactly, so there a name in another case
@@ -135,7 +157,9 @@ Three things to know:
   refused unless you pass `allowEmpty: true`. The reasons are listed in
   [Loading in depth](loading.md#when-a-load-is-refused).
 - **A load is a batch job, not a request handler.** It holds the whole set in memory and uses a core for a moment.
-  Run it from a scheduled job, a queue consumer or a short-lived container, and keep the request path for reads.
+  Run it from a scheduled job, a queue consumer or a short-lived container, and keep the request path for reads. Ids
+  that already ascend can load with `sorted: true`, which holds one chunk and the writer's index instead
+  ([what a load accepts](loading.md#what-a-load-accepts)).
 - **There is no `create`.** `store.exists({ segment })` answers "has this segment been loaded?" with one registry
   read, and `store.segments()` streams what the registry holds as an async iterable:
   `for await (const s of store.segments()) console.log(s.segment)`. Do not keep your own list of names.
@@ -269,16 +293,28 @@ const storage = new AzureBlobStorage({
 One bucket (or container) and one prefix is the whole deployment: the generations, the pointers and the wrapped
 keys of encrypted segments all live there. There is no second service to run.
 
+- **Run `await store.preflight()` once, before the first load.** It reads the registry, writes one small probe object,
+  tries to write the same key again, reads the object back, lists it, deletes it, and asks the backend to check the
+  bucket's lifecycle rules, then answers `{ ok, checks }`, with all seven checks listed and each one `ok`, `problem` or
+  `unchecked` with a sentence saying why. It never throws over a finding, so print the checks that are not `ok`. It is
+  about seven requests (eight on Azure Blob, and on a first run on GCS, where the eighth is a second listing, the check that the bucket
+  exists): two writes, a delete and the rest reads and one listing, on the store's own credentials. [Check the setup with `store.preflight()`](production.md#check-the-setup-with-storepreflight)
+  says what each check proves, and [what it does not check](production.md#what-preflight-does-not-check) is one list.
 - **The credentials need five S3 actions**, `s3:ListBucket` among them: [Permissions](production.md#permissions) lists them, and which resource each one goes on.
+  Preflight exercises four of them (list, get, put and delete) and not `s3:AbortMultipartUpload`.
 - **S3 needs a service that honors conditional writes** (`If-None-Match: *` and `If-Match`): AWS S3, and MinIO,
   which the test suite runs against. Another S3-compatible service must honor both headers, or a write-once
-  generation can be overwritten without an error. It must also be strongly consistent: a read or a listing made after
+  generation can be overwritten without an error. Preflight proves the first, by a second write to one key that must be
+  refused, and cannot prove `If-Match` on the registry's compare-and-swap. The service must also be strongly consistent: a read or a listing made after
   a write or a delete returns sees it. A rollback reads the target's footer once after moving the pointer and takes a
   read that succeeds as proof the object is there, and an erasure's check that no generation still holds the id, a
-  drop's `generationsRemaining` and the retention sweep prove a delete by listing. Check yours.
+  drop's `generationsRemaining` and the retention sweep prove a delete by listing. Preflight checks a read and a listing
+  right after a write, and not after a delete. Check yours.
 - **If you pass your own `client`, use `@aws-sdk/client-s3` 3.700.0 or later.** Older versions drop a conditional
   header they do not model, without an error: they overwrite an existing object, which loses a published generation,
-  or send the registry's compare-and-swap unconditionally. If your own code imports the SDK, to build that `client`, add it to your own `package.json` too: pnpm does not let your code import a dependency of a dependency. `S3Storage` builds its own client from the usual credential chain when you do not pass one.
+  or send the registry's compare-and-swap unconditionally. The registry refuses such an SDK on the first registry write it would send without its precondition. Preflight shows an
+  SDK of 3.640.0 or older as a `write-once` problem, but cannot see one from 3.641.0 to 3.699.0, which keeps `If-None-Match` but drops
+  `If-Match`: its registry check is read-only, so this floor stays yours to check. If your own code imports the SDK, to build that `client`, add it to your own `package.json` too: pnpm does not let your code import a dependency of a dependency. `S3Storage` builds its own client from the usual credential chain when you do not pass one.
 - **GCS and Azure Blob** pass the same conformance suites as S3 and sit outside the validated envelope, which covers
   S3 storage only. They are the right choice if you are on that cloud, but you are an early user. The
   [roadmap](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt) states the exact claim.
@@ -296,7 +332,7 @@ one row per item, each linking to the detail.
 - **An error from the library.** Every error says whether to fix your call, retry, or look at the data. The
   [errors table](api-reference.md#errors-typed--you-catch-these) lists each one with what to do.
 - **A load returned `published: false`.** Read `result.reason`:
-  [when a load is refused](loading.md#when-a-load-is-refused).
+  [when a load is refused](correctness.md#when-a-load-is-refused).
 - **The install or the first `import` fails**, or Node prints a deprecation warning: see
   [Troubleshooting](#troubleshooting) below.
 - **Timeouts and retries.** <a id="6-reliability-retries-backoff--timeouts"></a>Reads retry by themselves, and a write is
@@ -308,18 +344,19 @@ one row per item, each linking to the detail.
 
 ### `Cannot find module './build/Release/roaring.node'` after a successful install
 
-The install **exits 0** and the package is then unusable at runtime. Three ways to get here. Two skip `roaring`'s
-install script, and on **pnpm 10 the plain install is one of them**, with no flag of your own:
+The package is unusable at runtime, and on npm 12 and pnpm 10 the install still exits 0. Three ways to get here. Two skip
+`roaring`'s install script, and on **pnpm 10 and later the plain install is one of them**, with no flag of your own:
 
 ```
 $ npm i @cloudbitmaps/roaring             # npm 12+: warns that roaring's install script was blocked, exits 0
-$ pnpm add @cloudbitmaps/roaring          # pnpm 10+: warns "Ignored build scripts: roaring", exits 0
+$ pnpm add @cloudbitmaps/roaring          # pnpm 10: warns "Ignored build scripts: roaring", exits 0
+$ pnpm add @cloudbitmaps/roaring          # pnpm 11+: fails with ERR_PNPM_IGNORED_BUILDS, exits 1
 $ npm i --ignore-scripts @cloudbitmaps/roaring    # any client, when you opt out of scripts
 $ node -e "require('@cloudbitmaps/roaring')"
 Error: Cannot find module './build/Release/roaring.node'
 ```
 
-**npm 12 and pnpm 10 do not run a dependency's install script unless you allow it** — a deliberate supply-chain
+**npm 12 and pnpm 10 and later do not run a dependency's install script unless you allow it** — a deliberate supply-chain
 default, not a bug — so on them the *documented* install command needs a second step. npm 11 runs it and warns
 that `allowScripts` does not cover it yet; pnpm 9 runs it; every client skips it under `--ignore-scripts`.
 
@@ -338,24 +375,33 @@ be in place for the rebuild to run.
 **Fixes, in order of preference:**
 
 1. **Allow the install script for that one package** — narrow the exception rather than re-enabling scripts
-   globally. Put it in your own `package.json` so CI and teammates inherit it; the first key is npm's, the second
-   pnpm's:
+   globally. Put it in a file your project commits so CI and teammates inherit it. npm 12 and pnpm 10 read your
+   `package.json`:
 
    ```json
    { "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }
    ```
 
+   (the first key is npm's, the second pnpm 10's). pnpm 11 and later do not read the `pnpm` key: they stop with
+   `ERR_PNPM_IGNORED_BUILDS`, and the package throws at `import`. There the allowance goes in a `pnpm-workspace.yaml`
+   beside the `package.json`, and the `pnpm` key can stay out of `package.json`:
+
+   ```yaml
+   allowBuilds:
+     roaring: true
+   ```
+
    `npm install-scripts approve roaring` (npm 12) and `pnpm approve-builds` do the same interactively; npm's
    records the approval pinned to the installed `roaring` version.
 2. **Then re-run the skipped step** — `npm rebuild roaring` or `pnpm rebuild roaring`. The allowance above has
-   to be in place **first**: without it, both exit 0 and leave the package just as broken, because rebuilding
-   still runs an install script the client still will not run. npm 12 at least warns that it blocked one; pnpm's
-   `pnpm rebuild roaring` is a **silent no-op**. An approval made with `npm install-scripts approve roaring` runs
+   to be in place **first**: without it the rebuild still runs an install script the client will not run, and leaves
+   the package just as broken. npm 12 exits 0 but warns that it blocked one; `pnpm rebuild roaring` is a **silent
+   no-op** on pnpm 10 and 11, and fails with `ERR_PNPM_IGNORED_BUILDS` (exit 1) on pnpm 12. An approval made with `npm install-scripts approve roaring` runs
    nothing by itself, so the rebuild is what fetches the binary.
 3. **Build from source** — `npm_config_build_from_source=true npm i` with a C/C++ toolchain present. Also the
    route on **Alpine/musl**, where no prebuilt binary is published at all.
 
-**Check it at install time, not at 3am.** Because no client's exit code tells you about this, add a startup or CI
+**Check it at install time, not at 3am.** Because npm 12 and pnpm 10 exit 0 on this, add a startup or CI
 assertion that the addon actually loads — `node -e "require('@cloudbitmaps/roaring')"` — so a broken install
 fails your pipeline instead of your first request.
 
@@ -409,8 +455,8 @@ about your own code. Suppressing a whole diagnostic channel to hide one known-be
   when it is an ES module: `"type": "module"` in `package.json` (which `pnpm init` and `npm init -y` do not set) or the
   `.mts` extension; otherwise TypeScript reports `TS1309`. A `tsconfig.json` that typechecks them, with `@types/node`
   installed: `{ "compilerOptions": { "strict": true, "module": "nodenext", "target": "es2022", "types": ["node"] } }`.
-  `roaring`'s own types use `Symbol.dispose`, which `@types/node` declares. Without `@types/node`, take one of two
-  setups instead, or `roaring`'s `index.d.ts` reports `TS2550`: set `"skipLibCheck": true`, or set `"lib"` to
+  the `roaring` package's own types use `Symbol.dispose`, which `@types/node` declares. Without `@types/node`, take one of two
+  setups instead, or the `roaring` package from npm reports `TS2550` in its `index.d.ts` as soon as your code imports it (the `{ bitmap }` samples do): set `"skipLibCheck": true`, or set `"lib"` to
   `["es2022", "esnext.disposable", "dom"]` (an explicit `lib` replaces the default, so keep `dom` for `console`).
   A `.ts` file in a CommonJS package needs `"module": "nodenext"` or `"node20"`; `node16` and `node18` report `TS1479`
   on the import. A project on `moduleResolution: bundler` is unaffected. Code that reads `process.env`, as the Azure
@@ -441,7 +487,7 @@ about your own code. Suppressing a whole diagnostic channel to hide one known-be
 | **sweep** | `store.retireExpired()`, which you schedule: it retires the segments whose recorded expiry has passed. |
 | **dry run** | `dryRun: true` on `materializeMany`, `dropSegment` or `retireExpired`: the call reads what it would read and reports what it would do, and writes nothing. |
 | **pin** | `segment.pin()` returns a handle that keeps reading the generation that was current when you pinned it. |
-| **tombstone** | The row a dropped or crypto-shredded segment leaves behind, marking it as gone. |
+| **tombstone** | The row a dropped, crypto-shredded or cleartext-destroyed segment leaves behind, marking it as gone. |
 | **token** | An opaque value the registry row carries. Every write to the row changes it, so a write can tell whether the row moved since it read it. |
 | **`pointerId`** | The token of the last write that named a field a read resolves through (the generation, the status, the keys or the summary), at any value. A reader keys what it caches on the generation with it, so a lease or a retention write leaves its caches warm. |
 | **fence** | A write that names the generation and token it expects to replace, and is refused if either moved. Loads do this for you. |

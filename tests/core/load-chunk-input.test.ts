@@ -2,10 +2,12 @@ import { loadSegment, loadSegmentChunks } from '@/core/load';
 import type { LoadInput } from '@/core/load-input';
 import { ValidationError } from '@/core/errors';
 import type { CodecBitmap, CodecInterface } from '@/core/codec';
-import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/index';
+import type { SegmentRef } from '@/index';
+import type { IRegistryDriver, IStorageDriver } from '@cloudbitmaps/core/driver-kit';
 import { roaringCodec } from '@/roaring-codec';
 import roaring from 'roaring';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
+import { counterEntropy } from '../helpers/entropy';
 
 /**
  * The input a flavor gives a load for a combine's result, through `loadSegmentChunks`: its chunks as bitmaps, in place
@@ -44,6 +46,7 @@ function world() {
     deps: {
       storage: storage as IStorageDriver,
       registry: registry as IRegistryDriver,
+      entropy: counterEntropy(),
       codec: roaringCodec,
     },
   };

@@ -2,13 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  MIN_EXPIRES_AT_MS,
-  CloudRoaring,
-  MemoryStorage,
-  TransientError,
-  ValidationError,
-} from '@/index';
+import { CloudRoaring, MemoryStorage, TransientError, ValidationError } from '@/index';
+import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { brandAsBackend } from '@/core/ports';
 import type {
   GenKey,
@@ -27,6 +22,7 @@ import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
 import { CountingObjectStore } from '../helpers/counting';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * `checkConsistency({ generations: true })` holds every generation a row's ledger of known generations names, and the
@@ -152,7 +148,7 @@ async function loadMany(
     const r = await loadSegment(
       segment,
       Array.from({ length: g + 1 }, (_, i) => i),
-      { ...deps, codec: roaringCodec },
+      { ...deps, entropy: testEntropy, codec: roaringCodec },
       keep === undefined ? {} : { keep },
     );
     expect(r).toMatchObject({ generation: g, published: true });

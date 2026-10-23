@@ -48,8 +48,8 @@ export const FLAG_ENCRYPTED = 1 << 0;
 export const FLAG_LITTLE_ENDIAN = 1 << 2; // =1 in v1
 /**
  * The object carries an extension block just before its index (a generation's metadata). Set only when there is
- * something to put in it, so an object without metadata is the same bytes as before the block existed; a reader that
- * does not know the bit refuses the object rather than reading past what it cannot see.
+ * something to put in it, so an object without metadata has neither the block nor the bit; a reader that does not
+ * know the bit refuses the object rather than reading past what it cannot see.
  */
 export const FLAG_EXTENSION = 1 << 3;
 
@@ -143,7 +143,7 @@ export const EXT_SECTION_HEADER_BYTES = 5;
 /**
  * Cap on the sections of one block, in bytes. A reader refuses a larger block from its trailer alone, before it reads
  * any sections beyond what it already holds (the read that brings the index may already hold up to this much before
- * it), and a writer of any 1.x minor keeps within it, so a later section type stays readable by this reader.
+ * it), and the writer keeps within it, so a section type added later stays readable by this reader.
  */
 export const MAX_EXT_BYTES = 4 * 1024;
 /**

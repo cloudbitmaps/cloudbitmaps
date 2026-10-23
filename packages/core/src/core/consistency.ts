@@ -7,8 +7,8 @@
  * the affected segment then throw. This scan
  * detects it up front (run it at startup after a restore) instead of discovering it on the first read.
  *
- * Read-only; bounded fan-out. `destroyed` (crypto-shredded) segments are skipped — their Storage is intentionally
- * gone/unreadable, not a torn restore. A segment whose Storage/registry can't be read this pass is recorded in
+ * Read-only; bounded fan-out. `destroyed` segments are skipped: no generation resolves through one, so a missing
+ * object under it is not a torn restore. A segment whose Storage/registry can't be read this pass is recorded in
  * `errored` (never aborts the scan). One segment can add several entries to `inconsistent` (its current object, and with
  * `generations` one per known generation whose object is not the one recorded) and can also be in `errored`, when a
  * read failed after those were found; with `generations` a segment costs up to one read per entry of its ledger.
@@ -63,8 +63,11 @@ export { DEFAULT_MAX_SCAN_SEGMENTS } from './registry-scan';
 /** Default in-flight fan-out for the consistency scan — bounded, no thundering herd. */
 const DEFAULT_CHECK_CONCURRENCY = 8;
 
+/** One problem the consistency check found with one segment; `issue` says which. */
 export interface ConsistencyIssue {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /**
    * The registry's `currentGen` for the segment. For `missing-storage-generation` it is the generation whose `.crbm` is
@@ -99,12 +102,18 @@ export interface ConsistencyIssue {
 
 /** A segment that could not be checked this pass (Storage/registry read fault) — not proof of a torn restore. */
 export interface ConsistencyErrorEntry {
+  /** The name of the segment that could not be checked. */
   readonly segment: string;
+  /** That segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /** The read error's message (never the raw error, so the report stays serializable/loggable). */
   readonly error: string;
 }
 
+/**
+ * What a consistency check found: how many segments it scanned, the issues, the segments it could not read, and, when
+ * asked for, the checks it could not make.
+ */
 export interface ConsistencyReport {
   /** Registered segments scanned (a `destroyed` segment counts as scanned but is never an issue). */
   readonly checked: number;
@@ -422,22 +431,19 @@ export async function runConsistencyCheck(
   if (options.generations !== undefined && typeof options.generations !== 'boolean') {
     throw new ValidationError(`generations must be a boolean; got ${String(options.generations)}`);
   }
-  const concurrency = options.concurrency ?? DEFAULT_CHECK_CONCURRENCY;
+  const concurrency =
+    options.concurrency === undefined ? DEFAULT_CHECK_CONCURRENCY : options.concurrency;
   // Fail fast before the (possibly huge) registry scan, not after.
   requirePositiveInteger(concurrency, 'concurrency');
-  const maxScanSegments = options.maxScanSegments ?? DEFAULT_MAX_SCAN_SEGMENTS;
+  // Only an absent value means the default: a `null` or a malformed one is refused by the scan, as a malformed `budget` is.
+  const maxScanSegments =
+    options.maxScanSegments === undefined ? DEFAULT_MAX_SCAN_SEGMENTS : options.maxScanSegments;
   // Bounded enumeration, shared with the retention sweep — see `registry-scan.ts` for why a fleet-wide scan is
   // drained rather than streamed, and why the ceiling is not optional.
   const recs = await drainRegistry(deps.registry, {
     namespace: options.namespace,
     maxScanSegments,
     op: 'checkConsistency',
-    // Two callers reach this refusal, and only one of them can raise the ceiling: `store.checkConsistency` takes
-    // no `maxScanSegments`, so the advice names the call that does.
-    raise:
-      'raise `maxScanSegments` on `runConsistencyCheck` (`store.checkConsistency` takes no ceiling, so run ' +
-      '`runConsistencyCheck({ storage: backend.storage, registry: backend.registry }, { maxScanSegments })` ' +
-      'over the same backend instead)',
   });
   const summaries = options.summaries === true;
   const generations = options.generations === true;
@@ -445,7 +451,7 @@ export async function runConsistencyCheck(
     recs,
     concurrency,
     async (rec): Promise<SegmentResult> => {
-      if (rec.status === 'destroyed') return NOTHING; // Storage intentionally gone — not a torn restore
+      if (rec.status === 'destroyed') return NOTHING; // no generation resolves through it — not a torn restore
       const ref: SegmentRef = { segment: rec.segment, namespace: rec.namespace };
       let live: RegistryRecord | null;
       let current: Outcome;
@@ -454,7 +460,7 @@ export async function runConsistencyCheck(
         // enumeration may have read eventually-consistently and can lag the live pointer. `rec` is used only to
         // enumerate + skip destroyed segments.
         live = await deps.registry.get(ref);
-        if (!live || live.status === 'destroyed') return NOTHING; // vanished/shredded — no live pointer
+        if (!live || live.status === 'destroyed') return NOTHING; // vanished or destroyed — no live pointer
         // A row with no Storage generation is *deliberately* Storage-less — a retention policy recorded before the first
         // load, given a row so the segment is enumerable at all. There is no generation that ought to exist, so nothing
         // can be missing. Reporting it

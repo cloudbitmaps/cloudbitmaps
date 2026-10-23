@@ -11,8 +11,665 @@ so, and so do the module headers in the code.
 
 ## [Unreleased]
 
+### Changed
+
+- **The TypeScript codec's four-operand intersect of mixed chunks is within 5% of the native codec's (one codec per process), and the codec seam gains an optional `intersectSmallestFirst`.**
+  A codec that sets it has the store meet the operands of an intersect of three or more smallest-first, per chunk; the
+  TypeScript codec sets it, the native codec does not (paired against native as shipped, the order made the native
+  codec's mixed four-operand intersect about 8% slower, measured: 7.7% one codec per process and 8.8% in one process), so the
+  native codec's behaviour is unchanged (one extra opt-in check per chunk). Measured one codec per process, which is how the package runs, the TypeScript
+  codec reads +2.9% against native on that cell (it read +13.7% before); in one process holding both codecs it reads
+  +3.5% in the latest run and read +10.2% in an earlier run of the same code, and why is not known. A bitset against a run container of at most 4,096 values is now written straight to an array.
+  The result of an intersect is the same in every order. The TypeScript codec is not what the package runs until the
+  codec switch lands, so nothing changes for a caller.
+
+- **The format page's chunk-payload section says what a writer of your own needs to reproduce the bytes, and both READMEs
+  credit the Roaring authors.** [`docs/format.md`](docs/format.md) section 3 now defines a run (a maximal sequence of
+  consecutive values), the bit order of a bitset (value `v` is bit `v mod 8` of byte `v div 8`), little-endian
+  integers, the three payload lengths, and that a payload is never empty. No byte a writer produces changes. The root
+  README and the `@cloudbitmaps/roaring` README gain a Credits section for the Roaring format and its authors, with the
+  specification and the three papers. The test suite now holds every bitmap codec to CRoaring and to that written rule
+  on every container boundary, and the nightly fuzz matrix gains a target for the TypeScript decoder. The TypeScript codec's
+  module README is documentation. None of this changes anything for a caller.
+
+### Fixed
+
+- **An erasure that found the id now refuses every load that read the row before it began.**
+  When the only holder was an object below the pointer that the row's ledger never named (a crashed load's
+  object), the erasure wrote nothing to the row, so a load already in flight, whose own input held the id,
+  published it and the id was served again after `erased: true`; on every other path the same load was refused
+  as `superseded`. The erasure now renews the row's `pointerId` (one extra registry write, on that path only)
+  so the guarantee is the same everywhere: every load that read the row before the erasure began is refused, by the
+  erasure's write or by a write that changed the row's `pointerId` or its ledger since the call read it (the renewal
+  is skipped when a prune is made, when a load or a rollback moved the pointer or another erasure renewed or pruned
+  since the call read the row; a write of the retention or residency is not such a write, since a later write can undo
+  it). A load that does this is refused as `superseded`, as on the other
+  paths. Loads that start during an erasure are still not covered: pause them, and let running loads finish before
+  you start.
+
+## [0.23.0] — 2026-10-20
+
 ### Breaking
 
+- **An `*Into` whose destination is also one of its sources is refused with `ValidationError`, before any request, and so is `store.load(x, ids)` when `ids` is a stream of this library that read `x`.**
+  `intersectInto`, `unionInto` and `andNotInto` throw when `dest` is the segment they are called on, one of the
+  operands or one of the excludes (the same namespace and name, however the handle was made: a second handle or a pin
+  of it counts), naming the verb and the segment; `materializeMany` already refused it for each `dest`. A `load` throws
+  when its input is the result of `iterate`, `everyNth`, `intersect`, `union` or `andNot` (as returned) over a segment
+  that includes the one it loads, in the same store or one built over the same registry driver (a copy between stores
+  over different backends loads as before; two separate store instances over one bucket cannot be told apart, so the
+  refusal does not cover them). Before, such a call read its sources at the generation the store last resolved, up
+  to `cache.genTtlMs` old, and published over the destination's row as it then stood, so another process's newer load
+  of the segment was replaced by a result built from the one before it, with no `WriteConflictError`. This release has
+  no fenced in-place update. To change a segment from its own content, write the result into a new segment and point
+  readers at it. A single writer that knows no other writer exists may still load the result back in two steps
+  (`x.intersectInto(tmp, …)`, then `store.load(x, tmp.iterate())`), and that is unfenced.
+- **`intersect([])` and `intersectInto(dest, [])` are refused with `ValidationError`.** They read as the segment alone,
+  so an operand list built in a loop that came out empty turned a filter into no filter. The error reads `intersect
+  requires at least one segment to intersect with; to read every id of one segment, use iterate()` (a stream throws
+  when it is first read; `intersectInto` says to call `materializeMany` for a copy). To read every id of one segment,
+  call `iterate()`. To copy a segment or a pin of it into another, where `intersectInto(dest, [])` did it, call
+  `store.materializeMany({ operands: { src }, outputs: [{ dest, expr: { or: ['src'] } }], keep })`, which reads each
+  chunk once, at one instant. `intersect([], { exclude })` becomes `andNot([exclude])`.
+- **`PinnedAt`, the type of `seg.pinnedAt`, is a union of two shapes in place of three independent nullable fields:**
+  `{ generation: number; version: string; fingerprint: string }` for a pin of a generation and `{ generation: null;
+  version: null; fingerprint: null }` for a pin of a segment that had none, so a check of `generation` narrows all
+  three. Code that reads the fields compiles as it did; code that builds a `PinnedAt` from fields that are each
+  `number | null` or `string | null`, or that assigns one with a `null` in only some fields, no longer compiles: narrow
+  on `generation` first, or build the one shape or the other. An interface that extends it (TS2312) or a class that
+  implements it (TS2422) does not compile either, since neither can name a union: intersect it with the shape you need
+  instead.
+- **Config objects refuse an option they do not take, a value of the wrong type, an empty name or endpoint, and a
+  `null` where a value is taken, each with a `ValidationError` that names the option.** Each was accepted, or threw an
+  untyped error, and did something other than what was asked. Code that passed one of them and worked now throws when
+  the object is built or the call is made, before it reads or writes. A key whose value is `undefined` still reads as
+  absent, so a spread of options keeps working. What to do about each:
+  - **`destroySegment` and `eraseNamespace`** refuse an option they do not take and an `allowCleartext` that is not a
+    boolean, before the registry is read. `{ confirmSegment, dryRun: true }` used to crypto-shred the segment, and on
+    `eraseNamespace` every segment of the namespace, because neither call checked its options; `allowCleartext:
+    'false'` was read as true. Remove the option the call does not take (there is no dry run for these two); pass a real
+    boolean.
+  - **`null` options, clients and endpoints.** `concurrency` of `null` on `checkConsistency`, `intersect`, `union`, `andNot` and the `*Into`
+    verbs, and a per-call `budget` of `null` (as the store's already was), are refused instead of read as the default.
+    `S3Storage` refuses a `client` that has no `send` and `AzureBlobStorage` a `containerClient` that is not a container
+    client (a `BlobServiceClient` is the likely slip: pass `.getContainerClient(name)`); `S3Storage` refuses an `endpoint`
+    that is not an http or https URL, and `GcsStorage` an `apiEndpoint` that names no host; a `bucket` or a local-files
+    root of only spaces is refused. S3 `credentials` never print a value in a message, say a credential provider goes on
+    an `S3Client` given as `client`, and take only the keys documented plus the four the SDK stamps. `destroySegment` and
+    `eraseNamespace` refuse `deps` that are not `{ registry }` (with an optional `clock` and `rng`), before any read.
+    Core's own `dropSegment` refuses a `dryRun` that is not a boolean.
+  - **`new InProcessKeystore(options)`** refuses an option it does not take (a misspelt `recoveryKeyID` used to build a
+    keystore with no recovery wrapping, so every segment it wrote had one wrapping and losing the active key made it
+    unreadable), no options, a `keys` that is not a plain object (a `Map` included), and an `activeKeyId` or
+    `recoveryKeyId` that is not a string. Spell the options `keys`, `activeKeyId`, `recoveryKeyId`, and pass `keys` as
+    an object of key id to 32-byte `Uint8Array`. To check a recovery key is in force, read a new segment's row: its
+    `wrappedDeks` lists both ids.
+  - **`encryption.required`** must be exactly `true` or `false`. A truthy string such as `'true'` used to make reads
+    refuse cleartext while loads, erasures and `*Into` writes still wrote it. Compare the variable yourself
+    (`process.env.REQUIRE_ENCRYPTION === 'true'`). The same check holds the core read source and the core write entries
+    that take `requireEncryption`.
+  - **`retireExpired`** refuses a `scan` that is not `'fleet'` or `'index'` (a misspelt `'index'` ran the fleet sweep), a
+    `lookbackBuckets` that is not an integer from 0 to 3,660 on either scan (it was checked only on `'index'`, and
+    `1e9` threw a `RangeError`), a `null` `limit`, `tombstoneGraceMs` or `now` (read as the default), a `totalShards`
+    that is not a positive integer even without `shards`, and `shards` that is empty or lists a number twice. All are
+    refused before the registry is listed. Pass the value you mean, or leave the option out.
+  - **`retireExpired` refuses a `tombstoneGraceMs` below one hour (3,600,000 ms).** A shorter grace let a first load's
+    create that got no answer, sent again after a sweep purged its row, create the row again with the wrapped key the
+    retirement removed. Pass at least an hour; a test that needs a short grace advances an injected clock instead.
+  - **A `cache` size is refused under the name you wrote:** `cache.maxChunks`, `cache.readerMax` and
+    `cache.readerMaxBytes` must be integers of at least 1 and `cache.ttlMs` a finite number above 0. The errors named
+    `maxEntries`, `maxBytes` or `ttlMs`, and `readerMaxBytes: 1.5` was accepted. A source built by hand refuses
+    `maxOpenSegments` and `maxOpenIndexBytes` the same way. Pass whole numbers.
+  - **`null` is not read as the default** for `cache.genTtlMs`, `retry.maxAttempts`, `baseDelayMs`, `maxDelayMs`,
+    `backoffFactor` and `jitter`, `budget.maxRequests` (on the store and per call), `keep` on `load` and the `*Into`
+    verbs, and the `cache` sizes above. A `seams.clock`, `seams.rng` or `encryption.keystore` of `null` is refused too
+    (the keystore one built a store that threw a `TypeError` at its first encrypted write). Leave the option out, or
+    pass `undefined`, for the default.
+  - **`estimateCost`** refuses a segment with neither `sizeBytes` nor `cardinality`, which it priced at $0 of storage
+    (pass `sizeBytes: 0` for a segment that stores nothing; a missing `workload` stays allowed), and checks
+    `cardinality` even when `sizeBytes` wins. The cost model's refusals quote a string they print (`got "5"`).
+  - **`AzureBlobStorage`** refuses a `connectionString` that is empty, not a string, or not one the SDK can parse, with a
+    message that never holds the string, and a `container` that is `null`, empty or not a string (`null` built a store
+    on a container named "null"). **`S3Storage`** refuses a `region` that is empty, only whitespace or not a string, a
+    `pathStyle` that is not a boolean, and `credentials` that are not an object of non-empty `accessKeyId` and
+    `secretAccessKey` strings with an optional `sessionToken`. **`S3Storage` and `GcsStorage`** refuse an empty or
+    non-string `endpoint` / `apiEndpoint`, which sent every request to AWS or to the public GCS endpoint instead of the
+    service you configured, and `GcsStorage` an empty or non-string `projectId`. **All three cloud backends** refuse a
+    `prefix` that is not a string (a number or `null` threw a `TypeError`). No message holds a value, since an endpoint or
+    a credential can carry a secret. Leave an option out rather than pass an empty string for it.
+  - **`setRetention`** refuses a policy key other than `expiresAt`; drop the key.
+  - **`export-segments`** refuses a `CR_EXPORT_` variable it does not read, naming it and the four it takes: a misspelt
+    `CR_EXPORT_NAMSPACE` exported every namespace, and a script that still sets the removed `CR_EXPORT_SEGMENTS` exported
+    every segment. Unset or correct the variable.
+  - **One export is added to `@cloudbitmaps/core/driver-kit`** for backend authors, `requireNonEmptyString`, beside
+    `requireBool` and `refuseUnknownOptions`.
+
+- **A rollback whose swap met a conflict and whose every read of the row then failed now throws `WriteConflictError`,
+  where 0.22.0 threw `TransientError`.** The error is the rollback's own, saying it could not confirm that its swap is
+  the one the row shows, with the read's `TransientError` as its `cause`; the pointer may be on the target. A caller
+  that caught `TransientError` around `store.rollback` to run it again now misses this one: catch `WriteConflictError`
+  as well, and run the rollback again after checking `store.generations(ref)`, which finds the pointer where it is.
+
+- **`subjectReport` and `eraseSubject` refuse a `namespace` given together with `{ allNamespaces: true }`, take their
+  scope in a type that refuses the pair, and begin an `error:` note with the error's class.** With both, the call
+  honoured `namespace` and ignored `allNamespaces`, so a caller who meant every tenant erased one, and its ledger read
+  complete while the others kept the id. Both now throw `ValidationError` before they list the registry. Each call's
+  `options` is now required and a union: a `namespace` (with `allNamespaces` absent or `false`), or
+  `allNamespaces: true` (with no `namespace`). A call with no options has always thrown `ValidationError`, so the type
+  now says what the code did. TypeScript now refuses: a call that passes both; `allNamespaces` as a `boolean`
+  variable; a `namespace` typed `string | undefined`, such as a tenant read from configuration; and an options object
+  typed with the old shape `{ namespace?: string; allNamespaces?: boolean }`, such as a wrapper that forwards its
+  options. To migrate: narrow first and refuse a missing tenant (`if (tenant === undefined) throw ...`), then pass
+  `{ namespace: tenant }`; type a stored scope as `{ namespace: string } | { allNamespaces: true }`. Do not turn a
+  missing tenant into `{ allNamespaces: true }`: that erases the id from every tenant, the mistake the scope exists to
+  stop. Separately, an `eraseSubject` ledger note that begins `error: ` now continues with the error's class
+  (`error: KeyUnavailableError: ...`), so it can be matched to a row of the guide's table; a matcher on the text after
+  `error: ` now matches after the class. The `requireEncryption` note is a `KeyUnavailableError`, as `subjectReport`
+  throws for the same cause, where it was a `ValidationError`. The guides, the API reference and the privacy note also
+  say what the scope reaches: a segment loaded with no `namespace` only under `allNamespaces: true`, `'_default'` being
+  an ordinary namespace name and not those segments, and what `encryption: { required: true }` means for an erasure
+  over cleartext segments.
+
+- **A segment ref, a driver port's key and a driver port's per-call options with a key they do not take are refused
+  with `ValidationError`.** `{ segment: 'x', namspace: 'eu' }` used to read as `{ segment: 'x' }` and act on the
+  segment of that name in the default namespace, which for `dropSegment`, `rollback` and `destroySegment` meant acting
+  on the wrong segment, and `backend.registry.delete`, `backend.storage.delete` and the other port calls did the same.
+  `load`, `exists`, `generations`, `rollback`, `dropSegment`, `setRetention`, `getRetention`, `clearRetention`,
+  `invalidate` and `destroySegment` now name the key the caller wrote and the keys a ref takes (`segment`, `namespace`,
+  and the `currentGen` and `status` of a `store.segments()` row, which are read for nothing, so a listing row can still
+  be passed back). The registry and storage ports of every shipped driver refuse the same way, naming the keys they take
+  (a ref, a `generation`, a `chunkKey`). Their per-call options are checked too: a storage `delete` takes `{ ifVersion }`
+  only, a string, so a misspelt `ifVersion` is no longer an unconditional delete, and a registry `create` and
+  `compareAndSwap` take `{ held, onToken }` only. A driver of your own that calls `validateSegmentRef(ref)` now also
+  refuses any key beyond `segment`, `namespace`, a generation key's `generation`, a chunk ref's `chunkKey`, a
+  `segments()` row's `currentGen` and `status`, and a registry row's own fields (the call takes no second argument), and
+  nothing else changes for it. `checkDeleteOptions` and `checkRegistryWriteOptions` in the driver kit do the options.
+  Also refused now, though each type-checks as a ref when passed as a variable: a row of any other result (a
+  `checkConsistency` issue, an `eraseSubject` or `retireExpired` ledger entry, an export manifest entry, an audit
+  event), a registry row from `registry.get` or `list` handed to a store call (the ports take one), a segment handle
+  and an array. To migrate: fix the key's spelling, and build the ref as a typed
+  `{ segment, namespace }` from the row's two fields. Do not pick the keys out of a config object, as in
+  `{ segment: cfg.segment, namespace: cfg.namespace }`: a misspelt key in `cfg` leaves `namespace` undefined, which is
+  the default namespace, and no check can see it. Validate the config's keys, or pass `cfg` itself so the ref check sees
+  the typo. The confirmation of `destroySegment` and `dropSegment` repeats the segment's name only, not its namespace.
+
+- **`deserializePortable(bytes)` returns `ReadonlyBitmap`, a type of this library's own, in place of `roaring`'s
+  `RoaringBitmap32`, and no public signature names a type of the `roaring` package.** A `ReadonlyBitmap` is a
+  `PortableBitmap` and an `Iterable<number>` with `size`, `has(id)`, ascending iteration and `serialize('portable')`.
+  It is not a `RoaringBitmap32` at run time, and the bitmap it returns has only those four members: any other call,
+  such as `add`, `andInPlace` or `toArray`, throws `TypeError`, and `serialize` with any argument but `'portable'`
+  throws `ValidationError`. Passed as an argument to a `roaring` method, it behaves as `roaring` decides, and
+  TypeScript refuses it at compile time for the predicates and counts: `intersects`, `andCardinality` and the like
+  answer wrongly without throwing; the static `RoaringBitmap32.and`, `or` and `orMany` throw; the constructor and the
+  in-place operations (`orInPlace`, `addMany` and the like) read it as ids. Code that needs any of these decodes the
+  portable bytes natively. The reason is that the codec behind it can then change without another change to a
+  signature. For the rest of a Roaring library's API, decode the bitmap's portable bytes with that library (see
+  [the parts recipe](docs/guide/loading.md#parts-of-one-segment-built-separately)). A `RoaringBitmap32` you build
+  loads as before. To migrate: an annotation `RoaringBitmap32` becomes `ReadonlyBitmap`; set algebra moves onto
+  `RoaringBitmap32.deserialize(bitmap.serialize('portable'), 'portable')`; `.toArray()` becomes `[...bitmap]`;
+  `getSerializationSizeInBytes('portable')` becomes `serialize('portable').byteLength`;
+  `JSON.stringify(bitmap)` gives `"{}"` where it gave the ids, because the bitmap has no `toJSON`, so write
+  `JSON.stringify([...bitmap])`; an `instanceof RoaringBitmap32` check goes.
+
+- **The six `@cloudbitmaps/*` packages depend on each other at an exact version, not a `^` range, so an install that mixes patch versions of them now holds two copies of `core`.** A published
+  `@cloudbitmaps/roaring` names the exact `@cloudbitmaps/core` it was built with, and so do the driver packages and
+  `@cloudbitmaps/tools`, so a later `core` release never reaches an older flavor. What you do: install the same version
+  of every `@cloudbitmaps/*` package (`pnpm add @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z`, or let one
+  install resolve both to the latest). A mix installs with no warning and holds two copies of `core`: a TypeScript
+  build refuses `storage: new S3Storage(...)` with `TS2322` (`[STORAGE_BACKEND_BRAND]` is missing), and `instanceof` does
+  not hold across the copies (`errorKind(err)` still classifies). `npm ls @cloudbitmaps/core` shows the copies, and
+  `pnpm up --latest '@cloudbitmaps/*'` aligns them. Mixed minors already did this; what changed is that mixed patch
+  versions do too.
+- **A registry that reports write tokens must report each one before it sends the write.** One that reports late has a
+  write's fault read as a read's: a load, an erasure or a bulk load throws the `TransientError` at once, without
+  reading the row to see whether the write landed, and does not settle it. A registry that wraps or extends one that
+  reports tokens and overrides `create` or `compareAndSwap` without passing `options` through, or without setting
+  `reportsWriteTokens` to `false`, reports no token, so every `TransientError` of its writes, a throttle included, is
+  thrown at once where it used to be read back and sent again. Report the token before sending, pass `options`
+  through, or set the flag to `false`. A registry you wrote or wrap that reported late (or dropped `options`) and settled
+  before now fails the same writes at once, so check the order in which yours reports before you upgrade.
+
+### Added
+
+- **Every package exports its own `package.json`** (`"./package.json": "./package.json"`), so
+  `require.resolve('@cloudbitmaps/<package>/package.json')` finds a package's root or version instead of throwing
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+
+- **A cleartext `destroySegment` or `eraseNamespace` (`allowCleartext`) now emits a `segment.tombstone` audit event.**
+  It wrote a `destroyed` tombstone and emitted nothing, so no record said the row had been tombstoned, and the restore
+  procedure could not find what a registry restore had brought back. The event carries the segment, its namespace and
+  incarnation, and `objectsReadable: true`, because nothing was deleted and no key was destroyed: it is not an erasure
+  receipt, and `segment.erase` keeps meaning a crypto-shred. It is emitted once per tombstone the call wrote, not for a
+  re-run. `AuditEvent` gains a member, so a `switch` over `event.kind` that is exhaustive (a `never` check) needs a
+  case for it. The disaster-recovery procedure's step that re-applies erasures re-applies these too.
+
+- **`subjectReport` lists a destroyed segment whose leftover objects still hold the id, in a new `tombstones`
+  field.** A cleartext `destroySegment` (`allowCleartext`), and a `dropSegment` whose sweep missed an object a load
+  was still writing, leave the id readable in the bucket though no read resolves the segment. `eraseSubject` already
+  searched and deleted those objects; the report now finds the same ones by the same search, so an Art. 15 answer
+  names what an Art. 17 erasure would delete. `SubjectReport` gains the required `tombstones: SubjectSegmentRef[]`,
+  `[]` when none, and `segments` is unchanged. A crypto-shredded segment's own objects are sealed under a key no row holds and are never a holder, so it is listed
+  only when an object left under it in the clear holds the id. Each destroyed segment in scope costs one more listing, and each object searched a tail read
+  and, where its index lists the id's chunk, a chunk read (two tail reads for an encrypted object); the budget is
+  charged one unit for each object opened past the one the row names, as `eraseSubject` charges, and a report that
+  runs out throws `BudgetExceededError` (with `spent` at `limit + 1`, a lower bound). A fault reading a destroyed
+  segment's leftover objects, or a budget that runs out, rejects the whole report rather than leaving the segment out, so
+  one leftover object that cannot be opened makes every report over its scope reject until it is removed:
+  `store.generations(ref)` lists what is left under it, and `dropSegment` deletes it. The listing of the bucket under a
+  destroyed segment, which `eraseSubject` makes too, is now retried under the store's read retry like the object reads,
+  so a transient fault on it no longer fails the report or puts an `error:` note in the ledger.
+- **A registry driver can mark a conflict that may follow its own write's landing: `unsettledConflict(message)`,
+  exported from `@cloudbitmaps/core/driver-kit`.** It returns a `WriteConflictError` that carries a registered
+  `Symbol.for` mark; being a `WriteConflictError`, it is a conflict in every other way (`errorKind` names it
+  `'WriteConflictError'`, `instanceof` and every handler of a conflict hold) and a publish built from another copy of
+  the package reads the mark. A load's publish reads the row again after any conflict; after a marked one that does not
+  show the write there, a load refused for it carries `unanswered: true` on its `segment.load-refused` event, as after a
+  write that got no answer, and a registry without tokens proves its own object before it takes a pointer at its number.
+  The Azure Blob registry raises every conflict of a row write this way, the read-back's and the 404 of a
+  compare-and-swap whose row was deleted: its client's retry may have sent the write twice, and the read-back of the
+  write id cannot tell a landed write from one a later writer swapped in over. So on Azure Blob a load that lost an
+  ordinary race at the registry carries `unanswered: true` too. The S3 and GCS registries send each row write once and
+  raise a plain conflict, as do the memory and local-file registries. A conflict the registry itself raises before it
+  sends anything, and a registry delete's, stay plain. The predicate that reads the mark is internal. The
+  `segment.load-refused` event's `unanswered` doc comment, the driver-kit and port docs, the guides and the Azure Blob
+  README say so.
+- **`store.preflight()` checks a new store's storage and registry before its first load.** It resolves to a `PreflightResult`,
+  `{ ok, checks }`, whose `checks` are `PreflightCheck`s (both exported types), and always lists seven checks, in this order: `registry` (one read of a probe row that must be absent, and a registry
+  that can write), `write` (one small probe object), `write-once` (a second write to the same key must be refused),
+  `read` (the object reads back as written), `list` (the listing names it), `delete` (the run's own object is removed,
+  by version where the driver applies one) and `lifecycle` (the backend's `checkLifecycle()`). Each check is `ok`,
+  `problem` or `unchecked` with a `detail` for a person, and `ok` is true when none is a `problem`. A finding never
+  throws: a failed step, a transient fault included, is a `problem` whose detail says to run it again for a transient
+  fault, except the lifecycle step, whose failures, its timeout included, are `unchecked`; the checks that need a failed
+  step are `unchecked`; the one throw is `UnsupportedError` for a store with no backend. It takes no options and sends
+  about seven requests (eight on Azure Blob, and on a first run on GCS, where the eighth is a second listing, the check that the bucket
+  exists): two writes, a delete and the rest reads and one
+  listing. A backend without `checkLifecycle()` (a third-party backend, or a `brandAsBackend` wrapper that does not
+  forward it) is read as `unchecked`, and so is a lifecycle check that has not answered in 30 seconds of the store's
+  clock, and one the identity may not make (`s3:GetLifecycleConfiguration`, `storage.buckets.get`); Azure Blob has the
+  method and always answers `unchecked`. The probe lives in `cbm.due.preflight`,
+  inside the reserved prefix, so no segment can share its name and no scan or sweep reads it as one; a probe left by a
+  run that was cut off is named and never deleted. Not checked: a read after a delete, the registry's `If-Match` on
+  compare-and-swap, the multipart abort permission, versioning, backups, the keystore and an S3 SDK from 3.641.0 to
+  3.699.0 (an older SDK shows as a `write-once` problem). The first-run prerequisites in the guide now
+  start from this call. See [check the setup with `store.preflight()`](docs/guide/production.md#check-the-setup-with-storepreflight).
+- **A storage backend can check the bucket's lifecycle rules: the optional `StorageBackend.checkLifecycle()`, exported
+  from `@cloudbitmaps/core/driver-kit` with its `LifecycleVerdict`.** It resolves to `{ status: 'ok' | 'problem' |
+  'unchecked', detail }` and never rejects. `S3Storage` reads the bucket's lifecycle configuration (one request, plus the SDK's own retries, needing
+  `s3:GetLifecycleConfiguration`) and reports an enabled, untagged rule over the store's prefix that expires current
+  objects, moves them to `GLACIER` or `DEEP_ARCHIVE`, or moves them to a class it does not know; `GcsStorage` reads the bucket's metadata (one request, plus the SDK's own retries, needing
+  `storage.buckets.get`) and reports a `Delete` rule (or an action it does not know) that applies to live objects and can match the store's names. A
+  refused read is `unchecked` and names the permission. `AzureBlobStorage` is always `unchecked`, with the command that
+  reads the account's policy by hand, because that policy is on the management plane; `MemoryStorage` and
+  `LocalFsStorage` are `ok`. A rule with a condition or a value the check does not interpret (an S3 rule with no `Status`,
+  a transition to a storage class it does not know, a GCS action it does not know) is reported as a `problem`; advice
+  is in `detail`, never a `problem`: a missing abort-incomplete-upload rule over the generation keys, a transition to
+  `INTELLIGENT_TIERING` (its archive access tiers need a restore before a read), a transition to an infrequent-access
+  class or `GLACIER_IR` (a minimum storage duration and a per-GB retrieval fee). The S3 and GCS requests honour
+  `readTimeoutMs`; one that gets no answer in time is `unchecked`. A backend without the method offers no lifecycle
+  check, which `store.preflight()` reads as `unchecked`. See [check the lifecycle rules from code](docs/guide/production.md#check-the-lifecycle-rules-from-code).
+- **`store.load(ref, ids, { sorted: true })` loads ids that already ascend one chunk at a time, while the object
+  uploads.** A load of ids holds the whole generation in memory before it writes; a sorted load holds one chunk's ids
+  and bitmap and the writer's index of the chunks written, whatever the segment's size: up to about 7 MiB at the
+  65,536 chunks a segment can have, about 8 MiB for an encrypted segment (derived; the measured figures are in
+  [the benchmarks](docs/benchmarks.md#what-a-sorted-load-holds-in-memory)). The backend's upload buffer comes on top,
+  as for any load. It writes the same object, byte
+  for byte under the same write identity, as an unsorted load of the same ids. A repeat is skipped; an id lower than the
+  one before throws `ValidationError` naming its position and never the id. The row, the number and the key are settled
+  before the first id is read, so a destroyed or keyless segment is refused with no id read. The ids are read during
+  the upload, so an error your source throws fails it with no object committed, and reaches you as the very object
+  thrown, which the storage driver never sees; the parts uploaded before it may already be billed (S3 aborts them;
+  Azure Blob bills staged blocks until it collects them, a week on). A storage driver that runs its write a second time
+  gets `IntegrityError`. `sorted` with `{ serialized }`, `{ bitmap }` or a `RoaringBitmap32` of the package's own
+  `roaring` (one from another copy loads as its ids), and a `sorted` that is not a boolean, throw `ValidationError`
+  before any request. See
+  [ids that already ascend](docs/guide/loading.md#what-a-load-accepts).
+
+### Changed
+
+- **A union or an andNot of nothing is the segment itself.** `union([])` and `andNot([])` stream the segment's ids, and
+  `unionInto(dest, [])` and `andNotInto(dest, [])` publish them. `andNot([])` and `andNotInto(dest, [])` threw
+  `andNot requires at least one segment to subtract`; `union([])` always read the segment. A list of one day passed as
+  `days[0].union(days.slice(1))` works as the retention guide writes it.
+- **`pinAt` takes a pin's `pinnedAt` whole, and the errors of the range, count and absent-operand checks name their
+  verb.** Once `generation` is not `null`, `seg.pinAt(first.pinnedAt)` reopens that generation: the record's `version` is
+  a key `pinAt` accepts and does not read, where a third key was refused, and the sample in the reading guide
+  type-checks under `strict`. A pin of a segment with no generation, passed to `pinAt`, throws `pinAt: the pin named no
+  generation (the segment had none when it was pinned), so there is nothing to reopen`, and an unknown key's error says
+  "pinAt takes" where it said "this version takes". A bad `after`, `through`, `n` or `concurrency` begins with the verb
+  asked (`iterate`, `intersect`, `union`, `andNot`, `everyNth`, `materializeMany`: `intersect: through must be an
+  integer from 0 to 4294967295`), and an error naming absent operands says `operand "z1" names a segment` for one and
+  `operands "z1", "z2" name segments` for several.
+- **The main entry of `@cloudbitmaps/core` imports no Node builtin, so it loads in a context with none, which the
+  roadmap said it already did.** It reached `node:fs`, `node:fs/promises`, `node:path` and `node:crypto` through the
+  in-memory and local-filesystem backends and the in-process cipher and keystore, which are now exported by
+  `@cloudbitmaps/core/node`, an internal subpath like the main entry. `@cloudbitmaps/roaring` exports
+  `MemoryStorage`, `LocalFsStorage` and `InProcessKeystore` from the same import as before, so an application changes
+  nothing. `pnpm smoke` fails if a built entry of core other than `/node` reaches a `node:*` specifier or does not
+  load in a context without Node's builtins.
+
+- **Every public entry now shows hover text.** The 144 entries of the published surface that had no doc comment, among
+  them constructors, option and result fields, the driver-kit types and the cost model's fields, now carry one, so the
+  editor and the published `.d.ts` explain each. A test now holds every key of `api-surface/surface.json` to it: an
+  entry passes with its own doc comment, or one inherited from the member it implements or overrides, and a key the
+  test cannot resolve fails by name. No signature changes.
+- **A load's footer no longer builds a temporary array of numbers to encode the chunk index.** The index is now
+  written into one buffer sized to it, so the bytes are the same and the footer no longer holds an array beside the
+  index. Every load gains it, sorted or not: at the 65,536 chunks a segment can have, the array it dropped held about
+  4.5 MiB over an index of 9 bytes a chunk and about 7 MiB over one of 11.5 (measured with a probe,
+  `bench/index-encoder.cjs`; the figures are in
+  [the benchmarks](docs/benchmarks.md#what-a-sorted-load-holds-in-memory)). Only a sorted load is bounded by the
+  writer's index, and its ceiling is now about 7 MiB at that size, about 8 MiB for an encrypted segment (derived).
+
+### Fixed
+
+- **The docs no longer call the encryption seal bound "far past any realistic workload".** A segment has one data key for
+  its life and every write seals under it, and a repeated random 96-bit nonce stays negligibly likely only below about
+  2³² seals under one key; nothing counts the seals or enforces the limit. A segment at the 65,536-chunk maximum reaches
+  it after about 65,500 loads or erasure rewrites: 230 days at one load every 5 minutes, sooner with erasure rewrites.
+  Past it a repeated nonce, still unlikely, would give whoever can read both objects the XOR of two chunks, and whoever
+  can write the bucket a way to forge objects under that key. `encryption.md` and `correctness.md` now say so, with the
+  figures for a segment of fewer chunks. Before a segment reaches the bound, load into a new segment, which draws a new
+  key, and drop the old one; or load it less often. A data key per generation is planned, to be decided at the 1.0
+  format freeze.
+- **The S3 driver counts a bare `429` as a throttle.** An S3-compatible service that answers a request with `429` (AWS
+  S3 does not) was neither sent again nor a `TransientError`: the SDK's own error reached your code, past a layer that keys on
+  `TransientError`. A `429` now behaves as a `503` does: a generation's object is sent again, a registry write that
+  meets one is settled by reading the row, the store's read retry runs a read again after one (at most 12 requests
+  before `TransientError`, where it failed after the SDK's 3), a reader's pointer refresh rides one out on the cached
+  generation, and a call that ends on one throws `TransientError`.
+
+- **`MemoryStorage`'s generation and segment listings list what is present when they begin.** Both iterated the live
+  store, so an object or segment stored while a caller was still reading a listing was yielded, and a caller that
+  stored one for each key it was shown never finished. Each now takes its keys first, as the local-files driver's
+  directory read and a single page of an S3 or Azure listing do. An object or segment deleted during a listing is now
+  still yielded, as on those backends, where before it was skipped.
+
+- **A rollback whose target went while the pointer was moving reports the pointer as put back when the move back landed
+  and lost its answer.** Before, the move back sent no write token and any failure ended the loop, so a move back that
+  landed read as "the pointer may still name" the target while the pointer was back. The call now reads the row and takes
+  the move back as landed when the row's `pointerId` is a token it sent; one that never landed still says the pointer
+  may be on the target. The rollback's read-backs (of its swap and its move back) now make up to three reads and wait
+  between them on the clock the call passes, as every other lifecycle read-back does. The production guide's and the API reference's account of what each lifecycle helper settles, and
+  the roadmap's deferral list, now state what the code does: a write token, the row gone, or the object gone, and what
+  still throws `TransientError` (both the answer and the read-back lost, a delete that lands after its check, a registry
+  that reports no write tokens).
+- **The retention sweep reports a purge or a pointer delete whose response was lost as the delete it was.** Before, a
+  purge that landed and lost its answer was `skipped` with `failed: ...` and counted in `purgeFaults`, and no later call
+  reported the purge; on Azure Blob, and on GCS with `conditionalDelete: true`, whose clients resend a delete after a lost response, the resend met the row it had
+  already removed and the purge showed as `failed: contended`, the default outcome of any purge whose response is lost.
+  Three such `failed:` reports in a row stopped purging for the rest of the call. An empty segment's row delete and the due-index
+  pointer deletes (a retirement's, a foreign tombstone's, the litter pass's and a purge's) were counted as faults the
+  same way. A delete that got no answer or met a conflict is now settled by reading the row: a row that is gone is a delete
+  that happened. A row still there stays a refusal or a lost race, as it was.
+
+- **`setRetention` and `clearRetention` whose write lands and loses its response are now settled by the write token,
+  and remove the old due-index pointer.** Before, `clearRetention` answered `false` for an expiry it removed (or threw
+  `TransientError` with the expiry already gone), `setRetention` ahead of the first load reported `createdRow: false`
+  for the row it made, and a `setRetention` that moved an expiry to another day left the old day's pointer in the due
+  index until the segment was retired and purged, one more row read on every scan that reached that day. A write that
+  got no answer is now read back: a row carrying this call's own write token counts as landed, and a pointer create
+  that got no answer is read back too, so `indexed` is true when the pointer is there. When a later write hides the clear's
+  token before the read-back, the call decides again from the row: it answers `false` with the expiry gone when the row
+  holds none, and removes the expiry and answers `true` when the later write set one. A
+  registry that does not report write tokens keeps throwing `TransientError`.
+
+- **An erasure's, a drop's and a load's collection storage deletes that land and lose their response are now settled by
+  reading the object back.** Before, an `eraseSubject` whose delete of a generation holding the id landed and lost its
+  answer recorded `erased: false` with an `error:` note and no `segment.collect`, and its re-run found nothing, so
+  nothing recorded the deletion; a `dropSegment` undercounted `generationsDeleted` in its result and in
+  `segment.dispose`; a load threw `TransientError` after `segment.publish`. A delete whose object a read then finds gone
+  now counts as deleted. When that read fails too, or the delete lands after it, the call still reports the fault, and
+  the guides say to keep the error as the record. A default GCS store sends every storage delete once, so it had the
+  most exposure.
+
+- **A crypto-shred (`destroySegment`, `eraseNamespace`, `dropSegment`, a sweep's retirement) and a drop's tombstone
+  for a segment with no row, whose write lands and loses its response, are now settled by the write token, and report
+  and audit the shred.** A cleartext destroy (`allowCleartext`) whose answer is lost is settled the same way, and a
+  shred's read-back now waits between its reads, through `@cloudbitmaps/roaring`, on the system clock when the call passes none. Before, they threw
+  `TransientError`, or recorded `failed: …` with `destroyed: false`, and the re-run answered `'already'` with no
+  `segment.erase`, ever. A retirement reported `retired` with `generationsRemaining: []` while every object was still
+  in the bucket; it now lists what is left. After a clean shred whose listing then faulted, its `cryptoShredded` said
+  `false` beside the `segment.erase` already emitted; it now says `true`. A shred whose answer and read-back are both
+  lost still throws and cannot be told from another tombstone: the guides say what to record. A retirement whose row
+  cannot be read afterwards is `skipped` with a reason that says the tombstone may have landed.
+
+- **Two erasures of different ids on one segment no longer report a raw storage error for the one that loses.** Both
+  could take the same next generation number, and the second put was refused as `generation already exists
+  (write-once)`. The loser now reports `'superseded'`, with nothing written or deleted, as a lost load race does, and
+  its re-run erases its id. The missing-keystore note no
+  longer names `eraseIdFromSegment`, a function an `eraseSubject` caller never called: it says the erasure has no
+  keystore to open the segment's key (`encryption.keystore` on the store).
+
+- **An error about a destroyed segment no longer says it was crypto-shredded.** A `dropSegment`, a retention retirement
+  and a cleartext `destroySegment` leave a destroyed row too, and a cleartext destroy leaves its objects readable in the
+  bucket. `rollback`, a load and a publish that races a destroy now say the segment is destroyed and that no
+  generation resolves through a destroyed row, and `setRetention` says it refuses a tombstone and that `dropSegment`
+  deletes what a destroy left in the bucket. Each is the same `ValidationError` as before. The guides, the format
+  reference and the doc-comments that called every destroyed row crypto-shredded, or its generations unreadable, say
+  the same, and the erasure guide no longer says a `destroySegment` deletes every generation.
+- **`generations()` marks no generation `current` on a destroyed segment.** The tombstone keeps the pointer it had, but
+  no read resolves a generation through it, so the entry that pointer named was listed as current.
+- **The erasure, crypto-shred and retention guarantees say what the code does.** The hover docs of the `segment.erase`
+  audit event, `DestroyResult.cryptoShredded`, `DropResult.cryptoShredded` and `wouldCryptoShred`, `destroySegment`,
+  `eraseNamespace` and `dropSegment`, the API reference, the encryption and retention guides and the roadmap said a
+  crypto-shred leaves the bytes unreadable everywhere, backups included, and is irreversible. A shred is one
+  compare-and-swap that removes the wrapped key from the segment's current registry row and destroys no KEK: a
+  retained copy of the row (a noncurrent version, a backup, a point-in-time copy) still holds the key, and a registry
+  restore to a point before the shred makes the segment readable again. It is complete once no retained copy of the
+  row holds the key, or once every KEK that wrapped it is destroyed, as `PRIVACY.md` and the disaster-recovery guide's
+  *Encryption & DR* section already said. `eraseSubject`'s "gone from the bucket on return" holds for each segment its
+  ledger reports `erased: true`, and a noncurrent version, a replica or a backup keeps the old object until its own
+  lifecycle removes it; a ledger entry carries `note`, never `reason`, and the engine's `'absent'`, `'destroyed'`,
+  `'no-generation'` and `'not-member'` results list no entry (`docs/guide/correctness.md`, *The result of erasing one
+  segment*). The privacy notes add that a retired segment that held no generation loses its row in the same pass (with `purgeTombstones` on, the default), and
+  that removing `setRetention`'s due-index pointer, on a registry that does not report `conditionalDelete`, leaves a
+  marker whose key names the segment. The encryption guide says what an encrypted object leaks: the footer's count
+  fields are zero and the index is sealed, but its length is in the clear and bounds the chunk count, and the payload
+  sizes bound the id count (exactly, for a set that fits one chunk stored as an array), because nothing is padded. The
+  hover doc of `SegmentInfo.status` (what `store.segments()` returns) no longer says a destroyed segment's generations
+  are gone: a `dropSegment` deletes them, and a crypto-shred leaves them in the bucket with the wrapped key removed
+  from the row.
+- **Other docs state what the code and the calibration runs show.** The `cache.ttlMs` row says what it does (the longest a
+  decoded chunk is kept, counted from when it was cached and not renewed by a hit; off by default; not `genTtlMs`); a
+  `LocalFsStorage` delete leaves its directory, so a dropped namespace and `cbm.due.preflight` stay as empty
+  directories; the `tombstoneGraceMs` window is over a minute on Azure Blob; the guide samples that did not compile are
+  fixed and held by a typecheck gate; a cache miss on a segment the store has not opened
+  is three requests on S3, a pointer read, a tail read and the chunk's (measured), and four on Azure Blob, whose tail
+  read is two; `LocalFsStorage` creates files at most `0600` and
+  directories at most `0700`; a rollback refuses a generation its row does not know, below the pointer as well as
+  above, unless `allowUnknown`, outside the two cases the pointer alone decides (a row with no usable `knownGens`, and
+  a target below a full ledger's bound); $11.20 per million is a segment's first single-part `store.load()`, and a multipart one
+  made 5 PUT-class + 3 GET, $26.20; a combine refuses an absent operand unless `allowAbsentOperands`; `limit` caps a
+  sweep's retirements and tombstone purges together, a segment it defers gets no ledger entry, and an index scan's
+  `maxScanSegments` check runs before each pointer's row is read; `setRetention` also writes its due-index pointer; a
+  fleet scan reads every tombstone and, where deletes leave markers, every marker; `segment.dispose` follows only a
+  drop that writes or finds a tombstone; the metrics' `op` event also times `materializeMany`; the S3 object ceiling
+  is 78 GiB at the default part size, raised by `maxObjectBytes`; an encrypted metadata body is 35 to 1,052 bytes; and
+  the calibration harness's README states its current projections (28,973 GET-class for the large suite, about 94,900
+  GET-class and 567 PUT-class for the default run).
+
+- **A fault on a read inside a load's, an erasure's or a bulk load's registry write no longer reads as a write with no
+  answer.** A throttled or failed read of the row, made while the publish waited out a lease write, inside the registry
+  before it sent anything (on the local-file registry too, whose read of the row is under its lock), or inside the
+  registry after a first load's create-only write lost a race, used to count as a registry write that got no answer. A
+  load refused after it then carried `unanswered: true` on its `segment.load-refused` event although every write it sent
+  had been answered, and the publish read the row back and could send its write again. That read's own `TransientError`
+  is now thrown at once for a load, an erasure and a bulk load, and the object they wrote is kept; for a first load
+  that lost its create-only write, the refusal is the conflict itself, flagged only where the registry marks it (Azure
+  Blob). After a lease write the publish also passes the row it just re-read to the registry with its write, so the
+  object-store registries (S3, GCS and Azure Blob) send it without reading the row a second time: one request fewer.
+- **A rollback settles a swap that met a conflict or got no answer by its write token, as a load's publish does.** On a
+  registry that reports its writes' tokens (the in-memory, local-file, S3, GCS and Azure Blob registries), a rollback's
+  swap that landed and then met a conflict, or got no answer, is its own when the row's pointer is at the target over a
+  token the call sent, whatever else was written to the row since (a lease, a retention or residency write, a write of
+  the ledger alone). It is then checked, audited as `segment.rollback` and reported, as if it had answered. Before, a
+  lease or retention write that overtook a swap that met a conflict made the call throw "the pointer was not moved" with
+  the move landed and unrecorded, and a retention or residency write that overtook one that got no answer made it throw
+  the `TransientError` the same way (a lease alone was already settled there); a re-run then found nothing to do and
+  recorded nothing either. Three outcomes change the other way, from a reported and audited success to the
+  `TransientError` after no answer: another rollback's identical move, which was taken for this one's and audited a
+  second time; a write that renewed the row's `pointerId` over the landed swap before the row was read back, which
+  cannot be told from another writer's and leaves a move unaudited (run the rollback again: it finds the pointer where it
+  is and reports a no-op); and, on a registry that sets `reportsWriteTokens` but drops the options of a write, a
+  swap that landed, which is not taken for its own. A swap the pointer has moved past by another write throws
+  `WriteConflictError` after a conflict and `TransientError` after no answer, records no move and deletes nothing. The
+  conflict's message now says that this rollback could not confirm its swap is the one the row shows, which holds on
+  every registry, with or without tokens. A registry that reports no tokens settles a swap that got no answer by the row
+  the swap would leave, as before, and never settles a conflict as landed.
+- **The guides no longer say a tagged write's random id "settles" a conflict.** The id tells a write's own landing from
+  another writer's object when a conditional write reports a conflict, and the backend reads the stored object back to
+  see it. For a generation's write-once object that answer is definitive. For a registry row it is not: a writer that
+  swaps in over a write that landed, before the read-back, makes it report `WriteConflictError`. The publish then reads
+  the row again and finds its write only while the pointer still names its generation and the row's `pointerId` is its
+  own write's; overtaken by a newer load, it answers `published: false, reason: 'superseded'`. The production and
+  correctness guides, the Azure Blob README and the architecture page now say so. The erasure guide and the
+  `eraseSubject` doc comment also say that a generation costs its budget unit at its first open only, so a retry of a
+  failed read costs nothing more. No behaviour changed.
+- **A collection under a tombstone only collects the row it was asked to.** An erasure that found a tombstone's
+  leftover objects, and the retention sweep's collection of a tombstone it was purging, read the row afresh before
+  deleting. If the tombstone had been purged and the name loaded again in between, they treated the new row's
+  generations as the tombstone's leftovers and could delete them, and the erasure's `segment.collect` event named
+  them. Each now refuses a row other than the one it worked from with `WriteConflictError` at each read of the row it
+  makes (the sweep counts it as a lost race, not a refusal), and so deletes nothing of a row created before that
+  read. A name purged and created again inside the one round trip before a delete remains a window, as for the
+  ordinary collection. No request is added.
+- **An erasure no longer answers `erased: true` while an object under a number it found clean holds the id.** Before
+  it answers, an erasure lists the bucket and reads every generation it has not already found clean, and it skipped
+  one it had found clean by its number alone. A number can be taken again once its object is deleted, so a load of the
+  id during the erasure could put the id under such a number and the erasure still answered `erased: true`: after a
+  drop, a purge and a first load of the name, which numbers from 0 again; within one row, after another erasure
+  deleted a generation this one found clean and a load took its number; after a lifecycle rule deleted one; and on a
+  row with no usable ledger, after a load that rebuilt the ledger from the bucket recorded an object another erasure
+  then deleted. The erasure now opens again every generation it found clean but two, the one it found current and its
+  own rewrite, and skips each of those only while the row, read after that listing, names it in its ledger of known
+  generations with the footer checksum of the object the call read or wrote. One that holds the id makes the call
+  answer `'superseded'` or throw `WriteConflictError`. Each route needs a load of the id while it is erased, which
+  [the erasure guide](docs/guide/erasure.md#three-rules-while-you-erase) asks you not to run. A failed read of the row
+  there skips nothing, so the answer and its audit event stand. It costs one registry read more, once per call,
+  whenever that listing names the generation the call found current or its rewrite, which every erasure that rewrites
+  or deletes on a segment with a generation does: a rewrite is 10 reads and 1 write, and an id held only by an older
+  generation 8 and 1, 7 and none, or 8 and none, where 0.22.0 made 9, 7, 6 and 7. Every other generation found clean is
+  opened again: one open more for each clean generation above the pointer after a rollback, for each object found
+  clean on a segment with no generation yet (with no registry read added, so its `4 + n` is unchanged), and for the
+  current generation on a row with no usable ledger. `eraseSubject`'s per-op budget now charges a generation once,
+  however often the call opens it, so those opens cost no unit and a budget that sufficed before still does. An
+  erasure that finds nothing to delete is unchanged. See [reading the ledger](docs/guide/erasure.md#reading-the-ledger).
+- **A storage driver that runs `write` again after a failed attempt, as the storage port allows, gets the whole object
+  from a load.** Under such a driver a load of ids, of a bitmap or of a combine's chunks published a generation whose
+  object and count disagreed (an empty object, for ids): its chunks were read once and its tally kept counting. Each run now encodes the
+  chunks again and counts afresh. An erasure's rewrite, which streams its chunks, could publish an empty generation the
+  same way; its second run now throws `IntegrityError` before writing a byte, with the first run's error as its
+  `cause`, and nothing is published. No shipped driver runs `write` twice.
+- **A load whose source throws this library's own `WriteConflictError` throws it,** rather than reporting
+  `published: false, reason: 'superseded'` and a `segment.load-refused` event for a race it did not run. A source that
+  reads another segment through a pin can raise one. Only a conflict the load's own write raises is a lost race.
+- **`@cloudbitmaps/gcs`: a write abandoned past the simple-upload threshold ends its resumable upload's request at
+  once.** Destroying the SDK's write stream left the request open, holding a socket and keeping the process alive until
+  the service dropped the connection. No object was ever committed. The driver now ends the upload with an error, which
+  aborts the request, and an upload abandoned before its request starts sends none.
+
+## [0.22.0] — 2026-10-17
+
+### Breaking
+
+- **`@cloudbitmaps/roaring` no longer exports the driver contracts: import them from `@cloudbitmaps/core/driver-kit`,
+  their one home.** The 28 names are `IStorageDriver`, `IRegistryDriver`, `StorageBackend`, `StorageCaps`,
+  `StorageDeleteOptions`, `TailRead`, `GenKey`, `BlobSink`, `StorageChunkSource`, `ChunkRef`, `SegmentSize`, `Token`,
+  `RegCaps`, `RegistryRecord`, `NewRegistryRecord`, `RegistryPatch`, `RegistryWriteOptions`, `RegistryStatus`,
+  `RegistrySummary`, `ClearRegistrySummary`, `SealedRegistrySummary`, `KnownGeneration`, `LeaseEntry`,
+  `GovernanceMeta`, `IKeystore`, `WrappedDek`, `Aead` and `AeadSealed`. Each is the same type it was, now exported by
+  driver-kit alone: write `import type { IStorageDriver } from '@cloudbitmaps/core/driver-kit'`, with
+  `@cloudbitmaps/core` a direct dependency at the version of `@cloudbitmaps/roaring` you install. A second version is a
+  second copy of core: `instanceof` stops holding across it, and `errorKind` and the backend brand hold at run time only,
+  since at compile time a second copy's `StorageBackend` is another type, which the store's `storage` refuses. Keep one
+  version, or derive the type from the flavor's own, with no dependency to add: `CloudRoaringOptions['storage']` is
+  `StorageBackend | IStorageDriver | StorageChunkSource`, `MemoryStorage['storage']` is `IStorageDriver`,
+  `MemoryStorage['registry']` is `IRegistryDriver`, and `NonNullable<EncryptionOptions['keystore']>` is `IKeystore`. The
+  store's signatures still name these types, so a hover shows them. A declaration merged into one of them through
+  `declare module '@cloudbitmaps/roaring'` no longer applies: merge it into `@cloudbitmaps/core/driver-kit`.
+- **The `.crbm` reader and its crypto pair are no longer exported: `CrbmReader`, `CrbmReaderOptions`, `BufferReader`,
+  `BlobReader`, `CrbmCrypto`, `NodeAead` and `aadFor`.** Nothing in the store's API takes or returns them. Read a
+  segment through the store, or eject it with `exportSegments` as ids or portable Roaring bytes; a reader of your own
+  reads the bytes as [`docs/format.md`](docs/format.md) specifies them, the associated data an encrypted object is bound
+  to included. The classes are gone as values as well as types.
+- **`CrbmStorageChunkSource`, `CrbmStorageChunkSourceOptions` and `PinnedObject` are no longer exported: pass a backend
+  as `storage`, and set the source's bounds with the store's options.** The store builds this source itself, over a
+  backend or a bare `IStorageDriver`, and each of its options has a store option: `registry` is the backend's,
+  `keystore` is `encryption.keystore`, `requireEncryption` is `encryption.required`, `clock` is `seams.clock`,
+  `currentGenTtlMs` is `cache.genTtlMs`, `maxOpenSegments` is `cache.readerMax` and `maxOpenIndexBytes` is
+  `cache.readerMaxBytes`. Its `.crbm` reader settings (`tailBytes`, `maxPayloadBytes`, `maxIndexBytes`, `crypto` and
+  `lineage`) have no replacement: the store reads with the defaults. A `StorageChunkSource` of your own is still
+  accepted as `storage`, read-only, and `pin()` on it throws `UnsupportedError`, as it did on any source but this one.
+  `PinnedObject` is what that source's pinned reads checked an object against: pin with `seg.pin()`, or
+  `seg.pinAt({ generation, fingerprint })`, whose handle's `pinnedAt` is a `PinnedAt`.
+- **`DEFAULT_RETRY_POLICY`, `MIN_EXPIRES_AT_MS`, `LEASE_SKEW_MS`, `MAX_LEASE_MS` and `MAX_LEASES_PER_SEGMENT` are no
+  longer exported: the guides state their values.** The retry defaults are 4 attempts, a 50 ms base delay, ×2, a 2 s
+  cap and full jitter, and the store's `retry` option keeps each one it does not set. The floor on `expiresAt` and on
+  the sweep's `now` is `1_000_000_000_000` epoch milliseconds (2001-09-09). A lease lasts at most 14 days
+  (1,209,600,000 ms), a segment holds at most 64 live leases, and a collector waits 60 seconds past a lease's end. An
+  untyped JavaScript caller that `require`s one of them gets `undefined`: a field read of it throws `TypeError`,
+  arithmetic with it gives `NaN`, and a comparison with it is false.
+- **The codec seam is no longer exported: `CodecInterface`, `CodecBitmap` and `EncodedChunk`.** The store binds the
+  roaring codec itself and no public signature names the seam; there is no supported way to add another codec.
+- **`IdRange`, `BaseCombineOptions`, `MaterializeOptions` and `AndNotIntoOptions` are now `CombineOptions`.** One
+  interface of `@cloudbitmaps/roaring` declares all eleven fields, each optional, and every combine takes it; `iterate`
+  and `everyNth` take its range, `Pick<CombineOptions, 'after' | 'through'>`, which `MaterializeManyOptions` extends.
+  Rename an annotation to `CombineOptions`, or to that `Pick` for a range. A misplaced option, such as `audit` on
+  `intersect` or `exclude` on `andNot` or `andNotInto`, type-checks and still throws `ValidationError` before any
+  request, so the compiler does not catch it. `interface X extends MaterializeOptions` stops compiling: extend
+  `CombineOptions`. A declaration merged into one of the four names (`declare module '@cloudbitmaps/roaring'`) no longer
+  applies.
+- **`Expr` and the four `MaterializeMany*` stats and feed types are declared types.** `Expr`, `MaterializeManyStats`,
+  `MaterializeManyOperandStats`, `MaterializeManyOutputStats` and `MaterializeManyFeedRecord` are declared under these
+  names, where they were aliases of names in `@cloudbitmaps/core`, so an editor's hover and a compiler error print the
+  name you import; what each describes is unchanged. Code that named core's types renames them: `CombineExpr` →
+  `Expr`, `CombineManyStats` → `MaterializeManyStats`, `CombineManyOperandStats` → `MaterializeManyOperandStats`,
+  `CombineManyOutputStats` → `MaterializeManyOutputStats` and `CombineManyFeedRecord` → `MaterializeManyFeedRecord`.
+- **`exportSegments` no longer takes `codec`.** The `'roaring'` format's bitmaps are built by the store's own roaring
+  codec, which was the default; a `codec` passed to it throws `ValidationError` before any request. Drop the option.
+- **The 13 `isXError` predicates are gone from `@cloudbitmaps/roaring`, and the 5 of them `@cloudbitmaps/core/driver-kit`
+  exported (`isIntegrityError`, `isNotFoundError`, `isTransientError`, `isValidationError`, `isWriteConflictError`).**
+  Each has a one-line replacement with `errorKind`, which both entries now export, or use `instanceof` on an ordinary
+  install:
+
+  - `isCloudRoaringError(err)`: `errorKind(err) !== undefined`
+  - `isValidationError(err)`: `errorKind(err) === 'ValidationError'`
+  - `isWriteConflictError(err)`: `errorKind(err) === 'WriteConflictError'`
+  - `isIntegrityError(err)`: `errorKind(err) === 'IntegrityError'`
+  - `isNotFoundError(err)`: `errorKind(err) === 'NotFoundError'`
+  - `isUnsupportedError(err)`: `errorKind(err) === 'UnsupportedError'`
+  - `isCapabilityError(err)`: `errorKind(err) === 'CapabilityError'`
+  - `isTransientError(err)`: `errorKind(err) === 'TransientError'`
+  - `isKeyUnavailableError(err)`: `errorKind(err) === 'KeyUnavailableError'`
+  - `isBudgetExceededError(err)`: `errorKind(err) === 'BudgetExceededError'`
+  - `isLeaseExpiredError(err)`: `errorKind(err) === 'LeaseExpiredError'`
+  - `isLeaseLimitError(err)`: `errorKind(err) === 'LeaseLimitError'`
+  - `isStaleOperandError(err)`: `errorKind(err) === 'StaleOperandError'`
+
+  `errorKind` classifies across copies of the package the same way. It names the class and does not narrow the type. An
+  untyped JavaScript caller that `require`s a removed name gets `undefined`, and calling it inside a `catch` throws a
+  `TypeError` that hides the original error.
+- **`maxScanSegments: null` is a `ValidationError` on `store.retireExpired` and `eraseNamespace`**, as a malformed value always was;
+  it was read as the default of 250,000. Leave the option out for the default.
+- **`BudgetExceededError`'s constructor takes `(message, { option, limit, spent })`.** Code that constructs one, such as
+  a test double, passes the option name and the two numbers; the messages are unchanged.
+- **The main entry of `@cloudbitmaps/core` is internal, outside the stability promise.** It is the engine that
+  `@cloudbitmaps/roaring` and the driver packages are built on, so after this release it can change in any minor release and a
+  change to it gets no entry here. In this release it loses what the entries above move or retire: the 31 driver
+  ports and record types (the storage and registry ports, the registry row types, the read-source and keystore ports,
+  `Token` and `BlobSink`), which `@cloudbitmaps/core/driver-kit` alone exports now, so a driver that imported `Token`,
+  `RegCaps`, `RegistryRecord`, `NewRegistryRecord`, `RegistryPatch` or `RegistryWriteOptions` from it imports them from
+  there; the 13 `isXError` predicates, which `errorKind` replaces; and core's `CombineExpr` and four `CombineMany*`
+  names, renamed as above. Depend on `@cloudbitmaps/roaring` and a driver
+  package; to write a driver, depend on `@cloudbitmaps/core/driver-kit`, which stays public. The signature snapshot no
+  longer holds the main entry (742 of its 1,604 entries), and `api-surface/internal.json` records it instead.
+- **A load or an erasure called directly on `@cloudbitmaps/core` with no `entropy` throws a `ValidationError`.**
+  `loadSegment`, `loadSegmentChunks` and `eraseIdFromSegment` (through their `LoadDeps` and `EraseIdDeps`) need an
+  `entropy` function, now required by both types, which draws each generation's write identity, and refuse without one
+  (a JavaScript caller can leave it out) before any read, keystore call, delete or write, even an erasure of an id no
+  generation holds. `judgeLoad`, which writes nothing, takes the same deps without it. The store of
+  `@cloudbitmaps/roaring` supplies Web Crypto's by default.
 - **`export-segments` refuses an argument, and a `null` or `undefined` segment ref is a `ValidationError`.** The command
   exits 2 on any argument but `--help` or `-h` (after a leading `--`, which `pnpm run` forwards), where it ignored one.
   A `null` or `undefined` ref passed to a store call or to `validateSegmentRef` of `@cloudbitmaps/core/driver-kit`
@@ -25,9 +682,60 @@ so, and so do the module headers in the code.
   brand; they refuse it, as `materializeMany` did, with a `ValidationError` that says it comes from another installed
   copy. A store belongs to one copy, so another copy's segment always comes from another store. Install one copy of the
   package in a process.
+### Added
+
+- **How it stays correct, [`docs/guide/correctness.md`](docs/guide/correctness.md).** The guides' mechanism sections
+  and the catalogue of a load's refusals, on one page: what a refused load means and what to do about it, and how a
+  load, a pin, the retention sweep, an erasure, encryption and the drivers' retries stay correct. Each guide keeps a
+  one-paragraph summary of its part and a link.
+- **`@cloudbitmaps/core/driver-kit` exports every type its own signatures and the store's ports name.** A registry that
+  does not extend `ObjectStoreRegistry`, a read source of your own and a keystore are written against it alone, where
+  they needed core's main entry: the registry row and its writes (`Token`, `RegCaps`, `RegistryRecord`,
+  `NewRegistryRecord`, `RegistryPatch`, `RegistryWriteOptions`, `RegistryStatus`, `RegistrySummary`,
+  `ClearRegistrySummary`, `SealedRegistrySummary`, `KnownGeneration`, `LeaseEntry`, `GovernanceMeta`,
+  `GenerationMetadata`), the read-source port (`StorageChunkSource`, `ChunkRef`, `ChunkRead`, `ReadChunksOptions`,
+  `SegmentSize`, `GenerationSummary`), the keystore port (`IKeystore`, `WrappedDek`, `Aead`, `AeadSealed`), and
+  `CloudRoaringError`, `Entropy` and `MetricOpName`.
+- **`errorKind(err)` and the `ErrorKind` type, from `@cloudbitmaps/roaring` and `@cloudbitmaps/core/driver-kit`.** It
+  returns the name of the library's error class that `err` is, or `undefined`, and holds across copies of the package,
+  bundles and realms where `instanceof` can stop matching. An application's subclass of a class returns
+  `'CloudRoaringError'`, except a subclass of `TransientError`, which returns `'TransientError'`.
+- **`BudgetExceededError` carries `option`, `limit` and `spent`.** `option` names the option to raise
+  (`'budget.maxRequests'`, `'maxBufferedBytes'` or `'maxScanSegments'`), `limit` is the bound in force, and `spent` is
+  what the call had reached, which means a different thing for each option: for `'budget.maxRequests'` the requests a
+  plan needs (raise the budget to it; an enumeration stopped at its bound, as in `subjectReport` and `eraseSubject`'s scan,
+  reports `limit + 1`, a lower bound); for `'maxBufferedBytes'` a lower bound, what the call held plus what it asked for
+  when refused, so raising the limit to it can be refused again (only the per-output refusal, "raise maxBufferedBytes to
+  at least N", names a figure that lets that output through); for `'maxScanSegments'` `limit + 1`, a lower bound.
+- **`store.checkConsistency` takes `maxScanSegments`**, as `retireExpired` does: the most registry rows the scan holds
+  resident (default 250,000, validated before any request). Past it the call throws `BudgetExceededError` with
+  `option: 'maxScanSegments'`, where its ceiling could only be raised on `runConsistencyCheck`.
+- **A format reference, [`docs/format.md`](docs/format.md).** Every byte of a `.crbm` object (the preamble, the chunk
+  payloads, the extension block, the index, the 104-byte footer, the checksums and the sealing), the identity rules, and
+  the registry row at schema 5, with how each cloud registry stores it, what a reader refuses and with which error, what
+  the pre-1.0 policy is, the questions the 1.0 freeze review decides, and the golden corpus with a hand decode. It is written from
+  the code, and every file in `tests/golden/` decodes as it describes.
 
 ### Changed
 
+- **The packages no longer contain declaration files for internal modules.** A package's tarball held a `.d.ts` for
+  every source file, though no `exports` entry made those modules importable and no public declaration imported them;
+  it now holds only the declarations its `exports` entries reach, and the files they import. The conformance suite's
+  declarations (`testing/conformance`), the fuzz harnesses' and the codec's decoder internals are among those removed.
+  The public types, and every entry point's resolution under `node10`, `node16`, `nodenext` and `bundler`, are unchanged.
+- **A cleartext generation carries a random write identity in its footer, so two loads of the same ids no longer write
+  identical objects.** The footer's `indexNonce` field, 12 bytes at offset 40, holds the AEAD nonce of the sealed index on
+  an encrypted generation and was all zero on a cleartext one. Every writer of a cleartext generation now draws those 12
+  bytes once per object and stores them there; an encrypted generation is unchanged. The footer checksum covers
+  the field, so an object's fingerprint (`<size>:<checksum>`), a pin, a ledger entry and the row's summary name one write
+  and not just a set of ids, to the 32 bits of the footer checksum (two writes of the same ids share a fingerprint with
+  probability about 2^-32). The footer keeps its 104 bytes, the format stays 1.0 and no offset moves. A reader takes a
+  cleartext object whatever the field holds, an all-zero value included. `CloudRoaring` draws from Web Crypto by default,
+  and `seams.entropy` replaces it (a function from a length to that many random bytes); `LoadDeps` and `EraseIdDeps` of
+  `@cloudbitmaps/core` take the same function as `entropy`. A cleartext object's writer draws the identity before it
+  writes anything, so a source that returns anything but a `Uint8Array` of 12 bytes fails with a `ValidationError`
+  before the first byte is uploaded. The goldens under `tests/golden` are unchanged, with the field all zero, which a writer drawing zero entropy reproduces; a `-write-identity` file beside each cleartext one
+  carries a fixed identity.
 - **`export-segments` takes no argument but `--help`.** `--help` or `-h` prints the usage to stdout and exits 0:
   `CR_EXPORT_ROOT` and `CR_EXPORT_OUT` are required, `CR_EXPORT_FORMAT` defaults to `roaring`, `CR_EXPORT_NAMESPACE` is
   optional. A leading `--`, which pnpm forwards, is dropped. Any other argument prints "takes no arguments; it reads its
@@ -61,6 +769,118 @@ so, and so do the module headers in the code.
 
 ### Fixed
 
+- **The Azure Blob driver redacts what Azure, a proxy's page or a gateway's body quotes of a request, and a credential
+  in a list's, map's or set's own named property.** The SDK puts the response's headers and the body it parsed in
+  `err.details`, keeping the fields it does not know, and makes a body it does not parse (an HTML page) the error's
+  message as it came. So a credential header a user's pipeline adds to every request (a cookie, an API key, a
+  customer-provided key in `x-ms-encryption-key`) reached the error the driver threw: in the string to sign a 403
+  quotes, which lists every `x-ms-` header with its value; in the `HeaderValue` of Azure's `InvalidHeaderValue`; in a
+  gateway's JSON or XML body listing the request's headers as `{ name, value }` records; and in a proxy's page listing
+  them as a table or inside a line. In the error the driver throws these are now redacted: a credential header line, the
+  string to sign's `x-ms-encryption-key` and `x-ms-source-encryption-key` lines included; an `Authorization` value, a
+  cookie, a customer-provided key, an API key or a connection string's `AccountKey` after its name anywhere in a text; a
+  JWT on its own; the text of the cell after one that names a credential, after a heading or a caption too; and the
+  value beside a credential's name in a record: the `...Value` beside a `...Name` (`HeaderName` and `HeaderValue`,
+  `name` and `value`), in a record that describes an error a `value` beside any credential name, and, in a record that
+  describes no error, a header table row's other cell and the same index of a parallel list. A number, a boolean,
+  `code`, `errorCode` and `message` are kept beside a name, so every answer is classified as before.
+  `x-ms-source-encryption-key` and the SDK's `encryptionKey`, `accountKey` and `token` are credential names too, and a
+  key that quotes a credential is redacted. The copy of an error also left out an array's, a map's or a set's own named
+  property without counting it as a change, so an error whose only credential sat there was thrown as it came: it is now
+  copied. A list, map or set the scrubber is given is copied as an error is, a sparse list is copied as sparse and an
+  accessor at an index is not called, a copied `DOMException` keeps its name, message and code readable, and a copy
+  scrubbed again is returned as it is. The new text rules run in time linear in the text.
+- **The GCS driver redacts a credential anywhere in an error's text, and throws the error as a deep native copy.** On a
+  download, and wherever a body lists no errors, `@google-cloud/storage` makes the response body the error's message, so
+  a proxy's error page or a JSON body that quotes the request put the bearer token in the message and stack of the error
+  the driver threw: as the cause of the `TransientError` a 502 becomes, or as the error itself after a 400, on a read, a
+  write, a delete, a listing and every registry call. The driver redacted a credential in text only where a header line
+  started a line. Now, in the error the driver throws, the value under a credential's name is replaced by `[redacted]`
+  (`authorization`, `x-goog-encryption-key`, `x-goog-api-key`, `X-Goog-Signature`, `X-Goog-Credential`, `access_token`,
+  `refresh_token`, `client_secret`, `private_key` and the like; `client_email` and `private_key_id` are kept), and so
+  are the value after one in a header list or under one in a map, the value beside one in a record (a `{ name, value }`
+  pair, a `{ th, td }` row; a number, a boolean, and the `message`, `reason` and `location` of a Google error item are
+  kept), and, anywhere in the text, a credential header line, a credential after its name (a cookie's every value
+  included), a bearer token after its scheme, a Google access token (`ya29.`), a JWT, a signed URL's signature, a PEM
+  private key's body, the text of an element named for a credential (a `<CanonicalRequest>` a service quotes back) and
+  the text of the cell after one that names a credential, after a heading or a caption too. Each step is built to run in
+  time linear in the text, without growing the regular expression engine's stack. A credential in any other form is not
+  recognised, and a text these steps cannot finish is replaced whole. The copy the driver threw was also not a native
+  error (`util.types.isNativeError` was false, and `structuredClone` turned it into a plain object); a `cause` chain of
+  20,000 links made the scrubber throw `RangeError`; and an error that held no transport was thrown as it came, even
+  when its text, or an error in its `errors`, held a credential. A GCS error that carries its transport or shows a
+  credential, and every error it reaches (its `cause` chain, an `AggregateError`'s `errors`), is now thrown as a deep
+  copy of its plain data: a native error with the same prototype, name, message, stack, `code`, `status` and `errors`,
+  with `response` reduced to its status and status text, so every answer is classified as before, with no `config`,
+  request, agent or socket, no function or accessor and nothing nested deeper than ten levels, and the live error is
+  never changed. An error that holds only plain data and shows no credential (most of the driver's own typed errors) is
+  thrown as it is.
+- **The S3 driver redacts the signature, canonical request and session token S3 quotes back in an error, and the
+  credentials a proxy's page or an unparsed body quotes, and throws the error as a deep native copy.** The AWS SDK puts
+  every field of an error body on the error, where a logger prints it. S3's answer to a signature it refused
+  (`SignatureDoesNotMatch`) quotes the request back: its signature (`SignatureProvided`) and the canonical request S3
+  computed (`CanonicalRequest`, and in hex `CanonicalRequestBytes`), which holds the session token; its answer to a
+  session token it refused (`ExpiredToken`, `InvalidToken`) quotes the token in `Token-0`. The driver redacted the
+  token's line in the canonical request's text and kept the signature, the hex form and `Token-0`. A proxy's error
+  page, and a body the SDK could not parse (`$responseBodyText`), can quote the `Authorization` value or the token
+  inside a line or in a table of the request headers, and the driver redacted a credential header only where it
+  started a line. Now, in the error the driver throws, the value under a credential header or field name is replaced
+  by `[redacted]` (`authorization`, `x-amz-security-token`, `x-amz-s3session-token`, an SSE-C key, `secretAccessKey`,
+  `sessionToken`, `SignatureProvided`, `CanonicalRequest`, `CanonicalRequestBytes`, `Token-0`), and so are the value
+  beside a credential's name in a list or a record (a table row that parses to `{ th, td }` with one name and one value, a `{ name, value }` pair, S3's
+  `ArgumentName` and `ArgumentValue`), a credential header line, a SigV4 signature (`Signature=`, `X-Amz-Signature=`,
+  also percent-encoded) and a session token or SSE-C key after its header name, anywhere in the text; the access key id
+  S3 names is kept. A credential in any other form is not recognised, and a text too large for these patterns is
+  replaced whole. The copy the driver threw was also shallow: an error more than six links down a `cause` chain, or on
+  a cycle, was kept raw with its `$response`; an error in any other field (an `AggregateError`'s `errors`) was not
+  copied; a function or accessor property was carried over; the copy was not a native error (`util.types.isNativeError`
+  was false, and `structuredClone` turned it into a plain object); and the redaction wrote the live error's nested
+  data, or the error itself when it held no transport. An S3 error that carries its transport or shows a credential,
+  and every error it reaches, is now thrown as a deep copy of its plain data: a native error with the same prototype,
+  name, message, stack, `$metadata`, `$fault`, `Code` and request id, so every answer is classified as before, with no
+  `$response`, no `$responseBodyText`, no function or accessor and nothing nested deeper than ten levels, and the live
+  error is never changed. An error with no transport and no credential in it (the driver's own typed errors) is thrown
+  as it is.
+- **A read or combine refuses a field it does not take when the options object inherits it or holds it in a getter.**
+  `iterate`, `everyNth`, `intersect`, `union`, `andNot`, `andNotInto` and `materializeMany` refused such a field only as
+  an own key, and read past one on a prototype or behind a getter, as `Object.create(defaults)` or a class with a getter
+  gives: an `exclude` so held on `andNot` was skipped, and the stream held the ids it should have subtracted. Each is a
+  `ValidationError` naming the field, before any request, as an own key is, and so is a `codec` held that way on
+  `exportSegments`.
+- **A delete decided from one read of an object's footer no longer removes another writer's object of the same cleartext
+  ids.** Two loads of the same ids at the same number wrote the same bytes, so a footer match proved content and not the
+  writer. A refused load whose reclaim read no row, after the name was swept, purged and re-created and a load of the same
+  ids took the freed number, deleted that load's generation and the row it then created named nothing (Medium, in
+  0.20.0); a refused erasure rewrite's discard could delete a load's generation of the same ids on a driver whose version
+  derives from the bytes (an S3 object without SSE-KMS or SSE-C), or after a rollback moved the pointer below it; a
+  publish settled by footer on a registry that reports no write tokens could report another load's publish as its own.
+  Each now meets a different footer: a refused load's reclaim and an erasure rewrite's discard delete only an object
+  whose footer is their own and leave another writer's, and a publish settled by the footer no longer takes another
+  writer's object of the same ids for its own (a load does not report it as published, an erasure's rewrite answers
+  `'superseded'`), keeping and deleting nothing there. A driver that ignores a delete's condition keeps the round trip
+  between the read and the delete, and an object whose identity field is all zero (one written with zero entropy) can
+  still have the same bytes as another's of the same ids.
+- **An erasure whose row lost its pointer mid-call answers `'superseded'`, where it answered `'no-generation'` with the id
+  still stored.** When an erasure found a generation holding the id and its row then lost its pointer (a purge and a
+  re-creation by an out-of-band registry edit, or a hand-made write that clears the pointer), the call
+  answered `{ erased: false, reason: 'no-generation' }` while an object that holds the id could still be in the bucket,
+  and `eraseSubject` dropped that answer without a note, so nothing told the operator to run it again. It now answers
+  `'superseded'`, the answer that says the row moved on and a re-run is needed, and `eraseSubject` notes it; the re-run
+  searches the bucket and erases the id. `'no-generation'` is unchanged for a row the call first read with no
+  generation and whose bucket holds nothing that holds the id. The bound on collecting again in
+  [how an erasure stays correct](docs/guide/correctness.md#how-an-erasure-stays-correct) now states the code's: at most
+  six collections, the first and five more, whether or not a write was lost, where it said five lost writes.
+
+- **The install docs allowed `roaring`'s install script in a place pnpm 11 and 12 do not read, and said every
+  unallowed install exits 0.** With pnpm 11 or 12 the `package.json` block
+  `{ "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }` changes nothing:
+  `pnpm add @cloudbitmaps/roaring` exits 1 with `ERR_PNPM_IGNORED_BUILDS` and the first `import` throws
+  `Cannot find module './build/Release/roaring.node'`. The README, the getting-started guide and every package README
+  now give one instruction per client: npm 12 reads `allowScripts` from `package.json`; pnpm 10 reads
+  `onlyBuiltDependencies` from `package.json`; pnpm 11 and later read `allowBuilds: { roaring: true }` from a
+  `pnpm-workspace.yaml` beside it (and warn about the `pnpm` key on every command). Without the allowance the install
+  exits 0 on npm 12 and pnpm 10 and 1 on pnpm 11 and later, and `pnpm rebuild roaring` is a silent no-op on pnpm 10 and
+  11 but exits 1 on pnpm 12. The site's install snippets, `llms.txt` and the roadmap now point to the same step.
 - **A combine refuses a segment of a store on different storage, where it answered from the receiving store's segment of
   the same name, or published that answer.** A combine keeps each operand's name and resolves it in the store it runs
   on, so `a.segment('x').intersect([b.segment('x')])` over two stores on different storage answered from `a`'s own `x`
@@ -72,7 +892,8 @@ so, and so do the module headers in the code.
   request: no read, no write, no publish. The message names the verb and the role (an operand, an exclude, the
   destination) or, in `materializeMany`, where the handle sits (`operands["name"]`, `outputs[i].dest`), never the
   segment, its namespace or a key.
-- **An Azure Blob error carries no credential.** The driver threw the `@azure/storage-blob` error as it came, and the
+- **The Azure Blob driver removes the credentials it recognises from an error, and throws it as a deep native copy.**
+  The driver threw the `@azure/storage-blob` error as it came, and the
   SDK keeps the request it sent on `err.request` and on `err.response.request`: with a shared-key client its
   `Authorization: SharedKey <account>:<signature>` header, with a SAS client its URL, `sig=` included. The SDK hides
   both from `util.inspect` and `JSON.stringify`, so a logger never printed them, but code that reads the property, or
@@ -113,8 +934,8 @@ so, and so do the module headers in the code.
   './build/Release/roaring.node'`, and says `store.segments()` is an async iterable. The README says that intersection
   reads merge chunks within 256 KiB, so spread-out overlaps fetch most of each object. The privacy notes say that error
   messages name the segment, the namespace, chunk keys, id counts, metadata keys, key ids, the bucket or container name,
-  or the account host, and an object's key, that the S3, GCS and Azure Blob drivers remove the credentials from an SDK
-  error, and the encryption guide that an `IntegrityError` names a chunk key and counts the seal hides, and that a
+  or the account host, and an object's key, that the S3, GCS and Azure Blob drivers remove the credentials they recognise
+  from an SDK error, and the encryption guide that an `IntegrityError` names a chunk key and counts the seal hides, and that a
   changed object can make a read raise one that names a sealed chunk key. Hover docs now cover the store, the three
   backends and their option types, `LoadOptions`, `LoadResult`, `RetryPolicy`, `RollbackResult` and the in-process
   backends' options, and a load keeps up to 127 generations in its row's ledger. The README's license paragraph says the

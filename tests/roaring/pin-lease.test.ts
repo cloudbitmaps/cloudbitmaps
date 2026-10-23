@@ -1,18 +1,16 @@
 import {
   CloudRoaring,
-  LEASE_SKEW_MS,
   LeaseExpiredError,
   LeaseLimitError,
-  MAX_LEASE_MS,
-  MAX_LEASES_PER_SEGMENT,
   MemoryStorage,
   NotFoundError,
   UnsupportedError,
   ValidationError,
-  isLeaseExpiredError,
   type Segment,
   type SegmentRef,
+  errorKind,
 } from '@/index';
+import { LEASE_SKEW_MS, MAX_LEASE_MS, MAX_LEASES_PER_SEGMENT } from '@/core/leases';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, IStorageDriver } from '@/core/ports';
 import { MemoryStorageDriver } from '@/drivers/memory';
@@ -21,8 +19,8 @@ import { collect } from '../helpers/loaded';
 
 /**
  * A pinned handle with a lease: it holds its generation out of a load's collection until the lease ends, and a read of
- * it after that throws at every site, never empty. Two stores share one backend, as a refresh job and the tasks of a
- * send do, so a load never invalidates the pin and it is the lease that holds the generation.
+ * it after that throws at every site, never empty. Two stores share one backend, one that loads and one that pins and
+ * reads, so a load never invalidates the pin and it is the lease that holds the generation.
  */
 
 const HOUR = 3_600_000;
@@ -268,7 +266,6 @@ const SITES: Array<[string, (leased: Segment, h: H) => Promise<unknown>]> = [
   ['union (receiver)', (l, h) => collect(l.union([plain(h)]))],
   ['union (operand)', (l, h) => collect(plain(h).union([l]))],
   ['union (exclude)', (l, h) => collect(plain(h).union([plain(h, THIRD)], { exclude: [l] }))],
-  ['union of nothing but an exclude', (l, h) => collect(plain(h).union([], { exclude: [l] }))],
   ['andNot (receiver)', (l, h) => collect(l.andNot([plain(h)]))],
   ['andNot (exclude)', (l, h) => collect(plain(h).andNot([l]))],
   ['intersect batches (operand)', async (l, h) => collect(flat(plain(h).intersect([l]).batches()))],
@@ -306,7 +303,7 @@ describe('every read site of a leased handle', () => {
         () => undefined,
         (e: unknown) => e,
       );
-      expect(isLeaseExpiredError(err)).toBe(true);
+      expect(errorKind(err)).toBe('LeaseExpiredError');
       expect(err).toBeInstanceOf(LeaseExpiredError);
       expect((err as LeaseExpiredError).reason).toBe('expired');
       expect((err as LeaseExpiredError).until).toBe(T0 + HOUR);
@@ -455,7 +452,7 @@ describe('a stream checks the lease each time it reads a chunk', () => {
       .catch((e: unknown) => e);
     h.memory.storage.getRange = real;
     expect(reads).toBeGreaterThan(1);
-    expect(isLeaseExpiredError(err)).toBe(true);
+    expect(errorKind(err)).toBe('LeaseExpiredError');
     expect(await dest(h).count()).toBe(1);
   });
 });
@@ -527,7 +524,7 @@ describe('a stream built while the lease is live and pulled after it ended never
       .intersectInto(dest(h), [snap], { allowEmpty: true })
       .catch((e: unknown) => e);
     reg.get = real;
-    expect(isLeaseExpiredError(err)).toBe(true);
+    expect(errorKind(err)).toBe('LeaseExpiredError');
     expect(await dest(h).count()).toBe(1);
   });
 });
@@ -649,7 +646,7 @@ describe('pinAt(at, { leaseUntil })', () => {
         () => undefined,
         (e: unknown) => e,
       );
-      expect(isLeaseExpiredError(err)).toBe(true);
+      expect(errorKind(err)).toBe('LeaseExpiredError');
     },
   );
 });
@@ -715,7 +712,7 @@ describe('the holder', () => {
   });
 });
 
-/** The consumer's acceptance: a refresh job loads, the tasks of a send pin, and nothing but the lease holds the generation. */
+/** Loads go on while readers hold a pin, and nothing but the lease holds the pinned generation. */
 describe('a leased generation survives later loads, collection resumes, and a read after it throws', () => {
   it.each([
     ['keep 1', 1],
@@ -782,7 +779,7 @@ describe('a leased generation survives later loads, collection resumes, and a re
     expect(await generationsOf(h)).not.toContain(0);
   });
 
-  it('two senders hold two generations; releasing one frees only its own', async () => {
+  it('two leases hold two generations; releasing one frees only its own', async () => {
     const h = await seeded();
     const a = await lease(h);
     await churn(h, 1);

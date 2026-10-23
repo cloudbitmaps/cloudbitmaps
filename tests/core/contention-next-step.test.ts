@@ -6,8 +6,9 @@ import { rollbackSegment } from '@/core/rollback';
 import type { Clock } from '@/core/determinism';
 import type { IRegistryDriver, SegmentRef } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { MIN_EXPIRES_AT_MS } from '@/index';
+import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { roaringCodec } from '@/roaring-codec';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * A contention error ends with what the caller does next, and a rollback that loses its race keeps the driver's error
@@ -45,7 +46,7 @@ async function loaded(count: number) {
     await loadSegment(
       SEG,
       Array.from({ length: g + 3 }, (_, i) => i),
-      { storage, registry, codec: roaringCodec, clock },
+      { storage, registry, entropy: testEntropy, codec: roaringCodec, clock },
       { keep: 5 },
     );
   }
@@ -59,7 +60,7 @@ describe('the next step in a contention error', () => {
     const err = await loadSegment(
       SEG,
       [1, 2, 3],
-      { storage, registry, codec: roaringCodec, clock },
+      { storage, registry, entropy: testEntropy, codec: roaringCodec, clock },
       { keep: 5 },
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(WriteConflictError);
@@ -105,7 +106,7 @@ describe('the next step in a contention error', () => {
     );
   });
 
-  it('a rollback that loses its race says the pointer did not move, and keeps the driver error as its cause', async () => {
+  it("a rollback that loses its race says it could not confirm its swap is the row's, and keeps the driver error as its cause", async () => {
     const { storage, registry } = await loaded(3);
     const racing = conflicting(registry, () => true);
     const err = await rollbackSegment(SEG, 1, { storage, registry: racing, clock }).catch(
@@ -113,8 +114,8 @@ describe('the next step in a contention error', () => {
     );
     expect(err).toBeInstanceOf(WriteConflictError);
     expect((err as Error).message).toBe(
-      "rollback: the segment's row changed while the rollback ran and the pointer was not moved; check " +
-        'store.generations(ref) and run it again',
+      "rollback: the segment's row changed while the rollback ran, and this rollback could not confirm that its swap " +
+        'is the one the row shows; check store.generations(ref) and run it again',
     );
     expect((err as Error).cause).toBeInstanceOf(WriteConflictError);
     expect(((err as Error).cause as Error).message).toBe('the driver lost the race');

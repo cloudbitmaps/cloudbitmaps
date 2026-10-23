@@ -29,18 +29,31 @@ export type Token = string;
  * segment in such a namespace would be invisible to an erasure, a consistency check, an export and a retention sweep.
  * A driver takes the prefix, since the due index's own rows go through it. Only that exact prefix is reserved:
  * `cbm.dueX` and `cbmdue.eu` are ordinary namespaces, and a segment name is never restricted.
+ *
+ * **A key other than `segment` and `namespace` throws `ValidationError`**, in every call of the store and of the free
+ * functions behind it that takes a ref, and at a driver port (which also takes a `generation`, a `chunkKey` and a
+ * registry row's own fields): a misspelt `namespace` would otherwise address the segment of that name in the default
+ * namespace. A `segments()` row is the one exception at the store: its `currentGen` and `status` are taken and read for
+ * nothing. A segment handle, a registry row from `registry.get()` or `list()` (a driver port takes one, a store call does
+ * not), and a result row such as a consistency issue, a ledger entry, an export manifest entry or an audit event, is not
+ * a ref at the store: pass `{ segment, namespace }`.
  */
 export interface SegmentRef {
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
+  /** The segment's name. */
   readonly segment: string;
 }
 
+/** One chunk of a segment: the segment, and the chunk's key. */
 export interface ChunkRef extends SegmentRef {
+  /** The chunk's key: an integer from 0 to 65,535, the high 16 bits of the ids the chunk holds. */
   readonly chunkKey: number;
 }
 
 /** Identifies one immutable `.crbm` object — a single generation of a segment. */
 export interface GenKey extends SegmentRef {
+  /** The generation number of the object. */
   readonly generation: number;
 }
 
@@ -50,6 +63,7 @@ export interface GenKey extends SegmentRef {
  * holds for an operand's stream.
  */
 export interface SegmentSize {
+  /** The size of the current generation's object, in bytes. */
   readonly sizeBytes: number;
 }
 
@@ -60,8 +74,11 @@ export interface SegmentSize {
  * can key what it keeps by the generation the bytes came from rather than the one it resolved earlier.
  */
 export interface ChunkRead {
+  /** The chunk key that was asked for. */
   readonly key: number;
+  /** The chunk's bytes, or `null` where the generation holds none. */
   readonly bytes: Uint8Array | null;
+  /** The version of the generation the bytes were read from, or `null` when the segment has no generation. */
   readonly version: string | null;
 }
 
@@ -98,6 +115,7 @@ export interface ReadChunksOptions {
 export interface StorageChunkSource {
   /** Read-only bytes for the chunk, or `null` if absent. Callers must not mutate the buffer. */
   getChunk(ref: ChunkRef): Promise<Uint8Array | null>;
+  /** The chunk keys the segment's current generation holds, or an empty list when it has none. */
   listChunkKeys(ref: SegmentRef): Promise<number[]>;
   /**
    * Optional: several chunks of one segment as a stream, read **from one generation** with fewer storage requests than
@@ -345,11 +363,20 @@ export interface StorageDeleteOptions {
  *   retry can ride it out and a write's caller can tell it from a deterministic failure.
  */
 export interface IStorageDriver {
+  /** What this driver can do. Range reads and `maxObjectBytes` are required; the other capabilities are optional. */
   capabilities(): StorageCaps;
   /**
    * Stream a new immutable generation. The driver opens a destination, hands `write` a {@link BlobSink},
    * then atomically commits (and computes the content hash). Throws {@link WriteConflictError} if the key
-   * already exists (write-once).
+   * already exists (write-once). Call `write` once: the object committed is the bytes that one call wrote, because
+   * the caller records the write identity of that call's object (its footer) for every later proof; a driver that
+   * runs `write` again after a failed attempt must commit only the last run's bytes.
+   *
+   * What a second run of `write` does depends on what is written. A load of ids, of a bitmap or of a combine's chunks
+   * holds its chunks in memory, so each run writes the whole object again, under a write identity of its own, and the
+   * load records the run that was committed. A write that streams its chunks, a load with `sorted: true` and an
+   * erasure's rewrite, reads them once, so its second run throws {@link IntegrityError} before writing a byte: commit
+   * nothing then, and the call throws that error, with the first run's error as its `cause`.
    */
   putImmutable(
     key: GenKey,
@@ -382,8 +409,9 @@ export interface IStorageDriver {
 }
 
 /**
- * Lifecycle status of a segment. `active` is the steady state; `destroyed` is the post-crypto-shred tombstone
- * (the row is kept for audit but the segment is logically gone).
+ * Lifecycle status of a segment. `active` is the steady state; `destroyed` is the tombstone left by a crypto-shred, a
+ * cleartext destroy or a drop (the row is kept for audit but the segment is logically gone: no read resolves a
+ * generation through it).
  */
 export type RegistryStatus = 'active' | 'destroyed';
 
@@ -422,7 +450,9 @@ export type GenerationMetadata = Readonly<Record<string, string | number>>;
 
 /** What a generation is, as one read answers it: its number, its id count and the metadata it was written with. */
 export interface GenerationSummary {
+  /** The generation's number. */
   readonly generation: number;
+  /** The number of ids the generation holds. */
   readonly cardinality: number;
   /** Absent when the generation has none. */
   readonly metadata?: GenerationMetadata;
@@ -435,9 +465,8 @@ export interface ClearRegistrySummary {
   /** How many ids the generation holds: an integer from 0 to 2^32. */
   readonly cardinality: number;
   /**
-   * The fingerprint of the generation's object, `<size>:<footer checksum>` in decimal, as `CrbmReader.fingerprint` and
-   * a pin's `pinnedAt.fingerprint` spell it: the object's size in bytes, which `stat()` reports, and the CRC32C its
-   * footer stores.
+   * The fingerprint of the generation's object, `<size>:<footer checksum>` in decimal, as a pin's `pinnedAt.fingerprint`
+   * spells it: the object's size in bytes, which `stat()` reports, and the CRC32C its footer stores.
    */
   readonly fingerprint: string;
   /**
@@ -510,8 +539,9 @@ export interface RegistryRecord extends SegmentRef {
   readonly currentGen: number | null;
   /**
    * Per-segment data-key (DEK) wrappings for encryption-at-rest: the DEK envelope-wrapped under one or more KEKs
-   * (active + optional recovery). Reading unwraps with any held KEK; **crypto-shred deletes this whole list**,
-   * making the segment's at-rest bytes permanently unrecoverable. Absent ⇒ the segment is cleartext.
+   * (active + optional recovery). Reading unwraps with any held KEK; **crypto-shred deletes this whole list** from
+   * the current row, so the segment's at-rest bytes are unrecoverable once no retained copy of the row (a noncurrent
+   * version, a backup) still holds it, or every KEK that wrapped it is destroyed. Absent ⇒ the segment is cleartext.
    */
   readonly wrappedDeks?: readonly WrappedDek[];
   /**
@@ -520,6 +550,10 @@ export interface RegistryRecord extends SegmentRef {
    * keystore. Clearable on crypto-shred.
    */
   readonly keyId?: string;
+  /**
+   * `'active'`, or `'destroyed'` for the tombstone of a segment that was crypto-shredded, destroyed in the clear or
+   * dropped.
+   */
   readonly status: RegistryStatus;
   /**
    * Governance policy. `retention.expiresAt` drives the retention sweep (see {@link GovernanceMeta}); `residency`
@@ -527,6 +561,7 @@ export interface RegistryRecord extends SegmentRef {
    * `list()` projection — a fleet sweep reads the policy from the enumeration rather than per-segment.
    */
   readonly retention?: GovernanceMeta;
+  /** Residency metadata, a plain object. It is stored and returned as given; nothing reads it yet. */
   readonly residency?: GovernanceMeta;
   /**
    * A cached description of the current generation (see {@link RegistrySummary}). Optional: a row without one is
@@ -563,6 +598,7 @@ export interface RegistryRecord extends SegmentRef {
   readonly leases?: readonly LeaseEntry[];
   /** Epoch-ms of creation / last mutation (from the driver's injected clock). */
   readonly createdAt: number;
+  /** Epoch-ms of the row's last write, from the driver's clock. */
   readonly updatedAt: number;
   /**
    * Opaque OCC token — compare-by-equality, ABA-safe. A shipped registry gives no two writes under one name the same
@@ -591,11 +627,15 @@ export interface RegistryRecord extends SegmentRef {
 export interface NewRegistryRecord {
   /** `null` ⇒ the segment has no Storage generation yet — see {@link RegistryRecord.currentGen}. */
   readonly currentGen: number | null;
+  /** The segment's wrapped data keys, which make it an encrypted segment. Absent for a cleartext one. */
   readonly wrappedDeks?: readonly WrappedDek[];
+  /** An external key reference. Reserved: the in-process keystore does not use it. */
   readonly keyId?: string;
   /** Defaults to `'active'`. */
   readonly status?: RegistryStatus;
+  /** The retention policy, a plain object; its `expiresAt` is what the retention sweep reads. */
   readonly retention?: GovernanceMeta;
+  /** Residency metadata, a plain object. It is stored and returned as given; nothing reads it yet. */
   readonly residency?: GovernanceMeta;
   /** Must name `currentGen` when given. */
   readonly summary?: RegistrySummary;
@@ -654,6 +694,11 @@ export interface RegistryWriteOptions {
    * when the write lands, the row's {@link RegistryRecord.token} is it, and so is its {@link RegistryRecord.pointerId}
    * when the write names a resolved field. A write that does not land leaves no row carrying it. A call refused before
    * it has a token to send, on a conflict its own read finds, reports none.
+   *
+   * A publish relies on the report coming first, both ways. A write that faults after its report may have landed, and
+   * is settled by reading the row. A `TransientError` before any report is taken for a fault before sending, such as
+   * the driver's own read of the row: the publish throws it at once, with no read of the row and no fresh write. So
+   * nothing that can land is sent before the report, a client's own resend included.
    *
    * The token is unique to that write attempt, also against another writer racing the same version: two writers that
    * send a write against the same row version never carry the same token, so a version counter alone is not enough.
@@ -722,8 +767,8 @@ const STORAGE_BACKEND_BRAND: unique symbol = Symbol.for('cloudbitmaps.storage-ba
  * Where a store keeps everything: the generations, and the pointer saying which one is current.
  *
  * **Branded on purpose.** The two fields alone are not enough to qualify, and that is the whole point. This
- * shape is also {@link LoadDeps}, so before the brand any `{ storage, registry }`
- * object literal satisfied it — including one assembling halves from two *unrelated* stores, which the store
+ * same two fields are the heart of the deps core's standalone functions take, so without the brand any `{ storage, registry }`
+ * object literal would satisfy it — including one assembling halves from two *unrelated* stores, which the store
  * accepted and then answered **empty** for a segment that holds data, because it read a pointer from a place
  * nothing had ever been written. That is the exact silent-empty failure one-class-per-backend exists to
  * remove, and it was reachable in five lines.
@@ -752,6 +797,39 @@ export interface StorageBackend {
    * exception propagates from the store's constructor, so a backend's bug fails fast rather than going unseen.
    */
   attachMetrics?(sink: IMetricsSink): void;
+  /**
+   * Optional. Reads the setup the backend cannot change but can be broken by, and says whether it will delete or
+   * archive what the store keeps: today, the bucket's lifecycle rules over the generation objects and the
+   * `<prefix>registry/` rows. It is meant for a check run by hand or at deploy time, not for the read or write path, and
+   * costs one request, plus the SDK's own retries. It never rejects: a check that could not be made resolves to `unchecked` with the
+   * reason in `detail`. A backend without it, a third-party one or a {@link brandAsBackend} wrapper that does not
+   * forward it, offers no lifecycle check, and `store.preflight()` reads that as `unchecked`.
+   *
+   * The cloud rules stay in the driver. A `detail` is for a person, carries no credential, and never changes what a
+   * caller does: act on `status`.
+   */
+  checkLifecycle?(): Promise<LifecycleVerdict>;
+}
+
+/**
+ * What {@link StorageBackend.checkLifecycle} found.
+ *
+ * - `ok`: no rule that could delete or archive the store's objects. `detail` may still carry advice, such as a missing
+ *   rule that cleans up abandoned multipart uploads, which is never a `problem` by itself.
+ * - `problem`: a rule that deletes or archives the store's current objects, or one that cannot be told apart from it.
+ *   Where a rule is unclear, the check reports a `problem`: a condition it does not interpret, or a value it does not
+ *   recognise (a storage class, an action).
+ * - `unchecked`: the check could not be made (no permission to read the configuration, an error, or a backend whose
+ *   rules are out of the data plane's reach). `detail` says what to grant or how to check by hand.
+ */
+export interface LifecycleVerdict {
+  /**
+   * `'ok'` when no rule would delete or archive the store's objects, `'problem'` when one would or may, `'unchecked'`
+   * when the check could not be made.
+   */
+  readonly status: 'ok' | 'problem' | 'unchecked';
+  /** A sentence or two for a person. Never a credential. */
+  readonly detail: string;
 }
 
 /**
@@ -847,7 +925,7 @@ export function isStorageBackend(value: unknown): value is StorageBackend {
  * probability (ABA-safe across delete→recreate).
  *
  * **What a driver must do** — callers rely on each of these, and the registry conformance suite holds every
- * shipped driver to them:
+ * shipped driver to them, except the rule on `unsettledConflict`, which the suite does not test:
  *
  * - **`create` and `compareAndSwap` are atomic conditional writes.** A `create` over a live row, and a
  *   `compareAndSwap` whose token is not the stored one, throw {@link WriteConflictError} and change nothing.
@@ -877,9 +955,19 @@ export function isStorageBackend(value: unknown): value is StorageBackend {
  *   Either send each write once, with the backend client's retry off for that request, or recognise your own
  *   write when the precondition fails by reading an id you stored with it back. The shipped registries do
  *   one or the other.
+ * - **Raise a conflict that may follow your own write's landing with `unsettledConflict`** (from the driver kit). A
+ *   driver whose client may have sent the write more than once cannot say, after a conflict, that this write did not
+ *   land first: a row is overwritten, so another writer's write found on the read-back may have gone over this one, and
+ *   a row that is gone may have been removed after it landed. Raise every conflict it cannot rule that out for (another
+ *   writer's write on the read-back, a compare-and-swap that finds the row gone, a read-back that finds nothing) as
+ *   `unsettledConflict`, so a load refused after it reports `unanswered: true`. A conflict that proves the write did
+ *   not land (a write sent once, a check made before sending anything) is a plain {@link WriteConflictError}. A
+ *   registry that wraps another rethrows the conflict it was given, unchanged: the check that reads the mark is
+ *   internal, so a conflict built anew loses it.
  * - **Raise a transient fault as {@link TransientError}.**
  */
 export interface IRegistryDriver {
+  /** What this registry can do. Strongly consistent reads are required; the other capabilities are optional. */
   capabilities(): RegCaps;
   /**
    * `true` when every `create` and `compareAndSwap` of this registry reports the token its write carries to
@@ -890,8 +978,15 @@ export interface IRegistryDriver {
    *
    * The flag may be a getter or a field. A registry that wraps or extends another and overrides `create` or
    * `compareAndSwap` either passes `options` through to the write it forwards, or sets `reportsWriteTokens` to
-   * `false`. One that does neither reads every write of its own that landed after an error or a lost answer as not its
-   * own (`superseded`), and deletes nothing.
+   * `false`. One that does neither reads a write of its own that landed and then met a conflict as not its own
+   * (`superseded`), and takes every `TransientError` of its writes, a throttle and a lost answer alike, for a fault
+   * before sending: the publish throws it at once, with no read of the row and no fresh write. Either way it deletes
+   * nothing.
+   *
+   * A publish relies on the report coming first, both ways. A write that faults after its report may have landed, and
+   * is settled by reading the row. A `TransientError` before any report is taken for a fault before sending, such as
+   * the driver's own read of the row: the publish throws it at once, with no read of the row and no fresh write. So
+   * nothing that can land is sent before the report, a client's own resend included.
    */
   readonly reportsWriteTokens?: boolean;
   /**

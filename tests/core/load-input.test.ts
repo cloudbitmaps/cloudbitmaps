@@ -4,10 +4,12 @@ import { loadSegment } from '@/core/load';
 import { MAX_SERIALIZED_LOAD_BYTES } from '@/core/load-input';
 import type { CodecBitmap, CodecInterface } from '@/core/codec';
 import { ValidationError } from '@/core/errors';
-import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/index';
+import type { SegmentRef } from '@/index';
+import type { IRegistryDriver, IStorageDriver } from '@cloudbitmaps/core/driver-kit';
 import { roaringCodec } from '@/roaring-codec';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { craftPortable } from '../helpers/portable-bytes';
+import { counterEntropy } from '../helpers/entropy';
 
 /**
  * What core's load accepts besides ids: `{ serialized }` (portable Roaring bytes) and `{ bitmap }` (anything that
@@ -42,7 +44,7 @@ function world(codec: CodecInterface = roaringCodec) {
     storage: storage.driver,
     registry: registry.driver,
     calls: () => [...storage.calls, ...registry.calls],
-    deps: { storage: storage.driver, registry: registry.driver, codec },
+    deps: { storage: storage.driver, registry: registry.driver, codec, entropy: counterEntropy() },
   };
 }
 

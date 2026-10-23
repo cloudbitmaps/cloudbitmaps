@@ -8,8 +8,8 @@
  * prefix. Add `encryption: { keystore }` for encryption-at-rest / crypto-shred.
  *
  * Two narrower shapes are also accepted for `storage`: a bare {@link IStorageDriver}, which has no pointer and
- * so resolves generations by list-scanning storage (**cleartext and read-only**), and an already-built
- * {@link StorageChunkSource} for advanced reader options you configure yourself.
+ * so resolves generations by list-scanning storage (**cleartext and read-only**), and a {@link StorageChunkSource}
+ * of your own, a read source the store uses as it is (both ports are in `@cloudbitmaps/core/driver-kit`).
  *
  * **Data gets in by loading a generation**, never by mutating one: `store.load()` streams a set of ids into one
  * immutable object and advances the segment's pointer to it. The pointer only moves forward, so a load out-raced by
@@ -36,17 +36,20 @@ import {
   RetryingStorageChunkSource,
   SegmentEngine,
   LEASE_SKEW_MS,
+  BudgetExceededError,
   LeaseExpiredError,
   MAX_LEASE_MS,
   NotFoundError,
   UnsupportedError,
   ValidationError,
+  errorKind,
   WriteConflictError,
   checkBudget,
   collectWithinBudget,
   excludingReservedRows,
   dropSegment,
   eraseIdFromSegment,
+  findIdUnderTombstone,
   judgeLoad,
   loadSegment,
   loadSegmentChunks,
@@ -67,7 +70,12 @@ import {
   splitId,
   takeLease,
 } from '@cloudbitmaps/core';
-import { pointerIdOf, requirePositiveInt, validateSegmentRef } from '@cloudbitmaps/core/driver-kit';
+import {
+  pointerIdOf,
+  requireBool,
+  requirePositiveInt,
+  validateSegmentRef,
+} from '@cloudbitmaps/core/driver-kit';
 import type { PinLease } from '@cloudbitmaps/core';
 import type {
   Budget,
@@ -81,9 +89,9 @@ import type {
   LoadResult,
   RollbackResult,
   Clock,
+  Entropy,
   CodecBitmap,
   CodecInterface,
-  StorageChunkSource,
   ConsistencyReport,
   EngineDeps,
   DropResult,
@@ -91,11 +99,7 @@ import type {
   ExportOptions,
   ExportSink,
   IAuditSink,
-  IStorageDriver,
-  IKeystore,
   IMetricsSink,
-  IRegistryDriver,
-  StorageBackend,
   MetricOpName,
   RetentionPolicy,
   RetireExpiredOptions,
@@ -105,26 +109,38 @@ import type {
   Rng,
   SetRetentionResult,
   PinnedAt,
-  IdRange,
   SegmentRef,
 } from '@cloudbitmaps/core';
+import type {
+  IKeystore,
+  IRegistryDriver,
+  IStorageDriver,
+  StorageBackend,
+  StorageChunkSource,
+} from '@cloudbitmaps/core/driver-kit';
 import { OpenChargingStorage } from './open-charging-storage';
 // This package's reason to exist: the roaring codec the facade injects into the codec-agnostic engine.
 import { listGenerations, rollbackSegment } from '@cloudbitmaps/core';
-import { listSegments, segmentExists } from '@cloudbitmaps/core';
+import {
+  destroySegment as coreDestroySegment,
+  eraseNamespace as coreEraseNamespace,
+} from '@cloudbitmaps/core';
+import type { DestroyResult, EraseDeps } from '@cloudbitmaps/core';
+import { listSegments, refuseUnknownRefKeys, segmentExists } from '@cloudbitmaps/core';
 import type { SegmentInfo } from '@cloudbitmaps/core';
+import { runPreflight } from '@cloudbitmaps/core';
+import type { PreflightResult } from '@cloudbitmaps/core';
 import type {
-  CombineExpr,
   CombineManyFeed,
-  CombineManyFeedRecord,
   CombineManyOperand,
-  CombineManyOperandStats,
-  CombineManyOutputStats,
-  CombineManyStats,
+  Expr,
+  MaterializeManyFeedRecord,
+  MaterializeManyStats,
 } from '@cloudbitmaps/core';
 import { refuseReservedNamespace } from './reserved-namespace';
-import { bitmapAsLoadInput, deserializePortable, roaringCodec } from './roaring-codec';
+import { bitmapAsLoadInput, deserializePortable, flagshipCodec } from './roaring-codec';
 import { SystemClock } from './system-clock';
+import { systemEntropy } from './system-entropy';
 import { OPTION_KEYS, type OptionGroup } from './option-keys';
 import { guardIdIterable, guardIds, guardItems } from './lease-guards';
 import { wireStore } from './wire-store';
@@ -138,14 +154,60 @@ class SystemRng implements Rng {
   }
 }
 
-/** Validate a segment ref a caller passes to a store method; a bare name is the common slip, and the hint says so. */
-function validateRef(ref: SegmentRef): void {
+/**
+ * What an erasure call waits with when its write gets no answer and it reads the row back: the caller's `clock` and
+ * `rng`, else the real ones, so a call made with `{ registry }` alone waits between its reads. Deps that are not an
+ * object are passed on as they are, for the call to refuse with a `ValidationError`.
+ */
+function withWaits(deps: EraseDeps): EraseDeps {
+  if (deps === null || typeof deps !== 'object') return deps;
+  return { ...deps, clock: deps.clock ?? new SystemClock(), rng: deps.rng ?? new SystemRng() };
+}
+
+/**
+ * Crypto-shred one segment. It cannot be undone through the library (a registry restore to a point before it can).
+ * `confirmSegment` must equal `ref.segment` (a guard against an accidental destroy). A non-encrypted segment is
+ * rejected unless you opt in via `allowCleartext`: it has no key to shred, its Storage bytes stay readable, and the
+ * call emits a `segment.tombstone` audit event instead of `segment.erase`. A write that gets no answer is settled by
+ * reading the row back, waiting between reads on `deps.clock` (the system clock by default).
+ */
+export function destroySegment(
+  ref: SegmentRef,
+  deps: EraseDeps,
+  options: { confirmSegment: string; allowCleartext?: boolean; audit?: IAuditSink },
+): Promise<DestroyResult> {
+  return coreDestroySegment(ref, withWaits(deps), options);
+}
+
+/**
+ * Crypto-shred every segment in a namespace. It cannot be undone through the library. `confirmNamespace` must equal
+ * `namespace`. Returns a per-segment result, in the order the registry listed the segments, which is unspecified. A
+ * write that gets no answer is settled as {@link destroySegment}'s is.
+ */
+export function eraseNamespace(
+  namespace: string,
+  deps: EraseDeps,
+  options: {
+    confirmNamespace: string;
+    allowCleartext?: boolean;
+    audit?: IAuditSink;
+    maxScanSegments?: number;
+  },
+): Promise<{ destroyed: DestroyResult[] }> {
+  return coreEraseNamespace(namespace, withWaits(deps), options);
+}
+
+/** Validate a segment ref a caller passes to a store method, and return its address alone; a bare name is the common slip, and the hint says so. */
+function validateRef(ref: SegmentRef, verb: string): SegmentRef {
   if (typeof ref !== 'object' || ref === null) {
     throw new ValidationError(
       "a segment ref is an object such as { segment: 'name' }; store.segment() takes the bare name",
     );
   }
+  refuseUnknownRefKeys(ref, verb);
   validateSegmentRef(ref);
+  // Only the address goes on: a passed-back listing row's other fields are read for nothing.
+  return { segment: ref.segment, namespace: ref.namespace };
 }
 
 const DEFAULT_CACHE_MAX_CHUNKS = 1024;
@@ -187,6 +249,14 @@ function requireScope(options: { namespace?: string; allNamespaces?: boolean }, 
     validateSegmentRef({ segment: 'x', namespace: options.namespace });
   }
   refuseReservedNamespace(options.namespace);
+  // The two are alternatives. Read as both, a call written to reach every tenant scanned one and reported it erased
+  // there, while the others kept the id.
+  if (options.namespace !== undefined && options.allNamespaces === true) {
+    throw new ValidationError(
+      `${op}: pass a namespace or { allNamespaces: true }, not both: with both, it is unclear whether to scan ` +
+        `one namespace or every one`,
+    );
+  }
   if (options.namespace === undefined && options.allNamespaces !== true) {
     throw new ValidationError(
       `${op} scans the global id space across all namespaces — pass an explicit \`namespace\`, ` +
@@ -195,20 +265,33 @@ function requireScope(options: { namespace?: string; allNamespaces?: boolean }, 
   }
 }
 
+/** The options of {@link CombineOptions} that decide what an `*Into` verb publishes: a read verb refuses them. */
+type WriteOption = 'audit' | 'allowEmpty' | 'guard' | 'metadata' | 'keep';
+/** The range of a read: all that `iterate` and `everyNth` take. */
+type RangeOptions = Pick<CombineOptions, 'after' | 'through'>;
+/** How a combine reads its operands: what `andNot` takes, and what the engine is handed beside the `exclude` refs. */
+type ReadOptions = Omit<CombineOptions, 'exclude' | WriteOption>;
+/** What `intersect` and `union` take: a read that can also subtract. */
+type StreamOptions = Omit<CombineOptions, WriteOption>;
+/** What `andNotInto` takes: every option but `exclude`, since its `excludes` argument is the subtraction. */
+type AndNotIntoKeys = Omit<CombineOptions, 'exclude'>;
+
 /**
- * What each call that takes options takes. Each table is held to the call's options type in both directions: a key the
- * type does not have, or one it has and the table leaves out, fails to compile.
+ * What each call that takes options takes. Each table is held in both directions to the type of what the call takes: a
+ * key the type does not have, or one it has and the table leaves out, fails to compile. The combines and the reads
+ * share one public options type, {@link CombineOptions}, and each takes part of it, so their tables are held to the
+ * parts above; a key outside a call's part type-checks and is refused here, at run time.
  */
 const CALL_KEYS = {
-  range: keysOf<IdRange>()(['after', 'through']),
-  andNot: keysOf<BaseCombineOptions>()([
+  range: keysOf<RangeOptions>()(['after', 'through']),
+  andNot: keysOf<ReadOptions>()([
     'after',
     'through',
     'concurrency',
     'budget',
     'allowAbsentOperands',
   ]),
-  combine: keysOf<CombineOptions>()([
+  combine: keysOf<StreamOptions>()([
     'after',
     'through',
     'concurrency',
@@ -216,7 +299,7 @@ const CALL_KEYS = {
     'allowAbsentOperands',
     'exclude',
   ]),
-  into: keysOf<MaterializeOptions>()([
+  into: keysOf<CombineOptions>()([
     'after',
     'through',
     'concurrency',
@@ -229,7 +312,7 @@ const CALL_KEYS = {
     'metadata',
     'keep',
   ]),
-  andNotInto: keysOf<AndNotIntoOptions>()([
+  andNotInto: keysOf<AndNotIntoKeys>()([
     'after',
     'through',
     'concurrency',
@@ -241,7 +324,7 @@ const CALL_KEYS = {
     'metadata',
     'keep',
   ]),
-  load: keysOf<LoadOptions>()(['allowEmpty', 'guard', 'keep', 'metadata', 'audit']),
+  load: keysOf<LoadOptions>()(['allowEmpty', 'guard', 'keep', 'metadata', 'audit', 'sorted']),
   segments: keysOf<NonNullable<Parameters<CloudRoaring['segments']>[0]>>()(['namespace']),
   subjectReport: keysOf<NonNullable<Parameters<CloudRoaring['subjectReport']>[1]>>()([
     'namespace',
@@ -282,10 +365,29 @@ const CALL_KEYS = {
   checkConsistency: keysOf<NonNullable<Parameters<CloudRoaring['checkConsistency']>[0]>>()([
     'namespace',
     'concurrency',
+    'maxScanSegments',
     'summaries',
     'generations',
   ]),
-  exportSegments: keysOf<ExportOptions>()(['format', 'codec', 'namespace', 'ndjsonBatchBytes']),
+  exportSegments: keysOf<ExportOptions>()(['format', 'namespace', 'ndjsonBatchBytes']),
+} as const;
+
+/** The keys of `wider` that `known` does not list. */
+const outside = (wider: readonly string[], known: readonly string[]): readonly string[] =>
+  wider.filter((k) => !known.includes(k));
+
+/**
+ * The fields of {@link CombineOptions} each read and combine does not take. A call reads each by name and refuses it
+ * (see `optionsError`), so one inherited from a prototype or held in a getter is refused as an own key is, not dropped:
+ * an `exclude` so held on `andNot` was skipped, and the stream was wider than asked. `intersectInto` and `unionInto`
+ * take every field. `exportSegments` refuses `codec` the same way: the store exports with its own codec.
+ */
+const MISPLACED = {
+  range: outside(CALL_KEYS.into, CALL_KEYS.range),
+  andNot: outside(CALL_KEYS.into, CALL_KEYS.andNot),
+  combine: outside(CALL_KEYS.into, CALL_KEYS.combine),
+  andNotInto: outside(CALL_KEYS.into, CALL_KEYS.andNotInto),
+  exportSegments: ['codec'],
 } as const;
 
 /**
@@ -311,10 +413,13 @@ export interface CloudRoaringOptions {
    *
    * Two lower-level shapes stay accepted for wiring the facade does not cover:
    *
-   * - a **raw {@link IStorageDriver}**, which the store wraps in a {@link CrbmStorageChunkSource}. There is no
+   * - a **raw {@link IStorageDriver}**, which the store reads through its own `.crbm` reader. There is no
    *   registry in this shape, so the store resolves generations by list-scanning storage: **cleartext and
    *   read-only**. Encrypted segments, the `*Into` verbs and every lifecycle helper need a backend.
-   * - an already-built {@link StorageChunkSource}, used as-is, for advanced reader options.
+   * - a {@link StorageChunkSource} of your own, a read source used as it is: read-only, like the raw driver.
+   *
+   * The two port types are exported by `@cloudbitmaps/core/driver-kit`, not by this package; to name the option's
+   * type without importing them, write `CloudRoaringOptions['storage']`.
    */
   readonly storage: StorageBackend | IStorageDriver | StorageChunkSource;
 
@@ -332,10 +437,12 @@ export interface CloudRoaringOptions {
 
   /**
    * Resilience: by default every read that answers a query retries **transient** faults (throttling, 5xx, dropped
-   * connections) with bounded, jittered exponential backoff (see {@link DEFAULT_RETRY_POLICY}): `has`, `count`,
+   * connections) with bounded, jittered exponential backoff (by default 4 attempts, a 50 ms base delay doubling each
+   * attempt, capped at 2 s, with full jitter): `has`, `count`,
    * `iterate` and the combines, the `*Into` verbs' reads of their operands included, a pinned handle's reads and
    * `pin()` itself, and the reads a write makes along the way: a load's guard read of the current generation, and an
-   * erasure's reads of the generation it rewrites, of the one it wrote and of any other that may still hold the id.
+   * erasure's reads of the generation it rewrites, of the one it wrote and of any other that may still hold the id, and
+   * the search `subjectReport` and `eraseSubject` make under a destroyed segment (its listing of the bucket included).
    * This option does not govern writes, nor the calls that read the registry or list the bucket directly (`exists`,
    * `segments`, `generations`, `getRetention`, and the registry scan `subjectReport`, `exportSegments` and
    * `checkConsistency` start from): they report a transient fault to their caller, because a conditional write that
@@ -361,7 +468,7 @@ export interface CloudRoaringOptions {
    * `count`/`iterate`/`intersect`/`union`/`andNot`/`subjectReport`/`eraseSubject` may fan out into before it's
    * refused with {@link BudgetExceededError} (`eraseSubject` reports an over-budget segment in its ledger instead,
    * see {@link CloudRoaring.eraseSubject}) — so one runaway op can't drive unbounded GET cost on a shared
-   * backend. **On by default, generous** ({@link DEFAULT_BUDGET}: 1,000,000 requests — a normal op never hits it).
+   * backend. **On by default, generous** (1,000,000 requests — a normal op never hits it).
    * Tune with `{ maxRequests }`, override per op (on the combines / `subjectReport` / `eraseSubject`), or set
    * `false` to disable. The check is O(1) (before fan-out), so the hot path is untouched; per-request bytes are
    * separately size-capped, so bounding requests transitively bounds bytes.
@@ -377,9 +484,12 @@ export interface CloudRoaringOptions {
 
 /** {@link CloudRoaringOptions.cache} — the memory and staleness bounds. */
 export interface CacheOptions {
-  /** Ceiling on decoded Storage chunks held in RAM (default 1024). */
+  /** Ceiling on decoded Storage chunks held in RAM (default 1024): an integer of at least 1, else `ValidationError`. */
   readonly maxChunks?: number;
-  /** Optional TTL on cached chunks (ms). Omit to keep a chunk until it is evicted by the count bound. */
+  /**
+   * Optional TTL on cached chunks (ms): a finite number above 0, else `ValidationError`. Omit to keep a chunk until it is
+   * evicted by the count bound.
+   */
   readonly ttlMs?: number;
   /**
    * How long (ms) the store trusts a segment's resolved `currentGen` before re-resolving it on the next read
@@ -407,7 +517,8 @@ export interface CacheOptions {
   readonly genTtlMs?: number;
   /**
    * Ceiling on how many segments' `.crbm` readers (each holding a parsed index) the store keeps open at once
-   * (default 1024) — the steady-state memory bound for a long-running server that reads across many segments.
+   * (default 1024; an integer of at least 1, else `ValidationError`) — the steady-state memory bound for a long-running
+   * server that reads across many segments.
    * Past it the least-recently-used segment's reader is evicted; re-opening it later is one cheap tail GET. With a
    * timed refresh ({@link CacheOptions.genTtlMs} above 0, and a backend) the store also keeps up to 8 times this many
    * segments' resolutions (what it read of each segment's row: never an unwrapped key, though the wrapped keys are in
@@ -430,7 +541,7 @@ export interface CacheOptions {
    * heap (e.g. a 128 MB Lambda); this evicts the least-recently-used reader once the summed weight
    * would exceed the ceiling — whichever of the count/byte bounds binds first. A sixteenth of it (4 MiB by default)
    * bounds the segments' resolutions a store with a timed refresh keeps besides. Lower it for memory-tight
-   * deployments that read across wide segments. A ceiling below two readers' weight (about 7.7 KB for tiny ones) keeps one reader open at a time. Applies whenever the store builds its own read path.
+   * deployments that read across wide segments. An integer of at least 1, else `ValidationError`. A ceiling below two readers' weight (about 7.7 KB for tiny ones) keeps one reader open at a time. Applies whenever the store builds its own read path.
    */
   readonly readerMaxBytes?: number;
 }
@@ -445,11 +556,13 @@ export interface EncryptionOptions {
   readonly keystore?: IKeystore;
   /**
    * Refuse to touch a **cleartext** segment — a guard against silently reading, or writing, data that should be
-   * encrypted. Needs a backend, for the same reason as {@link EncryptionOptions.keystore}. Off by default.
+   * encrypted. Needs a backend, for the same reason as {@link EncryptionOptions.keystore}. Off by default. Exactly a
+   * boolean: any other value, a truthy string included, throws `ValidationError`.
    *
    * It refuses **writes** as well as reads, which is easy to miss: the `*Into` verbs and `eraseSubject` both
    * carry it into their write path, so on a cleartext segment a materialisation throws and an erasure records
-   * `note: 'error: requireEncryption: …'` in its ledger rather than erasing. And since a segment's encryption is
+   * `note: 'error: KeyUnavailableError: requireEncryption: …'` in its ledger rather than erasing, whatever id it erases and
+   * whether or not the id is in the segment: it does not read the segment. And since a segment's encryption is
    * decided at its **first** generation, this cannot be switched on for a segment that already has one — load
    * into a new encrypted segment and drop the old one.
    */
@@ -459,9 +572,9 @@ export interface EncryptionOptions {
 /**
  * {@link CloudRoaringOptions.retry} — a partial {@link RetryPolicy} plus the retry callback.
  *
- * Partial on purpose, so tuning one field does not mean restating all five. Anything omitted here keeps its
- * {@link DEFAULT_RETRY_POLICY} value, except that an omitted `maxDelayMs` is the `baseDelayMs` when that is larger
- * than the default cap.
+ * Partial on purpose, so tuning one field does not mean restating all five. Anything omitted here keeps its default
+ * (`maxAttempts` 4, `baseDelayMs` 50, `maxDelayMs` 2000, `backoffFactor` 2, `jitter` `'full'`), except that an
+ * omitted `maxDelayMs` is the `baseDelayMs` when that is larger than the default cap.
  */
 export interface RetryOptions extends Partial<RetryPolicy> {
   /**
@@ -477,6 +590,13 @@ export interface SeamOptions {
   readonly clock?: Clock;
   /** Defaults to `Math.random`-backed. Drives transient-retry jitter. */
   readonly rng?: Rng;
+  /**
+   * Defaults to the platform's Web Crypto. The source of every written generation's identity: 12 bytes a cleartext
+   * generation's footer carries (an encrypted one carries its index's AEAD nonce), so two loads of the same ids are
+   * two objects. Inject a deterministic one to replay a run or pin bytes in a test; never inject a constant in
+   * production, since a source that repeats makes the objects it writes alike again.
+   */
+  readonly entropy?: Entropy;
 }
 
 /**
@@ -485,27 +605,42 @@ export interface SeamOptions {
  * passed here is refused with {@link ValidationError}.
  */
 export interface SegmentOptions {
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
 }
 
 /** A segment reference in a subject report / erasure ledger. */
 export interface SubjectSegmentRef {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
 }
 
-/** Result of {@link CloudRoaring.subjectReport} — the segments an id is a member of (over registered segments). */
+/** Result of {@link CloudRoaring.subjectReport}: the segments an id is a member of, and the destroyed segments whose leftover objects hold it. */
 export interface SubjectReport {
+  /** The id the report is about. */
   readonly id: number;
   /** The registered segments the id is currently a member of. */
   readonly segments: SubjectSegmentRef[];
+  /**
+   * The destroyed segments whose leftover objects still hold the id in the clear: one destroyed with `allowCleartext`,
+   * dropped while a load wrote an object its sweep did not catch, or crypto-shredded over an object a cleartext writer
+   * left. No read resolves them, so the id is a member of none, but its bytes are in the bucket, and `eraseSubject`
+   * deletes them. A crypto-shredded segment's own objects are sealed under a key no row holds and are never a holder,
+   * so it is listed only when an object left under it in the clear holds the id. A destroyed segment with no
+   * object left is not listed either. `[]` when none.
+   */
+  readonly tombstones: SubjectSegmentRef[];
   /** How many registered segments were scanned (the completeness denominator). */
   readonly scannedSegments: number;
 }
 
 /** One segment's entry in an erasure ledger (see {@link EraseSubjectResult}). */
 export interface SubjectErasureEntry {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /**
    * True iff the id **was** in the segment and **no generation of it holds the id now** — not the current one, not
@@ -524,18 +659,19 @@ export interface SubjectErasureEntry {
   readonly generation?: number;
   /**
    * Why the id was NOT erased from this segment, when `erased` is false. `'superseded'` — another writer (a load,
-   * another erasure or a rollback) moved the pointer, or replaced an object the call meant to delete, while the call
-   * was in flight, so **this call** did not erase the id;
+   * another erasure or a rollback) moved the pointer, replaced an object the call meant to delete, or left the row with
+   * no pointer (a purge and re-creation, or a hand-made write), while the call was in flight, so **this call** did
+   * not erase the id;
    * re-run against the new generation, which erases it if it is still there and reports nothing for the segment
-   * if the racing writer already removed it. `` `error: <message>` `` — an isolated per-segment fault
+   * if the racing writer already removed it. `` `error: <class>: <message>` `` — an isolated per-segment fault, named by its error's class
    * (per-segment faults are recorded so one segment can't discard the whole ledger); re-run after fixing the
    * fault. A budget refusal is one of these: the segment's generations did not fit `budget`, so it was not finished;
    * re-run with a higher `budget`. A fault that landed once part of the work was already done — a Storage `delete` fault, a collect that
    * could not prove the segment was still the same one, or a generation still holding the id when the bucket was
    * listed at the end, whether or not a rewrite was published first — also re-runs, but **read what the re-run
    * says**: it usually reports `erased: true` against the generation it found the id in, it reports
-   * nothing at all if a racing collector took that generation first (the bit is gone, but no run holds a
-   * receipt for it), and if the segment's row has since been purged it is no longer scanned at all — anything
+   * nothing at all if a racing collector took that generation first, or this call's own delete of it landed after a
+   * fault the call could not settle (the bit is gone, but no run holds a receipt for it), and if the segment's row has since been purged it is no longer scanned at all — anything
    * left in its bucket is an orphan, which `store.generations(ref)` lists and `store.dropSegment(ref, {
    * confirmSegment })` deletes; `checkConsistency` and the collection a load runs read rows, so neither reaches it.
    * **Segments the id is not in
@@ -550,6 +686,7 @@ export interface SubjectErasureEntry {
  * return value only (no library-side persistence): persist it / route it to your audit sink as you see fit.
  */
 export interface EraseSubjectResult {
+  /** The id that was erased. */
   readonly id: number;
   /** Per-segment records for the segments the id was found in (absent segments are not listed). */
   readonly erasedFrom: SubjectErasureEntry[];
@@ -566,23 +703,6 @@ export interface EraseSubjectResult {
  */
 export type MaterializeRefusal = Exclude<LoadRefusal, 'superseded'>;
 
-/**
- * An expression over the operands of a {@link CloudRoaring.materializeMany} call: a string names an operand; a node holds
- * exactly one of `and`, `or` or `andNot` over a non-empty list of expressions. `andNot` subtracts every entry after the
- * first from the first, so it takes at least two. Plain JSON, so it can be logged and sent between tasks.
- */
-export type Expr = CombineExpr;
-
-/** What the call did to one operand: see {@link MaterializeManyStats.operands}. */
-export type MaterializeManyOperandStats = CombineManyOperandStats;
-/** What the call did to one output: see {@link MaterializeManyStats.outputs}. */
-export type MaterializeManyOutputStats = CombineManyOutputStats;
-/**
- * What a {@link CloudRoaring.materializeMany} call did: the groups it ran, its requests by class, the chunk-read budget it
- * used, the most it held resident, and, for each operand, the generation it was pinned at, began at and ended at.
- */
-export type MaterializeManyStats = CombineManyStats;
-
 /** One output of a {@link CloudRoaring.materializeMany} call. */
 export interface MaterializeManyOutput {
   /** The segment this output becomes a new generation of. Not an operand of the call, and named by no other output. */
@@ -591,27 +711,17 @@ export interface MaterializeManyOutput {
   readonly expr: Expr;
   /** Subtracted from the result, as the entries of an `andNot` after the first are. Pinned operands it names are re-checked before the publish. */
   readonly exclude?: Expr[];
-  /** As on {@link MaterializeOptions}. */
+  /** As {@link CombineOptions.guard} on an `*Into` verb. */
   readonly guard?: LoadGuard;
-  /** As on {@link MaterializeOptions}. */
+  /** As {@link CombineOptions.allowEmpty} on an `*Into` verb. */
   readonly allowEmpty?: boolean;
-  /** As on {@link MaterializeOptions}. */
+  /** As {@link CombineOptions.metadata} on an `*Into` verb. */
   readonly metadata?: GenerationMetadata;
-  /** As on {@link MaterializeOptions}. */
+  /** As {@link CombineOptions.audit} on an `*Into` verb. */
   readonly audit?: IAuditSink;
-  /** Generations to keep below the new one, as on {@link MaterializeOptions}; overrides the call's `keep`. */
+  /** Generations to keep below the new one, as {@link CombineOptions.keep} on an `*Into` verb; overrides the call's `keep`. */
   readonly keep?: number;
 }
-
-/**
- * One record of the feed of {@link CloudRoaring.materializeMany}: the ids some of the fed operands hold at one chunk key.
- * `key` is `id >>> 16`, an integer from 0 to 65,535, never below the previous record's; a key may arrive as several
- * consecutive records, each carrying some of the operands, and one record per key is the usual shape. `operands` maps a
- * declared fed name to its ids at the key: a real `Uint32Array` (not an `Int32Array`, `Buffer`, array or look-alike),
- * strictly ascending, every id inside the key. A name is given at most once per key, and an empty array is the same as
- * leaving the name out. The record is copied as it arrives, so the caller may drop or reuse its arrays once it has yielded it.
- */
-export type MaterializeManyFeedRecord = CombineManyFeedRecord;
 
 /**
  * Operands that arrive as records in chunk-key order instead of being stored, for {@link MaterializeManyOptions.feed}.
@@ -633,7 +743,7 @@ export interface MaterializeManyFeed {
 }
 
 /** The options of {@link CloudRoaring.materializeMany}. */
-export interface MaterializeManyOptions extends IdRange {
+export interface MaterializeManyOptions extends Pick<CombineOptions, 'after' | 'through'> {
   /**
    * The stored segments the expressions name. A set the caller holds in memory arrives as a {@link MaterializeManyOptions.feed}.
    */
@@ -704,6 +814,10 @@ export type MaterializeManyOutcome =
 export interface MaterializeManyRun {
   /** One per output, in the order given: one output's refusal or error never stops another. */
   readonly outputs: MaterializeManyOutcome[];
+  /**
+   * What the call did: the groups it ran, its requests by class, its budget and memory, and the figures of each operand
+   * and output.
+   */
   readonly stats: MaterializeManyStats;
 }
 
@@ -712,6 +826,7 @@ export interface MaterializeManyRun {
  * judged against its `dest` as its publish would be, and nothing is written. See {@link CloudRoaring.materializeMany}.
  */
 export interface MaterializeManyDryRunOptions extends MaterializeManyOptions {
+  /** `true` makes the call a dry run: every output is computed and judged, and nothing is written. */
   readonly dryRun: true;
 }
 
@@ -721,7 +836,9 @@ export interface MaterializeManyDryRunOptions extends MaterializeManyOptions {
  * run for a publish.
  */
 export interface MaterializeDryRunResult {
+  /** Always `true`: the output was computed and judged, not published. */
   readonly dryRun: true;
+  /** Always `false`: nothing was written. */
   readonly published: false;
   /** Distinct ids the output would hold. */
   readonly cardinality: number;
@@ -742,6 +859,10 @@ export type MaterializeManyDryRunOutcome =
 export interface MaterializeManyDryRun {
   /** One per output, in the order given. */
   readonly outputs: MaterializeManyDryRunOutcome[];
+  /**
+   * What the dry run did: the groups it ran, its requests by class, its budget and memory, and the figures of each
+   * operand and output.
+   */
   readonly stats: MaterializeManyStats;
 }
 
@@ -819,6 +940,23 @@ const MATERIALIZE_MANY_KEYS = [
   'feed',
   'mayBeEmpty',
 ] as const;
+/**
+ * The fields of {@link CombineOptions} a `materializeMany` call does not take at its top level (an output takes the
+ * write options), read by name as a read or combine reads its own, so one inherited or held in a getter is refused.
+ */
+const MATERIALIZE_MANY_MISPLACED = outside(CALL_KEYS.into, MATERIALIZE_MANY_KEYS);
+
+/** The keys of a `materializeMany` call's options it does not take: every own one it does not list, and the misplaced. */
+function unknownManyKeys(options: object): string[] {
+  const unknown = Object.keys(options).filter(
+    (k) => !(MATERIALIZE_MANY_KEYS as readonly string[]).includes(k),
+  );
+  const bag = options as Record<string, unknown>;
+  for (const k of MATERIALIZE_MANY_MISPLACED) {
+    if (!unknown.includes(k) && bag[k] !== undefined) unknown.push(k);
+  }
+  return unknown;
+}
 const MATERIALIZE_MANY_OUTPUT_KEYS = [
   'dest',
   'expr',
@@ -873,7 +1011,7 @@ export interface MaterializeResult {
   /**
    * The superseded generations collected after publishing. Empty when nothing was published — and **also
    * empty on a successful publish** unless you passed `keep`, because a materialisation collects nothing by
-   * default. See {@link MaterializeOptions.keep}.
+   * default. See {@link CombineOptions.keep}.
    */
   readonly collected: readonly number[];
 }
@@ -889,6 +1027,8 @@ interface LifecycleDeps {
   readonly clock: Clock;
   /** The store's random source, which spreads a publish's waits between fresh writes whether or not reads retry. */
   readonly rng: Rng;
+  /** The source of each written generation's identity. */
+  readonly entropy: Entropy;
   readonly keystore?: IKeystore;
   readonly requireEncryption?: boolean;
   readonly readRetry?: RetryingOptions;
@@ -922,12 +1062,15 @@ export class CloudRoaring {
   private readonly crbmSource: CrbmStorageChunkSource | undefined;
   private readonly clock: Clock;
   private readonly rng: Rng;
+  private readonly entropy: Entropy;
   private readonly metrics: IMetricsSink;
   // The store's own drivers, kept so the lifecycle helpers and the `*Into` verbs reuse them instead of making
   // you re-pass deps. `storageDriver` is set only when `storage` was a raw IStorageDriver (a pre-built StorageChunkSource has
   // no underlying driver to write through).
   private readonly storageDriver: IStorageDriver | undefined;
   private readonly registry: IRegistryDriver | undefined;
+  // The backend itself, for its optional `checkLifecycle`; `undefined` for a bare driver or a source.
+  private readonly backend: StorageBackend | undefined;
   private readonly keystore: IKeystore | undefined;
   private readonly requireEncryption: boolean;
   /** Resolved store-level per-op budget (null = disabled); the admin scans use it, with a per-op override. */
@@ -1004,11 +1147,17 @@ export class CloudRoaring {
       [options.seams?.rng, 'seams.rng', ['next']],
       [options.encryption?.keystore, 'encryption.keystore', ['createDek', 'openDek']],
     ];
+    const entropy: unknown = options.seams?.entropy;
+    if (entropy !== undefined && typeof entropy !== 'function') {
+      throw new ValidationError(
+        "CloudRoaring's `seams.entropy` must be a function `(length) => Uint8Array` returning that many random bytes",
+      );
+    }
     for (const [seam, name, needs] of seams) {
-      if (seam === undefined || seam === null) continue;
+      if (seam === undefined) continue;
       const has = (m: string): boolean =>
-        typeof (seam as Record<string, unknown>)[m] === 'function';
-      if (typeof seam !== 'object' || !needs.every(has)) {
+        seam !== null && typeof (seam as Record<string, unknown>)[m] === 'function';
+      if (seam === null || typeof seam !== 'object' || !needs.every(has)) {
         throw new ValidationError(
           `CloudRoaring's \`${name}\` must be an object with ${needs.map((m) => `\`${m}()\``).join(' and ')}`,
         );
@@ -1016,11 +1165,41 @@ export class CloudRoaring {
     }
   }
 
+  /**
+   * Refuse a `cache` or `encryption` value that can never be honoured, by the name the caller wrote. The sizes reach
+   * the caches under their own internal names, so left to them an error would name `maxEntries` or `maxBytes`; and
+   * `encryption.required` must be exactly a boolean, since the read path took a truthy string for `true` while every
+   * write path did not, which refused cleartext reads and still wrote cleartext.
+   */
+  private static rejectBadValues(options: CloudRoaringOptions): void {
+    const cache = options.cache;
+    if (cache !== undefined) {
+      requirePositiveInt('cache.maxChunks', cache.maxChunks);
+      requirePositiveInt('cache.readerMax', cache.readerMax);
+      requirePositiveInt('cache.readerMaxBytes', cache.readerMaxBytes);
+      const ttl: unknown = cache.ttlMs;
+      if (ttl !== undefined && (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0)) {
+        throw new ValidationError(
+          `cache.ttlMs must be a finite number above 0 (milliseconds); got ${typeof ttl === 'string' ? JSON.stringify(ttl) : String(ttl)}`,
+        );
+      }
+    }
+    requireBool("CloudRoaring's `encryption.required`", options.encryption?.required);
+  }
+
+  /**
+   * Builds a store. Only `storage` is required: pass a backend such as `S3Storage` or `MemoryStorage`. `cache`,
+   * `encryption`, `retry`, `metrics`, `budget` and `seams` tune it. An option it does not take, a `cache` size or `ttlMs`
+   * that is not a usable number, an `encryption.required` that is not a boolean, or a seam missing a method the store
+   * calls, throws `ValidationError`.
+   */
   constructor(options: CloudRoaringOptions) {
     CloudRoaring.rejectUnknownOptions(options);
     CloudRoaring.rejectHollowSeams(options);
+    CloudRoaring.rejectBadValues(options);
     const clock = options.seams?.clock ?? new SystemClock();
     const rng = options.seams?.rng ?? new SystemRng();
+    const entropy = options.seams?.entropy ?? systemEntropy;
     // Wrap the user sink so a throwing/buggy sink can never break I/O (observability is best-effort).
     const metrics = safeMetrics(options.metrics ?? NOOP_METRICS);
     const cache = new BoundedLru<string, CodecBitmap>({
@@ -1037,7 +1216,7 @@ export class CloudRoaring {
     const deps: EngineDeps = {
       storage: wired.storage,
       cache,
-      codec: roaringCodec, // the facade injects the flagship codec; core stays codec-agnostic
+      codec: flagshipCodec(), // the facade injects the flagship codec; core stays codec-agnostic
       clock,
       metrics,
       budget: this.budget,
@@ -1049,6 +1228,7 @@ export class CloudRoaring {
     this.crbmSource = wired.source instanceof CrbmStorageChunkSource ? wired.source : undefined;
     this.clock = clock;
     this.rng = rng;
+    this.entropy = entropy;
     this.metrics = metrics;
     // Keep the raw drivers for the lifecycle helpers (see the fields above). They use the raw drivers directly —
     // a one-shot admin op surfaces a transient fault to the caller rather than retrying under the hood — except for
@@ -1056,6 +1236,8 @@ export class CloudRoaring {
     // since a read is safe to repeat and one fault there would otherwise fail the whole write.
     this.storageDriver = wired.driver;
     this.registry = wired.registry;
+    if (this.registry !== undefined) REGISTRY_OF.set(this.origin, this.registry);
+    this.backend = wired.backend;
     this.keystore = options.encryption?.keystore;
     this.requireEncryption = options.encryption?.required ?? false;
   }
@@ -1087,7 +1269,8 @@ export class CloudRoaring {
       registry: this.registry,
       clock: this.clock,
       rng: this.rng,
-      codec: roaringCodec, // facade injects the flagship codec
+      entropy: this.entropy,
+      codec: flagshipCodec(), // facade injects the flagship codec
       keystore: this.keystore,
       requireEncryption: this.requireEncryption,
       readRetry: this.retryOptions,
@@ -1197,7 +1380,7 @@ export class CloudRoaring {
     dest: SegmentRef,
     ids: LoadInput | CombineChunks,
     op: string,
-    options?: MaterializeOptions,
+    options?: CombineOptions,
   ): Promise<MaterializeResult> {
     // A materialisation's `keep` collects every generation below the new one beyond it, which a destination that
     // earlier materialisations kept in full needs a listing for.
@@ -1217,7 +1400,7 @@ export class CloudRoaring {
         // puts that call on the operator. Inheriting `load()`'s collection would silently delete the
         // generations an operator's recovery story depends on — `rollbackSegment` refuses a collected target —
         // as a side effect of adding a guard whose entire purpose is preventing data loss. Opt in with `keep`.
-        keep: options?.keep ?? KEEP_EVERY_GENERATION,
+        keep: options?.keep === undefined ? KEEP_EVERY_GENERATION : options.keep,
         ...(options?.audit === undefined ? {} : { audit: options.audit }),
       };
       result =
@@ -1399,9 +1582,7 @@ export class CloudRoaring {
     }
     // The erasure counter as the call begins: a fed call is refused once it has moved.
     const epochAt = options.feed === undefined ? 0 : this.epochNow();
-    const unknown = Object.keys(options).filter(
-      (k) => !(MATERIALIZE_MANY_KEYS as readonly string[]).includes(k),
-    );
+    const unknown = unknownManyKeys(options);
     if (unknown.length > 0) {
       throw new ValidationError(
         `materializeMany: unknown option${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => `"${k}"`).join(', ')}`,
@@ -1632,7 +1813,7 @@ export class CloudRoaring {
       const final = rebindCombineMany(compiled, operandSpecs(pins));
       return runCombineMany(final, {
         source,
-        codec: roaringCodec,
+        codec: flagshipCodec(),
         clock: this.clock,
         ...(metricsOn ? { metrics: this.metrics } : {}),
       });
@@ -1711,7 +1892,7 @@ export class CloudRoaring {
     const f = feed as Record<string, unknown>;
     return {
       names: f.names as string[],
-      records: f.records as AsyncIterable<CombineManyFeedRecord>,
+      records: f.records as AsyncIterable<MaterializeManyFeedRecord>,
       counts: f.counts as CombineManyFeed['counts'],
       ...(mayBeEmpty === undefined ? {} : { mayBeEmpty: mayBeEmpty as string[] }),
       epoch: { moved: () => this.epochMoved(epochAt) },
@@ -1760,23 +1941,39 @@ export class CloudRoaring {
    * tax every load for a rare request; this admin scan is `O(registered segments)` and touches no hot path. Needs
    * a storage backend (throws {@link UnsupportedError} otherwise).
    *
+   * **Scope: one `namespace`, or `{ allNamespaces: true }`, never both** (both throws `ValidationError`, as does
+   * neither). A segment loaded with no `namespace` is in no namespace you can name: only `{ allNamespaces: true }`
+   * reaches it. `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's
+   * object keys use, for such a segment, is an ordinary namespace name here, and passing it scans a namespace of that name, not those segments.
+   *
    * **Current as of the registry row, not as of the reader's cache.** Each segment's resolved generation is
    * compared with the row the scan listed, and a segment whose cached generation differs is re-resolved before the
    * read, so a load or an erasure from another process shows at once — whatever `cache.genTtlMs` is, `0` included.
    * The comparison is on the generation **and** the row's token, so a segment retired, purged and loaded again from
    * generation 0 while this store held its old generation 0 is told apart too.
+   *
+   * **A destroyed segment is searched as {@link CloudRoaring.eraseSubject} searches it.** No read resolves a
+   * tombstone, so the id is a member of none, but a cleartext `destroySegment` (`allowCleartext`), or a `dropSegment`
+   * whose sweep missed an object a load was still writing, leaves objects anyone with bucket access can read. Each
+   * object left under the tombstone is opened newest first until one holds the id, and the segment is then listed in
+   * `tombstones`, never in `segments`. A crypto-shredded segment's own objects are sealed under a key no row holds and are
+   * never a holder: it is listed only when an object left under it in the clear holds the id. The cost is one listing per destroyed segment in scope (1 request when nothing is left), and for each
+   * object opened a tail read and, where its index lists the id's chunk, a chunk read (two tail reads for an encrypted
+   * object, which never holds the id): 7 requests for a cleartext destroy with 3 objects, 21 for 10. The budget is
+   * charged one unit for each object opened past the one the row names, as `eraseSubject` charges. A report that runs
+   * out, or whose listing or read fails after the store's retry, rejects rather than under-reporting, so one leftover
+   * object that cannot be opened makes every report over its scope reject until it is removed (`generations(ref)` lists
+   * what is left, `dropSegment` deletes it). A report refused for budget while it searches a destroyed segment reports
+   * `spent` as `limit + 1`, a lower bound.
    */
   async subjectReport(
     id: number,
-    options: {
-      namespace?: string;
-      allNamespaces?: boolean;
-      concurrency?: number;
-      budget?: BudgetOption;
-    } = {},
+    options: { concurrency?: number; budget?: BudgetOption } & (
+      { namespace: string; allNamespaces?: false } | { allNamespaces: true; namespace?: undefined }
+    ),
   ): Promise<SubjectReport> {
     checkOptions(options, 'subjectReport', CALL_KEYS.subjectReport, ['allNamespaces']);
-    options ??= {};
+    options ??= {} as typeof options; // plain JS: no options reads as no scope, which requireScope refuses
     const registry = this.requireRegistry('subjectReport');
     requireScope(options, 'subjectReport'); // tenancy: explicit namespace, or an { allNamespaces: true } ack
     validateConcurrency(options.concurrency); // fail fast before the (possibly huge) registry scan
@@ -1793,14 +1990,45 @@ export class CloudRoaring {
       budget,
       'subjectReport',
     );
+    // The scan charged one unit a segment; each object opened under a tombstone past the one its row names is
+    // charged too, to the same call-wide count, as `eraseSubject` charges them.
+    let opens = 0;
+    const charge = (): void => {
+      opens += 1;
+      // A refusal part-way through the search does not know what the whole search needs, so it says "more than"
+      // and reports the bound plus one, a lower bound, as an enumeration stopped at its bound does.
+      if (budget !== null && recs.length + opens > budget.maxRequests) {
+        throw new BudgetExceededError(
+          `subjectReport would fan out to more than ${budget.maxRequests} units, over the per-op budget: the search ` +
+            `under a destroyed segment was abandoned at that point, so no exact total is available. Raise ` +
+            `\`budget.maxRequests\`, override it per-op, or set \`budget: false\``,
+          {
+            option: 'budget.maxRequests',
+            limit: budget.maxRequests,
+            spent: budget.maxRequests + 1,
+          },
+        );
+      }
+    };
     // Bounded fan-out of `has()` across registered segments. Order-preserving ⇒ deterministic result. A has()
     // fault propagates (a report that can't read a segment must fail loud, not silently under-report).
     const membership = await mapWithConcurrency(
       recs,
       options.concurrency ?? DEFAULT_ADMIN_CONCURRENCY,
-      async (rec): Promise<SubjectSegmentRef | null> => {
-        if (rec.status === 'destroyed') return null; // already unreadable — never a member
+      async (rec): Promise<{ tombstone: boolean; ref: SubjectSegmentRef } | null> => {
         const ref: SegmentRef = { segment: rec.segment, namespace: rec.namespace };
+        if (rec.status === 'destroyed') {
+          // No read resolves a destroyed row, so the id is a member of none. A cleartext destroy, or a drop whose
+          // sweep left an object, leaves objects anyone with bucket access reads, which `eraseSubject` searches and
+          // deletes: search them the same way, charged as it charges them.
+          const deps = this.lifecycleDeps('subjectReport');
+          const storage =
+            budget === null
+              ? deps.storage
+              : new OpenChargingStorage(deps.storage, rec.currentGen, charge);
+          const held = await findIdUnderTombstone(ref, id, { ...deps, storage });
+          return held === null ? null : { tombstone: true, ref };
+        }
         // The row this scan just listed is authoritative; the reader's snapshot may be up to `cache.genTtlMs` behind
         // it, or have no timed refresh (`genTtlMs: 0`). An access report must not lag another process's load or
         // erasure, so a segment whose snapshot is not the listed row's is forgotten before the read. The snapshot's
@@ -1814,18 +2042,24 @@ export class CloudRoaring {
           const listed = rec.currentGen === null ? null : `${rec.currentGen}:${pointerIdOf(rec)}`;
           if (rowVersionOfLive(held) !== listed) this.engine.invalidate(ref);
         }
-        return (await this.engine.has(ref, id))
-          ? { segment: rec.segment, namespace: rec.namespace }
-          : null;
+        return (await this.engine.has(ref, id)) ? { tombstone: false, ref } : null;
       },
     );
-    const segments = membership.filter((m): m is SubjectSegmentRef => m !== null);
-    return { id, segments, scannedSegments: recs.length };
+    const listed = membership.filter((m) => m !== null);
+    const segments = listed.filter((m) => !m.tombstone).map((m) => m.ref);
+    const tombstones = listed.filter((m) => m.tombstone).map((m) => m.ref);
+    return { id, segments, tombstones, scannedSegments: recs.length };
   }
 
   /**
    * **Subject erasure (GDPR Art. 17): remove an id from every segment it's in, with the bit physically gone
-   * from the bucket on return.**
+   * from the bucket on return for each segment the ledger reports `erased: true`.** A noncurrent version, a replica
+   * or a backup keeps the old object until its own lifecycle removes it.
+   *
+   * **Scope: one `namespace`, or `{ allNamespaces: true }`, never both** (both throws `ValidationError`, as does
+   * neither). A segment loaded with no `namespace` is in no namespace you can name: only `{ allNamespaces: true }`
+   * reaches it. `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's
+   * object keys use, for such a segment, is an ordinary namespace name here, and passing it scans a namespace of that name, not those segments.
    *
    * For each **registered** segment the id is a member of, `eraseIdFromSegment` rewrites the current generation
    * without the id — every chunk streamed through, one bit cleared — publishes the rewrite **fenced on the
@@ -1890,8 +2124,10 @@ export class CloudRoaring {
    * `O(registered segments + superseded generations)`, no hot-path cost: a segment whose current generation lacks
    * the id is searched generation by generation, one open for each other generation in its bucket, and with the
    * keep-everything default of the `*Into` verbs that is one per generation the segment ever had. The per-op
-   * `budget` is charged one unit for each segment and one for each generation opened beyond the one its row names,
-   * so a fleet with long histories can exhaust it where the segment count alone would not. A segment that does is
+   * `budget` is charged one unit for each segment and one for each generation opened beyond the one its row names, so
+   * a fleet with long histories can exhaust it where the segment count alone would not. A generation is charged at its
+   * first open only: a later open of it in the call, a retry of a failed read included, costs no more units. A segment
+   * that exhausts the budget is
    * reported `erased: false` with an `error:` note, before it deletes anything (the one refusal that can come after a
    * rewrite is the last check for a generation a concurrent writer left behind), and the
    * rest of the scan continues: the call itself does not throw for it. Per-subject crypto-shred is infeasible (a subject's bit is
@@ -1900,19 +2136,15 @@ export class CloudRoaring {
    */
   async eraseSubject(
     id: number,
-    options: {
-      namespace?: string;
-      allNamespaces?: boolean;
-      audit?: IAuditSink;
-      concurrency?: number;
-      budget?: BudgetOption;
-    } = {},
+    options: { audit?: IAuditSink; concurrency?: number; budget?: BudgetOption } & (
+      { namespace: string; allNamespaces?: false } | { allNamespaces: true; namespace?: undefined }
+    ),
   ): Promise<EraseSubjectResult> {
     // An erasure in progress counts as one that moved: a call feeding on caller memory is refused from the start. One refused
     // for its options still moves the counter: conservative, so an erasure is never missed.
     this.erasureEpoch++;
     checkOptions(options, 'eraseSubject', CALL_KEYS.eraseSubject, ['allNamespaces']);
-    options ??= {};
+    options ??= {} as typeof options; // plain JS: no options reads as no scope, which requireScope refuses
     this.erasuresRunning++;
     try {
       return await this.eraseSubjectRun(id, options);
@@ -1982,7 +2214,9 @@ export class CloudRoaring {
             segment: rec.segment,
             namespace: rec.namespace,
             erased: false,
-            note: `error: ${err instanceof Error ? err.message : String(err)}`,
+            note: `error: ${errorKind(err) ?? (err instanceof Error ? err.name : 'Error')}: ${
+              err instanceof Error ? err.message : String(err)
+            }`, // the class lets a note be matched to the guide's table
           };
         } finally {
           // Whatever the outcome, this process's own view of the segment is now suspect: a landed rewrite
@@ -2016,11 +2250,12 @@ export class CloudRoaring {
    * choose from, which is the reason to look at it. One registry read and one listing; it does not open the objects.
    * Each entry says whether the row knows the generation (`known`): a known generation needs no `allowUnknown`; an unknown
    * one does, except below a row's pointer when the row has no usable record or the target is older than a full one reaches.
+   * No entry is `current` on a destroyed segment: its row keeps the pointer it had, but no read resolves through it.
    *
    * Needs a backend.
    */
   async generations(ref: SegmentRef): Promise<GenerationEntry[]> {
-    validateRef(ref);
+    ref = validateRef(ref, 'generations');
     return listGenerations(ref, this.lifecycleDeps('generations'));
   }
 
@@ -2051,7 +2286,7 @@ export class CloudRoaring {
    * ```
    */
   async exists(ref: SegmentRef): Promise<boolean> {
-    validateRef(ref);
+    ref = validateRef(ref, 'exists');
     return segmentExists(ref, this.requireRegistry('exists'));
   }
 
@@ -2112,8 +2347,9 @@ export class CloudRoaring {
    * {@link ValidationError} before any request to storage, and a known one whose object carries another checksum than
    * the recorded one throws {@link IntegrityError}, with or without a keystore, since the footer is in the clear. A
    * generation not in the bucket (collected, or never written) throws `NotFoundError` naming what *is* available, a
-   * crypto-shredded segment throws {@link ValidationError} because every generation of it is unreadable, and a target
-   * that is cleartext under an encrypted segment, or encrypted under a cleartext one, throws {@link IntegrityError} from
+   * destroyed segment (crypto-shredded, destroyed in the clear or dropped) throws {@link ValidationError}, because no
+   * generation resolves through a destroyed row, and a target that is cleartext under an encrypted segment, or
+   * encrypted under a cleartext one, throws {@link IntegrityError} from
    * one tail read of it, because every read would refuse it. Rolling to the generation already current is a no-op that
    * reports itself, once one footer read finds its object in the bucket (and the one the row recorded); when the object is
    * gone it throws `NotFoundError` naming what is.
@@ -2124,8 +2360,10 @@ export class CloudRoaring {
    * key (it holds none of the key's KEKs, one it holds does not unwrap it, or it throws `TransientError` or times out
    * as `AbortSignal.timeout()` and the AWS SDK report a timeout), a rollback onto a known generation still happens,
    * opening nothing, and the row carries no summary of the target. Any other failure of the keystore is
-   * thrown. A swap of the pointer that gets no answer is settled by reading the row: one that landed, the row being the
-   * one the swap leaves, is checked as any is, and otherwise its `TransientError` is thrown. After the swap the target's
+   * thrown. A swap of the pointer that gets no answer, or that meets a conflict, is settled by reading the row: one
+   * that landed, the row's pointer being at the target over a write this call sent (the write token, on a registry that
+   * reports them), is checked as any is, and otherwise its `TransientError` is thrown, or a `WriteConflictError` after
+   * a conflict, with no move recorded. After the swap the target's
    * footer is read once more, and the pointer put back if the object is gone or is another.
    *
    * It deletes nothing. The generations above the new pointer stay put — which is what makes this reversible —
@@ -2159,7 +2397,7 @@ export class CloudRoaring {
     toGeneration: number,
     options: { audit?: IAuditSink; allowUnknown?: boolean } = {},
   ): Promise<RollbackResult> {
-    validateRef(ref);
+    ref = validateRef(ref, 'rollback');
     checkOptions(options, 'rollback', CALL_KEYS.rollback, ['allowUnknown']);
     options ??= {};
     const deps = this.lifecycleDeps('rollback');
@@ -2178,9 +2416,15 @@ export class CloudRoaring {
    * `input` is ids (any sync or async iterable of integers in `[0, 2^32)`), or a whole bitmap: `{ bitmap }`, anything
    * with `serialize('portable')` such as `roaring`'s `RoaringBitmap32`, or `{ serialized }`, portable Roaring bytes.
    * A bitmap is checked (size cap, structure, safe deserializer) before the first request, written from its own
-   * containers with no per-id work, and gives the generation byte for byte the one its ids would. A bare
-   * `RoaringBitmap32` passed as ids loads as `{ bitmap }`. A `Uint8Array` or `Buffer` passed as ids is refused with
-   * `ValidationError`, since each byte would load as an id: pass bytes as `{ serialized }`.
+   * containers with no per-id work, and gives the generation chunk for chunk what its ids would. A bare
+   * `RoaringBitmap32`, or a bitmap `deserializePortable` returned, passed as ids loads as `{ bitmap }`. A
+   * `Uint8Array` or `Buffer` passed as ids is refused with `ValidationError`, since each byte would load as an id:
+   * pass bytes as `{ serialized }`.
+   *
+   * Ids are held whole in memory before the object is written: the generation's bitmaps and a buffer of up to about 28
+   * MB. Ids that already ascend can be loaded with `sorted: true` instead, which writes them one chunk at a time while
+   * the object uploads, so the load holds one chunk and the writer's index (up to about 7 MiB, about 8 MiB for an
+   * encrypted segment, derived), whatever the segment's size, and writes the same object ({@link LoadOptions.sorted}).
    *
    * The whole write path in one call: take the next generation number, write the object, check the result is
    * plausible, move the pointer, collect what the move superseded. Composed by hand those are four functions and
@@ -2224,7 +2468,7 @@ export class CloudRoaring {
    * its leases), `destroyed` or gone, or has key material when the load wrote cleartext, which has no place in an
    * encrypted segment's bucket. Under a row that is gone or keyed, one read of the object's footer must match what the
    * load wrote first. Once another write has otherwise changed the row, the generation number it holds may name another
-   * writer's object, and a footer names bytes, not the load that wrote them, so it leaves the orphan rather than risk
+   * writer's object, and the row does not say whether that write took this number, so it leaves the orphan rather than risk
    * deleting live data. A publish never adds the orphan to the row's list, and a load's listing deletes it once a
    * generation above it is current, unless the row's list names it; where the row records none (after a rollback, or
    * with a `keep` above 64), that listing's window can keep it and, at a `keep` up to 64, record it, and the publishes
@@ -2239,7 +2483,14 @@ export class CloudRoaring {
    * does the first load of a row that records none, which then records it. {@link LoadResult.collected} then names
    * what the pass deleted by name, and one name may have been gone already.
    *
-   * What it **throws** for is a fault rather than an outcome: invalid options or ids, and a crypto-shredded
+   * `input` cannot be a stream of this library (`iterate`, `everyNth`, `intersect`, `union`, `andNot`, as returned) that
+   * read the segment being loaded, from this store or one built over the same registry driver: a load publishes over
+   * whatever the segment is by then, so it would replace another writer's newer load with a result built from an older
+   * one, and it throws {@link ValidationError}. Ids read from another store over another backend load as any ids do.
+   * Two separate store instances over one bucket cannot be told apart, so this does not cover them; this release has no
+   * fenced in-place update, so write the result into a new segment and point readers at it.
+   *
+   * What it **throws** for is a fault rather than an outcome: invalid options or ids, and a destroyed
    * segment (`ValidationError`); a key the keystore cannot provide (`KeyUnavailableError`); a current generation
    * that will not open when a guard has to read its size, which it does only when the row has no usable summary of it
    * (`IntegrityError`); a driver failure; and a fault in the collection's own reads, listing or deletes, or in the write
@@ -2262,8 +2513,26 @@ export class CloudRoaring {
    * Needs a backend (throws {@link UnsupportedError} otherwise).
    */
   async load(ref: SegmentRef, input: LoadInput, options: LoadOptions = {}): Promise<LoadResult> {
-    validateRef(ref);
-    checkOptions(options, 'load', CALL_KEYS.load, ['allowEmpty']);
+    ref = validateRef(ref, 'load');
+    checkOptions(options, 'load', CALL_KEYS.load, ['allowEmpty', 'sorted']);
+    if (typeof input === 'object' && input !== null) {
+      const reads = STREAM_SOURCES.get(input);
+      // The same store, or one built over the same registry driver object. Two stores over two backends copy freely;
+      // two separate store instances over one bucket cannot be told apart by their registry driver and are not covered.
+      const sameBackend =
+        reads !== undefined &&
+        (reads.origin === this.origin ||
+          (this.registry !== undefined && REGISTRY_OF.get(reads.origin) === this.registry));
+      if (sameBackend && reads.keys.includes(segmentKey(ref))) {
+        const named = ref.namespace === undefined ? ref.segment : `${ref.namespace}/${ref.segment}`;
+        throw new ValidationError(
+          `load: the ids come from a read of the segment "${named}" that is being loaded, and a load publishes over ` +
+            "whatever the segment is by then, so another process's newer load of it can be replaced by a result built " +
+            'from the one before, with no conflict reported. This release has no fenced in-place update: write the ' +
+            'result into a new segment and point readers at it',
+        );
+      }
+    }
     options ??= {};
     const deps = this.lifecycleDeps('load');
     try {
@@ -2277,11 +2546,14 @@ export class CloudRoaring {
   }
 
   /**
-   * **Dispose of a segment — tombstone it, then delete its storage objects.** Irreversible.
+   * **Dispose of a segment — tombstone it, then delete its storage objects.** It cannot be undone through the
+   * library (a restore from the registry's and the bucket's versions or backups can).
    *
-   * The operation a rolling window needs: `destroySegment` crypto-shreds (bytes unreadable everywhere including
-   * backups, but still sitting in your bucket and still billed, and it requires encryption), while this one
-   * removes the storage and works on a cleartext segment. On an encrypted segment it does both.
+   * The operation a rolling window needs: `destroySegment` crypto-shreds (it removes the key from the segment's
+   * current registry row, so the bytes are unreadable everywhere, backups included, once no retained copy of the row
+   * holds the key or every KEK that wrapped it is destroyed; the objects still sit in your bucket and are still
+   * billed, and it requires encryption), while this one removes the storage and works on a cleartext segment. On an
+   * encrypted segment it does both.
    *
    * Pass `{ dryRun: true }` first — it reports the generations it *would* delete and changes nothing. That
    * matters more than the `confirmSegment` guard for anything automated, because in a loop the guard is the same
@@ -2312,7 +2584,7 @@ export class CloudRoaring {
    * segment may answer from its cached generation + cached chunks until that window lapses, or, while the registry
    * cannot be read because of a transient fault, until a retry 500 ms apart reaches it again. A reader that never
    * touched it sees empty at once. **That bound needs a registry and `cache.genTtlMs > 0`.** A store with no registry
-   * (a bare `IStorageDriver`), with `cache.genTtlMs: 0`, or on a storage source built with no clock, has no timed
+   * (a bare `IStorageDriver`), with `cache.genTtlMs: 0`, or on a `StorageChunkSource` of your own, has no timed
    * refresh. It notices the drop only when a read has to fetch
    * from a deleted generation or its reader cache evicts the segment, and until then a chunk it has cached
    * answers without reaching storage, so it can keep answering `true` for a dropped segment indefinitely. Tell
@@ -2325,7 +2597,7 @@ export class CloudRoaring {
     ref: SegmentRef,
     options: { confirmSegment: string; dryRun?: boolean; audit?: IAuditSink },
   ): Promise<DropResult> {
-    validateRef(ref);
+    ref = validateRef(ref, 'dropSegment');
     if (options === undefined || options === null) {
       throw new ValidationError('dropSegment: options { confirmSegment } are required');
     }
@@ -2343,8 +2615,9 @@ export class CloudRoaring {
   }
 
   /**
-   * **Record when this segment becomes eligible for retirement.** One registry write; nothing is deleted here,
-   * and nothing starts running. `retireExpired` is what acts on the policy, and **you** decide when that runs —
+   * **Record when this segment becomes eligible for retirement.** One policy write, plus a best-effort write of its
+   * due-index pointer (and removal of the old pointer when the expiry day moves); no data is deleted here, and
+   * nothing starts running. `retireExpired` is what acts on the policy, and **you** decide when that runs —
    * an EventBridge rule, a CronJob, a queue consumer, whatever your deployment already has. This library starts
    * no background thread (it has to work identically in a Lambda, an edge isolate and a long-lived server).
    *
@@ -2364,12 +2637,12 @@ export class CloudRoaring {
    * enumerable by the sweep; the first load then publishes onto that row.
    *
    * A value in the past is legal and means "eligible on the next sweep" — backfilling a policy onto existing
-   * buckets is normal. A value below `MIN_EXPIRES_AT_MS` (2001-09-09) is rejected: it is almost certainly epoch
+   * buckets is normal. A value below `1_000_000_000_000` (2001-09-09) is rejected: it is almost certainly epoch
    * **seconds**, which would read as long-expired and retire the segment on the next pass. Needs a storage
-   * backend (throws {@link UnsupportedError} otherwise), and refuses a crypto-shredded segment.
+   * backend (throws {@link UnsupportedError} otherwise), and refuses a destroyed segment.
    */
   async setRetention(ref: SegmentRef, policy: RetentionPolicy): Promise<SetRetentionResult> {
-    validateRef(ref);
+    ref = validateRef(ref, 'setRetention');
     return setSegmentRetention(
       ref,
       { registry: this.requireRegistry('setRetention'), clock: this.clock, rng: this.rng },
@@ -2384,17 +2657,19 @@ export class CloudRoaring {
    * "never expires" on a segment someone believes is expiring.
    */
   async getRetention(ref: SegmentRef): Promise<RetentionPolicy | null | 'invalid'> {
-    validateRef(ref);
+    ref = validateRef(ref, 'getRetention');
     return getSegmentRetention(ref, { registry: this.requireRegistry('getRetention') });
   }
 
   /**
-   * **Cancel a segment's expiry** so no sweep retires it. Returns whether a policy was actually removed (`false`
-   * when there was none). A separate verb from `setRetention` on purpose: "never expire" as a magic value passed
+   * **Cancel a segment's expiry** so no sweep retires it. Returns whether this call removed a policy (`false`
+   * when there was none, and also when a write that got no answer cannot be shown to be this call's and the
+   * row holds no expiry: the expiry is gone either way, and its due-index pointer is removed. A later write that set an
+   * expiry is cleared too, and the answer is `true`). A separate verb from `setRetention` on purpose: "never expire" as a magic value passed
    * to the setter is how a typo becomes a deletion.
    */
   async clearRetention(ref: SegmentRef): Promise<boolean> {
-    validateRef(ref);
+    ref = validateRef(ref, 'clearRetention');
     return clearSegmentRetention(ref, {
       registry: this.requireRegistry('clearRetention'),
       clock: this.clock,
@@ -2420,20 +2695,22 @@ export class CloudRoaring {
    *
    * const swept = await store.retireExpired({ namespace: 'active-daily' });
    * for (const e of swept.entries) {
-   *   if (e.action === 'skipped') console.warn(`${e.segment}: ${e.reason}`); // invalid-policy / limit / failed: …
+   *   // invalid-policy / policy-changed / tombstone-not-empty / failed: …
+   *   if (e.action === 'skipped') console.warn(`${e.segment}: ${e.reason}`);
    *   if (e.action === 'retired' && e.result.generationsRemaining.length > 0) {
    *     console.warn(`${e.segment}: storage not fully reclaimed — re-run`);
    *   }
    * }
-   * if (swept.limited) scheduleAnotherPassSoon(); // more are still eligible
+   * if (swept.limited) scheduleAnotherPassSoon(); // more work (retirements or purges) remains
    * ```
    *
    * **Read the ledger.** A per-segment *fault* is an entry, not an exception — a throw from the middle of a fleet
    * sweep would leave the caller unable to say which segments were retired, having already retired some. (A bad
    * argument does throw, and so does a fleet larger than `maxScanSegments`.) `limited: true` means the per-cycle
-   * `limit` (default 100) cut the pass short and more are eligible. That cap is charged on **attempts**, not
-   * successes, which is what makes it a real bound: `dropSegment` writes the tombstone before sweeping Storage, so a
-   * fault in the Storage phase is a segment that is already retired. Retirements are sequential, so `limit` is a
+   * `limit` (default 100) cut the pass short, and more work (retirements or purges) remains: `limit` caps the
+   * retirements and tombstone purges one call attempts, together, and a segment it deferred gets no entry. That cap
+   * is charged on **attempts**, not successes, which is what makes it a real bound: `dropSegment` writes the
+   * tombstone before sweeping Storage, so a fault in the Storage phase is a segment that is already retired. Retirements are sequential, so `limit` is a
    * wall-clock knob too, and `retired` counts deletions only — a dry run reports `wouldRetire` instead, so a
    * dashboard summing `retired` can never show a phantom deletion.
    *
@@ -2443,9 +2720,11 @@ export class CloudRoaring {
    * charged to `limit`, so it never holds the retirements behind it, and purging stops for the rest of the call after
    * three refused purges in a row (a purge that succeeds starts the count again).
    *
-   * It also **deletes the tombstone rows its own past retirements left**, after `tombstoneGraceMs` (default 24 h)
+   * It also **deletes the tombstone rows its own past retirements left**, after `tombstoneGraceMs` (default 24 h; at least one hour, else `ValidationError`)
    * and only once that segment's Storage generations are provably gone — collecting a straggler generation itself
-   * first, since nothing else ever would for a tombstoned segment. Attribution is a **positive marker the sweep
+   * first, since nothing else runs that collection on its own for a tombstoned segment (an erasure collects there
+   * only
+   * when an object holds its id, and a re-run drop sweeps it). Attribution is a **positive marker the sweep
    * stamps on its own retirements**, not an inference from "destroyed + an expired policy": a crypto-shred leaves
    * `retention` untouched, so setting a policy and then honouring a right-to-erasure request mid-window produces
    * exactly that row, and deleting it would destroy the Art. 17 attestation and un-fence the name. By default a
@@ -2468,7 +2747,7 @@ export class CloudRoaring {
     const deps = this.lifecycleDeps('retireExpired');
     const result = await retireExpired(
       { registry: deps.registry, storage: deps.storage, clock: this.clock, rng: this.rng },
-      { ...opts, now: opts.now ?? this.clock.now() },
+      { ...opts, now: opts.now === undefined ? this.clock.now() : opts.now },
     );
     // A retirement tombstones and reclaims segments this store may already have resolved. `dryRun` changes
     // nothing, so it invalidates nothing.
@@ -2500,7 +2779,7 @@ export class CloudRoaring {
    *   A pin answers with no timed bound, until it is told or both caches let it go.
    * - **Another process.** Erasing on one box invalidates nothing on the others; each store bounds its own
    *   staleness by `cache.genTtlMs`, and a store with no registry (a bare `IStorageDriver`), with
-   *   `cache.genTtlMs: 0`, or on a storage source built with no clock has no bound at all: it converges only when a read happens to miss its caches. If a compliance deadline depends on every
+   *   `cache.genTtlMs: 0`, or on a `StorageChunkSource` of your own has no bound at all: it converges only when a read happens to miss its caches. If a compliance deadline depends on every
    *   reader converging, you need to signal them — this is the call to make when your own fan-out delivers.
    *
    * It also forgets any replacement this store found of a pin's object, so once it is called after a restore puts that
@@ -2518,7 +2797,7 @@ export class CloudRoaring {
    * ```
    */
   invalidate(ref: SegmentRef): void {
-    validateRef(ref);
+    ref = validateRef(ref, 'invalidate');
     refuseReservedNamespace(ref.namespace);
     this.engine.invalidate(ref);
   }
@@ -2535,8 +2814,8 @@ export class CloudRoaring {
     const crbm = this.crbmSource;
     if (crbm === undefined) {
       throw new UnsupportedError(
-        'pin() needs the `.crbm` storage source — pass a backend or a raw IStorageDriver as `storage` (a pre-built StorageChunkSource ' +
-          'that cannot resolve a generation has nothing to pin)',
+        'pin() needs the `.crbm` storage source — pass a backend or a raw IStorageDriver as `storage` (the store ' +
+          'cannot pin a StorageChunkSource of your own)',
       );
     }
     // A lease is taken between the pin's row read and its open (see `pinGeneration`). The holder is drawn once, here,
@@ -2590,11 +2869,10 @@ export class CloudRoaring {
       if (hold !== undefined) await hold.release().catch(() => undefined);
       throw err;
     }
-    const pinnedAt: PinnedAt = {
-      generation: at?.generation ?? null,
-      version: at?.version ?? null,
-      fingerprint: at?.fingerprint ?? null,
-    };
+    const pinnedAt: PinnedAt =
+      at === null
+        ? { generation: null, version: null, fingerprint: null }
+        : { generation: at.generation, version: at.version, fingerprint: at.fingerprint };
     const pins = new Map([[segmentKey(ref), pinnedAt]]);
     return makeSegment({
       engine: this.engineWithPins(pins),
@@ -2631,8 +2909,8 @@ export class CloudRoaring {
     const crbm = this.crbmSource;
     if (crbm === undefined) {
       throw new UnsupportedError(
-        'pin() needs the `.crbm` storage source — pass a backend or a raw IStorageDriver as `storage` (a pre-built StorageChunkSource ' +
-          'that cannot resolve a generation has nothing to pin)',
+        'pin() needs the `.crbm` storage source — pass a backend or a raw IStorageDriver as `storage` (the store ' +
+          'cannot pin a StorageChunkSource of your own)',
       );
     }
     const pinned = new PinnedStorageChunkSource(crbm, pins);
@@ -2642,7 +2920,7 @@ export class CloudRoaring {
           ? pinned
           : new RetryingStorageChunkSource(pinned, this.retryOptions),
       cache: this.cache,
-      codec: roaringCodec,
+      codec: flagshipCodec(),
       clock: this.clock,
       metrics: this.metrics,
       budget: this.budget,
@@ -2678,7 +2956,7 @@ export class CloudRoaring {
           throw new ValidationError(
             `the same segment is in this combine twice, ${twoPins(before, at)}: one call reads a segment at one ` +
               'generation, so materialise one of them into a segment of its own first, with ' +
-              '`intersectInto(dest, [])`',
+              "`materializeMany({ operands: { src: seg }, outputs: [{ dest, expr: { or: ['src'] } }], keep })`",
           );
         }
       } else {
@@ -2714,8 +2992,9 @@ export class CloudRoaring {
    * throw). Read-only, bounded fan-out; run it at startup after a restore. Returns `{ checked, inconsistent,
    * errored }` — `inconsistent` empty ⇒ coherent; otherwise it names the segments to recover (restore the object
    * store, or roll the registry back to a coherent point). Needs the store built with a **backend**
-   * (throws {@link UnsupportedError} otherwise). `destroyed` (crypto-shredded) segments are skipped. Pair it with
-   * the DR runbook (docs/guide/disaster-recovery.md).
+   * (throws {@link UnsupportedError} otherwise). `destroyed` segments (crypto-shredded, destroyed in the clear or
+   * dropped) are skipped. Pair
+   * it with the DR runbook (docs/guide/disaster-recovery.md).
    *
    * A segment whose pointer names a missing object is the torn restore this reports; a cold `count()` of it still
    * answers the number its row records, while a read of the object throws, so the count alone never shows it. With
@@ -2732,14 +3011,16 @@ export class CloudRoaring {
    * be used is counted in `generationsUnchecked`, and none of its objects is read.
    *
    * It holds the registry rows it enumerates resident, at most 250,000 of them, and throws
-   * `BudgetExceededError` past that rather than report a partial scan as a whole one. This method takes no
-   * ceiling of its own: narrow the scan with `namespace`, or call `runConsistencyCheck` over the backend's
-   * `storage` and `registry` with a higher `maxScanSegments`.
+   * `BudgetExceededError` (`option: 'maxScanSegments'`) past that rather than report a partial scan as a whole one.
+   * Narrow the scan with `namespace`, or raise `maxScanSegments` when the fleet really is that large and the memory
+   * is there.
    */
   async checkConsistency(
     options: {
       namespace?: string;
       concurrency?: number;
+      /** The most registry rows the scan holds resident (default 250,000); past it the call throws `BudgetExceededError`. */
+      maxScanSegments?: number;
       summaries?: boolean;
       generations?: boolean;
     } = {},
@@ -2757,6 +3038,59 @@ export class CloudRoaring {
   }
 
   /**
+   * **First-run check of the store's storage and registry.** Call it once at deploy time, or on a first run, before
+   * the first load: it finds a missing permission, a storage that does not refuse a second write to a key, a listing
+   * that lags, or a lifecycle rule that would delete the store's objects, while nothing depends on them yet.
+   *
+   * It runs seven checks and always lists all seven, in this order: `registry` (one read of a row that must be
+   * absent, and the registry able to write), `write` (a new object), `write-once` (a second write to the same key must
+   * be refused), `read` (the object reads back as written), `list` (the listing names it), `delete` (this run's own
+   * object is removed, with the version the read gave where the driver applies one) and `lifecycle` (the backend's
+   * lifecycle check). The probe is one small object at `cbm.due.preflight/segments/probe.<number>.crbm` under the
+   * store's prefix; no registry row is written, and no segment of yours can share the name. A probe left by a run that
+   * was cut off is named in the `list` detail and never deleted, since it could be a run in progress.
+   *
+   * It **never throws over a finding**. A failed step, a transient fault included, is a `problem` whose `detail`
+   * says to run again when the fault was transient, and the checks that cannot run without it are `unchecked`. The
+   * exception is the `lifecycle` step, whose failures, its timeout included, are `unchecked`. `ok` is true when no
+   * check is a `problem`: read an `unchecked` check yourself, as `ok` does not vouch for it. The `lifecycle` check is
+   * `unchecked` for a backend whose check says so (Azure Blob always), for a backend that has no such method (a
+   * third-party backend, a `brandAsBackend` wrapper that does not forward it), when the identity lacks the optional
+   * permission to read the lifecycle rules (`s3:GetLifecycleConfiguration`, `storage.buckets.get`), and when the check
+   * takes longer than 30 seconds of the store's clock. The other steps are the store's ordinary calls and keep their
+   * timing.
+   *
+   * **Not checked:** read-after-delete, the registry's `If-Match` on compare-and-swap, multipart abort permission,
+   * versioning, backups, the keystore's backup and an S3 SDK from 3.641.0 to 3.699.0 (an older SDK shows as a
+   * `write-once` problem; these drop `If-Match`, which only a registry write refuses). It makes no kind of request that a
+   * load does not, though the lifecycle read needs its own optional permission. A run costs about seven requests (a
+   * first run on GCS makes eight, the eighth a second listing that checks the bucket exists, and Azure Blob always
+   * eight): two writes and a delete, the rest reads and one listing.
+   *
+   * Throws {@link UnsupportedError}, and only that, for a store with no backend, since there is nothing to check.
+   */
+  async preflight(): Promise<PreflightResult> {
+    const deps = this.lifecycleDeps('preflight');
+    const backend = this.backend;
+    let checkLifecycle: NonNullable<StorageBackend['checkLifecycle']> | undefined;
+    try {
+      // A wrapper may carry anything under the name; only a function is a check.
+      const method: unknown = backend?.checkLifecycle;
+      if (typeof method === 'function')
+        checkLifecycle = method.bind(backend) as typeof checkLifecycle;
+    } catch {
+      // a getter that throws offers no check
+    }
+    return runPreflight({
+      storage: deps.storage,
+      registry: deps.registry,
+      clock: this.clock,
+      entropy: this.entropy,
+      checkLifecycle,
+    });
+  }
+
+  /**
    * **Export ("eject") every registered segment's current generation** through the injected `sink`, using only
    * public read APIs — so your data is readable **without CloudRoaring** (the exit path; see the README's "Your
    * data stays yours"). `format: 'roaring'` (default) writes one **portable RoaringBitmap32** per segment
@@ -2764,26 +3098,55 @@ export class CloudRoaring {
    * Enumerates via the store's **own** registry (needs one — throws {@link UnsupportedError} otherwise) so the
    * enumeration and the read path provably share one registry. Encrypted segments are decrypted transparently
    * **iff** this store was wired with their keystore — the export is therefore **cleartext**; protect it.
-   * Crypto-shredded segments are skipped. A segment that can't be read is isolated into the manifest's `failed[]`
-   * (the run continues), so "a manifest exists" means the run finished — check `failed`. The `export-segments`
-   * CLI wraps this with a filesystem sink.
+   * Destroyed segments (crypto-shredded, destroyed in the clear or dropped) are skipped. A segment that can't be read
+   * is isolated into the manifest's `failed[]` (the run continues), so "a manifest exists" means the run finished —
+   * check `failed`. The `export-segments`
+   * CLI wraps this with a filesystem sink. The `'roaring'` format's bitmaps are built by the store's own codec.
    */
   async exportSegments(sink: ExportSink, options: ExportOptions = {}): Promise<ExportManifest> {
-    checkOptions(options, 'exportSegments', CALL_KEYS.exportSegments);
+    checkOptions(options, 'exportSegments', CALL_KEYS.exportSegments, [], MISPLACED.exportSegments);
     const opts = picked(options, CALL_KEYS.exportSegments);
     const registry = this.requireRegistry('exportSegments');
-    // Pass the codec: core's `runExport` is codec-agnostic and needs one for the `'roaring'` format.
-    return runExport(this, registry, sink, { ...opts, codec: opts.codec ?? roaringCodec });
+    // The store's own codec builds the `'roaring'` format's bitmap: core's `runExport` is codec-agnostic and needs one.
+    return runExport(this, registry, sink, { ...opts, codec: flagshipCodec() });
   }
 }
 
 /**
- * Options common to every chunk-aligned combine (`intersect` / `union` / `andNot`), and the `*Into` verbs.
+ * The options of a read or a combine on a {@link Segment}: one type for all of them, and each verb takes the fields that
+ * apply to it.
  *
- * The range, `after` and `through`, applies to every operand and every `exclude`: the combine yields only the ids
- * in `(after, through]` and fetches only the chunks the range overlaps, as {@link Segment.iterate} does.
+ * | verb | takes |
+ * |---|---|
+ * | `iterate`, `everyNth` | `after`, `through` |
+ * | `intersect`, `union` | the range, `concurrency`, `budget`, `allowAbsentOperands`, `exclude` |
+ * | `andNot` | the same but `exclude`: its `excludes` argument is the subtraction |
+ * | `intersectInto`, `unionInto` | every field |
+ * | `andNotInto` | every field but `exclude` |
+ *
+ * `audit`, `allowEmpty`, `guard`, `metadata` and `keep` decide what an `*Into` verb publishes, and a read publishes
+ * nothing. A field a verb does not take is refused with a {@link ValidationError} that names it, before any request,
+ * whether the object holds it as an own key, inherits it or holds it in a getter: a streaming read fails when it is first
+ * read, and an `*Into` verb rejects. The compiler catches one only in an object
+ * literal given to `iterate` or `everyNth`, which take the range alone: `Pick<CombineOptions, 'after' | 'through'>`,
+ * the part {@link MaterializeManyOptions} extends.
+ *
+ * **The range**, `after` and `through`, is the ids greater than `after` and no greater than `through`, `(after,
+ * through]`, built for keyset paging: `after` is the last id the caller already has, `through` the end of its window.
+ * Each is optional: left out, the read starts at the first id or runs to the last. Each is an integer in
+ * `0..4294967295`, or the read throws {@link ValidationError} when it is first read. `after >= through` is an empty range,
+ * not an error, because a cursor that has reached the end of its window is normal; an empty range reads nothing, not even
+ * whether a combine's operands exist. On a combine the range applies to every operand and every `exclude`, and a read
+ * with a range fetches only the chunks it overlaps. The per-op budget is charged before the first fetch, for every chunk
+ * in the range, so with `after` alone it is charged to the end of the segment however early the caller stops; pass
+ * `through` to bound it. A read that lists its keys again after a move is charged again, with the chunks it has already
+ * taken.
  */
-export interface BaseCombineOptions extends IdRange {
+export interface CombineOptions {
+  /** Exclusive lower bound: the read yields only ids greater than this. */
+  readonly after?: number | undefined;
+  /** Inclusive upper bound: the read yields only ids up to and including this. */
+  readonly through?: number | undefined;
   /**
    * How far ahead each operand is read: a positive integer, default 32. The library's own stores read each operand as
    * one stream of coalesced ranges (chunks that sit near each other are one request), and `concurrency` is how many
@@ -2817,59 +3180,46 @@ export interface BaseCombineOptions extends IdRange {
    * operand that resolved to no chunks at all, so a normal combine pays nothing for it.
    */
   readonly allowAbsentOperands?: boolean;
-}
-
-/**
- * A combine that can also subtract.
- *
- * `exclude` is why suppression does not need an intermediate segment: applied here it folds into the same
- * chunk-aligned pass, and each exclude is read **only at the keys that survived** — so a large global opt-out
- * list costs reads proportional to the audience, not to itself.
- */
-export interface CombineOptions extends BaseCombineOptions {
-  /** Segments whose ids are subtracted from the result. */
-  readonly exclude?: Segment[];
-}
-
-/**
- * A combine that WRITES its result — the extra options `intersect`/`union`/`andNot` have no use for.
- *
- * Separate from {@link CombineOptions} on purpose: `allowEmpty` and `guard` decide whether a generation is
- * published, and a read verb publishes nothing. Offering them on `intersect()` would be offering a parameter
- * that cannot do anything.
- */
-export interface MaterializeOptions extends CombineOptions {
   /**
-   * Audit sink. A materialisation publishes a generation, and a publish is an auditable event
+   * Segments whose ids are subtracted from the result, on `intersect`, `union`, `intersectInto` and `unionInto`.
+   *
+   * `exclude` is why suppression does not need an intermediate segment: applied here it folds into the same
+   * chunk-aligned pass, and each exclude is read **only at the keys that survived** — so a large global opt-out
+   * list costs reads proportional to the audience, not to itself. `andNot` and `andNotInto` refuse it: their `excludes`
+   * argument is the subtraction, and a second one in the options would be two spellings of one thing.
+   */
+  readonly exclude?: Segment[];
+  /**
+   * Audit sink, for the `*Into` verbs. A materialisation publishes a generation, and a publish is an auditable event
    * (`segment.publish`, exactly as a load emits) — as is a refusal (`segment.load-refused`).
    *
    * It is on the call rather than on the store because that is where every other auditable operation takes it
    * (`eraseSubject`, `dropSegment`, `retireExpired`): the caller who performs the act decides where the record
    * goes. Without it a `*Into` would be the one write path in the library that could make a generation current
-   * and leave no trace in the compliance trail.
-   *
-   * It sits HERE rather than on {@link BaseCombineOptions} for the reason this type exists: the streaming verbs
-   * write nothing, so an audit sink on `intersect()` would be a parameter that could not do anything.
+   * and leave no trace in the compliance trail. A read verb writes nothing and emits nothing, so it refuses one.
    */
   readonly audit?: IAuditSink;
   /**
-   * Publish an empty result over a non-empty destination. Off by default, exactly as on {@link CloudRoaring.load}:
-   * an empty combine is far more often a mistake upstream — a typo'd operand, a segment that has not loaded
-   * yet, an `exclude` that swallowed everything — than an intent, and once it lands it is indistinguishable
-   * from a correct run.
+   * For the `*Into` verbs: publish an empty result over a non-empty destination. Off by default, exactly as on
+   * {@link CloudRoaring.load}: an empty combine is far more often a mistake upstream — a typo'd operand, a segment that
+   * has not loaded yet, an `exclude` that swallowed everything — than an intent, and once it lands it is
+   * indistinguishable from a correct run.
    */
   readonly allowEmpty?: boolean;
-  /** Refuse an implausible result rather than publish it. Same bounds, and same meaning, as on `load()`. */
+  /**
+   * For the `*Into` verbs: refuse an implausible result rather than publish it. Same bounds, and same meaning, as on
+   * `load()`.
+   */
   readonly guard?: LoadGuard;
   /**
-   * Metadata for the generation this call publishes, under the rules and with the meaning of
+   * For the `*Into` verbs: metadata for the generation the call publishes, under the rules and with the meaning of
    * {@link LoadOptions.metadata}: small, immutable, published with the pointer, never a subject's id. A value that
    * breaks a rule throws {@link ValidationError} before any request is made.
    */
   readonly metadata?: GenerationMetadata;
   /**
-   * Generations to keep below the new pointer — see {@link LoadOptions.keep}. A value that is not a non-negative
-   * integer throws `ValidationError`.
+   * For the `*Into` verbs: generations to keep below the new pointer — see {@link LoadOptions.keep}. A value that is
+   * not a non-negative integer throws `ValidationError`.
    *
    * **Defaults to keeping everything**, unlike `load()`, which keeps 1 and collects what it supersedes. An operator's
    * recovery story can depend on a materialisation collecting nothing: `rollbackSegment` refuses a target that
@@ -2966,17 +3316,17 @@ const twoPins = (a: PinnedAt | undefined, b: PinnedAt | undefined): string => {
 type EveryField<T> = { [K in keyof Required<T>]: T[K] | undefined };
 
 /** A read's range, read once, now, from whatever object holds it: a getter or an inherited bound included. */
-const rangeOf = (options: IdRange): EveryField<IdRange> => ({
+const rangeOf = (options: RangeOptions): EveryField<RangeOptions> => ({
   after: options.after,
   through: options.through,
 });
 
 /**
- * A combine's options, read once, now, field by field, for the same reason as {@link rangeOf}. Typed to name every
- * field, so an option added to {@link BaseCombineOptions} and not listed here fails to compile instead of being
- * dropped.
+ * How a combine reads its operands, read once, now, field by field, for the same reason as {@link rangeOf}. Typed to
+ * name every field, so a read option added to {@link CombineOptions} and not listed here fails to compile instead of
+ * being dropped.
  */
-const readOptions = (options: BaseCombineOptions): EveryField<BaseCombineOptions> => ({
+const readOptions = (options: ReadOptions): EveryField<ReadOptions> => ({
   ...rangeOf(options),
   concurrency: options.concurrency,
   budget: options.budget,
@@ -2997,9 +3347,41 @@ function segmentList(list: unknown, what: string): readonly Segment[] {
 
 type CombineVerb = 'intersect' | 'union' | 'andNot';
 
+/**
+ * The segments a stream of this library reads, by key, held by the stream object. `store.load` consults it so that ids
+ * read from a segment are not loaded back into that segment: the load publishes forward over whatever the segment is
+ * by then, so another process's newer load of it would be replaced by a result built from the one before. Only a
+ * stream handed over as it was returned is known; one wrapped in a generator of the caller's is not.
+ */
+const STREAM_SOURCES = new WeakMap<object, { origin: object; keys: readonly string[] }>();
+
+/** The registry driver each store was built over, by the store's origin: two stores over one backend instance share one. */
+const REGISTRY_OF = new WeakMap<object, object>();
+
+/** `stream`, remembered as reading the segments `keys` of the store `origin`. */
+function readsFrom<T extends object>(stream: T, origin: object, keys: readonly string[]): T {
+  STREAM_SOURCES.set(stream, { origin, keys });
+  return stream;
+}
+
 /** How a refused operand list is named: `andNot` takes `excludes`, the others take `others`. */
 function operandsLabel(verb: CombineVerb): string {
   return verb === 'andNot' ? 'andNot: `excludes`' : `${verb}: \`others\``;
+}
+
+/**
+ * The refusal of an empty operand list on `intersect` and `intersectInto`: an intersection over nothing has no meaning,
+ * and a list built in a loop that came out empty would otherwise turn a filter into no filter. `union`, `andNot` and
+ * their `*Into` forms read an empty list as the receiver itself. `verb` begins the message; the `*Into` form points a
+ * caller who wanted a copy at the batch call, which reads a segment once at one instant.
+ */
+function refuseNoOperands(verb: 'intersect' | 'intersectInto'): never {
+  throw new ValidationError(
+    verb === 'intersect'
+      ? 'intersect requires at least one segment to intersect with; to read every id of one segment, use iterate()'
+      : 'intersectInto requires at least one segment to intersect with; to copy this segment into dest, call ' +
+          "materializeMany({ operands: { src: thisSegment }, outputs: [{ dest, expr: { or: ['src'] } }], keep })",
+  );
 }
 
 type EngineCombine = Parameters<SegmentEngine['intersect']>[1];
@@ -3049,19 +3431,10 @@ class CombineChunks {
 const AS_CHUNKS: CombineOutput<ChunkStream> = {
   guard: guardItems,
   failing: (err) => refusing(err)(),
-  intersect: (engine, refs, opts) => engine.intersectChunks(refs, opts),
-  union: (engine, refs, opts) => engine.unionChunks(refs, opts),
-  andNot: (engine, base, refs, opts) => engine.andNotChunks(base, refs, opts),
+  intersect: (engine, refs, opts) => engine.intersectChunks(refs, opts, 'intersectInto'),
+  union: (engine, refs, opts) => engine.unionChunks(refs, opts, 'unionInto'),
+  andNot: (engine, base, refs, opts) => engine.andNotChunks(base, refs, opts, 'andNotInto'),
 };
-
-/**
- * What `andNotInto` takes: the write options without `exclude`, because its `excludes` argument IS the
- * subtraction — a second one in the options would be two spellings of one thing.
- *
- * Named rather than left as an inline `Omit` so it can be imported and annotated. The read sibling `andNot`
- * solves the same problem the same way, by taking {@link BaseCombineOptions}.
- */
-export type AndNotIntoOptions = Omit<MaterializeOptions, 'exclude'>;
 
 /**
  * The `keep` a materialisation passes when the caller does not: a grace window wide enough to collect nothing.
@@ -3087,7 +3460,7 @@ type Materialize = (
   dest: SegmentRef,
   ids: LoadInput | CombineChunks,
   op: string,
-  options?: MaterializeOptions,
+  options?: CombineOptions,
 ) => Promise<MaterializeResult>;
 
 /** What a {@link Segment} is built from: the store's own wiring, which is why a handle is not constructible. */
@@ -3123,7 +3496,7 @@ interface LeaseHold {
 export interface PinOptions {
   /**
    * Hold the pinned generation until this instant: epoch-**milliseconds**, after now and at most
-   * {@link MAX_LEASE_MS} (14 days) from it. A load's collection leaves a leased generation in the bucket until the lease
+   * 14 days (1,209,600,000 ms) from it. A load's collection leaves a leased generation in the bucket until the lease
    * ends, and a read of the handle after it throws {@link LeaseExpiredError}, never empty.
    */
   readonly leaseUntil?: number;
@@ -3155,6 +3528,7 @@ export interface PinAt {
 export interface SegmentStat {
   /** The generation read, or `null` when the segment has none. */
   readonly generation: number | null;
+  /** The number of ids in the generation read, or `0` when the segment has none. */
   readonly cardinality: number;
   /** The metadata the generation was loaded with; absent when it has none. */
   readonly metadata?: GenerationMetadata;
@@ -3287,7 +3661,7 @@ export class Segment {
    *
    * **One call reads a segment at one generation**, so a combine that holds this segment at two —
    * `snap0.andNot([snap1])`, or `live.intersect([snap])` — throws {@link ValidationError} when it is read, and an
-   * `*Into` of one throws before it reads anything. Materialise one side first, with `intersectInto(dest, [])`.
+   * `*Into` of one throws before it reads anything. Materialise one side first, with `materializeMany({ operands: { src: seg }, outputs: [{ dest, expr: { or: ['src'] } }], keep })`.
    *
    * **A pin knows its object, not only its number.** A name purged and loaded again starts again at generation
    * 0, so a pin of the old segment never reads the new one: what it has already read still answers, as the
@@ -3347,7 +3721,7 @@ export class Segment {
    * or misfiled one.
    *
    * Needs a store built on the `.crbm` storage source (the default when you pass a backend or a raw driver). Throws
-   * {@link UnsupportedError} on a store wired with a pre-built source that cannot pin.
+   * {@link UnsupportedError} on a store wired with a `StorageChunkSource` of your own, which it cannot pin.
    */
   async pin(options?: PinOptions): Promise<Segment> {
     // A leased handle pins nothing once its lease is over. The pin it makes is an ordinary one: it takes the generation
@@ -3476,10 +3850,10 @@ export class Segment {
    * `at.generation` instead of the current one. Pass what the earlier pin recorded, `{ generation, fingerprint }`
    * from its {@link Segment.pinnedAt}. A generation number alone is not an identity, since a purged and re-created
    * name starts again at 0, so the fingerprint is required: a bare number, a malformed fingerprint or a key other
-   * than `generation` and `fingerprint` is a {@link ValidationError}. Identify a pin by its `generation` and
+   * than `generation`, `fingerprint` and `version` is a {@link ValidationError}. Identify a pin by its `generation` and
    * `fingerprint`: the handle's `pinnedAt.version` can differ from the earlier pin's.
    *
-   * Throws {@link NotFoundError} when the generation is gone (collected, purged, or on a crypto-shredded segment),
+   * Throws {@link NotFoundError} when the generation is gone (collected, purged, or on a destroyed segment),
    * is above the row's pointer, or is another object than the fingerprint names, and never reads empty. A rollback
    * deletes nothing, so once a later load moves the pointer past a generation it rolled back from, that one can be
    * reopened while its object is stored. Nothing keeps a generation alive unless you lease it: a later load's
@@ -3492,20 +3866,38 @@ export class Segment {
    * then reads as one from `pin()` does, including its failure on a chunk it has not cached once the generation is
    * swept. Works for an encrypted segment. The first argument is an object so that fields can join it later; the lease
    * is in `options`, the second.
+   *
+   * It takes what {@link Segment.pinnedAt} holds: once `generation` is not `null`, the record passes as it is (its
+   * `version` is not read), and `{ generation, fingerprint }` does as well. A pin of a segment that had no generation
+   * has nothing to reopen and throws {@link ValidationError}.
    */
   async pinAt(at: PinAt, options?: PinOptions): Promise<Segment> {
     // A leased handle past its lease pins nothing, as for `pin()`.
     this.assertLease();
-    const { generation, fingerprint } = (at ?? {}) as Partial<PinAt>;
+    // A pin's `pinnedAt` is handed back whole, so its `version` is a key `pinAt` knows: the fingerprint is what
+    // identifies the object, and the version is not read.
+    const { generation, fingerprint, version } = (at ?? {}) as Partial<PinAt> & {
+      version?: unknown;
+    };
     // Own enumerable string keys only: a symbol, non-enumerable or inherited key is not seen.
     const unknown =
       typeof at === 'object' && at !== null
-        ? Object.keys(at).filter((k) => k !== 'generation' && k !== 'fingerprint')
+        ? Object.keys(at).filter((k) => !['generation', 'fingerprint', 'version'].includes(k))
         : [];
     if (unknown.length > 0) {
       throw new ValidationError(
         `pinAt: unknown option${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => `"${k}"`).join(', ')}; ` +
-          'this version takes { generation, fingerprint } only',
+          "pinAt takes { generation, fingerprint } and a pin's `version`, which it does not read",
+      );
+    }
+    if ((generation as unknown) === null) {
+      throw new ValidationError(
+        'pinAt: the pin named no generation (the segment had none when it was pinned), so there is nothing to reopen',
+      );
+    }
+    if (version !== undefined && typeof version !== 'string') {
+      throw new ValidationError(
+        'pinAt: `version`, when given, is the string a pin recorded in its pinnedAt; pinAt does not read it, so leave it out if you have none',
       );
     }
     if (
@@ -3520,7 +3912,7 @@ export class Segment {
           'without the fingerprint of its object does not identify it',
       );
     }
-    // `at` takes `{ generation, fingerprint }` and nothing else; the lease goes in the options, the second argument.
+    // `at` takes `{ generation, fingerprint }` and a pin's `version`; the lease goes in the options, the second argument.
     const leaseUntil = this.leaseUntilOf('pinAt', options);
     return this.pinned(this.ref, leaseUntil, { generation, fingerprint });
   }
@@ -3536,9 +3928,11 @@ export class Segment {
   }
 
   /**
-   * Refuse an `*Into` whose handles cannot be used, before any request: anything that is not a segment or is a
-   * segment of another store ({@link ValidationError}), and a handle (this one, `dest`, an operand or an exclude) whose
-   * lease has ended or was released ({@link LeaseExpiredError}). Called by the three `*Into` verbs only.
+   * Refuse an `*Into` that cannot run, before any request, in this order: anything that is not a segment or is a
+   * segment of another store, an empty operand list for `intersectInto`, and a `dest` that is also a source (all
+   * {@link ValidationError}); then a handle (this one, `dest`, an operand or an exclude) whose lease has ended or was
+   * released ({@link LeaseExpiredError}). A call with both a lapsed lease and one of the first three refusals throws the
+   * first. Called by the three `*Into` verbs only.
    *
    * The verbs are `async` so this surfaces as a **rejected promise**, like every other validation in the facade —
    * a synchronous throw out of a promise-returning method escapes a caller who attached `.catch()` instead of
@@ -3553,7 +3947,44 @@ export class Segment {
     this.assertSegments(verb, 'the destination', [dest]);
     this.assertSegments(verb, verb === 'andNotInto' ? 'an exclude' : 'an operand', operands);
     this.assertSegments(verb, 'an exclude', excludes);
+    const base = verb.slice(0, -'Into'.length) as CombineVerb;
+    if (base === 'intersect' && operands.length === 0) refuseNoOperands('intersectInto');
+    this.refuseSourceDestination(verb, dest, operands, excludes);
     this.assertLeases([this, dest, ...operands, ...excludes]);
+  }
+
+  /**
+   * Refuse an `*Into` whose destination is also one of its sources (this segment, an operand or an exclude, by the key
+   * a handle gives, so a pin of the source and a ref spelled with the default namespace count), before any request, as
+   * `materializeMany` refuses it. The combine would read the destination at the generation this store last resolved,
+   * up to `cache.genTtlMs` old, while the publish is fenced on the row as it stands: another process's newer load of
+   * the destination would be overwritten by a result built from the one before it, with no conflict to report.
+   */
+  private refuseSourceDestination(
+    verb: `${CombineVerb}Into`,
+    dest: Segment,
+    operands: readonly Segment[],
+    excludes: readonly Segment[],
+  ): void {
+    const key = dest.key();
+    const role =
+      this.key() === key
+        ? 'this segment'
+        : operands.some((o) => o.key() === key)
+          ? verb === 'andNotInto'
+            ? 'an exclude'
+            : 'an operand'
+          : excludes.some((o) => o.key() === key)
+            ? 'an exclude'
+            : undefined;
+    if (role === undefined) return;
+    const { namespace, segment } = dest.ref;
+    const named = namespace === undefined ? segment : `${namespace}/${segment}`;
+    throw new ValidationError(
+      `${verb}: the destination "${named}" is also ${role} of the call, and a call that reads a segment while it ` +
+        'publishes to it can replace a newer load of it with a result built from an older one, with no conflict ' +
+        'reported. This release has no fenced in-place update: combine into a new segment and point readers at it',
+    );
   }
 
   /** `result` as is, or, when a handle of the call holds a lease, checking that lease each time it reads a chunk. */
@@ -3658,10 +4089,10 @@ export class Segment {
    * Each bound is optional and an integer in `0..4294967295`; a bad one throws {@link ValidationError} when the
    * stream is first read. `after >= through` is an empty range, which reads nothing.
    */
-  iterate(options?: IdRange): IdStream {
+  iterate(options?: Pick<CombineOptions, 'after' | 'through'>): IdStream {
     const lease = this.leaseError();
     if (lease !== undefined) return failing(lease);
-    const bad = optionsError(options, 'iterate', CALL_KEYS.range);
+    const bad = optionsError(options, 'iterate', CALL_KEYS.range, [], MISPLACED.range);
     if (bad !== undefined) return failing(bad);
     // Neither bound set is no range at all, which the engine reads on its full-read path.
     const range = options == null ? undefined : rangeOf(options);
@@ -3671,7 +4102,11 @@ export class Segment {
     const stream = withBatches(engine.iterate(ref, bounds), () =>
       engine.iterateBatches(ref, bounds),
     );
-    return this.leaseHold === undefined ? stream : guardIds(stream, () => this.assertLease());
+    return readsFrom(
+      this.leaseHold === undefined ? stream : guardIds(stream, () => this.assertLease()),
+      this.origin,
+      [this.key()],
+    );
   }
 
   /**
@@ -3704,11 +4139,11 @@ export class Segment {
    * for await (const id of audience.everyNth(1_000)) ends.push(id); // the end of each window of 1,000
    * ```
    */
-  everyNth(n: number, options?: IdRange): IdIterator {
+  everyNth(n: number, options?: Pick<CombineOptions, 'after' | 'through'>): IdIterator {
     // The lease first: a leased handle past its lease throws, never reads empty.
     const lease = this.leaseError();
     if (lease !== undefined) return refusing(lease)();
-    const bad = optionsError(options, 'everyNth', CALL_KEYS.range);
+    const bad = optionsError(options, 'everyNth', CALL_KEYS.range, [], MISPLACED.range);
     if (bad !== undefined) return refusing(bad)();
     if (this.pinnedAt === undefined) {
       return refusing(
@@ -3725,9 +4160,11 @@ export class Segment {
     );
     // A stream with no `.batches()`: guarded before its first pull, so a stream built live and pulled after the lease
     // ended throws even when no rank falls in its range, and at each chunk after that.
-    return this.leaseHold === undefined
-      ? stream
-      : guardIdIterable(stream, () => this.assertLease());
+    return readsFrom(
+      this.leaseHold === undefined ? stream : guardIdIterable(stream, () => this.assertLease()),
+      this.origin,
+      [this.key()],
+    );
   }
 
   /**
@@ -3743,7 +4180,7 @@ export class Segment {
   private refsIn(
     options: CombineOptions | null | undefined,
     exclude: readonly Segment[],
-  ): (BaseCombineOptions & { exclude?: SegmentRef[] }) | undefined {
+  ): (ReadOptions & { exclude?: SegmentRef[] }) | undefined {
     if (options == null) return undefined;
     return {
       ...readOptions(options),
@@ -3769,9 +4206,20 @@ export class Segment {
    * requests held ahead per operand: a positive integer, 32 by default).
    * AND is commutative, so `a.intersect([b])` and `b.intersect([a])` yield the same ids. Pass `budget` to
    * override the store's per-op denial-of-wallet budget for this call (or `false` to lift it).
+   *
+   * Of {@link CombineOptions} it takes the range, `concurrency`, `budget`, `allowAbsentOperands` and `exclude`; a write
+   * option (`audit`, `allowEmpty`, `guard`, `metadata`, `keep`) fails the stream with {@link ValidationError} when it is
+   * first read, before any request. So does an empty `others`: an intersection over nothing has no meaning, and
+   * to read every id of one segment, use {@link iterate}. (`union` and `andNot` read an empty list as `this`.)
    */
   intersect(others: Segment[], options?: CombineOptions): IdStream {
-    const bad = optionsError(options, 'intersect', CALL_KEYS.combine, ['allowAbsentOperands']);
+    const bad = optionsError(
+      options,
+      'intersect',
+      CALL_KEYS.combine,
+      ['allowAbsentOperands'],
+      MISPLACED.combine,
+    );
     if (bad !== undefined) return failing(bad);
     return this.combineAs(AS_IDS, 'intersect', others, options ?? undefined);
   }
@@ -3795,11 +4243,21 @@ export class Segment {
    * materialisation that silently did not take effect is the one thing a caller cannot detect on its own.
    *
    * A call involving a handle whose lease has ended, or anything that is not a segment, is refused before any of this.
+   * So is a `dest` that is also `this`, an operand or an exclude (the same segment by name and namespace, however the
+   * handle was made), and, for `intersectInto` alone, an empty `others` (`unionInto` and `andNotInto` publish `this` for an
+   * empty list): each throws {@link ValidationError} before any request. A destination that
+   * is also a source would publish a result built from the generation this store last resolved over a newer load by
+   * another process, with no conflict to report. This release has no fenced in-place update: write the result into a
+   * new segment and point readers at it; a single writer that knows nothing else writes the segment may load the result
+   * back, unfenced. To copy `src` into `dest`, call
+   * `materializeMany({ operands: { src }, outputs: [{ dest, expr: { or: ['src'] } }], keep })`, which reads each chunk
+   * once, at one instant.
+   * It takes every field of {@link CombineOptions}, as `unionInto` does.
    */
   async intersectInto(
     dest: Segment,
     others: Segment[],
-    options?: MaterializeOptions,
+    options?: CombineOptions,
   ): Promise<MaterializeResult> {
     checkOptions(options, 'intersectInto', CALL_KEYS.into, ['allowEmpty', 'allowAbsentOperands']);
     return this.combineInto('intersectInto', dest, others, options);
@@ -3813,10 +4271,17 @@ export class Segment {
    * `intersect` prunes any key missing from any operand; union has nothing to prune. It is charged against the
    * same per-op budget, so a wide union is refused rather than quietly billed — pass `budget` to raise it
    * deliberately. If you find yourself unioning the same segments on every read, materializing the combined
-   * segment once (`unionInto`, or a load) is the cheaper shape.
+   * segment once (`unionInto`, or a load) is the cheaper shape. It takes the options {@link intersect} takes, and an
+   * empty `others` reads `this` itself.
    */
   union(others: Segment[], options?: CombineOptions): IdStream {
-    const bad = optionsError(options, 'union', CALL_KEYS.combine, ['allowAbsentOperands']);
+    const bad = optionsError(
+      options,
+      'union',
+      CALL_KEYS.combine,
+      ['allowAbsentOperands'],
+      MISPLACED.combine,
+    );
     if (bad !== undefined) return failing(bad);
     return this.combineAs(AS_IDS, 'union', others, options ?? undefined);
   }
@@ -3825,7 +4290,7 @@ export class Segment {
   async unionInto(
     dest: Segment,
     others: Segment[],
-    options?: MaterializeOptions,
+    options?: CombineOptions,
   ): Promise<MaterializeResult> {
     checkOptions(options, 'unionInto', CALL_KEYS.into, ['allowEmpty', 'allowAbsentOperands']);
     return this.combineInto('unionInto', dest, others, options);
@@ -3841,23 +4306,39 @@ export class Segment {
    *
    * To filter the *result of an intersection*, do not chain — pass `exclude` to {@link intersect} instead, so
    * the suppression folds into the same pass rather than materializing an intermediate segment first.
+   *
+   * It takes the options {@link intersect} takes but `exclude`, since `excludes` is its subtraction: `exclude` or a write
+   * option fails the stream with {@link ValidationError} when it is first read, before any request.
    */
-  andNot(excludes: Segment[], options?: BaseCombineOptions): IdStream {
-    const bad = optionsError(options, 'andNot', CALL_KEYS.andNot, ['allowAbsentOperands']);
+  andNot(excludes: Segment[], options?: CombineOptions): IdStream {
+    const bad = optionsError(
+      options,
+      'andNot',
+      CALL_KEYS.andNot,
+      ['allowAbsentOperands'],
+      MISPLACED.andNot,
+    );
     if (bad !== undefined) return failing(bad);
     return this.combineAs(AS_IDS, 'andNot', excludes, options ?? undefined);
   }
 
-  /** Materialize `this \ (excludes…)` as a **new generation of `dest`** — see {@link intersectInto}. */
+  /**
+   * Materialize `this \ (excludes…)` as a **new generation of `dest`** — see {@link intersectInto}. It takes every field
+   * of {@link CombineOptions} but `exclude`, since `excludes` is its subtraction: `exclude` is refused with
+   * {@link ValidationError} before any request.
+   */
   async andNotInto(
     dest: Segment,
     excludes: Segment[],
-    options?: AndNotIntoOptions,
+    options?: CombineOptions,
   ): Promise<MaterializeResult> {
-    checkOptions(options, 'andNotInto', CALL_KEYS.andNotInto, [
-      'allowEmpty',
-      'allowAbsentOperands',
-    ]);
+    checkOptions(
+      options,
+      'andNotInto',
+      CALL_KEYS.andNotInto,
+      ['allowEmpty', 'allowAbsentOperands'],
+      MISPLACED.andNotInto,
+    );
     return this.combineInto('andNotInto', dest, excludes, options);
   }
   /**
@@ -3877,6 +4358,7 @@ export class Segment {
     try {
       exclude = verb === 'andNot' ? NO_SEGMENTS : this.excludesOf(options);
       const others = segmentList(operands, operandsLabel(verb));
+      if (verb === 'intersect' && others.length === 0) refuseNoOperands('intersect');
       handles = [this, ...others, ...exclude];
       this.assertSegments(verb, verb === 'andNot' ? 'an exclude' : 'an operand', others);
       this.assertSegments(verb, 'an exclude', exclude);
@@ -3890,17 +4372,23 @@ export class Segment {
     } catch (err) {
       return out.failing(err);
     }
+    // A stream of ids remembers what it reads, for `store.load` ({@link STREAM_SOURCES}); a stream of chunks is not one.
+    const keys = handles.map((h) => h.key());
+    const known = (result: T): T =>
+      (out as unknown) === AS_IDS ? (readsFrom(result as object, this.origin, keys) as T) : result;
     if (verb === 'andNot') {
       const refs = operands.map((o) => o.ref);
       const opts = options == null ? undefined : readOptions(options);
-      return this.guarded(out, handles, out.andNot(engine, this.ref, refs, opts));
+      return known(this.guarded(out, handles, out.andNot(engine, this.ref, refs, opts)));
     }
     const refs = [this.ref, ...operands.map((o) => o.ref)];
     const opts = this.refsIn(options, exclude);
-    return this.guarded(
-      out,
-      handles,
-      verb === 'union' ? out.union(engine, refs, opts) : out.intersect(engine, refs, opts),
+    return known(
+      this.guarded(
+        out,
+        handles,
+        verb === 'union' ? out.union(engine, refs, opts) : out.intersect(engine, refs, opts),
+      ),
     );
   }
 
@@ -3909,7 +4397,7 @@ export class Segment {
     name: `${CombineVerb}Into`,
     dest: Segment,
     operands: Segment[],
-    options: MaterializeOptions | undefined,
+    options: CombineOptions | undefined,
   ): Promise<MaterializeResult> {
     const verb = name.slice(0, -'Into'.length) as CombineVerb;
     const listed = segmentList(
@@ -3934,35 +4422,32 @@ export class Segment {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// What `@cloudbitmaps/roaring` re-exports from `@cloudbitmaps/core`, by name: the store's verbs' types, the errors,
-// the types its signatures name, the backends' shared types, and the constants and helpers an application calls.
-// An application installs this package and imports from it alone. Flavor and driver authors import everything
-// else (the engine, the free-function forms of the store's methods, the retry and budget internals) from
-// `@cloudbitmaps/core` and `@cloudbitmaps/core/driver-kit`. A name added here is a public name of this package, so
-// add one on purpose: `tests/docs/api-reference-sync.test.ts` fails until the API reference lists it.
+// What `@cloudbitmaps/roaring` re-exports from `@cloudbitmaps/core` and `@cloudbitmaps/core/node`, by name: the
+// types the store's signatures name, the backends, the errors and their classifier, and the helpers an
+// application calls. An application installs this package and imports from it alone. Nothing else of core's is
+// re-exported: its main entry is internal. The driver
+// contracts the store's signatures stop at (`IStorageDriver`, `IRegistryDriver`, `StorageBackend`,
+// `StorageChunkSource`, `IKeystore` and the registry's record types) are exported by `@cloudbitmaps/core/driver-kit`,
+// their one home, and not here: an application that has to name one imports it from there, or derives it
+// (`CloudRoaringOptions['storage']`, `NonNullable<EncryptionOptions['keystore']>`). A name added here is a public name
+// of this package, so add one on purpose: `tests/docs/api-reference-sync.test.ts` fails until the API reference lists
+// it.
 // ---------------------------------------------------------------------------------------------------
+// The backends and the keystore that need a Node builtin, which core exports from `@cloudbitmaps/core/node`.
+export { MemoryStorage, LocalFsStorage, InProcessKeystore } from '@cloudbitmaps/core/node';
+export type {
+  InProcessKeystoreOptions,
+  LocalFsStorageOptions,
+  MemoryStorageOptions,
+} from '@cloudbitmaps/core/node';
 // Decode portable bytes you hold, through the check a `{ serialized }` load makes.
 export { deserializePortable };
+export type { ReadonlyBitmap } from './roaring-codec';
 export {
-  // Backends
-  MemoryStorage,
-  LocalFsStorage,
-  CrbmStorageChunkSource,
-  // Crypto-shred and the retention policy helpers
-  destroySegment,
-  eraseNamespace,
+  // The retention policy helpers
   excludingReservedRows,
   readRetentionPolicy,
-  MIN_EXPIRES_AT_MS,
-  // The bounds of a lease on a pin
-  LEASE_SKEW_MS,
-  MAX_LEASE_MS,
-  MAX_LEASES_PER_SEGMENT,
-  // Encryption
-  InProcessKeystore,
-  NodeAead,
-  aadFor,
-  // Errors and their copy-safe predicates
+  // Errors and their copy-safe classifier
   CloudRoaringError,
   ValidationError,
   WriteConflictError,
@@ -3976,50 +4461,24 @@ export {
   LeaseExpiredError,
   LeaseLimitError,
   StaleOperandError,
-  isCloudRoaringError,
-  isWriteConflictError,
-  isTransientError,
-  isNotFoundError,
-  isIntegrityError,
-  isValidationError,
-  isLeaseExpiredError,
-  isLeaseLimitError,
-  isStaleOperandError,
-  isUnsupportedError,
-  isCapabilityError,
-  isBudgetExceededError,
-  isKeyUnavailableError,
-  // The `.crbm` reader and its blob source
-  CrbmReader,
-  BufferReader,
-  // Metrics, audit and retry
+  errorKind,
+  // Metrics and audit
   CountingMetricsSink,
   RecordingAuditSink,
-  DEFAULT_RETRY_POLICY,
 } from '@cloudbitmaps/core';
 export type {
-  Aead,
-  AeadSealed,
   AuditEvent,
-  BlobReader,
-  BlobSink,
   Budget,
   BudgetOption,
-  ChunkRef,
   Clock,
-  CodecBitmap,
-  CodecInterface,
   ConsistencyErrorEntry,
   ConsistencyIssue,
   ConsistencyReport,
-  CrbmCrypto,
-  CrbmReaderOptions,
-  CrbmStorageChunkSourceOptions,
   DestroyResult,
-  ClearRegistrySummary,
   DropResult,
-  EncodedChunk,
+  Entropy,
   EraseDeps,
+  ErrorKind,
   ExportFailure,
   ExportFormat,
   ExportManifest,
@@ -4028,39 +4487,27 @@ export type {
   ExportSkipped,
   ExportWriter,
   ExportedSegment,
-  GenKey,
+  Expr,
   GenerationEntry,
   GenerationMetadata,
-  GovernanceMeta,
   IAuditSink,
-  IKeystore,
   IMetricsSink,
-  IRegistryDriver,
-  IStorageDriver,
-  IdRange,
-  InProcessKeystoreOptions,
   LoadGuard,
   LoadInput,
   LoadOptions,
   LoadRefusal,
   LoadResult,
-  LocalFsStorageOptions,
-  MemoryStorageOptions,
+  MaterializeManyFeedRecord,
+  MaterializeManyOperandStats,
+  MaterializeManyOutputStats,
+  MaterializeManyStats,
   MetricEvent,
   MetricOpName,
   MetricsSnapshot,
-  NewRegistryRecord,
   PinnedAt,
-  PinnedObject,
   PortableBitmap,
-  RegCaps,
-  RegistryPatch,
-  RegistryRecord,
-  RegistryStatus,
-  RegistrySummary,
-  RegistryWriteOptions,
-  KnownGeneration,
-  LeaseEntry,
+  PreflightCheck,
+  PreflightResult,
   RetentionPolicy,
   RetireEntry,
   RetireExpiredOptions,
@@ -4068,16 +4515,7 @@ export type {
   RetryPolicy,
   Rng,
   RollbackResult,
-  SealedRegistrySummary,
   SegmentInfo,
   SegmentRef,
-  SegmentSize,
   SetRetentionResult,
-  StorageBackend,
-  StorageCaps,
-  StorageChunkSource,
-  StorageDeleteOptions,
-  TailRead,
-  Token,
-  WrappedDek,
 } from '@cloudbitmaps/core';

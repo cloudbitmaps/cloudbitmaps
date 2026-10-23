@@ -13,11 +13,17 @@ import { ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
 import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { MemoryStorage } from '@/index';
-import type { IRegistryDriver, IStorageDriver, RegistryRecord, SegmentRef } from '@/index';
+import type { Entropy, SegmentRef } from '@/index';
+import type {
+  IRegistryDriver,
+  IStorageDriver,
+  RegistryRecord,
+} from '@cloudbitmaps/core/driver-kit';
 import { roaringCodec } from '@/roaring-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
-import { CountingObjectStore } from '../helpers/counting';
+import { CountingObjectStore, counting as countingCalls } from '../helpers/counting';
 import { recordedWaits, unansweredRegistry } from '../helpers/unanswered-registry';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * The erasure's one write to the row before it deletes anything: it takes every generation it is about to delete out of
@@ -33,13 +39,22 @@ const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
 interface World {
   readonly storage: IStorageDriver;
   readonly registry: IRegistryDriver;
-  readonly load: { storage: IStorageDriver; registry: IRegistryDriver; codec: typeof roaringCodec };
+  readonly load: {
+    storage: IStorageDriver;
+    registry: IRegistryDriver;
+    codec: typeof roaringCodec;
+    entropy: Entropy;
+  };
 }
 
 function world(): World {
   const backend = new MemoryStorage();
   const { storage, registry } = backend;
-  return { storage, registry, load: { storage, registry, codec: roaringCodec } };
+  return {
+    storage,
+    registry,
+    load: { storage, registry, entropy: testEntropy, codec: roaringCodec },
+  };
 }
 
 const bucket = async (w: World): Promise<number[]> =>
@@ -786,17 +801,21 @@ describe('the write is made only when the ledger names something to delete', () 
   }
 
   // The fence reads the row once before the sweep, and a row with no usable ledger is read once more after it, in case a
-  // load started a ledger meanwhile.
+  // load started a ledger meanwhile. The receipt reads it once after its listing, which names the current generation the
+  // call found clean.
   it.each([
-    ['nothing' as const, 6],
-    ['unusable' as const, 7],
-  ])('ledger names %s: no compare-and-swap, %i registry reads', async (shape, gets) => {
-    const w = await names(shape);
-    const c = counting(w.registry);
-    const res = await eraseIdFromSegment(SEG, 999, { ...w.load, registry: c.registry });
-    expect(res).toMatchObject({ erased: true, collected: [0] });
-    expect(c.tally).toEqual({ gets, attempts: 0, landed: 0 });
-  });
+    ['nothing' as const, 7],
+    ['unusable' as const, 8],
+  ])(
+    'ledger names %s: one compare-and-swap, a renewal, and %i registry reads',
+    async (shape, gets) => {
+      const w = await names(shape);
+      const c = counting(w.registry);
+      const res = await eraseIdFromSegment(SEG, 999, { ...w.load, registry: c.registry });
+      expect(res).toMatchObject({ erased: true, collected: [0] });
+      expect(c.tally).toEqual({ gets, attempts: 1, landed: 1 });
+    },
+  );
 
   it('ledger names the holder: one compare-and-swap, and the ledger loses it before the delete', async () => {
     const w = await names('holder');
@@ -815,26 +834,33 @@ describe('the write is made only when the ledger names something to delete', () 
     const c = counting(w.registry);
     const res = await eraseIdFromSegment(SEG, 999, { ...w.load, storage, registry: c.registry });
     expect(res).toMatchObject({ erased: true, collected: [0] });
-    expect(c.tally).toEqual({ gets: 6, attempts: 1, landed: 1 });
+    // The last read is the receipt's, after its listing, which names the current generation the call found clean.
+    expect(c.tally).toEqual({ gets: 7, attempts: 1, landed: 1 });
     expect(seen).toEqual([[1]]);
   });
 });
 
 describe('what an erasure costs at the store an object-store registry is over', () => {
+  /** The registry's reads and writes, and the storage requests by method, that one erasure of the id makes. */
   async function requests(
-    shape: 'older' | 'unnamed' | 'no-ledger' | 'rewrite',
-  ): Promise<[number, number]> {
+    shape: 'older' | 'unnamed' | 'no-ledger' | 'rewrite' | 'above',
+  ): Promise<{ registry: [number, number]; storage: Record<string, number> }> {
     const storage = new MemoryStorageDriver();
     const store = new CountingObjectStore(0, { conditionalDelete: true });
     let t = 1_000;
     const registry = new ObjectStoreRegistry(store, 'p', () => (t += 1));
-    const load = { storage, registry, codec: roaringCodec };
+    const load = { storage, registry, entropy: testEntropy, codec: roaringCodec };
     if (shape === 'older') {
       await loadSegment(SEG, [1, 999], load, { keep: 1 }); // 0 holds, and the ledger names it
       await loadSegment(SEG, [1], load, { keep: 1 });
     } else if (shape === 'rewrite') {
       await loadSegment(SEG, [1], load, { keep: 1 });
       await loadSegment(SEG, [1, 999], load, { keep: 1 }); // the current generation holds
+    } else if (shape === 'above') {
+      await loadSegment(SEG, [1], load, { keep: 5 });
+      await loadSegment(SEG, [1, 2], load, { keep: 5 }); // clean, above the pointer after the rollback
+      await loadSegment(SEG, [1, 999], load, { keep: 5 }); // holds, above the pointer after the rollback
+      await rollbackSegment(SEG, 0, load);
     } else {
       for (let i = 0; i < 3; i++) await loadSegment(SEG, [1], load, { keep: 0 });
       await bulkLoadCrbmGeneration(storage, { ...SEG, generation: 0 }, [1, 999]); // an orphan the ledger does not name
@@ -844,21 +870,50 @@ describe('what an erasure costs at the store an object-store registry is over', 
       }
     }
     const [reads, writes] = [store.reads, store.writes];
-    expect(await eraseIdFromSegment(SEG, 999, load)).toMatchObject({ erased: true });
-    return [store.reads - reads, store.writes - writes];
+    const calls: Record<string, number> = {};
+    const counted = { ...load, storage: countingCalls(storage, calls) };
+    expect(await eraseIdFromSegment(SEG, 999, counted)).toMatchObject({ erased: true });
+    delete calls.capabilities;
+    return { registry: [store.reads - reads, store.writes - writes], storage: calls };
   }
 
-  it('an id held only by an older generation the ledger names: 7 reads and 1 write', async () => {
-    expect(await requests('older')).toEqual([7, 1]);
+  // Each count includes one read of the row after the call's last listing of the bucket, made because that listing names
+  // the generation the call found current or its own rewrite, which it skips only while the row names it with the
+  // footer checksum of the object it read or wrote. The storage counts pin that the skip happens: that generation is
+  // listed, not opened again, while every other generation the call found clean is opened again.
+  it('an id held only by an older generation the ledger names: 8 reads and 1 write', async () => {
+    expect(await requests('older')).toEqual({
+      registry: [8, 1],
+      storage: { list: 3, getTail: 2, getRange: 2, delete: 1 },
+    });
   });
-  it('an id held only by an older generation, with a usable ledger that does not name it: 6 reads and no write', async () => {
-    expect(await requests('unnamed')).toEqual([6, 0]);
+  it('an id held only by an older generation, with a usable ledger that does not name it: 8 reads and 1 write, a renewal', async () => {
+    expect(await requests('unnamed')).toEqual({
+      registry: [8, 1],
+      storage: { list: 3, getTail: 2, getRange: 2, delete: 1 },
+    });
   });
-  it('an id held only by an older generation, on a row with no usable ledger: 7 reads and no write', async () => {
-    expect(await requests('no-ledger')).toEqual([7, 0]);
+  it('an id held only by an older generation, on a row with no usable ledger: 9 reads and 1 write, a renewal, and the current generation is opened again', async () => {
+    // No ledger vouches for the generation the call found clean, so the receipt opens it again: one tail read and one
+    // chunk read more than where the row has a ledger.
+    expect(await requests('no-ledger')).toEqual({
+      registry: [9, 1],
+      storage: { list: 3, getTail: 3, getRange: 3, delete: 1 },
+    });
   });
-  it('an id held by the current generation (a rewrite): 9 reads and 1 write', async () => {
-    expect(await requests('rewrite')).toEqual([9, 1]);
+  it('an id held by the current generation (a rewrite): 10 reads and 1 write', async () => {
+    expect(await requests('rewrite')).toEqual({
+      registry: [10, 1],
+      storage: { list: 3, getTail: 2, getRange: 1, putImmutable: 1, delete: 2 },
+    });
+  });
+  it('an id held only above the pointer, beside a generation there it found clean: that one is opened again, the current one is not', async () => {
+    // The search opens 0, 1 and 2 (one tail read and one chunk read each); the receipt opens 1 again, since a ledger
+    // entry for a generation the call did not find current can outlive the object it read, and skips 0.
+    expect(await requests('above')).toEqual({
+      registry: [8, 1],
+      storage: { list: 3, getTail: 4, getRange: 4, delete: 1 },
+    });
   });
 });
 
@@ -921,7 +976,8 @@ describe('a row with no usable ledger that a load starts between the fence and t
     expect(res).toMatchObject({ erased: true });
     expect(await holdersOf(w.storage, 999)).toEqual([]);
     expect(await ledgerOf(w.registry)).not.toContain(0);
-    expect(c.tally.landed).toBe(1);
+    // The first fence renews the row, since the ledger named nothing; the second prunes what the load's ledger names.
+    expect(c.tally.landed).toBe(2);
     // The second collection spares the generation the call found clean, which the load's window names.
     expect(await bucket(w)).toEqual([2, 3]);
   });
@@ -931,7 +987,9 @@ describe('a row with no usable ledger that a load starts between the fence and t
     await holderBelow(w);
     const c = counting(w.registry);
     await eraseIdFromSegment(SEG, 999, { ...w.load, registry: c.registry });
-    expect(c.tally.gets).toBe(6);
+    // None after the collection: the last of the seven is the receipt's, after its listing, which names the current
+    // generation the call found clean.
+    expect(c.tally.gets).toBe(7);
   });
 });
 
@@ -1162,7 +1220,7 @@ describe('after erased: true, no ledger entry names a generation that held the i
         fc.asyncProperty(fc.array(step, { minLength: 3, maxLength: 14 }), async (steps) => {
           const storage = new MemoryStorageDriver();
           const registry = reg.make();
-          const deps = { storage, registry, codec: roaringCodec };
+          const deps = { storage, registry, entropy: testEntropy, codec: roaringCodec };
           for (const s of steps) {
             if (s.kind === 'load') {
               await loadSegment(SEG, [100, ...s.ids], deps, { keep: s.keep });

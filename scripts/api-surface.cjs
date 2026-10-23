@@ -10,30 +10,57 @@
  * separately. The text comes from the printed declaration with comments dropped, so it carries no path and no
  * ordering noise beyond the declared order of overloads, which is part of a signature.
  *
+ * A class that declares no constructor is recorded with the one it inherits, under its own `Class.constructor` key and
+ * printed as the nearest base that declares one declares it, when that base is in the workspace, so a class that later
+ * declares one of another shape reads as a change, and a change to a base's constructor shows in every class that
+ * inherits it. A class whose chain declares none is recorded with `constructor();`, the one TypeScript gives it, and a
+ * private constructor is recorded as declared, so adding or removing either reads as a change. A constructor declared
+ * outside the workspace, or on a base that is not a class, is not recorded.
+ *
  * A type that a public signature names without any entry point exporting it is part of what a caller can reach, so
  * it is recorded too, with its members and, transitively, the types they name, under a `(referenced)` key. A type
  * from outside the workspace (a dependency, the platform) is recorded by name only: it appears in the signature text.
  *
  * Run `pnpm build` first: the declarations are the built ones, the files a consumer's compiler reads.
  *
- *   node scripts/api-surface.cjs --write            regenerate api-surface/surface.json
- *   node scripts/api-surface.cjs --check            fail if the built surface differs from the committed snapshot
- *   node scripts/api-surface.cjs --against <ref>    fail if an entry in the snapshot committed at <ref> is removed or
- *                                                   changed in the committed snapshot, unless a row of
- *                                                   api-surface/allowed.json that the base does not already have lists it
- *                                                   with a reason. Additions pass, except a required member added to an interface the ref already has. Compares committed files, so it
- *                                                   needs neither a build nor the TypeScript package.
+ * An entry a package lists in its manifest's `cloudbitmaps.internalEntries` is outside the stability promise: it is
+ * not in `surface.json`, and a type only it exported is recorded as `(referenced)` when a public signature names it.
+ * Its own lines go to `api-surface/internal.json`, so a change to it is still visible in a diff.
+ *
+ *   node scripts/api-surface.cjs --write            regenerate api-surface/surface.json and api-surface/internal.json
+ *   node scripts/api-surface.cjs --check            fail if the built surface differs from either committed file
+ *   node scripts/api-surface.cjs --against <ref>    fail if the committed snapshot removes, changes or adds an entry
+ *                                                   against the one committed at <ref>, unless a row of
+ *                                                   api-surface/allowed.json that the base does not already have lists
+ *                                                   it with a reason. A new `(referenced)` key is an addition too: a
+ *                                                   public signature that starts naming a type no entry exports. A
+ *                                                   required member added to an interface the ref already has is
+ *                                                   reported as a required member added to an existing interface. An
+ *                                                   entry that is internal on this branch but has keys in the base
+ *                                                   snapshot needs the row `<specifier> (internal)`. Compares committed
+ *                                                   files, so it needs neither a build nor the TypeScript package.
  *   --root <dir>                                    run on another checkout (the tests' fixtures)
  *
- * Known limits: overloads are compared in declared order, so one appended after the last passes as an addition;
- * a parameter rename is a change; only declarations are read, so a change in behaviour behind an unchanged signature
- * is for tests; a TypeScript upgrade that changes how declarations print needs one `--write`.
+ * Known limits (api-surface/README.md lists the same): only declarations are read, so a change in behaviour behind an
+ * unchanged signature is for tests; a type from outside the workspace is known by its name; private members are not
+ * recorded, except a private constructor; overloads are compared in declared order, so one appended after the last
+ * reads as an addition, not a change; a member added to a class, abstract or not, reads as a new entry, not a required
+ * one; a parameter rename is a change; a constructor declared outside the workspace or on a base that is not a class is
+ * not recorded, so declaring one reads as an addition; an inherited constructor prints as its base declares
+ * it, type parameters and all, so a class extending a generic base that declares the same constructor with them filled
+ * in reads as a change; a base that is an intersection with a second construct signature records only the class's
+ * constructor, and its own line carries the whole type; a class merged with an interface of the same name stops the
+ * gate with `two entries for <key>`, and one merged with a namespace stops it with `<key>.prototype has no declaration`; a type the snapshot tells apart by file is not followed between its exported and
+ * referenced keys, so such a move reads as a removal, a change or an addition; a type of a newly internal entry is
+ * followed by its name, so another type of that name another entry newly exports reads as a change of it; a TypeScript
+ * upgrade that changes how declarations print needs one `--write`.
  */
 const { execFileSync } = require('node:child_process');
 const { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } = require('node:fs');
 const { dirname, join, resolve, sep } = require('node:path');
 
 const SNAPSHOT_PATH = 'api-surface/surface.json';
+const INTERNAL_PATH = 'api-surface/internal.json';
 const ALLOWED_PATH = 'api-surface/allowed.json';
 
 const collapse = (s) => s.replace(/\s+/g, ' ').trim();
@@ -53,7 +80,8 @@ function typesOf(target) {
 }
 
 /**
- * The public entry points: `{ specifier, dts }` for every `exports` key of every package. A key whose target names no
+ * The entry points: `{ specifier, dts, internal }` for every `exports` key of every package; `internal` is true for a
+ * key the package lists in `cloudbitmaps.internalEntries`. A key whose target names no
  * declaration file is an error, not a skip, so a new entry cannot go unguarded; a `.json` file is not an entry.
  */
 function entryPoints(root) {
@@ -75,11 +103,18 @@ function entryPoints(root) {
       out.push({
         specifier: manifest.name + (key === '.' ? '' : key.slice(1)),
         dts: join(root, 'packages', dir, types),
+        internal: (manifest.cloudbitmaps?.internalEntries ?? []).includes(key),
       });
     }
   }
   return out;
 }
+
+/** The specifiers of the entry points the manifests list as internal, from the committed manifests alone. */
+const internalSpecifiers = (root) =>
+  entryPoints(root)
+    .filter((e) => e.internal)
+    .map((e) => e.specifier);
 
 /** The name of the package that holds `file`: the nearest `package.json` above it. */
 function packageNameOf(file) {
@@ -90,7 +125,10 @@ function packageNameOf(file) {
   return 'unknown';
 }
 
-/** The surface of `entries` (`{ specifier, dts }`) as a sorted `{ key: text }` object. `root` bounds the workspace. */
+/**
+ * The surface of `entries` (`{ specifier, dts, internal }`): the public `entries`, the `required` marks, and the
+ * `internal` lines of the entries marked internal, each a sorted `{ key: text }` object. `root` bounds the workspace.
+ */
 function buildSnapshot(entries, root) {
   const ts = require('typescript');
   for (const e of entries) {
@@ -111,15 +149,18 @@ function buildSnapshot(entries, root) {
   const checker = program.getTypeChecker();
   const printer = ts.createPrinter({ removeComments: true });
   const out = new Map();
+  const internalOut = new Map();
   const required = new Map(); // member key -> its parent's key, for a member an implementer must provide
+  let describingInternal = false; // the lines go to `internalOut`, and name no type for `(referenced)`
   const referenced = new Map(); // symbol -> true once queued
   const queue = [];
 
   const print = (node) =>
     collapse(printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile()));
   const add = (key, text) => {
-    if (out.has(key)) throw new Error(`api-surface: two entries for ${key}`);
-    out.set(key, collapse(text));
+    const target = describingInternal ? internalOut : out;
+    if (target.has(key)) throw new Error(`api-surface: two entries for ${key}`);
+    target.set(key, collapse(text));
   };
   /** `key` for a symbol's first declaration, `key #n` for the nth (overloads, get/set pairs): dropping the last leaves the rest's keys alone. */
   const numbered = (key, i) => (i === 0 ? key : `${key} #${i + 1}`);
@@ -135,7 +176,8 @@ function buildSnapshot(entries, root) {
     file.startsWith(workspace) && !file.includes(`${sep}node_modules${sep}`);
 
   const exported = new Set();
-  for (const { dts } of entries) {
+  for (const { dts, internal } of entries) {
+    if (internal) continue;
     const moduleSymbol = checker.getSymbolAtLocation(program.getSourceFile(realpathSync(dts)));
     if (moduleSymbol)
       for (const s of checker.getExportsOfModule(moduleSymbol)) exported.add(resolveAlias(s));
@@ -143,7 +185,7 @@ function buildSnapshot(entries, root) {
 
   /** Queue the workspace types a declaration names and no entry exports. Private members are not public. */
   function collectRefs(node) {
-    if (ts.isClassElement(node) && isPrivate(node)) return;
+    if (describingInternal || (ts.isClassElement(node) && isPrivate(node))) return;
     let name;
     if (ts.isTypeReferenceNode(node)) name = node.typeName;
     else if (ts.isExpressionWithTypeArguments(node)) name = node.expression;
@@ -184,11 +226,47 @@ function buildSnapshot(entries, root) {
     ts.isIndexSignatureDeclaration(m) ||
     ((ts.isPropertySignature(m) || ts.isMethodSignature(m)) && !m.questionToken);
 
-  /** `forImplementers`: the nodes belong to an interface or an object type, whose required members bind implementers. */
+  /**
+   * How a class that declares no constructor is constructed. `nodes`: the constructor declarations of the nearest base
+   * that declares one, when that base is in the workspace, as it declares them, so they print and are keyed as declared
+   * ones are. `implicit`: no class in the chain declares one, so it has the constructor TypeScript gives it, which the
+   * declarations do not print. Neither when the constructor comes from outside the workspace (`extends Error`), whose
+   * base the header names, or from a base that is not a class (a value with a construct signature).
+   */
+  function inheritedConstructors(symbol, classes) {
+    if (classes.some((d) => d.members.some((m) => ts.isConstructorDeclaration(m)))) {
+      return { nodes: [], implicit: false };
+    }
+    const declarations = checker
+      .getSignaturesOfType(
+        checker.getTypeOfSymbolAtLocation(symbol, classes[0]),
+        ts.SignatureKind.Construct,
+      )
+      .map((s) => s.declaration);
+    if (declarations.length > 0 && declarations.every((d) => d === undefined)) {
+      return { nodes: [], implicit: true };
+    }
+    return {
+      nodes: declarations.filter(
+        (d) =>
+          d !== undefined &&
+          ts.isConstructorDeclaration(d) &&
+          inWorkspace(d.getSourceFile().fileName),
+      ),
+      implicit: false,
+    };
+  }
+
+  /**
+   * `forImplementers`: the nodes belong to an interface or an object type, whose required members bind implementers.
+   * A private constructor is kept, though private members are not public: it decides whether a caller can `new` the
+   * class.
+   */
   function members(key, nodes, forImplementers) {
     const groups = new Map();
     for (const m of nodes) {
-      if (ts.isSemicolonClassElement(m) || (ts.isClassElement(m) && isPrivate(m))) continue;
+      if (ts.isSemicolonClassElement(m)) continue;
+      if (ts.isClassElement(m) && isPrivate(m) && !ts.isConstructorDeclaration(m)) continue;
       const name = memberKey(m, m.getSourceFile());
       if (name === null) throw new Error(`api-surface: a member of ${key} has no name`);
       groups.set(name, [...(groups.get(name) ?? []), m]);
@@ -197,7 +275,7 @@ function buildSnapshot(entries, root) {
       group.forEach((m, i) => {
         const memberKeyed = numbered(`${key}.${name}`, i);
         add(memberKeyed, print(m));
-        if (forImplementers && isRequired(m)) required.set(memberKeyed, key);
+        if (forImplementers && !describingInternal && isRequired(m)) required.set(memberKeyed, key);
       });
     }
   }
@@ -247,22 +325,33 @@ function buildSnapshot(entries, root) {
     for (const nodes of Object.values(merged)) {
       if (nodes.length === 0) continue;
       nodes.forEach((d, i) => add(numbered(key, i), header(d)));
+      const inherited =
+        nodes === merged.class
+          ? inheritedConstructors(symbol, nodes)
+          : { nodes: [], implicit: false };
       members(
         key,
-        nodes.flatMap((d) => [...d.members]),
+        [...nodes.flatMap((d) => [...d.members]), ...inherited.nodes],
         nodes.every((d) => ts.isInterfaceDeclaration(d)),
       );
+      // Printed as a declared one would be, so declaring the same constructor changes nothing.
+      if (inherited.implicit) add(`${key}.constructor`, 'constructor();');
     }
     for (const d of decls) collectRefs(d);
   }
 
-  for (const { specifier, dts } of entries) {
-    const moduleSymbol = checker.getSymbolAtLocation(program.getSourceFile(realpathSync(dts)));
-    if (!moduleSymbol) throw new Error(`${specifier}: ${dts} is not a module`);
-    for (const s of checker.getExportsOfModule(moduleSymbol)) {
-      describe(`${specifier} ${s.name}`, resolveAlias(s));
+  for (const internal of [false, true]) {
+    describingInternal = internal;
+    for (const entry of entries.filter((e) => Boolean(e.internal) === internal)) {
+      const { specifier, dts } = entry;
+      const moduleSymbol = checker.getSymbolAtLocation(program.getSourceFile(realpathSync(dts)));
+      if (!moduleSymbol) throw new Error(`${specifier}: ${dts} is not a module`);
+      for (const s of checker.getExportsOfModule(moduleSymbol)) {
+        describe(`${specifier} ${s.name}`, resolveAlias(s));
+      }
     }
   }
+  describingInternal = false;
 
   // The referenced types, with the types they name in turn. A name taken twice in one package is told apart by file.
   const used = new Set(out.keys());
@@ -277,7 +366,7 @@ function buildSnapshot(entries, root) {
     used.add(key);
   }
   const sorted = (map) => Object.fromEntries([...map].sort(([a], [b]) => byKey(a, b)));
-  return { entries: sorted(out), required: sorted(required) };
+  return { entries: sorted(out), required: sorted(required), internal: sorted(internalOut) };
 }
 
 /** The surface of `entries` as a sorted `{ key: text }` object. */
@@ -285,6 +374,9 @@ const buildSurface = (entries, root) => buildSnapshot(entries, root).entries;
 
 const serialize = ({ entries, required }) =>
   JSON.stringify({ version: 1, entries, required }, null, 2) + '\n';
+
+const serializeInternal = ({ internal }) =>
+  JSON.stringify({ version: 1, entries: internal }, null, 2) + '\n';
 
 function parseSnapshot(text, where) {
   const parsed = JSON.parse(text);
@@ -302,9 +394,80 @@ function diffSurfaces(was, now) {
   return { removed, added, changed };
 }
 
+const REFERENCED = ' (referenced) ';
+
+/** A key's parts: the entry's specifier (the package, for a referenced key), whether it is referenced, and the rest. */
+function splitKey(k) {
+  const at = k.indexOf(REFERENCED);
+  if (at !== -1 && !k.slice(0, at).includes(' ')) {
+    return { spec: k.slice(0, at), referenced: true, rest: k.slice(at + REFERENCED.length) };
+  }
+  const space = k.indexOf(' ');
+  return { spec: k.slice(0, space), referenced: false, rest: k.slice(space + 1) };
+}
+
+/** The package a specifier is in: `@scope/name` or `name`, without the subpath. */
+const packageOfSpecifier = (spec) =>
+  spec
+    .split('/')
+    .slice(0, spec.startsWith('@') ? 2 : 1)
+    .join('/');
+
+/** The symbol a key's rest starts with (`Sym` of `Sym`, `Sym.member`, `Sym (value)`, `Sym.m #2`). */
+const symbolOf = (rest) => /^[^ .]+/.exec(rest)[0];
+
 /**
- * A row's `entry` names a key, or a prefix ending in `*` that holds at least a package and the start of a symbol's name
- * (after the `(referenced)` marker, for a referenced type).
+ * The base's entries as `--against` compares them with `now`. The keys of an entry that is internal here are left out,
+ * except a type it exported that is still promised: one a public signature names, which `now` records as referenced,
+ * or one another public entry of its package now exports. Its base keys are compared under that key, so making the
+ * entry internal excuses no change to the type. The other way, a referenced type that a public entry of its package now
+ * exports is compared under that entry's key: exporting it adds a way to name it and removes nothing. A key is never
+ * moved onto one the base already has: under another public entry's export that is the same type, compared there; under
+ * a referenced key it is another type of the same name, so the line is compared as itself. Nor is a name
+ * the snapshot tells apart by file (`<package> (referenced) <name> [<path>]`) followed at all: its base keys are
+ * compared as they are, so a move of such a type reads as a removal.
+ */
+function comparableBase(baseEntries, now, internal) {
+  const exporter = new Map(); // `<package> <symbol>` -> the first public specifier in `now` that exports it
+  for (const k of Object.keys(now).sort(byKey)) {
+    const { spec, referenced, rest } = splitKey(k);
+    const at = `${packageOfSpecifier(spec)} ${symbolOf(rest)}`;
+    if (!referenced && !exporter.has(at)) exporter.set(at, spec);
+  }
+  const toldApartByFile = new Set(); // `<package> <symbol>` of each name a referenced key carries a path for
+  for (const k of [...Object.keys(baseEntries), ...Object.keys(now)]) {
+    const { spec, referenced, rest } = splitKey(k);
+    if (referenced && / \[[^\]]*\]/.test(rest)) toldApartByFile.add(`${spec} ${symbolOf(rest)}`);
+  }
+  const was = {};
+  for (const [k, text] of Object.entries(baseEntries)) {
+    const { spec, referenced, rest } = splitKey(k);
+    const pkg = packageOfSpecifier(spec);
+    const symbol = `${pkg} ${symbolOf(rest)}`;
+    if ((!referenced && !internal.includes(spec)) || toldApartByFile.has(symbol)) {
+      was[k] = text;
+      continue;
+    }
+    const to = exporter.get(symbol);
+    const viaTwin = `${pkg}${REFERENCED}${symbolOf(rest)}` in now;
+    const target = viaTwin
+      ? `${pkg}${REFERENCED}${rest}`
+      : to !== undefined
+        ? `${to} ${rest}`
+        : undefined;
+    if (target !== undefined && (target === k || !(target in baseEntries))) was[target] = text;
+    // A referenced type with nowhere to go is compared as itself, and so is a line whose referenced key the base
+    // already has: one snapshot never holds a type as both exported and referenced, so that key is another type of
+    // the same name. An internal entry's line that another public entry exports in the base is that same type,
+    // compared there, and the entry's own lines are out of the promise: both are left out.
+    else if (referenced || viaTwin) was[k] = text;
+  }
+  return was;
+}
+
+/**
+ * A row's `entry` names a key, or a prefix ending in `*` that holds at least a package and a symbol's name (after the
+ * `(referenced)` marker, for a referenced type). `excuses` matches the prefix only where a name ends.
  */
 const wildcardIsNarrow = (entry) =>
   !entry.endsWith('*') || /^\S+ (?:\(referenced\) )?[A-Za-z_$]/.test(entry.slice(0, -1));
@@ -318,7 +481,7 @@ function allowlistProblems(rows) {
       problems.push(`${ALLOWED_PATH} row ${i} has no entry`);
     } else if (!wildcardIsNarrow(r.entry)) {
       problems.push(
-        `${ALLOWED_PATH} row ${i} (${r.entry}) is too wide: a prefix must name a package and at least the start of a symbol`,
+        `${ALLOWED_PATH} row ${i} (${r.entry}) is too wide: a prefix must name a package and a symbol`,
       );
     }
     if (typeof r?.reason !== 'string' || r.reason.trim() === '') {
@@ -330,9 +493,17 @@ function allowlistProblems(rows) {
   return problems;
 }
 
-/** Whether a row excuses `key`: its entry is the key, or ends in `*` and is a prefix of it. */
-const excuses = (row, key) =>
-  row.entry.endsWith('*') ? key.startsWith(row.entry.slice(0, -1)) : row.entry === key;
+/**
+ * Whether a row excuses `key`: its entry is the key, or ends in `*` and is a prefix of it that stops where a name
+ * ends (the key ends there or goes on with a space or a dot), or that itself ends in a space or a dot.
+ */
+const excuses = (row, key) => {
+  if (!row.entry.endsWith('*')) return row.entry === key;
+  const prefix = row.entry.slice(0, -1);
+  if (!key.startsWith(prefix)) return false;
+  // Only where a name ends: `Foo*` covers `Foo`, `Foo.m`, `Foo #2`, `Foo (value)` and `Foo [path]`, never `FooOptions`.
+  return /[ .]$/.test(prefix) || key.length === prefix.length || /[ .]/.test(key[prefix.length]);
+};
 
 /** The rows of `rows` whose entry the base's rows do not already have: a row left over from an earlier change excuses nothing. */
 function newRows(rows, baseRows) {
@@ -344,9 +515,10 @@ function newRows(rows, baseRows) {
 }
 
 /**
- * The entries of `was` that `now` removes or changes without a usable row of `allowed` excusing them, and the problems
- * with the rows. An addition is a problem only when it is a required member of an interface the base already has
- * (`required` maps such a member's key to its parent's).
+ * The entries `now` removes from `was`, changes or adds without a usable row of `allowed` excusing them, and the
+ * problems with the rows. A `(referenced)` key is an entry like any other, so a public signature that starts naming a
+ * type no entry exports needs a row too. A required member added to an interface the base already has (`required` maps
+ * such a member's key to its parent's) has a message of its own, because it breaks every implementer.
  */
 function breakingChanges(was, now, allowed, required = {}) {
   const rowProblems = allowlistProblems(allowed);
@@ -364,13 +536,17 @@ function breakingChanges(was, now, allowed, required = {}) {
   const lines = [
     ...removed.map((k) => ({ k, text: `removed: ${k}\n    was: ${was[k]}` })),
     ...changed.map((k) => ({ k, text: `changed: ${k}\n    was: ${was[k]}\n    now: ${now[k]}` })),
-    // A member an implementer must provide, added to an interface the base already has, breaks every implementer.
-    ...added
-      .filter((k) => k in required && required[k] in was)
-      .map((k) => ({
-        k,
-        text: `added: ${k}\n    a required member added to an existing interface (${required[k]})\n    now: ${now[k]}`,
-      })),
+    // Every addition is a new promise. A member an implementer must provide, added to an interface the base already
+    // has, also breaks every implementer, and says so; a new referenced key says which way out there is.
+    ...added.map((k) => ({
+      k,
+      text:
+        k in required && required[k] in was
+          ? `added: ${k}\n    a required member added to an existing interface (${required[k]})\n    now: ${now[k]}`
+          : splitKey(k).referenced
+            ? `added: ${k}\n    a public signature names a type no entry exports: export it, or add a reason row\n    now: ${now[k]}`
+            : `added: ${k}\n    a new public entry; add a reason row\n    now: ${now[k]}`,
+    })),
   ]
     .filter(({ k }) => !usable.some((r) => excuses(r, k)))
     .map(({ text }) => text);
@@ -400,6 +576,12 @@ function main(argv, defaultRoot) {
     console.log(
       `api-surface: wrote ${Object.keys(snapshot.entries).length} entries to ${SNAPSHOT_PATH}`,
     );
+    if (internalSpecifiers(root).length > 0 || existsSync(join(root, INTERNAL_PATH))) {
+      writeFileSync(join(root, INTERNAL_PATH), serializeInternal(snapshot));
+      console.log(
+        `api-surface: wrote ${Object.keys(snapshot.internal).length} internal entries to ${INTERNAL_PATH}`,
+      );
+    }
     return 0;
   }
   if (mode === '--check') {
@@ -409,16 +591,32 @@ function main(argv, defaultRoot) {
     const was = committed.entries;
     const { removed, added, changed } = diffSurfaces(was, now);
     const marks = diffSurfaces(committed.required, builtSnapshot.required);
+    const internalNow = builtSnapshot.internal;
+    const internalWas = existsSync(join(root, INTERNAL_PATH))
+      ? parseSnapshot(read(INTERNAL_PATH), INTERNAL_PATH).entries
+      : {};
+    const inner = diffSurfaces(internalWas, internalNow);
     if (
       removed.length + added.length + changed.length === 0 &&
-      marks.removed.length + marks.added.length + marks.changed.length === 0
+      marks.removed.length + marks.added.length + marks.changed.length === 0 &&
+      inner.removed.length + inner.added.length + inner.changed.length === 0
     ) {
       console.log(
-        `api-surface: the built surface is the committed snapshot (${Object.keys(now).length} entries)`,
+        `api-surface: the built surface is the committed snapshot (${Object.keys(now).length} entries, ${Object.keys(internalNow).length} internal)`,
       );
       return 0;
     }
-    console.error(`api-surface: the built surface differs from ${SNAPSHOT_PATH}`);
+    console.error(
+      `api-surface: the built surface differs from ${SNAPSHOT_PATH} or ${INTERNAL_PATH}`,
+    );
+    for (const k of inner.added)
+      console.error(`  internal added:   ${k}\n    now: ${internalNow[k]}`);
+    for (const k of inner.removed)
+      console.error(`  internal removed: ${k}\n    was: ${internalWas[k]}`);
+    for (const k of inner.changed)
+      console.error(
+        `  internal changed: ${k}\n    was: ${internalWas[k]}\n    now: ${internalNow[k]}`,
+      );
     for (const k of added) console.error(`  added:   ${k}\n    now: ${now[k]}`);
     for (const k of removed) console.error(`  removed: ${k}\n    was: ${was[k]}`);
     for (const k of changed)
@@ -452,26 +650,47 @@ function main(argv, defaultRoot) {
       return 0;
     }
     const baseAllowed = atRef(ALLOWED_PATH);
-    const was = parseSnapshot(wasText, `${ref}:${SNAPSHOT_PATH}`).entries;
+    const baseEntries = parseSnapshot(wasText, `${ref}:${SNAPSHOT_PATH}`).entries;
+    // An internal entry is outside the promise: its keys are not compared, beyond the types it shares with the promise.
+    const internal = internalSpecifiers(root);
+    const underInternal = (k, spec) => {
+      const parts = splitKey(k);
+      return !parts.referenced && parts.spec === spec;
+    };
     const current = parseSnapshot(read(SNAPSHOT_PATH), SNAPSHOT_PATH);
     const now = current.entries;
+    const was = comparableBase(baseEntries, now, internal);
     const rows = JSON.parse(read(ALLOWED_PATH));
-    const { problems } = breakingChanges(
-      was,
-      now,
-      newRows(rows, baseAllowed === null ? [] : JSON.parse(baseAllowed)),
-      current.required,
-    );
+    const fresh = newRows(rows, baseAllowed === null ? [] : JSON.parse(baseAllowed));
+    const { problems } = breakingChanges(was, now, fresh, current.required);
+    for (const spec of internal) {
+      const had = Object.keys(baseEntries).filter((k) => underInternal(k, spec)).length;
+      const agreed =
+        Array.isArray(fresh) &&
+        fresh.some(
+          (r) =>
+            r?.entry === `${spec} (internal)` &&
+            typeof r?.reason === 'string' &&
+            r.reason.trim() !== '',
+        );
+      if (had > 0 && !agreed) {
+        problems.push(
+          `internal: ${spec}\n    is internal here and has ${had} keys in the snapshot at ${ref}; making it internal takes it out of the promise, so add a row {"entry": "${spec} (internal)", "reason": …}`,
+        );
+      }
+    }
     const rowProblems = allowlistProblems(rows).filter((p) => !problems.includes(p));
     problems.push(...rowProblems);
     if (problems.length === 0) {
-      console.log(`api-surface: no entry present at ${ref} is removed or changed`);
+      console.log(
+        `api-surface: no entry is removed, changed or added against ${ref} without a reason row`,
+      );
       return 0;
     }
     console.error(`api-surface: the public surface changed against ${ref}:`);
     for (const p of problems) console.error(`  ${p}`);
     console.error(
-      `A removed or changed entry is a public-contract change. If it is agreed, add a row {"entry", "reason"} to ${ALLOWED_PATH} in this change; a row the base already has excuses nothing.`,
+      `A removed, changed or added entry is a public-contract change. If it is agreed, add a row {"entry", "reason"} to ${ALLOWED_PATH} in this change; a row the base already has excuses nothing.`,
     );
     return 1;
   }
@@ -490,6 +709,8 @@ module.exports = {
   allowlistProblems,
   newRows,
   serialize,
+  serializeInternal,
+  internalSpecifiers,
 };
 
 if (require.main === module) {

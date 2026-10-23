@@ -39,9 +39,9 @@ reads nothing of a store and needs none to run:
 @cloudbitmaps/gcs             GcsStorage                                          (dep: @google-cloud/storage)
 @cloudbitmaps/azure-blob      AzureBlobStorage                                    (dep: @azure/storage-blob)
 @cloudbitmaps/tools           estimateCost, groundedReport, the price lists       (offline; dep: @cloudbitmaps/core)
-@cloudbitmaps/core            the engine, the standalone forms of the store's methods,  (flavor and driver authors only)
-                              the retry and budget internals
-@cloudbitmaps/core/driver-kit the declared contract for writing a driver package   (driver authors only)
+@cloudbitmaps/core            the internal engine; its main entry is outside the stability promise
+@cloudbitmaps/core/driver-kit the driver contracts: the ports, their record types, a driver's helpers
+@cloudbitmaps/core/node       internal: the backends and keystore that need a Node builtin (the flavor re-exports them)
 CLI (binary):                 export-segments
 ```
 
@@ -49,10 +49,13 @@ Each cloud SDK is a **real dependency** of its backend package, not an optional 
 `@cloudbitmaps/s3` installs `@aws-sdk/client-s3`, and no install carries an SDK for a service you do not use.
 
 **Where the code actually lives.** The flavor package is the roaring codec (internal, not exported),
-the `CloudRoaring` facade, and the `export-segments` CLI; its main barrel re-exports, by name, the store's
-types, the errors, the backends' shared types and the constants and helpers an application calls, which is why an
-application never needs to name core. What it leaves on core is the engine, the standalone forms of the store's
-methods and the retry and budget internals, for a flavor or driver author. The storage packages are codec-agnostic — they move
+the `CloudRoaring` facade, and the `export-segments` CLI; its main barrel re-exports, by name, the types the
+store's signatures name, the backends, the errors and the helpers an application calls. What it leaves on core is
+the engine, whose main entry and `/node` subpath are internal: the packages here import it, and it is not part of the public API. The
+driver contracts the store's signatures stop at (`IStorageDriver`, `IRegistryDriver`, `StorageBackend`,
+`StorageChunkSource`, `IKeystore` and the registry's record types) have one home, `@cloudbitmaps/core/driver-kit`,
+and the flavor does not re-export them: an application that has to name one imports it from there, or derives it
+([the storage interfaces](#the-storage-interfaces-used-to-type-storage--registry)). The storage packages are codec-agnostic — they move
 opaque payload bytes — so one package per storage **service** serves every codec, which is what makes adding
 a codec cost nothing on the storage axis. A driver author builds against
 [`@cloudbitmaps/core/driver-kit`](#cloudbitmapscoredriver-kit), and a flavor never re-exports a driver
@@ -65,8 +68,16 @@ package: doing so would put that SDK back into every install.
 **Every call checks its options.** An options bag that is not an object, a key the call does not take, and a switch
 (`dryRun`, `allowEmpty`, `purgeTombstones` and the like) that is not a boolean throw `ValidationError` naming what is
 wrong, before anything is read or written, so a misspelt key or a scope passed as a bare string never silently widens
-what a call does. `undefined`, `null` and a key whose value is `undefined` read as absent, so a spread of options keeps
-working. The same holds for the keys inside `guard` and `budget`, and for `store.segment`'s options.
+what a call does. A key whose value is `undefined` reads as absent, so a spread of options keeps working. A `null`
+throws where a number, a switch or a name is taken (`concurrency`, `keep`, `budget`, `now`, `dryRun`, `namespace`,
+`limit` and the like), since it would otherwise read as the default; it still reads as absent for a sink or an object:
+`audit`, `guard`, `exclude`, `metrics`, a backend's `client` or `containerClient`, and the cost model's `workload`, its
+fields and a segment's `count`. A bag of `undefined` or `null` is no options on the calls that take them last;
+`new MemoryStorage(null)` and `new LocalFsStorage(dir, null)` refuse it. The same checks hold for the keys inside
+`guard` and `budget`, for `store.segment`'s options, for the free functions that take an options bag (`destroySegment`,
+`eraseNamespace`, and the `{ registry }` they are given), and for the constructors and the backends, where a value of
+the wrong type, an empty string where a name or an endpoint is taken, and a key the constructor does not take are each
+refused when it is built.
 
 ### Build a store — `new CloudRoaring(options)`
 
@@ -81,7 +92,7 @@ pointer — configured from one bucket and one prefix, which is what makes them 
 |---|---|---|
 | `MemoryStorage` (`MemoryStorageOptions`) | `@cloudbitmaps/roaring` | `new MemoryStorage({ now? }?)`; an option key it does not take, or a `now` that is not a function, throws `ValidationError` |
 | `LocalFsStorage` (`LocalFsStorageOptions`) | `@cloudbitmaps/roaring` | `new LocalFsStorage('/var/lib/cloudbitmaps', { now? }?)`: a root that is not a non-empty string, an option key it does not take, or a `now` that is not a function throws `ValidationError`, and nothing is created. Generations under `<root>/storage`, pointers under `<root>/registry`, which is also the layout `export-segments` expects. It creates files `0600` and directories `0700` from the root down (a missing parent of the root is created with the default mode); an existing directory keeps its mode, and a registry row is always rewritten `0600`. A root is for one process: instances in a process share a lock per row, two processes on one root are not fenced. Names that differ only by case stay distinct on a case-insensitive filesystem: see [Keep it on disk](getting-started.md#keep-it-on-disk) |
-| `S3Storage` | `@cloudbitmaps/s3` | `new S3Storage({ bucket, prefix?, client?, region?, endpoint?, pathStyle?, credentials?, maxSockets?, maxObjectBytes?, partBytes?, readTimeoutMs?, conditionalDelete?, now? })` — `client` or the five settings that build one, and both is refused |
+| `S3Storage` | `@cloudbitmaps/s3` | `new S3Storage({ bucket, prefix?, client?, region?, endpoint?, pathStyle?, credentials?, maxSockets?, maxObjectBytes?, partBytes?, readTimeoutMs?, conditionalDelete?, now? })` — `client` or the five settings that build one, and both is refused; `region` is a non-empty string, and `prefix` on any of the three backends a string |
 | `GcsStorage` | `@cloudbitmaps/gcs` | `new GcsStorage({ bucket, prefix?, client?, projectId?, apiEndpoint?, maxObjectBytes?, simpleUploadThresholdBytes?, readTimeoutMs?, conditionalDelete?, now? })` — `client` or the two settings that build one, and both is refused |
 | `AzureBlobStorage` | `@cloudbitmaps/azure-blob` | `new AzureBlobStorage({ containerClient, prefix?, maxObjectBytes?, blockBytes?, readTimeoutMs?, conditionalDelete?, now? })` or `({ connectionString, container, prefix?, maxObjectBytes?, blockBytes?, readTimeoutMs?, conditionalDelete?, now? })` — one or the other, and both is refused |
 
@@ -98,7 +109,7 @@ is built:
 |---|---|---|---|
 | `S3Storage` | `maxSockets` | 128 (the AWS SDK's own default is 50) | most sockets the client the backend builds opens at once, for `https` and for a plain-`http` endpoint; only the limit differs from the SDK's own client: its request handler, defaults-mode timeouts, keep-alive and retry are the SDK's; a positive safe integer; refused beside `client`, which carries its own |
 | `S3Storage` | `partBytes` | 8 MiB; a smaller value is raised to S3's 5 MiB minimum | multipart part size, and so the peak write memory; a positive safe integer of at most 5 GiB, S3's part limit: a larger one throws `ValidationError` |
-| `S3Storage` | `maxObjectBytes` | `partBytes` × 10,000 (about 80 GiB at the default) | the largest object the backend will write and advertise; raise it and `partBytes` grows so the 10,000-part limit still covers it, up to S3's 5 TiB, and a larger value throws `ValidationError`; a positive safe integer |
+| `S3Storage` | `maxObjectBytes` | `partBytes` × 10,000 (about 78 GiB at the default) | the largest object the backend will write and advertise; raise it and `partBytes` grows so the 10,000-part limit still covers it, up to S3's 5 TiB, and a larger value throws `ValidationError`; a positive safe integer |
 | `S3Storage` | `readTimeoutMs` | `0`: no timeout | how long each `GetObject` and `HeadObject`, the SDK's own retries of it included, may take, the response body included, before it is aborted and throws `TransientError` for the store's read retry; an integer from 0 to 2,147,483,647 |
 | `GcsStorage` | `simpleUploadThresholdBytes` | 8 MiB | an object up to this size is one simple request; a larger one is a resumable stream; a positive safe integer |
 | `GcsStorage` | `maxObjectBytes` | 5 TiB, GCS's per-object maximum | the largest object the backend will write and advertise; set it lower to fail fast on a runaway write; a positive safe integer of at most 5 TiB: a larger one throws `ValidationError` |
@@ -123,8 +134,7 @@ reports `true`; off, the version is ignored and the delete removes whatever is u
 holder by name (above the pointer, on a segment with no generation yet, or one it cannot search), a refused rewrite's
 delete of its own object above the winner's pointer, and a refused load's delete of the object whose footer matched
 what it wrote, are the ones the library sends that way, so a load that took the number since keeps its generation (within the
-limits in the erasure guide:
-[a number taken again during an erasure](erasure.md#how-it-stays-correct)). A precondition that no longer holds is a
+limits in [a number taken again during an erasure](correctness.md#how-an-erasure-stays-correct)). A precondition that no longer holds is a
 `WriteConflictError` while an object is under the key, and an absent object is a no-op whichever of `404` or `412` the
 service answers for it. The S3 storage half reads its default from the client as the registry does, on its first
 conditional delete: `capabilities().conditionalDelete` reads `false` until then unless you set the option, and stays
@@ -175,10 +185,12 @@ key it does not take, by name, as the store does.
 The **keystore** (optional encryption) is separate from the backend: `InProcessKeystore` (BYOK), passed as
 `encryption.keystore`.
 
-Pass a **raw** `IStorageDriver` as `storage` and the store builds the `.crbm` reader (`CrbmStorageChunkSource`) over it with
-**no registry** — generations then resolve by list-scan, so the store is **cleartext and read-only**; or pass a pre-built `StorageChunkSource` (a
-`CrbmStorageChunkSource` you configured yourself, or one of your own) and it is used as-is — an `encryption.keystore` or
-`encryption.required: true` beside it is then rejected as a wiring mistake (configure them on the source). A store
+Pass a **raw** `IStorageDriver` as `storage` and the store builds its `.crbm` reader over it with
+**no registry** — generations then resolve by list-scan, so the store is **cleartext and read-only**; or pass a
+`StorageChunkSource` of your own, a read source, and it is used as-is — an `encryption.keystore` or
+`encryption.required: true` beside it is then rejected as a wiring mistake (a source of your own reads an encrypted
+segment by itself, if it must; to have the store decrypt, pass a backend). Both ports
+are exported by `@cloudbitmaps/core/driver-kit`. A store
 built on a pre-built source is **read-only**: the `*Into` verbs and the lifecycle helpers need a backend and
 throw `UnsupportedError`, and so do the calls that enumerate or read the registry (`exists`, `segments`,
 `subjectReport`, `exportSegments`), since the store holds no registry of its own, even when the source you built
@@ -201,7 +213,7 @@ A `Segment` has no public constructor: `store.segment(name)` and `seg.pin()` are
 handle is wired to the store's engine, caches and write path. The class is exported for `instanceof` and to annotate
 a variable, and `new Segment(…)` throws `ValidationError`.
 
-### Load a generation — `store.load(ref, input, { allowEmpty?, guard?, keep?, metadata?, audit? })`
+### Load a generation — `store.load(ref, input, { allowEmpty?, guard?, keep?, metadata?, audit?, sorted? })`
 
 The whole write path in one call: take the next generation number, stream `input` into one immutable `.crbm`
 object, check it is plausible, move the pointer, and collect what the move superseded, keeping `keep` generations
@@ -224,14 +236,14 @@ makes the load throw `NotFoundError` saying so when the row still names that mis
 waits of up to 1.75 s in all on the store's clock: after the publish, that the load took effect at its generation;
 after a refusal, which refusal it was, once a refusal the load answers is audited (one its publish raises as an error
 sends no event). Check `store.generations(ref)` before acting on it ([a rollback that races a
-collection](loading.md#a-rollback-that-races-a-collection)). Memory is bounded by the **distinct set** being built, not by the input length — a batch job's shape,
+collection](correctness.md#a-rollback-that-races-a-collection)). Memory is bounded by the **distinct set** being built, not by the input length — a batch job's shape,
 not a request handler's — and the store's clock makes a long load yield the event loop. On a store built with a
 keystore it writes encrypted: it mints the segment's DEK on its **first** generation, reuses it afterwards, and
 never encrypts a segment whose existing generations are cleartext. `audit?` emits `segment.publish` for a generation
 it lands and `segment.load-refused` for one it refuses. `guard?` is `{ minCardinality?, minRetained?, maxGrowth? }`:
 a fewest number of ids, a floor and a ceiling on the new size as a multiple of the current one, each refused with its
 own `reason`, and an invalid one is a `ValidationError` before any request
-([details](loading.md#when-a-load-is-refused)).
+([details](correctness.md#when-a-load-is-refused)).
 
 **`metadata`** — a small record of your own, written with the generation: a flat object of string keys and string or
 finite-number values, at most 1,024 bytes as canonical JSON (keys sorted by UTF-16 code unit, no whitespace) with no key
@@ -240,7 +252,7 @@ over 128 bytes. A record that breaks a rule is a `ValidationError` before the lo
 the generation's id count, by the same compare-and-swap that moves the pointer, so a reader that sees a generation as
 current sees its metadata. It is immutable: a new generation is how it changes. A rollback puts the target's own back,
 and an erasure rewrite carries it over unchanged without scanning it, so keep a subject's id out of it. Sealed under
-the segment's key on an encrypted segment. `MaterializeOptions` takes it too, so each `*Into` verb does
+the segment's key on an encrypted segment. Each `*Into` verb takes it too, in its options
 ([details](loading.md#metadata-what-a-generation-was-computed-from)). `seg.stat()` and the current entry of
 `store.generations()` read it back, with the generation's id count.
 
@@ -253,13 +265,13 @@ the result (`'empty'`, `'min-cardinality'`, `'min-retained'` or `'max-growth'`),
 There are two ways to get there first. Another load may have taken the same generation number, so this one wrote
 nothing (`size: 0`). Or the segment's registry row changed while the load was writing: another load published, a
 retention change, a rollback or an erasure wrote the row, or the row was deleted. A refused load deletes the object
-it wrote while the row is unchanged, changed only in its leases, dropped or crypto-shredded, and, once one read of the
-object's footer matches what the load wrote, when the row is gone or, for a cleartext object, has key material. Once
-another write has otherwise changed the row, it leaves the object in the bucket, an orphan: a load's listing deletes
-it once a generation above it is current, unless the row's window names it, and can keep it in its window where the
-row has none. Until it goes, `rollback` refuses it unless `allowUnknown` is passed, since the row never recorded it, and with
-the override a rollback onto it publishes what no load published ([an orphan is collected
-later](loading.md#how-it-stays-correct)).
+it wrote while the row is unchanged, changed only in its leases, or destroyed (crypto-shredded, destroyed in the clear
+or dropped), and, once one read of the object's footer matches what the load wrote, when the row is gone or, for a
+cleartext object, has key material. Once another write has otherwise changed the row, it leaves the object in the
+bucket, an orphan: a load's listing deletes it once a generation above it is current, unless the row's window names it,
+and can keep it in its window where the row has none. Until it goes, `rollback` refuses it unless `allowUnknown` is
+passed, since the row never recorded it, and with the override a rollback onto it publishes what no load published ([an
+orphan is collected later](correctness.md#how-a-load-stays-correct)).
 The `store.load` row lists the guards and what throws instead.
 
 **`input` is a `LoadInput`: ids, or a whole bitmap.** Ids are any sync **or async** iterable of integers in
@@ -267,43 +279,77 @@ The `store.load` row lists the guards and what throws instead.
 format, or `{ bitmap }`, any `PortableBitmap` (an object with `serialize('portable')`, such as `roaring`'s
 `RoaringBitmap32`, and optionally `getSerializationSizeInBytes('portable')`, which lets a load refuse one over the cap
 before serializing it), which is loaded as `{ serialized: bitmap.serialize('portable') }`, serialized once at the
-call. A
-bare `RoaringBitmap32` from the `roaring` this package uses, passed as ids, is loaded as `{ bitmap }`. Bitmap bytes are
-capped at 537,403,396 bytes (more than any canonical 32-bit bitmap serializes to), must hold exactly one bitmap, and
+call. A bare `RoaringBitmap32` from the `roaring` this package uses, or a bitmap `deserializePortable` returned, passed
+as ids, is loaded as `{ bitmap }`. Bitmap bytes are capped at 537,403,396 bytes (more than any canonical 32-bit bitmap
+serializes to), must hold exactly one bitmap, and
 are checked structurally and decoded by the safe deserializer before the first request; malformed or oversized
 bytes, and bytes after the bitmap's end, throw `ValidationError` with nothing read or written. The chunks are then
-cut from the bitmap's own containers, with no per-id work, and the generation is byte for byte the one the same ids
+cut from the bitmap's own containers, with no per-id work, and the generation holds chunk for chunk what the same ids
 write. A `Uint8Array`, `Uint8ClampedArray` or `Buffer` passed as ids throws `ValidationError` when the load runs
 (the type accepts one, since a byte array is an iterable of numbers): pass bytes as `{ serialized }`.
 Anything that is none of these throws `ValidationError` too ([what a load accepts](loading.md#what-a-load-accepts)).
 
+**`sorted: true` writes ascending ids one chunk at a time.** For ids that already ascend, the load writes each chunk
+while the object uploads instead of holding the generation in memory first, so it holds one chunk and the writer's
+index (up to about 7 MiB, about 8 MiB for an encrypted segment, derived, at the 65,536 chunks a segment can have),
+whatever the segment's size, and writes the same object an unsorted load of the same ids writes. A repeat is skipped; an
+id lower than the one before throws `ValidationError` naming its position. The row, the number and the key are settled
+before the first id is read. An error the ids raise reaches the caller as the very object raised, never seen by the
+storage driver, and a storage driver that runs its write again gets `IntegrityError`. With `{ serialized }`, `{ bitmap
+}`, a bitmap `deserializePortable` returned or a `RoaringBitmap32` of this package's `roaring` (one from another copy
+loads as its ids, and takes `sorted`), and as a value that is not a boolean, it throws `ValidationError` before any
+request; the `*Into` verbs do not take it
+([ids that already ascend](loading.md#what-a-load-accepts)).
+
 ### Decode portable bytes — `deserializePortable(bytes)`
 
-`deserializePortable(bytes: Uint8Array): RoaringBitmap32` decodes portable Roaring bytes you hold (a Node `Buffer`
+`deserializePortable(bytes: Uint8Array): ReadonlyBitmap` decodes portable Roaring bytes you hold (a Node `Buffer`
 is one) through the check a `{ serialized }` load makes first: the 537,403,396-byte cap, the structural check, exactly
 one bitmap, and only then the native decoder. Bytes that are not one well-formed bitmap throw `ValidationError`, as a
 load refuses them; an empty buffer is the empty bitmap. Use it for bytes that crossed a process boundary, in place of
-`RoaringBitmap32.deserialize`, which checks nothing but its own reads
-([the parts recipe](loading.md#parts-of-one-segment-built-separately)).
+`RoaringBitmap32.deserialize`, which checks nothing but its own reads.
+
+`ReadonlyBitmap` is a type of this library's own, exported as a type. It is a `PortableBitmap` and an
+`Iterable<number>` with `size` (how many ids it holds) and `has(id)`. Iterating it yields its ids ascending, which is a
+promise. The bitmap `deserializePortable` returned has only these members: its `serialize` takes exactly
+`'portable'` and throws `ValidationError` for any other argument (a `RoaringBitmap32` also satisfies the type and takes
+other formats), and a call to any other member throws `TypeError`. A load takes it as `{ bitmap }`, and the bitmap
+`deserializePortable` returned also loads bare where ids go; the library keeps no reference to it. Its class is not part
+of the contract: do not cast it and do not test it with `instanceof`. Do not pass it to a method of the `roaring` package from npm either: it is not a
+`RoaringBitmap32`, so the predicates and counts (`intersects`, `andCardinality`, `isSubset` and the like) answer wrongly
+without throwing in JavaScript (TypeScript refuses the call), the static `RoaringBitmap32.and`, `or` and `orMany` throw,
+and the constructor and the in-place operations (`orInPlace`, `addMany` and the like) read it as ids. It is not
+serialized to JSON either: `JSON.stringify(bitmap)` gives `"{}"`, so write `JSON.stringify([...bitmap])`. For the rest of a
+Roaring library's API (set algebra, `toArray`, and so on) decode its portable bytes with that library, after the
+check:
+
+<!-- typecheck-skip: a fragment: the page leaves `RoaringBitmap32`, `bytes`, `deserializePortable` to the reader -->
+```ts
+const checked = deserializePortable(bytes); // ValidationError if malformed
+const native = RoaringBitmap32.deserialize(checked.serialize('portable'), 'portable');
+```
+
+Decode `checked`'s bytes, not the original ones: a `SharedArrayBuffer` can change between the check and a decode of
+the original. [The parts recipe](loading.md#parts-of-one-segment-built-separately) uses this.
 
 ### The segment verbs (the ~90% of daily use)
 
 | Call | Does |
 |---|---|
-| `seg.has(id)` → `Promise<boolean>` | membership: the cache, else **one** ranged GET of that id's chunk |
+| `seg.has(id)` → `Promise<boolean>` | membership: the cache, else **one** ranged GET of that id's chunk, once the segment's pointer and index are read (a first read of the segment makes those two first) |
 | `seg.count()` → `Promise<number>` | cardinality of the generation the handle reads: **one registry read when cold, none when warm, and no read of the object**, since the row records the generation's id count. A row with no summary it can use sends it to the `.crbm` index instead, with **zero payload reads**. It trusts the row's summary, or the index: neither is confirmed against the payloads, and a summary is held against the object whenever the object is opened ([What `count()` trusts](reading.md#what-count-trusts)). A segment whose pointer names a missing object counts the row's number, and a read of the object throws |
 | `seg.stat()` → `Promise<SegmentStat>` | `{ generation, cardinality, metadata?, sizeBytes }`, all four from one resolution of the generation the handle reads: its number, its id count, the metadata it was loaded with (absent when it has none), and `sizeBytes`, the bytes of its object in storage. They come from the row's summary, whose fingerprint carries the object's size: one registry read when cold, as a `count()` makes, and none while the segment is resolved; on an encrypted segment the key is unwrapped to open the summary, as for a count. A row with no summary it can use is answered from the object's footer and index instead (no payload read): a tail read more when cold, and a range read too for an index longer than the tail. A pinned handle answers from the object it pinned, which is open. `{ generation: null, cardinality: 0, sizeBytes: null }` for a segment with no generation; `sizeBytes: null` on a store whose source cannot report one. Answered from the row, a `stat()` reports the row's figures even when the object under its number is missing or another one, which every read of the object refuses and `checkConsistency` finds. `sizeBytes` is what [`groundedReport`](#offline-tools--cloudbitmapstools) prices storage from ([details](reading.md#stat-the-generation-its-count-its-metadata-and-its-size)) |
 | `seg.iterate({ after?, through? }?)` → `IdStream` | stream all ids, ascending, reading ahead as ranges of the object (the window opens 1, 2, 4 and on up to 32 range requests wide). With `after` / `through`, only the ids in `(after, through]` and the chunks the range overlaps ([paging](reading.md#page-through-a-segment)) |
 | `seg.everyNth(n, { after?, through? }?)` → `IdIterator` | **pinned handles only.** The ids at 1-based ranks `n`, `2n`, `3n` …, counted over the ids in `(after, through]`, ascending; a last partial window yields nothing. Reads the chunks that hold a boundary, each once, through `iterate`'s stream, window and budget; a range that cuts its first (or last) chunk reads that chunk too ([details](reading.md#every-nth-id-of-a-pin-everynth)). A live handle throws `UnsupportedError`, a bad `n` or bound `ValidationError`, and a chunk that is read and whose size disagrees with the index `IntegrityError`, each when first read. Chunks not read are trusted to their index counts, as `count()` trusts them. On a leased handle (`pin({ leaseUntil })`, `pinAt(at, { leaseUntil })`) it throws `LeaseExpiredError` past the lease: before its first pull, even when no rank falls in its range, and at each chunk ([leases](reading.md#hold-a-generation-for-a-job-a-lease)) |
 | `IdStream` (what `iterate`, `intersect`, `union` and `andNot` return) | an `IdIterator` (an `AsyncIterableIterator<number>` with `return(value?)` and `throw(err)` typed): `for await` it for one id at a time, or drive it by hand with `next()`, `return()` and `throw()`, as a generator is driven. A handle that holds a lease returns the same shape. `.batches()` → `AsyncIterable<Uint32Array>` yields the same ids one chunk at a time, ascending, an array per non-empty chunk (at most 65,536 ids, 256 KiB) that is yours to keep ([batches](reading.md#read-a-chunk-at-a-time-batches)). The per-id stream is single-use; `batches()` starts its own read when called ([details](reading.md#read-a-chunk-at-a-time-batches)) |
-| `seg.pin(options?)` → `Promise<Segment>` | **hold this segment at the generation current right now**, for the life of the returned handle, so a long job describes one instant ([pins](reading.md#read-one-fixed-point-in-time)). A hold, which a lease makes a bounded one: pass `{ leaseUntil }` (epoch milliseconds, at most 14 days out) to keep the generation out of a load's collection until then ([leases](reading.md#hold-a-generation-for-a-job-a-lease)); without one, size `keep` past your longest pinned job. Needs a `.crbm` reader: any backend, a bare `IStorageDriver` or a pre-built `CrbmStorageChunkSource` |
-| `seg.pinAt({ generation, fingerprint }, options?)` → `Promise<Segment>` | **reopen a generation an earlier pin named**, as a pinned handle like the one `pin()` returns (identify it by `generation` and `fingerprint`; its `pinnedAt.version` can differ): pass `{ generation, fingerprint }` from that pin's `pinnedAt`. The fingerprint is required, since a generation number is taken again after a purge and re-create: a bare number, a malformed fingerprint or an unknown key throws `ValidationError`. A generation that is gone (collected, purged or crypto-shredded), above the row's pointer (a rollback deletes nothing, so once a later load moves the pointer past a generation it rolled back from, that one can be reopened while its object is stored), or another object than the fingerprint names throws `NotFoundError`, and the call never reads empty. One row read and one tail read with a registry, plus one conditional write to the row when leased, and the tail read alone without one. It holds nothing unless you lease it: pass `{ leaseUntil }` as `options` (the same as `pin()`'s: epoch milliseconds, at most 14 days out; an unknown key in `options`, as in the first argument, throws `ValidationError`) and the lease is written before the object is verified and released if the verify fails. For a generation below the pointer, a collector that read the row before the lease landed can still delete it inside its own round trip, and the handle then fails with `NotFoundError`. Without a lease a later collection can delete the generation, so size `keep` on every writer ([pins](reading.md#reopen-a-pinned-generation-pinat), [leases](reading.md#hold-a-generation-for-a-job-a-lease)). Encrypted segments work as with `pin()` |
-| `seg.intersect([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | chunk-skipping intersection, streamed. Each operand's chunks are read as coalesced ranges: chunks within 256 KiB of each other come in one request, up to 1 MiB. `concurrency` is the range requests held ahead per operand (32 by default; the window opens 4 wide and widens as ranges are taken); on a source that reads chunk by chunk it is the chunk keys in flight (opening 8 wide). `exclude` subtracts suppression segments **in the same pass**. `after` / `through` bound the result to `(after, through]` on every operand and every exclude, as on `iterate` |
-| `seg.union([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | `this ∪ others`, streamed. The one composite with **no chunk-skipping** — every chunk of every operand is read, or every chunk inside the range when one is given |
+| `seg.pin(options?)` → `Promise<Segment>` | **hold this segment at the generation current right now**, for the life of the returned handle, so a long job describes one instant ([pins](reading.md#read-one-fixed-point-in-time)). A hold, which a lease makes a bounded one: pass `{ leaseUntil }` (epoch milliseconds, at most 14 days out) to keep the generation out of a load's collection until then ([leases](reading.md#hold-a-generation-for-a-job-a-lease)); without one, size `keep` past your longest pinned job. Needs a `.crbm` reader, which the store builds over any backend or a bare `IStorageDriver`; a `StorageChunkSource` of your own throws `UnsupportedError` |
+| `seg.pinAt({ generation, fingerprint }, options?)` → `Promise<Segment>` | **reopen a generation an earlier pin named**, as a pinned handle like the one `pin()` returns (identify it by `generation` and `fingerprint`; its `pinnedAt.version` can differ): pass that pin's `pinnedAt` as it is once `generation` is not `null`, or `{ generation, fingerprint }` from it. `pinAt` does not read `version`. A pin of a segment that had no generation (`pinnedAt.generation === null`) has nothing to reopen and throws `ValidationError`. The fingerprint is required, since a generation number is taken again after a purge and re-create: a bare number, a malformed fingerprint or an unknown key throws `ValidationError`. A generation that is gone (collected or purged) or on a destroyed segment, above the row's pointer (a rollback deletes nothing, so once a later load moves the pointer past a generation it rolled back from, that one can be reopened while its object is stored), or another object than the fingerprint names throws `NotFoundError`, and the call never reads empty. One row read and one tail read with a registry, plus one conditional write to the row when leased, and the tail read alone without one. It holds nothing unless you lease it: pass `{ leaseUntil }` as `options` (the same as `pin()`'s: epoch milliseconds, at most 14 days out; an unknown key in `options`, as in the first argument, throws `ValidationError`) and the lease is written before the object is verified and released if the verify fails. For a generation below the pointer, a collector that read the row before the lease landed can still delete it inside its own round trip, and the handle then fails with `NotFoundError`. Without a lease a later collection can delete the generation, so size `keep` on every writer ([pins](reading.md#reopen-a-pinned-generation-pinat), [leases](reading.md#hold-a-generation-for-a-job-a-lease)). Encrypted segments work as with `pin()` |
+| `seg.intersect([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | chunk-skipping intersection, streamed. `[other, …]` must name at least one segment: an empty list throws `ValidationError` when first read (an intersection over nothing has no meaning; to read every id of one segment, use `iterate()`). Each operand's chunks are read as coalesced ranges: chunks within 256 KiB of each other come in one request, up to 1 MiB. `concurrency` is the range requests held ahead per operand (32 by default; the window opens 4 wide and widens as ranges are taken); on a source that reads chunk by chunk it is the chunk keys in flight (opening 8 wide). `exclude` subtracts suppression segments **in the same pass**. `after` / `through` bound the result to `(after, through]` on every operand and every exclude, as on `iterate` |
+| `seg.union([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | `this ∪ others`, streamed. An empty `[other, …]` reads `this` itself. The one composite with **no chunk-skipping** — every chunk of every operand is read, or every chunk inside the range when one is given |
 | `seg.andNot([sup, …], { after?, through?, concurrency?, budget?, allowAbsentOperands? })` → `IdStream` | `this \ (sup…)`. Reads all of `this`, or all of it inside the range, but each exclude **only where it overlaps** |
-| *every combine, streamed or `*Into`* | **refuses an operand that names no segment, or one dropped, retired or shredded**, `this` and every `exclude` included, with `ValidationError`, unless you pass `allowAbsentOperands: true` ([why](reading.md#combine-segments-intersect-union-andnot)); it also refuses, with `ValidationError` before any request, an operand, an `exclude` or a destination that this store did not make: a segment of another store, of a second store object over the same backend, or of another installed copy of `@cloudbitmaps/roaring`, which always belongs to another store ([as reading explains](reading.md#combine-segments-intersect-union-andnot)); `materializeMany` applies the same rule to every operand and every `dest` |
-| `seg.intersectInto(dest, [other, …], opts?)` · `seg.unionInto(dest, [other, …], opts?)` · `seg.andNotInto(dest, [sup, …], opts?)` → `Promise<MaterializeResult>` | materialize the result as a **new generation of `dest`**, superseding it ([the `*Into` verbs](loading.md#write-a-result-into-another-segment-the-into-verbs)). `opts` takes the combine's options, a range included, and `keep`, `allowEmpty`, `guard` and `metadata`. An empty result over a non-empty `dest` is refused (`published: false`); a lost race throws `WriteConflictError`. Collects nothing unless you pass `keep`. Needs a backend |
-| `seg.pinnedAt` | on a handle from `pin()` or `pinAt()`, the `PinnedAt` it is held at; `undefined` on a live handle. Its `version` is the generation with the row's `pointerId`, so it is the same across a lease or a policy write, and two pins of one generation, leased or not, share one open |
+| *every combine, streamed or `*Into`* | **refuses an operand that names no segment, or one dropped, retired, crypto-shredded or destroyed in the clear**, `this` and every `exclude` included, with `ValidationError`, unless you pass `allowAbsentOperands: true` ([why](reading.md#combine-segments-intersect-union-andnot)); it also refuses, with `ValidationError` before any request, an operand, an `exclude` or a destination that this store did not make: a segment of another store, of a second store object over the same backend, or of another installed copy of `@cloudbitmaps/roaring`, which always belongs to another store ([as reading explains](reading.md#combine-segments-intersect-union-andnot)); `materializeMany` applies the same rule to every operand and every `dest`. Every read and combine here takes one options type, `CombineOptions`, and each takes the fields its row lists: a field it does not take, such as a write option (`audit`, `allowEmpty`, `guard`, `metadata`, `keep`) on a streaming combine or `exclude` on `andNot` or `andNotInto`, type-checks and is refused with a `ValidationError` naming it, before any request |
+| `seg.intersectInto(dest, [other, …], opts?)` · `seg.unionInto(dest, [other, …], opts?)` · `seg.andNotInto(dest, [sup, …], opts?)` → `Promise<MaterializeResult>` | materialize the result as a **new generation of `dest`**, superseding it ([the `*Into` verbs](loading.md#write-a-result-into-another-segment-the-into-verbs)). `opts` is a `CombineOptions`: the combine's options, a range included, and `audit`, `keep`, `allowEmpty`, `guard` and `metadata`; `andNotInto` takes every one but `exclude`, since `[sup, …]` is its subtraction. A `dest` that is also `this`, an operand or an exclude, and an empty operand list for `intersectInto`, are refused with `ValidationError` before any request ([the destination cannot be a source](loading.md#write-a-result-into-another-segment-the-into-verbs): this release has no fenced in-place update, so write into a new segment and point readers at it; to copy, use `materializeMany` with one operand). An empty list for `unionInto` and `andNotInto` publishes `this`. An empty result over a non-empty `dest` is refused (`published: false`); a lost race throws `WriteConflictError`. Collects nothing unless you pass `keep`. Needs a backend |
+| `seg.pinnedAt` | on a handle from `pin()` or `pinAt()`, the `PinnedAt` it is held at; `undefined` on a live handle. A `PinnedAt` is `{ generation: number; version: string; fingerprint: string }` for a pin of a generation and `{ generation: null; version: null; fingerprint: null }` for a pin of a segment that had none, so a check of `generation` narrows all three fields. Its `version` is the generation with the row's `pointerId`, so it is the same across a lease or a policy write, and two pins of one generation, leased or not, share one open |
 | `seg.lease` | on a handle from `pin({ leaseUntil })`, the `Lease` it holds, `{ holder, until }` (`until` in epoch milliseconds); `undefined` otherwise |
 | `seg.release()` → `Promise<void>` | end this handle's lease now, so a load's collection may take its generation. Idempotent: a handle with no lease, one already released, and one whose lease has ended make no request; otherwise one registry read and one write. Every read of the handle after it, and after the lease's own end, throws `LeaseExpiredError` |
 | `seg.key()` → `string` | an opaque string that names the handle's segment, namespace included: two handles of one segment have the same key. Use it as a `Map` key or a log field; its format is unspecified, so compare keys and never parse one |
@@ -328,45 +374,55 @@ segment mid-call and how the timed refresh behaves.
 
 ### Store methods
 
+A segment ref (the `ref` of `load`, `exists`, `generations`, `rollback`, `dropSegment`, `setRetention`, `getRetention`,
+`clearRetention`, `invalidate` and the standalone `destroySegment`) is an object holding `{ segment, namespace? }`. Any
+other own enumerable key, one whose value is `undefined` included, throws `ValidationError`, naming it and the keys a
+ref takes, so a misspelt `namespace` never addresses the segment of that name in the default namespace. The one
+exception is a row from `store.segments()`, whose `currentGen` and `status` a ref also takes so a listing row can be
+passed straight back; they are read for nothing, and the call acts on the segment as the registry has it now. A segment
+handle, an array and the result rows of other calls (a `checkConsistency` issue, an `eraseSubject` or `retireExpired`
+ledger entry, an export manifest entry, an audit event) are not refs: build `{ segment, namespace }` from them. The
+driver ports refuse the same way (see the driver kit below).
+
 | Call | Does |
 |---|---|
-| `store.subjectReport(id, { namespace? \| allNamespaces?, concurrency?, budget? })` → `Promise<SubjectReport>` | GDPR Art. 15 — which registered segments is this id in? Needs an explicit `namespace` or an `allNamespaces: true` ack, and throws `ValidationError` with neither. `concurrency` (default 8) is how many segments are scanned at once. Needs a backend |
-| `store.eraseSubject(id, { namespace? \| allNamespaces?, audit?, concurrency?, budget? })` → `Promise<EraseSubjectResult>` | GDPR Art. 17: for every registered segment the id is in, **rewrite the current generation without it** and delete every generation that held the bit, so it is gone from the bucket on return. Returns the erasure ledger, one entry per segment ([erasure](erasure.md)). `concurrency` (default 8) is how many segments are erased at once. Needs a `namespace` or `allNamespaces: true`, and a backend |
-| `store.load(ref, input, { allowEmpty?, guard?, keep?, metadata?, audit? })` → `Promise<LoadResult>` | **replace this segment's contents** with `input` (ids, `{ serialized }` or `{ bitmap }`) as one new immutable generation: next number, write, check, move the pointer, collect. **Branch on `published`**: a refusal is a normal outcome, not a throw ([why a load is refused](loading.md#when-a-load-is-refused)). Needs a backend |
+| `store.subjectReport(id, { namespace \| allNamespaces: true, concurrency?, budget? })` → `Promise<SubjectReport>` | GDPR Art. 15 — which registered segments is this id in, and which destroyed segments' leftover objects still hold it (`tombstones`)? Needs an explicit `namespace` or an `allNamespaces: true` ack, and throws `ValidationError` with neither or with both (the types refuse the pair too). A segment loaded with no `namespace` is reached only by `allNamespaces: true`: `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's object keys use, for those segments, is an ordinary namespace name here, and scans a namespace of that name, not them. `concurrency` (default 8) is how many segments are scanned at once. Needs a backend |
+| `store.eraseSubject(id, { namespace \| allNamespaces: true, audit?, concurrency?, budget? })` → `Promise<EraseSubjectResult>` | GDPR Art. 17: for every registered segment the id is in, **[rewrite the current generation without it](correctness.md#erasure-is-a-rewrite)** and [delete every generation that held the bit](correctness.md#every-holder-goes), so for each segment its ledger reports `erased: true` the bit is gone from the bucket on return (noncurrent versions, replicas and backups keep the old object until their own lifecycle removes it). It does not reach the uploaded part of a write that failed or was killed, which no listing shows. Returns the erasure ledger, one entry per segment the id was found in, or one whose erasure failed with an `error: ...` note; an entry with `erased: false` carries a `note` and is re-run ([erasure](erasure.md)). `concurrency` (default 8) is how many segments are erased at once. Needs a `namespace` or `allNamespaces: true`, not both (both, or neither, throws `ValidationError`; the types refuse the pair too), and a backend. A segment loaded with no `namespace` is reached only by `allNamespaces: true`: `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's object keys use, for those segments, is an ordinary namespace name here, and scans a namespace of that name, not them. |
+| `store.load(ref, input, { allowEmpty?, guard?, keep?, metadata?, audit?, sorted? })` → `Promise<LoadResult>` | **replace this segment's contents** with `input` (ids, `{ serialized }` or `{ bitmap }`) as one new immutable generation: next number, write, check, move the pointer, collect; `sorted: true` writes ascending ids one chunk at a time. **Branch on `published`**: a refusal is a normal outcome, not a throw ([why a load is refused](correctness.md#refusal-is-reported-not-thrown)). An `input` that is a stream of this library (`iterate`, `everyNth`, `intersect`, `union`, `andNot`, as returned) that read this same segment, in this store or one built over the same registry driver, throws `ValidationError`: a load of ids derived from the segment it writes is unfenced ([no fenced in-place update](loading.md#write-a-result-into-another-segment-the-into-verbs)); a copy from a store over another backend loads as any ids. Needs a backend |
 | `store.materializeMany({ operands, outputs, keep, feed?, mayBeEmpty?, after?, through?, pin?, maxBufferedBytes?, budget?, publishConcurrency?, concurrency?, allowAbsentOperands?, dryRun? })` → `Promise<MaterializeManyRun>`, or `Promise<MaterializeManyDryRun>` with `dryRun: true` | **many `*Into` outputs from one chunk-ordered pass**: `operands` names stored segments, each of `outputs` is `{ dest, expr, exclude?, guard?, allowEmpty?, metadata?, audit?, keep? }` with `expr` an `Expr` (`string \| { and: Expr[] } \| { or: Expr[] } \| { andNot: Expr[] }`), and `keep` is required. `pin` defaults to `true`, `concurrency` (the range requests held ahead per operand) to 1 and `publishConcurrency` to 8. `run.outputs[i]` is what output `i`'s `*Into` would have returned (`MaterializeResult`) or `{ published: false, error }`, index-aligned; `run.stats` has the groups, requests (`rangeReads`, `chunkReads`, `registryReads`, `opens`, `publishes` and `attributed: { get, put }`, a lower bound), the budget used, memory, `maxRangesInFlight` (the most range requests in flight at once), `feed` (`{ records, keys, ids }`: what a feed delivered, when the call had one) and every operand's pinned, start and end generation and whether it moved. **`dryRun: true`** computes and judges every output as its publish would and writes nothing: each result is `{ dryRun: true, published: false, cardinality, cardinalityBefore, wouldRefuse? }` or `{ published: false, error }`, reading what the publishing call reads, without the writes ([a dry run](loading.md#look-before-you-publish-a-dry-run)). `dryRun: true` is typed as a dry run and `false` or absent as a publish; a `dryRun` held in a variable, a `boolean` or an optional one, is typed as either, and the flag says which. Every stored operand is pinned for the call by default (one generation per operand, not one instant), every pinned operand an output subtracts (its `exclude`, or after the first entry of an `andNot`) is re-checked, and one that was replaced gets its outputs `StaleOperandError`, and `maxBufferedBytes` (default 256 MiB) counts resident bytes, plan included, regrouping (and reading the operands again) when outputs do not fit; process memory is more than the count ([how much](loading.md#many-outputs-from-one-pass-materializemany)). `feed: { names, records, counts }` adds operands that arrive as records in chunk-key order (`records` is an `AsyncIterable<{ key, operands: Record<string, Uint32Array> }>`, `counts` required): every record is checked before the pass sees it, a bad feed refuses every fed output and publishes none, a fed call runs as one group and **requires `maxBufferedBytes`**, `mayBeEmpty` lists the fed names allowed to be empty, and an erasure in this store refuses a fed call with `StaleOperandError` (`reason: 'erased'`); the call waits as long as the producer takes, so an iterator or `counts` that never settles hangs it, stored-only outputs too, and an iterator's slow `return()` delays it, and a feed no output names is never read ([the feed](loading.md#operands-that-arrive-as-records-a-feed)). A set you hold is fed ([a set you hold](loading.md#a-set-you-hold-feed-it)). Throws `ValidationError` for bad input before any request ([details](loading.md#many-outputs-from-one-pass-materializemany)). Needs a backend |
 | `store.exists(ref)` → `Promise<boolean>` | whether a read of this segment would find anything, as **one registry point read**. Not the same as `count() > 0` ([details](loading.md#does-this-segment-exist)). Needs a backend |
 | `store.segments({ namespace? })` → `AsyncIterable<SegmentInfo>` | every segment the registry holds, **streamed**, optionally scoped to one namespace. An admin call, not a request-path one ([details](loading.md#does-this-segment-exist)). Needs a backend |
-| `store.generations(ref)` → `Promise<GenerationEntry[]>` | every generation still in the bucket, ascending, with the current one marked: the set `store.rollback` can choose from ([details](loading.md#roll-back-a-segment)). The current entry also carries `cardinality` and `metadata` from its row, with no further request (an encrypted segment's need a keystore that opens its key); the others carry only their number. Every entry carries `known`: whether the row's record of the generations it published (`knownGens`) names it. A known generation needs no `allowUnknown`; an unknown one does, except below the pointer in the two cases the pointer alone decides (a row with no usable record, a target below a full one's bound). The row's word, with no object opened. Needs a backend |
-| `store.rollback(ref, toGeneration, { audit?, allowUnknown? })` → `Promise<RollbackResult>` | **move the pointer** to a generation still in the bucket that the row knows it published, backwards or forward onto one an earlier rollback left: the one write that is not forward-only. A generation the row does not know throws `ValidationError` before any request to storage, and one whose object is not the one the row recorded (its footer checksum differs) throws `IntegrityError`, with or without a key; `allowUnknown: true` moves onto either anyway, needs the key on an encrypted segment (outside the two cases the pointer alone decides), and is audited with `unknown: true`. Two cases are decided by the pointer alone: a row with no usable `knownGens`, and a target below a full one's bound (its least recently current entry no lease names); a target below the pointer needs no flag and no key there. A generation a publish with a smaller `keep` no longer names but that stays in the bucket needs `allowUnknown`. Deletes nothing ([rollback](loading.md#roll-back-a-segment)). Audited as `segment.rollback`. Needs a backend |
+| `store.generations(ref)` → `Promise<GenerationEntry[]>` | every generation still in the bucket, ascending, with the current one marked (none is current on a destroyed segment): the set `store.rollback` can choose from ([details](loading.md#roll-back-a-segment)). The current entry also carries `cardinality` and `metadata` from its row, with no further request (an encrypted segment's need a keystore that opens its key); the others carry only their number. Every entry carries `known`: whether the row's record of the generations it published (`knownGens`) names it. A known generation needs no `allowUnknown`; an unknown one does, except below the pointer in the two cases the pointer alone decides (a row with no usable record, a target below a full one's bound). The row's word, with no object opened. Needs a backend |
+| `store.rollback(ref, toGeneration, { audit?, allowUnknown? })` → `Promise<RollbackResult>` | **move the pointer** to a generation still in the bucket that the row knows it published, backwards or forward onto one an earlier rollback left: the one write that is not forward-only. A generation the row does not know throws `ValidationError` before any request to storage, and one whose object is not the one the row recorded (its footer checksum differs) throws `IntegrityError`, with or without a key; `allowUnknown: true` moves onto either anyway, needs the key on an encrypted segment (outside the two cases the pointer alone decides), and is audited with `unknown: true`. Two cases are decided by the pointer alone: a row with no usable `knownGens`, and a target below a full one's bound (its least recently current entry no lease names); a target below the pointer needs no flag and no key there. A generation a publish with a smaller `keep` no longer names but that stays in the bucket needs `allowUnknown`. A swap that met a conflict or got no answer is [settled by the row](correctness.md#rollback-settles-its-swap), on a registry that reports write tokens by the row's `pointerId` being the token of a swap the call sent, and is then checked, audited and reported as one that answered; one whose row does not show it (the pointer has moved past, or is at the target over another write's token, or, on a registry that reports no tokens, any conflict) throws `WriteConflictError` (after a conflict) or `TransientError` (after no answer), audits nothing and deletes nothing. The move back after a target that went is settled the same way, by the row's `pointerId` being the token of the move back, on a registry that reports tokens: the call throws `NotFoundError` either way, saying the pointer was put back or, when the row cannot show it (the read-back failed too, another write moved the row, the move back never landed and may yet, or the registry reports no tokens), that it may still name the target ([settled](correctness.md#settle-rollback)); it is never audited. Deletes nothing ([rollback](loading.md#roll-back-a-segment)). Audited as `segment.rollback`. Needs a backend |
 | `store.dropSegment(ref, { confirmSegment, dryRun?, audit? })` → `Promise<DropResult>` | **retire a segment and reclaim its storage**: tombstone first, then every storage generation. Branch on `dropped`, and check `generationsRemaining` ([retire a segment by hand](retention.md#retire-a-segment-by-hand-storedropsegment)). Needs a backend |
-| `store.setRetention(ref, { expiresAt })` → `Promise<SetRetentionResult>` | **record when this segment becomes eligible for retirement**: one registry write, nothing deleted, nothing scheduled. `expiresAt` is an absolute epoch-millisecond instant you compute ([details](retention.md#record-when-a-segment-expires-storesetretention)). Needs a backend |
+| `store.setRetention(ref, { expiresAt })` → `Promise<SetRetentionResult>` | **record when this segment becomes eligible for retirement**: one policy write plus a best-effort write of its due-index pointer (and removal of the old one when the expiry day moves), no data deleted, nothing scheduled. `expiresAt` is an absolute epoch-millisecond instant you compute ([details](retention.md#record-when-a-segment-expires-storesetretention)). Needs a backend |
 | `store.getRetention(ref)` → `Promise<RetentionPolicy \| null \| 'invalid'>` | the stored policy; `null` for none, `'invalid'` for a present-but-unusable `expiresAt` (a hand-edited row, a restore) so a malformed policy is visible rather than reading as "never expires". Needs a backend |
-| `store.clearRetention(ref)` → `Promise<boolean>` | cancel the expiry; returns whether one was actually removed. A separate verb from setting one on purpose — "never expire" as a magic value passed to the setter is how a typo becomes a deletion. Needs a backend |
-| `store.retireExpired({ namespace?, now?, limit?, dryRun?, scan?, lookbackBuckets?, shards?, totalShards?, maxScanSegments?, purgeTombstones?, tombstoneGraceMs?, audit? })` → `Promise<RetireExpiredResult>` | **the retention sweep**: retire every segment whose `expiresAt` has passed, each through `dropSegment`. Defaults: `limit` 100, `scan: 'fleet'`, `lookbackBuckets` 7, `purgeTombstones: true`, `tombstoneGraceMs` 86,400,000 (24 h). A call you schedule, not a daemon; it returns a per-segment ledger, `purgeFaults`, the deletes the registry refused, and `firstPurgeFault`, the first one's reason; a refused purge is not charged to `limit`, and purging stops for the call after three refused in a row ([the sweep](retention.md#run-the-sweep-storeretireexpired)). Needs a backend |
-| `store.checkConsistency({ namespace?, concurrency?, summaries?, generations? })` → `Promise<ConsistencyReport>` | DR: verify every registered segment's `currentGen` `.crbm` is present, to catch a torn cross-store restore. With `summaries: true` it also opens each current object (one tail read each, sized from the summary) and reports `summary-mismatch` where the row's summary names another object by its fingerprint, or says another count, metadata or `tailBytes` than the object holds. With `generations: true` it also holds every generation the row's ledger of known generations (`knownGens`) names, the current one included, against its object, by the footer checksum the ledger records (one 104-byte footer read each, with no key), and reports `known-generation-mismatch`, with the `generation`, where the object under that number is not the one the row recorded: another object, or bytes that are not a `.crbm`, found by the footer's checksum (damage inside an object whose footer is intact, and a metadata change that keeps the footer's bytes, are not: a read of the generation reports the first). A segment adds at most 1 plus its ledger's length entries. A footer that fails its own checks is a mismatch, a driver's size that is not a byte count is an error of the segment; a named generation that is no longer in the bucket is not reported, and a row with a pointer whose ledger cannot be used is counted in `generationsUnchecked` ([details](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic)). `concurrency` (default 8) is how many segments it checks at once. Holds at most 250,000 rows resident. Needs a backend |
+| `store.clearRetention(ref)` → `Promise<boolean>` | cancel the expiry; returns whether this call removed one (`false` also when a write that got no answer cannot be shown to be this call's: [details](retention.md#when-clearretention-answers-false)). A separate verb from setting one on purpose — "never expire" as a magic value passed to the setter is how a typo becomes a deletion. Needs a backend |
+| `store.retireExpired({ namespace?, now?, limit?, dryRun?, scan?, lookbackBuckets?, shards?, totalShards?, maxScanSegments?, purgeTombstones?, tombstoneGraceMs?, audit? })` → `Promise<RetireExpiredResult>` | **the retention sweep**: retire every segment whose `expiresAt` has passed, each through `dropSegment`. Defaults: `limit` 100, `scan: 'fleet'`, `lookbackBuckets` 7. A `scan` other than `'fleet'` or `'index'`, a `lookbackBuckets` that is not an integer from 0 to 3,660 (on either scan), a `null` for `limit`, `tombstoneGraceMs` or `now`, a `totalShards` that is not a positive integer (even without `shards`), and `shards` that is empty or lists a number twice throw `ValidationError` before anything is listed. Further defaults: `purgeTombstones: true`, `tombstoneGraceMs` 86,400,000 (24 h; at least 3,600,000, one hour, or `ValidationError`: a shorter grace could purge a tombstone before a first load's create, sent again after it got no answer, arrived). A call you schedule, not a daemon; it returns a per-segment ledger, `purgeFaults`, the deletes the registry refused, and `firstPurgeFault`, the first one's reason; a refused purge is not charged to `limit`, and purging stops for the call after three refused in a row ([the sweep](retention.md#run-the-sweep-storeretireexpired)). Needs a backend |
+| `store.checkConsistency({ namespace?, concurrency?, maxScanSegments?, summaries?, generations? })` → `Promise<ConsistencyReport>` | DR: verify every registered segment's `currentGen` `.crbm` is present, to catch a torn cross-store restore. With `summaries: true` it also opens each current object (one tail read each, sized from the summary) and reports `summary-mismatch` where the row's summary names another object by its fingerprint, or says another count, metadata or `tailBytes` than the object holds. With `generations: true` it also holds every generation the row's ledger of known generations (`knownGens`) names, the current one included, against its object, by the footer checksum the ledger records (one 104-byte footer read each, with no key), and reports `known-generation-mismatch`, with the `generation`, where the object under that number is not the one the row recorded: another object, or bytes that are not a `.crbm`, found by the footer's checksum (damage inside an object whose footer is intact, and a metadata change that keeps the footer's bytes, are not: a read of the generation reports the first). A segment adds at most 1 plus its ledger's length entries. A footer that fails its own checks is a mismatch, a driver's size that is not a byte count is an error of the segment; a named generation that is no longer in the bucket is not reported, and a row with a pointer whose ledger cannot be used is counted in `generationsUnchecked` ([details](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic)). `concurrency` (default 8) is how many segments it checks at once. Holds at most `maxScanSegments` registry rows resident (default 250,000) and throws `BudgetExceededError` with `option: 'maxScanSegments'` past it: narrow the scan with `namespace`, or raise the limit. Needs a backend |
+| `store.preflight()` → `Promise<PreflightResult>` | **first-run check of the store's storage and registry**, run once before the first load: it reads the probe's registry row (which must be absent), writes one small probe object, writes the same key again (which must be refused), reads it back, lists it, deletes its own object (by version where the driver applies one) and asks the backend for its lifecycle verdict. Resolves to `{ ok, checks }`: `checks` always holds the seven checks `registry`, `write`, `write-once`, `read`, `list`, `delete`, `lifecycle` in that order, each `{ name, status: 'ok' \| 'problem' \| 'unchecked', detail }`, and `ok` is true when none is a `problem`. A finding never throws: a failed step, a transient fault included, is a `problem` whose `detail` says to run it again for a transient fault, except the lifecycle step, whose failures, its timeout included, are `unchecked`; the checks that need a failed step are `unchecked`. The lifecycle check is `unchecked` for a backend without `checkLifecycle()` (a third-party one, a `brandAsBackend` wrapper that does not forward it), for Azure Blob (it has the method and always answers `unchecked`), for an identity without the optional lifecycle permission, and when it has not answered in 30 seconds of the store's clock. Takes no options; about seven requests (eight on Azure Blob and, with a second listing that checks the bucket exists, on a first run on GCS). Not checked: a read after a delete, the registry's `If-Match`, the multipart abort permission, versioning, backups, the keystore and an S3 SDK from 3.641.0 to 3.699.0 ([the full list](production.md#what-preflight-does-not-check)). A probe left by a run that was cut off is named, never deleted. Throws `UnsupportedError` only for a store with no backend ([details](production.md#check-the-setup-with-storepreflight)) |
 | `store.invalidate(ref)` → `void` | **drop what this store derived about a segment**, so its next read resolves the current generation afresh. The store's own writes do this for themselves; call it for what they cannot see ([details](reading.md#how-soon-a-reader-sees-a-new-load)). It also drops the segment's open chunk reads: callers already waiting on one still get its answer, and a dropped read is not written to the cache. No I/O |
-| `store.exportSegments(sink, { format?, namespace?, ndjsonBatchBytes?, codec? })` → `Promise<ExportManifest>` | eject every registered segment's current generation to portable `roaring`/`ndjson` through your sink, each segment pinned for its export, so one file is one generation (one registry read per segment on a warm store). `codec` builds the exported bitmaps for `'roaring'` and defaults to the roaring codec. `format` is `'roaring'` (the default) or `'ndjson'`; `ndjsonBatchBytes` (default 64 KiB, a whole number of at least 1) is how much ndjson text is gathered before each write to the sink. Needs a backend |
+| `store.exportSegments(sink, { format?, namespace?, ndjsonBatchBytes? })` → `Promise<ExportManifest>` | eject every registered segment's current generation to portable `roaring`/`ndjson` through your sink, each segment pinned for its export, so one file is one generation (one registry read per segment on a warm store). The store's own roaring codec builds the `'roaring'` bitmaps. `format` is `'roaring'` (the default) or `'ndjson'`; `ndjsonBatchBytes` (default 64 KiB, a whole number of at least 1) is how much ndjson text is gathered before each write to the sink. Needs a backend |
 
 ### Standalone functions (imported, called directly)
 
 These take a backend's `registry` rather than a store, and have no store method: a crypto-shred needs only a registry, so a job
-that holds one can run it. Every other verb is a store method; the standalone forms of those are on
-[`@cloudbitmaps/core`](#the-standalone-forms-of-the-stores-methods).
+that holds one can run it. Every other verb is a store method.
 
 | Call | Does |
 |---|---|
 | `readRetentionPolicy(record.retention)` → `RetentionPolicy \| null \| 'invalid'` | parse a policy out of a row you **already hold** — a fleet sweep over `registry.list()`, where `store.getRetention` would cost a read per segment. The three-way answer is the point: `'invalid'` lets a sweep *report* a malformed row instead of silently reading it as "never expires" or aborting the whole ledger |
-| `destroySegment(ref, { registry }, { confirmSegment, allowCleartext?, audit? })` → `Promise<DestroyResult>` | crypto-shred one whole segment: the key is deleted, so the bytes are unrecoverable everywhere, backups included, and the objects stay in the bucket. A cleartext segment has no key, so without `allowCleartext` the call changes nothing and returns `reason: 'cleartext'`. A free function over `backend.registry`, so it invalidates no store ([details](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)) |
-| `eraseNamespace(namespace, { registry }, { confirmNamespace, allowCleartext?, audit?, maxScanSegments? })` → `Promise<{ destroyed: DestroyResult[] }>` | crypto-shred an entire namespace or tenant. It lists the namespace first and stops at `maxScanSegments` (default 250,000) with nothing erased, then shreds eight segments at a time. One `DestroyResult` per segment, in the listing's order, with faults recorded rather than thrown, so **inspect it** ([details](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)) |
+| `destroySegment(ref, { registry }, { confirmSegment, allowCleartext?, audit? })` → `Promise<DestroyResult>` | crypto-shred one whole segment: one compare-and-swap removes its wrapped key from the segment's current registry row, and the objects stay in the bucket. Every copy of the objects, backups and WORM copies included, is unreadable once no retained copy of that row holds the wrapped key (noncurrent versions, backups and point-in-time copies of the row), or once every KEK that wrapped it is destroyed; until then a registry restore to a point before the shred undoes it ([encryption & DR](disaster-recovery.md#encryption--dr)). A cleartext segment has no key, so without `allowCleartext` the call changes nothing and returns `reason: 'cleartext'`, and with it the call writes the tombstone and leaves the objects readable in the bucket. A free function over `backend.registry`, so it invalidates no store ([details](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)) |
+| `eraseNamespace(namespace, { registry }, { confirmNamespace, allowCleartext?, audit?, maxScanSegments? })` → `Promise<{ destroyed: DestroyResult[] }>` | crypto-shred an entire namespace or tenant. It lists the namespace first and stops at `maxScanSegments` (default 250,000) with nothing erased, then shreds eight segments at a time. One `DestroyResult` per segment, in the order the registry listed them (unspecified: match by `segment`), with faults recorded rather than thrown, so **inspect it** ([details](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)) |
 | `excludingReservedRows(listing)` | wraps a `registry.list()` stream and drops the bookkeeping rows (the due-index pointers). **Every unscoped fleet-wide enumeration must apply it** — `store.segments` and the sweep already do, so this is for a fleet pass you write yourself |
 
 ### Optional plug-ins you construct and pass in
 
 | Construct | Pass as | For |
 |---|---|---|
-| `new InProcessKeystore({ keys, activeKeyId, recoveryKeyId? })` | `encryption.keystore` (store) | encryption-at-rest + crypto-shred (BYOK) |
+| `new InProcessKeystore({ keys, activeKeyId, recoveryKeyId? })` (any other option, a non-object `keys` and a non-string key id throw `ValidationError`) | `encryption.keystore` (store) | encryption-at-rest + crypto-shred (BYOK) |
 | `new CountingMetricsSink()` (or your own `IMetricsSink`; omit the option for the no-op) | `metrics` | observability — `storage.get` / `cache` / `retry` / `intersect` / `op` / `advisory` events |
-| `new RecordingAuditSink()` (or your own `IAuditSink`; omit the option to record nothing) | `audit`, on each call that writes: `store.load`, the `*Into` verbs, `store.rollback`, `store.eraseSubject`, `store.dropSegment`, `destroySegment`, `eraseNamespace` and `store.retireExpired` | compliance trail — `segment.publish` / `segment.load-refused` / `segment.rollback` / `segment.rewrite` / `segment.collect` / `segment.erase` / `segment.dispose` / `namespace.erase`; each `segment.*` event carries the row's `incarnation` |
+| `new RecordingAuditSink()` (or your own `IAuditSink`; omit the option to record nothing) | `audit`, on each call that writes: `store.load`, the `*Into` verbs, `store.rollback`, `store.eraseSubject`, `store.dropSegment`, `destroySegment`, `eraseNamespace` and `store.retireExpired` | compliance trail — `segment.publish` / `segment.load-refused` / `segment.rollback` / `segment.rewrite` / `segment.collect` / `segment.erase` / `segment.tombstone` / `segment.dispose` / `namespace.erase`; each `segment.*` event carries the row's `incarnation` |
 
 `segment.collect` is what `eraseSubject` emits when it deletes generations and rewrites none: an id held only outside the current generation, objects left under a tombstone, a first load's object on a segment with no generation yet, or only objects no read of the segment can open. `fromGeneration` is the newest generation it found holding the id and is absent when it found the id in none; `collected` lists the generations it deleted. A switch over `AuditEvent['kind']` handles it beside `segment.rewrite`.
 
@@ -394,7 +450,8 @@ The fields of each result type are described with its call: `DropResult` in
 [Retention](retention.md#retire-a-segment-by-hand-storedropsegment), `SetRetentionResult` in
 [Retention](retention.md#record-when-a-segment-expires-storesetretention), `RetireExpiredResult` in
 [Retention](retention.md#run-the-sweep-storeretireexpired), `ConsistencyReport` and `ConsistencyIssue` in
-[Disaster recovery](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic), `ExportManifest` in
+[Disaster recovery](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic), `PreflightResult` and
+`PreflightCheck` in [Production](production.md#check-the-setup-with-storepreflight), `ExportManifest` in
 [Export](export.md), and `EraseSubjectResult` and `SubjectReport` in [Erasure](erasure.md).
 
 `CloudRoaringOptions`, in full — **one required key, four optional groups, and two flat options**:
@@ -402,12 +459,12 @@ The fields of each result type are described with its call: `DropResult` in
 | key | type | what it holds |
 |---|---|---|
 | `storage` **(required)** | `StorageBackend \| IStorageDriver \| StorageChunkSource` | where everything lives |
-| `cache?` | `CacheOptions` | `maxChunks?` (decoded chunks held in RAM, default 1024) · `ttlMs?` · `genTtlMs?` (default 2000 ms; [how soon a reader sees a new load](reading.md#how-soon-a-reader-sees-a-new-load); needs a backend) · `readerMax?` (open `.crbm` readers, default 1024; with a timed refresh, 8 × as many segments' resolutions are kept apart from them) · `readerMaxBytes?` (their parsed indices, any metadata they hold, a fixed 3.75 KiB each for the objects around the index, and the chunk bytes a reader keeps of a small generation, default 64 MiB; a sixteenth of it bounds the resolutions) |
+| `cache?` | `CacheOptions` | `maxChunks?` (decoded chunks held in RAM, an integer of at least 1, default 1024) · `ttlMs?` (the longest a decoded chunk is kept, in ms, counted from when it was cached and not renewed by a hit, a finite number above 0; off by default, so a chunk stays until the count bound evicts it; it is not how soon a reader sees a new load, which is `genTtlMs`) · `genTtlMs?` (default 2000 ms; [how soon a reader sees a new load](reading.md#how-soon-a-reader-sees-a-new-load); needs a backend) · `readerMax?` (open `.crbm` readers, an integer of at least 1, default 1024; with a timed refresh, 8 × as many segments' resolutions are kept apart from them) · `readerMaxBytes?` (an integer of at least 1: their parsed indices, any metadata they hold, a fixed 3.75 KiB each for the objects around the index, and the chunk bytes a reader keeps of a small generation, default 64 MiB; a sixteenth of it bounds the resolutions) |
 | `encryption?` | `EncryptionOptions` | `keystore?` · `required?` — both need a backend, since the wrapped DEK lives in the registry |
-| `retry?` | `RetryOptions \| false` | a **partial** `RetryPolicy`: `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `backoffFactor` and `jitter`. Anything omitted keeps its `DEFAULT_RETRY_POLICY` value, except `maxDelayMs`, which is 2000 ms, or `baseDelayMs` when that is larger. The store checks the policy when it is built and throws `ValidationError` unless `maxAttempts` is a whole number of at least 1, `baseDelayMs` a finite number of at least 0, `maxDelayMs` a finite number of at least `baseDelayMs` (50 ms unless you set it), `backoffFactor` a finite number of at least 1, and `jitter` `'full'` or `'none'`. Plus `onRetry?`, for the transient retry of every read that answers a query, and of the reads a load's guard and an erasure make along the way; `false` turns it off. It does not govern writes: a write is retried only where that is safe, and not by this option ([Resilience](#resilience-the-store-wires-this-by-default)) |
+| `retry?` | `RetryOptions \| false` | a **partial** `RetryPolicy`: `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `backoffFactor` and `jitter`. Anything omitted keeps its default (`maxAttempts` 4, `baseDelayMs` 50, `backoffFactor` 2, `jitter` `'full'`), except `maxDelayMs`, which is 2000 ms, or `baseDelayMs` when that is larger. The store checks the policy when it is built and throws `ValidationError` unless `maxAttempts` is a whole number of at least 1, `baseDelayMs` a finite number of at least 0, `maxDelayMs` a finite number of at least `baseDelayMs` (50 ms unless you set it), `backoffFactor` a finite number of at least 1, and `jitter` `'full'` or `'none'`. Plus `onRetry?`, for the transient retry of every read that answers a query, and of the reads a load's guard and an erasure make along the way; `false` turns it off. It does not govern writes: a write is retried only where that is safe, and not by this option ([Resilience](#resilience-the-store-wires-this-by-default)) |
 | `metrics?` | `IMetricsSink` | typed metric events; defaults to a no-op |
 | `budget?` | `BudgetOption` | `{ maxRequests }`, a whole number of at least 1 (default 1,000,000), or `false` |
-| `seams?` | `SeamOptions` | `clock?` · `rng?` — determinism, for tests and replayable jobs |
+| `seams?` | `SeamOptions` | `clock?` · `rng?` · `entropy?` — determinism, for tests and replayable jobs; `entropy` draws each written cleartext generation's write identity (Web Crypto by default; an encrypted generation draws none) |
 
 **A key the store does not take is refused rather than ignored**, at the top level and inside each group, and the
 error names each one and lists the keys the store or the group does take. A group's key written at the top level
@@ -424,13 +481,16 @@ Batch combine types: `Expr` is an expression over a call's operands; `Materializ
 
 ### Generation bookkeeping & erasure
 
-`PinnedAt` (`{ generation, version, fingerprint }` — what a pin holds for one segment; `version` is opaque, the generation with the row's `pointerId` it was resolved under; `fingerprint` names the object it pinned, so a replaced one is refused, and is required: it is `null` only when `generation` is `null`, `seg.pin()` always records it, and a pin of a generation built by hand without a string `version` and `fingerprint` throws `ValidationError`; `generation: null` means the segment had none to pin and the handle reads empty, **not** that pinning is unsupported) · `PinnedObject` (`{ version, fingerprint }` — what a pinned read of `CrbmStorageChunkSource` checks the generation's object against; a read given one without both as strings throws `ValidationError`) · `EraseDeps` · `DestroyResult` · `DropResult`
+`PinnedAt` (`{ generation, version, fingerprint }` — what a pin holds for one segment; `version` is opaque, the generation with the row's `pointerId` it was resolved under; `fingerprint` names the object it pinned, so a replaced one is refused, and is required: it is `null` only when `generation` is `null`, `seg.pin()` always records it, and a pin of a generation built by hand without a string `version` and `fingerprint` throws `ValidationError`; `generation: null` means the segment had none to pin and the handle reads empty, **not** that pinning is unsupported) · `EraseDeps` · `DestroyResult` · `DropResult`
 
 ### Retention
 
 `RetentionPolicy` · `SetRetentionResult` · `RetireExpiredOptions` · `RetireExpiredResult` ·
-`RetireEntry` · `MIN_EXPIRES_AT_MS` (the floor, 1,000,000,000,000 — 2001-09-09, on `expiresAt` **and** on the sweep's
-`now`: anything smaller is almost certainly epoch *seconds*, which reads as already-expired)
+`RetireEntry`
+
+`expiresAt` and the sweep's `now` have a floor, `1_000_000_000_000` epoch milliseconds (2001-09-09): anything smaller is
+almost certainly epoch *seconds*, which reads as already-expired, so `setRetention` and `retireExpired` throw
+`ValidationError` for it.
 
 ### Export / eject
 
@@ -449,13 +509,39 @@ decodes it with `new TextDecoder().decode(bytes)`.
 
 ### The storage interfaces (used to type `storage` / `registry`)
 
-`IStorageDriver` · `IRegistryDriver` · `StorageChunkSource` · `SegmentRef` · `IKeystore` · `RetryPolicy` · `Clock` · `Rng` ·
-`TailRead` (what `getTail` answers: `{ bytes, size, version? }`) · `StorageDeleteOptions` (`{ ifVersion? }`, what `delete`
-takes)
+From `@cloudbitmaps/roaring`: `SegmentRef` · `RetryPolicy` · `Clock` · `Rng`.
 
-### Read and combine options (used to type `iterate`, `intersect` / `union` / `andNot` and the `*Into` verbs)
+From `@cloudbitmaps/core/driver-kit`, the one home of the driver contracts: `StorageBackend` · `IStorageDriver` ·
+`IRegistryDriver` · `StorageChunkSource` · `IKeystore` · `TailRead` (what `getTail` answers:
+`{ bytes, size, version? }`) · `StorageDeleteOptions` (`{ ifVersion? }`, what `delete` takes), and the registry's record
+types ([below](#low-level-ports--capabilities-driver-author-typing)). The flavor's signatures name them and it does not
+re-export them. Importing one makes `@cloudbitmaps/core` a direct dependency of yours: install it at the version of
+`@cloudbitmaps/roaring` you install, so one copy serves both. Or derive the type from what the flavor exports, with no
+dependency to add:
 
-`IdRange` (`{ after?, through? }` — the ids in `(after, through]`; `iterate` takes it, and every combine's options type extends it) · `BaseCombineOptions` (`{ after?, through?, concurrency?, budget?, allowAbsentOperands? }`) · `CombineOptions` (adds `exclude?: Segment[]`) · `MaterializeOptions` (adds, for the `*Into` verbs, which publish, `audit?`, `allowEmpty?`, `guard?`, `keep?` and `metadata?`; the streaming verbs write nothing and emit nothing) · `AndNotIntoOptions` (`MaterializeOptions` without `exclude`)
+<!-- typecheck -->
+```ts
+import type { CloudRoaringOptions, EncryptionOptions, MemoryStorage } from '@cloudbitmaps/roaring';
+
+type Storage = CloudRoaringOptions['storage']; // StorageBackend | IStorageDriver | StorageChunkSource
+type StorageDriver = MemoryStorage['storage']; // IStorageDriver
+type RegistryDriver = MemoryStorage['registry']; // IRegistryDriver
+type Keystore = NonNullable<EncryptionOptions['keystore']>; // IKeystore
+```
+
+### Read and combine options (used to type `iterate`, `everyNth`, `intersect` / `union` / `andNot` and the `*Into` verbs)
+
+`CombineOptions` (`{ after?, through?, concurrency?, budget?, allowAbsentOperands?, exclude?: Segment[], audit?, allowEmpty?, guard?, metadata?, keep? }`, every field optional) — one type for every read and combine, each taking the fields that apply to it:
+
+| verb | takes |
+|---|---|
+| `iterate`, `everyNth` | `after`, `through`: their parameter is `Pick<CombineOptions, 'after' \| 'through'>`, which `MaterializeManyOptions` extends too |
+| `intersect`, `union` | the range (the ids in `(after, through]`), `concurrency`, `budget`, `allowAbsentOperands`, `exclude` |
+| `andNot` | the same but `exclude`: its `[sup, …]` is the subtraction |
+| `intersectInto`, `unionInto` | every field |
+| `andNotInto` | every field but `exclude` |
+
+`audit`, `allowEmpty`, `guard`, `metadata` and `keep` decide what an `*Into` verb publishes; the streaming verbs write nothing and emit nothing. A field a verb does not take is refused with a `ValidationError` that names it, before any request, whether the object holds it as an own key, inherits it from a prototype or holds it in a getter: a streaming read fails when it is first read, and an `*Into` verb rejects.
 
 ---
 
@@ -472,7 +558,7 @@ the price. The [cost guide](cost.md) is the whole model.
 
 | Call | Does |
 |---|---|
-| `estimateCost({ segments, workload?, pricing? })` → `CostReport` | **plan**: price segments you describe (`{ sizeBytes }`, or `{ cardinality }` at 2 bytes an id, each with a `count`) under a workload, with no store at all. `pricing` defaults to `AWS_US_EAST_1_ONDEMAND` |
+| `estimateCost({ segments, workload?, pricing? })` → `CostReport` | **plan**: price segments you describe (`{ sizeBytes }`, or `{ cardinality }` at 2 bytes an id, each with a `count`; a segment with neither is refused, so pass `sizeBytes: 0` for one that stores nothing, and `sizeBytes` wins when both are given) under a workload, with no store at all. `pricing` defaults to `AWS_US_EAST_1_ONDEMAND` |
 | `groundedReport({ storageBytes, workload?, pricing? })` → `CostReport` | **ground**: price a measured byte total, such as the `sizeBytes` a segment's [`stat()`](#the-segment-verbs-the-90-of-daily-use) reports, `groundedReport({ storageBytes: (await seg.stat()).sizeBytes })`. `storageBytes: null`, which `stat()` answers for a segment with no generation and on a store that cannot report a size, prices storage at $0 with `assumptions.grounded: false` and a note saying nothing was measured. Sum several segments' sizes to price them together |
 | `AWS_US_EAST_1_ONDEMAND` | the default `PricingProfile`: AWS us-east-1 on-demand object-storage prices, with Redis sized to the data from the catalogue below. Frozen; spread it to change a field |
 | `ELASTICACHE_REDIS_US_EAST_1_ONDEMAND` | the `RedisSizing` the default profile prices Redis from: ElastiCache for Redis OSS node prices from AWS's public price list (the version is in its `source`), every shard a primary and two replicas, 25% of each node's memory reserved |
@@ -505,14 +591,13 @@ prices the pointer refresh at the store's default, 2 s, otherwise.
 
 ## Advanced / driver-author surface
 
-You **do not** import these to _use_ CloudBitmaps — only to **write a driver or a flavor**, or to build tooling
-against the on-disk format. Each section says where its names import from. Most come from the
-`@cloudbitmaps/roaring` barrel. The exceptions are the names that live only on `@cloudbitmaps/core`, listed in the
-[flavor-author kit](#flavor-author-kit-cloudbitmapscore) and [the standalone forms of the store's
-methods](#the-standalone-forms-of-the-stores-methods); the
-[driver kit](#driver-kit--what-you-need-to-implement-a-driver), which is its own subpath,
-`@cloudbitmaps/core/driver-kit`; and the cloud drivers' option types, which come from `@cloudbitmaps/s3`, `/gcs`
-and `/azure-blob`.
+You **do not** import these to _use_ CloudBitmaps — only to **write a driver**, or to build tooling
+against the on-disk format. Each section says where its names import from. The driver contracts come from the
+[driver kit](#driver-kit--what-you-need-to-implement-a-driver), `@cloudbitmaps/core/driver-kit`, their one home;
+the cloud drivers' option types come from `@cloudbitmaps/s3`, `/gcs` and `/azure-blob`; and the few the store's own
+signatures name (`RetryPolicy`, `EraseDeps`) come from `@cloudbitmaps/roaring`. The main entry of `@cloudbitmaps/core`
+and its `/node` subpath are internal: they are outside the stability promise and are not documented here, and neither are the `.crbm` reader, its
+crypto pair and the codec seam it exports.
 
 ### `.crbm` on-disk format
 
@@ -524,6 +609,10 @@ to one GET), and bitmap because that is what a chunk holds.
 The name is deliberately **not** tied to a codec. `.crbm` is the container for any flavor — the footer index, the
 CRC32C checksums, the AES-GCM framing and the generation model are all codec-independent, and only the chunk
 payload bytes would differ. Roaring is the one codec that ships.
+
+**The byte layout** of the object (the preamble, the chunk payloads, the index, the footer, the checksums and the
+sealing) and the registry row that points at it are in [the format reference](../format.md); this section covers the
+name, the version and the extension block.
 
 **Format version.** Every object is format **1.0**: the preamble, the chunk payloads, the index and the fixed
 104-byte footer. A reader refuses an unknown major version, and refuses an object whose footer sets a flag bit it does
@@ -544,85 +633,37 @@ leaves the flag clear.
   in places (Python writes `1e-07`; Go and Rust sort keys by code point), so
   [`tests/golden/metadata-canonical.json`](../../tests/golden/metadata-canonical.json) holds vectors to check a port
   against.
-- **Encrypted.** The section is sealed like the index (AES-256-GCM, `nonce ‖ ciphertext ‖ tag`, under
-  `aadFor(ref, generation, 'metadata')`), so its content cannot be read or altered without the key; its length, like
+- **Encrypted.** The section is sealed like the index (AES-256-GCM, `nonce ‖ ciphertext ‖ tag`, under the
+  associated data of the metadata scope, [section 8 of the format reference](../format.md#8-encryption-at-rest)), so its content cannot be read or altered without the key; its length, like
   the index's, stays visible. That the block is there at all is not authenticated: the flag, the trailer and the
   section types are covered by CRCs, which take no key, so whoever can write the object can remove the block, and the
   object then reads as one with no metadata.
+- **The write identity.** Bytes 40 to 51 of the footer, the `indexNonce` field, are random per write in every object.
+  An encrypted generation keeps the AEAD nonce of its sealed index there, as it always has. A cleartext generation
+  stores 12 bytes its writer drew from a random source, once, when it was constructed (so a source that returns the
+  wrong shape fails before the first byte is uploaded), and the field is otherwise unused. The footer's CRC32C covers
+  it, so the object's fingerprint (`<size>:<footer checksum>`) names one write, to the 32 bits of that checksum (two
+  writes of the same ids share a fingerprint with probability about 2^-32): two loads of the same ids at the same generation number are two objects with two fingerprints, and a row's
+  summary, a pin, a `knownGens` entry or a check that "this footer is mine" each name that write. A reader neither
+  checks nor branches on the field for a cleartext object: an object whose field is all zero
+  names no write, and reads exactly as any other, with the fingerprint its bytes give. The format version is still
+  1.0, and a port writing objects fills the field with random bytes (never a constant, which makes its objects alike
+  again) and leaves reading alone.
 - **What a reader refuses**, with `IntegrityError`: a flag with no valid block; a block whose trailer, CRC, size or
   sections do not hold;
   metadata that breaks a rule or is not exactly its canonical form; a payload that runs into the block; and any
   object that is not encrypted when it is opened with a key. It reads the block with the index, from the tail or in
   the same range read, and makes one more read only when the tail ends inside the block.
 
-| Symbol | What it does |
-|---|---|
-| `CrbmReader` / `CrbmReaderOptions` | read it (`tailBytes`, how many bytes the first tail read asks for, a whole number, default 256 KiB: any value of at least an object's `reader.tailBytes` opens it in one read, and where an open keeps a small object's chunks (a `CrbmStorageChunkSource`'s does), it keeps them only when that read covers the whole object, so a value below the default can leave them to reads of their own; `maxPayloadBytes` (the longest index entry it opens; default the decode cap, 1 MiB, plus 28 bytes on an encrypted object, so set it too if you raise `maxBitmapBytes`), `maxIndexBytes`, `crypto`, and `lineage`, an opaque marker of the incarnation of the name the object belongs to, which the reader carries and never interprets, so a caller can tell one generation of a segment from the same generation number of a segment deleted and re-created); `reader.tailBytes` is the bytes of the object after its chunk payloads (its extension block when it has metadata, its index and its footer), the length of a tail read that reaches all of them; `reader.fingerprint` names the object by its size and footer checksum, and `CrbmReader.sameObject(blob, fingerprint)` says whether the object behind `blob` is that one, from one footer's worth with no key: another size is another object, and a footer that fails its own checks throws. A fingerprint is opaque: compare two for equality, and do not parse one. `reader.metadata` is the generation's metadata (`GenerationMetadata`, frozen), checked and, on an encrypted object, decrypted at open; `undefined` on a generation with none, every 1.0 object included. |
-| `CrbmStorageChunkSource` / `CrbmStorageChunkSourceOptions` | the `.crbm` storage reader over an `IStorageDriver` (the store builds this from a raw driver for you); options add `registry`, `keystore`, `requireEncryption`, `clock`, `currentGenTtlMs`, `maxOpenSegments`, `maxOpenIndexBytes` |
-| `BufferReader` · `BlobSink` · `BlobReader` | the in-memory `BlobReader` you hand to `CrbmReader.open`, plus the two interfaces themselves: `BlobSink` takes bytes (one method, `write`), `BlobReader` serves them (`getRange`, `getTail`) |
+**Reading an object yourself.** The reader the store uses is internal, so a tool of your own reads a `.crbm` from
+[the format reference](../format.md), which specifies every byte, or reads a segment through the store or
+`exportSegments`, which hand you ids or portable Roaring bytes.
 
 ### Bitmap-codec seam
 
-The engine is **codec-agnostic** behind these; roaring is the one codec that ships. You only touch them to plug in
-a codec of your own — the `CloudRoaring` facade injects the roaring codec for you.
-
-| Symbol | What it does |
-|---|---|
-| `CodecInterface` | the factory the engine builds bitmaps through (`empty` / `fromValues` / `safeDeserialize`). `safeDeserialize(bytes, maxBytes, { whole? })`: with `whole: true`, which a load passes for a caller's bytes, bytes after the bitmap's end are refused too; a stored chunk is read without it. A codec must honour `whole`: core cannot read the format and relies on the codec for that refusal, so a codec that ignores it loads two concatenated bitmaps as the first |
-| `CodecBitmap` | the value type a codec produces — a `u32` set with set algebra + portable (de)serialization. Optional `maximum?()` lets the engine range-check a chunk payload in O(1); a codec that can't answer cheaply omits it and the check is skipped. Optional `optimize?()` re-encodes for storage, and must be canonical: afterwards `serialize()` depends on membership alone. Optional `toUint32Array?()` is the chunk's values as one ascending `Uint32Array` for batch reads; it must return a new array the caller owns on every call, since the engine rewrites it in place; a codec without it is read through its iterator. Optional `encodeChunks?()` is flavor-author surface: the set as `EncodedChunk`s, ascending, each exactly the bytes `fromValues` of that chunk's low 16 bits, `optimize()` and `serialize()` give, which is how a bitmap load writes without touching an id. A codec without it loads a bitmap through its ids |
-| `CodecInterface.owns?(bitmap)` | whether a bitmap is one this codec made; `loadSegmentChunks` refuses any chunk whose bitmap it does not vouch for, and a codec without it has every chunk refused. The roaring codec vouches for the bitmaps its own type made. The answer is the whole check: an `owns` that answers `true` for anything lets any object through |
-| `decodeSerialized(bytes, codec, what?)` → `CodecBitmap` | the one check every bitmap input of a load goes through, for a flavor to offer its users: `bytes` must be a `Uint8Array` of at most 537,403,396 bytes holding exactly one bitmap, read over the bytes it really holds (a `SharedArrayBuffer`'s are copied first), and `codec.safeDeserialize` decodes it. Anything else throws `ValidationError` before the codec's native decoder runs; `what` names the input in the message. `deserializePortable` is this over the roaring codec |
-| `EncodedChunk` | `{ chunkKey, payload, cardinality }`: one chunk as a `.crbm` generation stores it, what `encodeChunks?()` yields |
-
-### Flavor-author kit (`@cloudbitmaps/core`)
-
-These are the pieces a **flavor** package (codec + facade) or a **driver** author composes — `@cloudbitmaps/core`'s
-actual audience. An application never calls them: it uses the flavor's `CloudRoaring` facade, which wires all of
-this for you. They import from **`@cloudbitmaps/core`** and are not on `@cloudbitmaps/roaring`.
-
-| Symbol | What it does |
-|---|---|
-| `SegmentEngine` / `EngineDeps` | the codec-agnostic **read** engine over a `StorageChunkSource` (`has` / `count` / `stat` / `iterate` / `intersect` / `union` / `andNot`) + its injected deps (**`codec` is required** — core has no default; `cache?`, `maxBitmapBytes?`, `clock?`, `metrics?`, `budget?`, `sharesInvalidationsWith?`). Read-only by design — there are no `*Into` verbs here. `sharesInvalidationsWith` names another engine over the same `cache`: the two share their invalidations, so an `invalidate` through either reaches a read already running on the other, which then caches nothing more of what it began reading before it, and they share their requests in flight, so a cache miss on one joins a request the other opened for the same key and gets what that engine's storage, codec and `maxBitmapBytes` made of it. It is opt-in: engines built over one cache without it share nothing, and a read running on one when the other invalidates its segment writes stale chunks back into the cache, so engines that read through one cache must be built with it (the facade builds its pins' engines and those of combines with a pinned operand so). An engine over another cache throws `ValidationError`. `maxBitmapBytes` (default 1 MiB per chunk) is the decode ceiling, and above 1 MiB you must also set `maxPayloadBytes` on the chunk source; the `.crbm` reader refuses an entry above its own `maxPayloadBytes` (1 MiB, plus 28 bytes on an encrypted object) when it opens the object, so a caller who raises `maxBitmapBytes` also sets `maxPayloadBytes` on the chunk source. |
-| `EngineCombineOptions` | the engine-level `{ after?, through?, concurrency?, budget?, exclude?: SegmentRef[], allowAbsentOperands? }` (the facade's `CombineOptions` maps `Segment` handles down to these refs) |
-| `BoundedLru` | the count+byte-bounded LRU the facade uses for the chunk cache and the `.crbm` reader cache |
-| `safeMetrics` / `NOOP_METRICS` | wrap a user `IMetricsSink` so a throwing sink can never break the data path, and the no-op sink that stands in when none is given |
-| `segmentKey` | the canonical key string of a `SegmentRef`, namespace included — the cache and pin key the engine and the facade use. `seg.key()` is the handle's opaque form |
-| `isStorageBackend` | test the brand a backend carries |
-| `PinnedStorageChunkSource` | a `StorageChunkSource` view holding one segment at one generation and passing every other segment through to the live source — what `seg.pin()` is built on (`PinnedAt` and `PinnedObject`, its types, are on `@cloudbitmaps/roaring`) |
-| `DEFAULT_BUDGET` | `{ maxRequests: 1_000_000 }`, the per-op request ceiling a store applies when `budget` is omitted |
-| `withRetry` · `RetryDeps` | the retry primitive (4 attempts, 50 ms base, ×2, 2 s cap, full jitter by default, from `DEFAULT_RETRY_POLICY`, which is on `@cloudbitmaps/roaring`). It retries whatever `isTransientError` accepts unless you pass `RetryDeps.isRetryable` |
-| `RetryingStorageChunkSource` · `RetryingOptions` | the read-source wrapper the store builds around the source it reads segment data through, a `StorageChunkSource` passed as `storage` included, so each of those reads retries transient faults. Do not wrap a source you then hand to the store, which multiplies each read's attempts; wrap one only for a source you read outside a store, such as under your own `SegmentEngine` |
-| `splitId` | an id → its `(chunkKey, remainder)` bit routing, and a range check on the way: it throws `ValidationError` for anything that is not a u32, which is how a bad id fails fast |
-| `mapWithConcurrency` | the bounded, order-preserving fan-out primitive (admin scans, the Storage sweep) |
-| `resolveBudget` / `resolvePerOpBudget` / `checkBudget` | the denial-of-wallet budget plumbing: normalize a `BudgetOption` into a `Budget`, pick the one that applies to a given op, and enforce it against a **computed** unit count. `collectWithinBudget` is the streaming form; `checkBudget` is the O(1) one, and its `>` threshold is what makes a budget of N admit exactly N units |
-| `compileCombineMany(request)` → `CompiledCombineMany` · `rebindCombineMany(compiled, operands)` → `CompiledCombineMany` · `runCombineMany(compiled, deps)` → `Promise<CombineManyRun>` | the seam a flavor builds `store.materializeMany` on, as `loadSegmentChunks` is the seam of the `*Into` verbs: `compileCombineMany` checks every expression and option with no I/O and throws `ValidationError` naming the output index and path; `rebindCombineMany` gives the checked request its operands again, the same names in the same order, once they are pinned, without checking the expressions twice; `runCombineMany` runs the pass over a `StorageChunkSource` (`deps.source`, already pinned and retrying as the flavor wants), a `codec` and a `clock`, and hands each output's chunks to its `publish`. It never touches a chunk cache, and returns one outcome per output (`{ ok: true, value }` or `{ ok: false, error }`) beside the stats. The types in their signatures are exported with them: `CombineManyRequest`, `CombineManyOperand`, `CombineManyOutput`, `CombineManyWrite`, `CombineManyDeps`, `CombineManyOutcome`, `CombineManyStats`, `CombineManyOperandStats`, `CombineManyOutputStats`, `CombineManyFeed`, `CombineManyFeedRecord`, `CombineExpr`. A request's `feed` is checked by `compileCombineMany` and read by `runCombineMany` (its `epoch`, `{ moved }`, tells whether an erasure ran in the flavor's store). A flavor passes its own `publish` (the facade's writes through `loadSegmentChunks`). With `request.dryRun`, each `publish` must judge its output's chunks and write nothing: the call still charges each output the object a write would hold, so it admits, defers and refuses for memory where a publish would, and counts no publish in its stats. `deps.metrics`, an `IMetricsSink`, receives a `storage.get` event per range request the call sends, and no `cache` event, since the call never looks the cache up |
-| `collectWithinBudget` | drain an async iterable into an array, refusing **as soon as** the budget is exceeded rather than after — so resident memory is `O(budget)`, not `O(source)` |
-
-### The standalone forms of the store's methods
-
-On **`@cloudbitmaps/core`** only, for a flavor or driver author: each is the function a store method runs over the
-store's own drivers, so an application calls the store method. Where one has a wired form it says which. The three
-that build bitmaps (`loadSegment`, `eraseIdFromSegment` and `runExport`'s `'roaring'` format) take a `codec` and throw
-`ValidationError` without one, because core has no default. The types they produce are on `@cloudbitmaps/roaring`,
-because the store methods return them; the `*Deps` types (`LoadDeps`, `GenerationListDeps`, `RetentionDeps`,
-`DropDeps`, `EraseIdDeps`) and `EraseIdResult` are on core too. Erasing is the store's `eraseSubject`, which runs
-`eraseIdFromSegment` over every registered segment.
-
-| Call | Does |
-|---|---|
-| `listGenerations(ref, { storage, registry, keystore? })` → `Promise<GenerationEntry[]>` | every generation still in the bucket, ascending, with the current one marked and each marked `known` (the row's `knownGens` names it), whether or not the segment has a registry row. One registry read and one listing; it does not open the objects. The current entry carries the row's `cardinality` and `metadata`, a sealed summary opened with `keystore`. `store.generations` is the wired form |
-| `segmentExists(ref, registry)` → `Promise<boolean>` | the unwired form of `store.exists` — one registry `get`; true only when a live, non-`destroyed` row has a `currentGen` |
-| `listSegments(registry, { namespace? })` → `AsyncIterable<SegmentInfo>` | the unwired form of `store.segments`; validates `namespace`, and excludes internal bookkeeping rows on an unscoped scan |
-| `rollbackSegment(ref, toGeneration, { storage, registry, keystore? }, { audit?, allowUnknown? })` → `Promise<RollbackResult>` | the unwired form of `store.rollback`, taking the drivers instead of a store. It moves only onto a generation the row's `knownGens` names, whose object's footer checksum is the one recorded there (read with no key): another target throws `ValidationError` before any request to storage, or `IntegrityError` for a known number holding another object, unless `allowUnknown: true`, which needs the key on an encrypted segment, outside the two cases the pointer alone decides (`KeyUnavailableError`, or `TransientError` when the key service did not answer in time: the keystore's own, or one whose `cause` is the timeout), and is audited with `unknown: true`. Two cases are decided by the pointer alone, with no flag and no key for a target below it, audited `unknown: true`: a row with no usable `knownGens`, and a target numbered below a full one's bound, the least recently current entry no lease entry names. A generation a publish with a smaller `keep` no longer names but that stays in the bucket (a lease spared it, or its delete failed) needs `allowUnknown` until a later listing collects it. `keystore` lets the rollback open an encrypted target to seal its count and metadata into the row. Without it, or when it cannot open the key (it holds none of the key's KEKs, one it holds does not unwrap it, or it throws `TransientError` or times out as `AbortSignal.timeout()` and the AWS SDK report a timeout), a rollback onto a known generation still happens, opening nothing, and the row has no summary. Any other keystore failure is thrown. The target's footer is read again after the swap, and the pointer is put back if the object vanished or was replaced; a swap that gets no answer is settled by reading the row, and taken as landed only from the row the swap leaves ([how a rollback can fail half-way](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic)) |
-| `loadSegment(ref, input, { storage, registry, codec?, keystore?, requireEncryption?, clock?, rng?, readRetry?, collectByListing? }, { allowEmpty?, guard?, keep?, metadata?, audit? })` → `Promise<LoadResult>` | the unwired form of `store.load`: replaces a segment's contents with `input`, the same `LoadInput` (`{ serialized }` and `{ bitmap }` decoded by the `codec`, and written through its `encodeChunks?()`), as one immutable generation. It refuses a byte array passed as ids, as `store.load` does; a bare `RoaringBitmap32` passed as ids is ids here, since core names no codec's class. It takes the drivers, plus a `codec`, `keystore` and `clock`, instead of a store. `readRetry` (a `RetryDeps` plus an optional `policy`) retries the guard's read of the current generation; without it that read is made once. The registry write is not governed by `readRetry`: when it gets no answer, the publish reads the row back and, if it is unchanged, sends a fresh compare-and-swap, at most three times, each after a wait on `clock`, a random time under 500 ms, then 1 s, then 2 s that `rng` spreads (the bound itself when neither `rng` nor `readRetry` has a source; with no `clock` it throws the registry's `TransientError` at once). A write-once object is sent again after a throttle by the S3 and GCS drivers. `collectByListing: true` makes the load collect by listing whatever `keep` is, where it would otherwise delete by name the one generation its publish pushed out of the window with a `keep` of 0 or 1; the `*Into` verbs set it, since their `keep` clears every generation below the new one beyond it. Options, results and refusal reasons are `store.load`'s ([loading](loading.md)) |
-| `loadSegmentChunks(ref, chunks, deps, options?)` → `Promise<LoadResult>` | `loadSegment` for a result already held as chunks: `chunks` is an `AsyncIterable<{ chunkKey, bitmap }>` ascending by key, each `bitmap` the 16-bit remainders of one chunk, and each is written as it is, so no id is built for a value. What the `*Into` verbs call. `deps`, `options`, the result and the refusals are `loadSegment`'s. A chunk is refused with `ValidationError`, before anything is written, unless its bitmap is one the `codec` made (`CodecInterface.owns?(bitmap)`, so a codec without it refuses every chunk), its key is an integer in `[0, 65535]` above the one before, and its values are 16-bit; an empty bitmap is left out. **The load consumes the bitmaps it is given:** writing may re-encode one in place for size, never changing its members, so pass bitmaps made for this call. The public `load()` and `loadSegment()` take no chunk input |
-| `judgeLoad(ref, cardinality, deps, { allowEmpty?, guard? }?)` → `Promise<LoadJudgement>` | judge a write of `cardinality` ids into `ref` as a load would, and write nothing: `{ cardinalityBefore, wouldRefuse?, reads }`, the size it reads as a load reads it, the bound a load of that size would be refused for now (a `GuardRefusal`: a `LoadRefusal` other than `'superseded'`), and the requests it made. A `destroyed` segment throws the `ValidationError` a load's write would. What a `materializeMany` dry run runs for each output |
-| `eraseIdFromSegment(ref, id, { storage, registry, codec?, keystore?, requireEncryption?, clock?, rng?, maxBitmapBytes?, readRetry? }, { audit? })` → `Promise<EraseIdResult>` | remove **one id** from one segment by rewriting its current generation without it: the step `store.eraseSubject` runs over every registered segment. `erased: true` means no generation holds the id; otherwise `reason` says why ([the result of erasing one segment](erasure.md#how-it-stays-correct)). When `erased` is true, `fromGeneration` is the newest generation it found holding the id; on another answer it can name the current generation the call read, which need not hold the id. `collected` lists the generations it deleted, and `reason: 'no-generation'` is a row with no generation yet whose bucket holds no object that holds the id. `readRetry`, shaped as `loadSegment`'s, retries the reads the rewrite makes; without it each is made once. The rewrite's registry write, and the write that renews the row's `pointerId` before it deletes an object a load may still publish (above the pointer, or any first load's object on a row with no pointer), are settled as a load's is, and `clock` and `rng` are what they wait on; the deletes are not retried. `maxBitmapBytes` (default 1 MiB per chunk) is the decode ceiling; the `.crbm` reader refuses an entry above its own `maxPayloadBytes` (1 MiB, plus 28 bytes on an encrypted object) when it opens the object, so a caller who raises `maxBitmapBytes` also sets `maxPayloadBytes` on the chunk source. |
-| `dropSegment(ref, { registry, storage }, { confirmSegment, dryRun?, audit? })` → `Promise<DropResult>` | **dispose of a segment** — tombstone, then delete every Storage generation. Works on cleartext; also crypto-shreds an encrypted one. `store.dropSegment` is the wired form |
-| `runConsistencyCheck({ storage, registry, keystore? }, { namespace?, concurrency?, maxScanSegments?, summaries?, generations? })` → `Promise<ConsistencyReport>` | the free function behind `store.checkConsistency` — run it over your own drivers, or over a backend's `storage` and `registry`. `concurrency` defaults to 8. `maxScanSegments` (default 250,000) is how many registry rows one scan may hold resident; past it the call throws `BudgetExceededError` rather than report a partial scan. `generations` is as on the store |
-| `setSegmentRetention(ref, { registry }, { expiresAt })` → `Promise<SetRetentionResult>` | the free function behind `store.setRetention` — for a scheduler/CLI that holds only a registry driver. `getSegmentRetention(ref, { registry })` / `clearSegmentRetention(ref, { registry })` are its read/cancel siblings |
-| `retireExpired({ registry, storage }, { now, … })` → `Promise<RetireExpiredResult>` | the free function behind `store.retireExpired` — for a scheduled worker that wires its own drivers. `now` is explicit here (core takes its time from the caller) |
-| `runExport(reader, registry, sink, { format?, namespace?, ndjsonBatchBytes?, codec? })` → `Promise<ExportManifest>` | the free function behind `store.exportSegments`; `codec` is required for the `'roaring'` format, and the store binds it. `reader` is a `SegmentReader`: any object with `segment(name, { namespace? })` returning a handle with `pin()`, which resolves to `{ iterate(): AsyncIterable<number> }` (a `CloudRoaring` is one); a reader without that shape throws `ValidationError` before any file is opened. Each segment is pinned for its export, so one file is one generation: a cold store makes one registry read and one tail read per segment, a warm store one registry read |
+The engine is **codec-agnostic** behind an internal seam; roaring is the one codec that ships, and there is no
+supported way to add another from outside. The `CloudRoaring` facade binds the roaring codec for you, and no public
+signature names the seam.
 
 ### Driver kit — what you need to *implement* a driver
 
@@ -646,6 +687,7 @@ backend built in your package is recognised in ours. It takes two lines that hav
 `declare` field** so the class satisfies `StorageBackend`, and a **runtime stamp** in the constructor, which
 `brandAsBackend` applies non-enumerably so a spread cannot carry it off.
 
+<!-- typecheck-skip: a fragment: the page leaves `MyRegistryDriver`, `MyStorageDriver`, `MyStorageOptions` to the reader -->
 ```ts
 import {
   STORAGE_BACKEND,
@@ -668,9 +710,7 @@ export class MyStorage implements StorageBackend {
 }
 ```
 
-**How to depend on core.** The drivers in this repository depend on it as a plain dependency, on a caret range of
-the version they release with — the range `@cloudbitmaps/roaring` declares too, because all six packages release
-in lockstep, so a consumer's tree resolves one copy. A driver released on its own schedule has no such guarantee:
+**How to depend on core.** The drivers in this repository depend on it at the exact version they release with (`workspace:*` in the source, published as `X.Y.Z`), as `@cloudbitmaps/roaring` does, so a consumer who installs one version of every `@cloudbitmaps/*` package resolves one copy; a tree holds two when the versions differ. A driver released on its own schedule has no such guarantee:
 a plain range of its own can resolve to a second copy beside the consumer's, which is the case described under
 [Errors](#errors-typed--you-catch-these) where `instanceof` stops holding. A peer dependency, with a dev dependency
 to build against, makes the consumer's copy the only one:
@@ -682,15 +722,19 @@ to build against, makes the consumer's copy the only one:
 }
 ```
 
-**On correctness, know what you cannot run.** The conformance suite the in-repo drivers are held
-to (`packages/roaring/src/testing/conformance.ts`) is *not* exported as a public subpath, so a third-party
-driver cannot execute it. The load-bearing behaviours to reproduce by hand are: a
-conditional create that **refuses** rather than overwrites (hard invariant 2 — this is the one that silently
-loses data if you get it wrong), ranged reads that return exactly the requested bytes, a compare-and-swap on
-the pointer row that reports a lost race rather than clobbering, a delete that removes a row only while it is
-the version the delete read, if you report `conditionalDelete: true`, a storage delete given `ifVersion` that removes
-only the object that version names, refuses another with `WriteConflictError` and takes an absent one as a no-op, if
-your storage reports `conditionalDelete: true`, and the four `currentGen: null` obligations listed below.
+**On correctness, know what you cannot run.** The conformance suite the in-repo drivers are held to
+(`packages/roaring/src/testing/conformance.ts`) is *not* exported as a public subpath, so a third-party driver cannot
+execute it. The load-bearing behaviours to reproduce by hand are: a conditional create that **refuses** rather than
+overwrites (hard invariant 2 — this is the one that silently loses data if you get it wrong), ranged reads that return
+exactly the requested bytes, a compare-and-swap on the pointer row that reports a lost race rather than clobbering, a
+delete that removes a row only while it is the version the delete read, if you report `conditionalDelete: true`, a
+storage delete given `ifVersion` that removes only the object that version names, refuses another with
+`WriteConflictError` and takes an absent one as a no-op, a ref or key with a field that is not a ref's (a misspelt
+`namespace`), and a delete or write option that is not the port's or has the wrong type, refused with `ValidationError`
+before anything is read or written (the in-repo drivers are held to this by the suite; `validateSegmentRef`,
+`checkDeleteOptions` and `checkRegistryWriteOptions` do it), if your storage reports `conditionalDelete: true`, if you
+report write tokens, a `create` and a `compareAndSwap` that call `onToken` before sending anything that can land, so
+that one whose `onToken` throws leaves the row untouched, and the four `currentGen: null` obligations listed below.
 
 </details>
 
@@ -699,6 +743,7 @@ bucket and one prefix so they cannot disagree. A driver author who wants a backe
 backend's `.storage` wrapped for auditing, metrics or tenant scoping, or paired with a registry in a database you
 already run — brands a plain object with the ports:
 
+<!-- typecheck-skip: a fragment: the page leaves `CloudRoaring`, `auditing`, `inner` to the reader -->
 ```ts
 import { brandAsBackend } from '@cloudbitmaps/core/driver-kit';
 
@@ -711,27 +756,34 @@ nothing can compare one. Branding them is you taking that on.
 
 | Symbol | What it does |
 |---|---|
-| `IStorageDriver` · `IRegistryDriver` | the two ports a driver implements — the object tier and the pointer row. A registry driver that does NOT extend `ObjectStoreRegistry` also needs `Token`, `RegCaps`, `RegistryRecord`, `NewRegistryRecord`, `RegistryPatch` and `RegistryWriteOptions` to write its method signatures; those come from `@cloudbitmaps/core`'s main entry. A registry may set `reportsWriteTokens` and call the `onToken` of `RegistryWriteOptions` before each write it sends, so a publish can tell its own write from another writer's (above). |
-| `StorageBackend` · `StorageCaps` · `SegmentRef` · `GenKey` | the backend pair, a driver's declared capabilities, and the two key shapes. A backend may also carry an optional `attachMetrics(sink)`: a store given a `metrics` sink calls it once, as it is built, so the backend can send that sink an `advisory` event about its own setup (the S3 backend's socket pool does). A backend without it is never told. It must not throw: an exception propagates from the store's constructor |
+| `IStorageDriver` · `IRegistryDriver` | the two ports a driver implements — the object tier and the pointer row. A registry driver that does NOT extend `ObjectStoreRegistry` also needs `Token`, `RegCaps`, `RegistryRecord`, `NewRegistryRecord`, `RegistryPatch` and `RegistryWriteOptions` to write its method signatures; `driver-kit` exports them, with every type a row's fields name, so a driver imports nothing from `@cloudbitmaps/core`'s main entry. A registry may set `reportsWriteTokens` and call the `onToken` of `RegistryWriteOptions` before each write it sends, so a publish can tell its own write from another writer's (above). |
+| `StorageBackend` · `StorageCaps` · `SegmentRef` · `GenKey` | the backend pair, a driver's declared capabilities, and the two key shapes. A backend may also carry an optional `attachMetrics(sink)`: a store given a `metrics` sink calls it once, as it is built, so the backend can send that sink an `advisory` event about its own setup (the S3 backend's socket pool does). A backend without it is never told. It must not throw: an exception propagates from the store's constructor. A backend may also carry an optional `checkLifecycle()`, which resolves to a `LifecycleVerdict` and never rejects: it reads the bucket's lifecycle rules (S3 and GCS, one request plus the SDK's own retries, under `readTimeoutMs`) and says whether one would delete or archive what the store keeps. Azure Blob is always `unchecked` (its policy is on the management plane), `MemoryStorage` and `LocalFsStorage` are `ok`; a backend without the method offers no lifecycle check, and `store.preflight()` reads it as `unchecked`. See [check the lifecycle rules from code](production.md#check-the-lifecycle-rules-from-code) |
 | `TailRead` · `StorageDeleteOptions` | what `getTail` answers (`{ bytes, size, version? }`, `version` being the object's as the backend names it: an ETag, a GCS object generation) and what `delete` takes (`{ ifVersion? }`); see `StorageCaps.conditionalDelete` below |
-| `IMetricsSink` · `MetricEvent` | the sink `attachMetrics` receives and the event union it emits to, re-exported so a driver does not import core's main entry for them |
+| `LifecycleVerdict` | what `checkLifecycle()` resolves to: `{ status: 'ok' \| 'problem' \| 'unchecked', detail: string }`. Act on `status`; `detail` is a sentence for a person and carries no credential. `ok` can still carry advice (a missing abort rule for incomplete S3 uploads); `problem` is a rule that would delete or archive current objects, or one the check cannot tell apart from it; `unchecked` is a check that could not be made (no permission, an error, or Azure Blob) |
+| `IMetricsSink` · `MetricEvent` · `MetricOpName` | the sink `attachMetrics` receives, the event union it emits to, and the operation names an event carries |
+| `Entropy` | `(length) => Uint8Array`, the randomness `ObjectStoreRegistry` draws its tokens from when one is injected (below) |
 | `brandAsBackend` · `STORAGE_BACKEND` | stamp the cross-package brand on a backend, and the symbol a backend class declares it with. A store accepts a backend by brand, never by `instanceof`, so a backend built in one package is recognised in another. It checks that `storage` has a `putImmutable` and `registry` a `compareAndSwap`, throwing `ValidationError` otherwise, or when the object is frozen or non-extensible, and returns the object it was given. It takes a class (`brandAsBackend(this)` in the constructor) or a plain `{ storage, registry }` object, which is how halves of your own are paired — see below |
-| `Token` · `segmentKey` | **from `@cloudbitmaps/core`, not from `driver-kit`.** The opaque compare-and-swap token (unique per write with overwhelming probability, since it carries random parts; compared by equality only; ABA-safe across delete→recreate) and the canonical segment key-string helper. A driver package may import core's main entry for these |
+| `Token` | the opaque compare-and-swap token (unique per write with overwhelming probability, since it carries random parts; compared by equality only; ABA-safe across delete→recreate) |
+| `RegistryRecord` · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` · `RegCaps` | the row a registry stores and returns, the row `create` takes, the patch `compareAndSwap` applies, the options both writes take (`held`, `onToken`, above), and what `capabilities()` reports; their fields' types (`RegistryStatus`, `RegistrySummary`, `KnownGeneration`, `LeaseEntry`, `GovernanceMeta`, `GenerationMetadata`, `WrappedDek`) are listed under [low-level ports](#low-level-ports--capabilities-driver-author-typing) |
+| `StorageChunkSource` | the read-source port: a store takes one of your own as its `storage`, read-only. Its methods name `ChunkRef`, `ChunkRead`, `ReadChunksOptions`, `SegmentSize` and `GenerationSummary`, all exported here |
+| `IKeystore` | the keystore port, what `encryption.keystore` takes: `createDek()` and `openDek(wrapped)`, naming `WrappedDek`, `Aead` and `AeadSealed`, all exported here |
 | `RESOLVED_FIELDS` · `renewsPointer` · `renewPointer` · `pointerIdOf` | a row's `pointerId`, the token of the last write that named a field a read resolves through, at any value. `RESOLVED_FIELDS` are the five a read resolves through (`currentGen`, `status`, `wrappedDeks`, `keyId`, `summary`); `renewsPointer(patch)` says whether a compare-and-swap of that patch sets `pointerId` to the token it returns (it names one of them, by presence, at any value); `renewPointer(row)` is the patch that renews it and changes nothing a read resolves (`{ currentGen: row.currentGen }`); `pointerIdOf(row)` reads it and throws `UnsupportedError` for a row with none. A registry that builds its own records sets `pointerId` to the token of every create, and of every compare-and-swap for which `renewsPointer` is true, and keeps it on every other write. `ObjectStoreRegistry` already does |
 | `ObjectStoreRegistry` | compare-and-swap over a plain object store. Every cloud registry driver is a thin adapter over this, which is why all three pass one conformance suite — the OCC semantics live here, not in the drivers |
 | `ObjectRegistryStore` · `ObjectRow` | the minimal store a driver hands `ObjectStoreRegistry`, and the row it persists: `read`, a conditional `write` and `listKeys`, and optionally `delete(key, { version })`, a delete the backend applies only while the object is at exactly that version, with `conditionalDelete: true` to say the backend can be relied on to. With both, `ObjectStoreRegistry` removes a row rather than tombstoning it, and reports `conditionalDelete: true` in its `capabilities()`. |
 | `ObjectVersionRaced` · `MAX_ROW_BYTES` | the sentinel a store that reads a row in two calls throws when a write lands between them, which `ObjectStoreRegistry` answers by reading again (no shipped store raises it: each reads a row in one request), and the hard cap on a serialized row |
 | `normalizeObjectPrefix` · `prefixPart` | prefix normalization, so `cr`, `cr/` and `/cr/` address the same place |
-| `encodeNameForKey` · `namespaceKeyPart` | how a segment name and namespace become an object key |
+| `encodeNameForKey` · `namespaceKeyPart` | how a segment name and namespace become an object key. With `storageObjectKey` and `segmentObjectPrefix` (below) they are all a driver needs to key a segment: core's `segmentKey`, an in-process map key, stays on core's internal entry and does not move to `driver-kit` |
 | `encodeNameForPath` | percent-encode a name for use as a **filesystem path component**. Escapes everything `encodeNameForKey` does plus `:` (an NTFS alternate-data-stream separator on Windows), plus three hazards that are properties of the whole component: `.`/`..` traversal, Windows reserved device names (`CON`, `NUL`, `COM1`…, reserved with *or without* an extension), and a trailing dot or space, which Windows silently strips so two names would collide on one path. Use it if you write your own filesystem `ExportSink`, so your dump matches the drivers' layout. **If you decode these names back, require the encoding to round-trip** (`encodeNameForPath(decoded) === raw`) rather than trusting a decode — percent-decoding accepts spellings the encoder never emits (a lowercase escape, say), and without that check a planted entry can alias a real one |
 | `namespacePathPart` | the physical namespace component of a **path**: the caller's namespace **encoded**, or the `_default` sentinel emitted **literally**. That asymmetry is load-bearing — encoding the sentinel too would send an absent namespace to `%5Fdefault`, exactly where a caller who names their namespace `_default` already goes, and the two would read each other's data. Use it rather than encoding `ns ?? '_default'` yourself. (`namespaceKeyPart` is the object-key twin) |
 | `storageObjectKey` · `segmentObjectPrefix` · `parseGenerationFromKey` | the storage object layout every object-store driver shares, so a segment written through one reads identically through another on the same bucket. `storageObjectKey(prefix, key)` is one generation's key, `<prefix><ns>/segments/<segment>.<gen>.crbm`; `segmentObjectPrefix(prefix, ref)` is the prefix all of a segment's generations share, which its listing asks for; `parseGenerationFromKey(segmentPrefix, key)` reads a listed key back to its generation number, or `null` for a key that is not one of that segment's (a leading zero, another segment whose name shares the prefix, a number past the safe range). The first two validate the ref, and the generation, and throw `ValidationError` |
-| `refuseUnknownOptions` · `requirePositiveInt` · `requireBool` | constructor option checks, each throwing `ValidationError` naming the option. `refuseUnknownOptions(name, options, keys, hint?)` refuses an options value that is not an object, and one with an own enumerable key not in `keys`, naming each such key, then the keys it takes, then `hint` when given. `requirePositiveInt(name, value)` and `requireBool(name, value)` return the value, or `undefined` when it is absent, for your default, and refuse anything else: for a size, `0`, a fraction, `NaN`, a string or `null`; for a switch, a truthy string or a `1` |
+| `checkDeleteOptions(options)` · `checkRegistryWriteOptions(options)` | the per-call options of a driver port, each throwing `ValidationError` for a key the port does not take or a value of the wrong type, so a misspelt `ifVersion` is not an unconditional delete: a storage `delete` takes `{ ifVersion?: string }` (`checkDeleteOptions` returns it), a registry `create` and `compareAndSwap` take `{ held?, onToken? }`. Every shipped driver calls them |
+| `refuseUnknownOptions` · `requirePositiveInt` · `requireBool` · `requireNonEmptyString` | constructor option checks, each throwing `ValidationError` naming the option. `refuseUnknownOptions(name, options, keys, hint?)` refuses an options value that is not an object, and one with an own enumerable key not in `keys`, naming each such key, then the keys it takes, then `hint` when given. `requirePositiveInt(name, value)` and `requireBool(name, value)` return the value, or `undefined` when it is absent, for your default, and refuse anything else: for a size, `0`, a fraction, `NaN`, a string or `null`; for a switch, a truthy string or a `1`. `requireNonEmptyString(name, value)` does the same for a name or an endpoint: it refuses an empty or whitespace-only string, `null` and anything that is not a string |
 | `isTransportFault` · `toTransient` | fault classification. `isTransportFault(err)` is true when `err.code` is one of the codes Node gives a connection that failed or was cut off: `ECONNRESET`, `ECONNREFUSED`, `ECONNABORTED`, `ETIMEDOUT`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH`, `EPIPE`. It reads nothing else, so check your service's own statuses first. `toTransient(err, isTransient, message)` returns `err` as a `TransientError`, with `message(err)` as its message and `err` as its `cause`, when `isTransient(err)`, and `err` unchanged otherwise: the last step of a driver's error mapping. Scrub credentials from the error before it, since it becomes the cause |
 | `concatBytes` | `concatBytes(parts)`: the chunks, in order, copied into one new `Uint8Array` that owns its bytes, so a part's buffer can be reused once it returns |
-| `validateSegmentRef` | the name rules a driver applies to a ref (and that it is an object), and nothing more: it takes a namespace in the reserved `cbm.due.` prefix, where the library's own due-index rows live. The refusal of that prefix is in the calls that take an application's ref or `namespace`, not here |
+| `validateSegmentRef(ref)` | the name rules a driver applies to a ref (and that it is an object), and that it holds no other key than `segment`, `namespace`, a generation key's `generation`, a chunk ref's `chunkKey`, a `segments()` row's `currentGen` and `status`, and a registry row's own fields (`RegistryRecord`'s), so a row a driver listed can be passed back; a misspelt `namespace` throws instead of addressing the default namespace. It does nothing more: it takes a namespace in the reserved `cbm.due.` prefix, where the library's own due-index rows live. The refusal of that prefix is in the calls that take an application's ref or `namespace`, not here |
 | `BlobSink` | the sink `putImmutable` hands the writer: the object's bytes arrive through its one method, `write`, and the driver commits them once the writer returns |
-| the typed errors + predicates | `ValidationError` · `WriteConflictError` · `NotFoundError` · `IntegrityError` · `TransientError`, and a predicate for each: `isValidationError` · `isWriteConflictError` · `isNotFoundError` · `isIntegrityError` · `isTransientError`. Throw the classes; classify with the predicates, which hold across package copies where `instanceof` does not |
+| the typed errors + `errorKind` | `ValidationError` · `WriteConflictError` · `NotFoundError` · `IntegrityError` · `TransientError`, the class they extend, `CloudRoaringError`, and `errorKind(err)` with its `ErrorKind` type. Throw the classes; classify with `errorKind`, which holds across package copies where `instanceof` does not |
+| `unsettledConflict(message)` | a `WriteConflictError` for a registry `create` or `compareAndSwap` that may have landed before it met the conflict: throw it for every conflict of a write your backend's client may have sent more than once and that you cannot prove did not land: the read-back finds another writer's write over the row (a row is overwritten, so that writer may have swapped in over this write after it landed), or finds the row gone, or the compare-and-swap itself is answered that the row is gone. A plain `WriteConflictError` is for a conflict that proves the write was refused: a write sent once, or a check your driver made before sending anything. A registry that wraps another rethrows the conflict it was given, since a new one loses the mark. It is a `WriteConflictError` in every other way (`errorKind` names it `'WriteConflictError'`, `instanceof` holds on one copy of the package); a load's publish reads the row again as after any conflict, and a load refused after one that does not show its write carries `unanswered: true` on its `segment.load-refused` event. The mark is a registered `Symbol.for` brand, and is lost when the error is cloned or copied into a new one |
 
 **What a storage driver must do.** Callers rely on each of these, and the conformance suite holds every shipped
 driver to them (`IStorageDriver`'s doc comment states the same list):
@@ -784,19 +836,31 @@ driver to them (`IStorageDriver`'s doc comment states the same list):
   that the request was not applied. A lost response or a timeout is never grounds to send it again.
 - Raise a transient fault as `TransientError`.
 
+**A driver that runs `write` again.** `putImmutable` calls `write` once, and the shipped drivers send a throttled part,
+block or object again rather than run it twice. A driver that does run it again after a failed attempt, which the port
+allows, commits only the last run's bytes. A load of ids, of a bitmap or of a combine's chunks holds its chunks in
+memory, so each run writes the whole object again (under a write identity of its own), and the load records the run
+that was committed. A write that streams its chunks, a load with `sorted: true` and an erasure's rewrite, reads them
+once: its second run throws `IntegrityError` before it writes a byte, the driver commits nothing, and the call throws
+that error, with the first run's error as its `cause`.
+
 **What a registry driver must do.** `create` and `compareAndSwap` are atomic conditional writes that throw
-`WriteConflictError` and change nothing when they lose; a token is not reused, `delete` then `create` included, but for a collision of probability 2^-128 per pair of incarnations;
-reads are strongly consistent; a row is keyed by its namespace and segment together, so one segment name in two
-namespaces is two rows; `list` yields every existing row, `destroyed` tombstones included, with every field, however many
-pages the service splits the listing into; a bucket or container that does not exist fails a read, a listing and a
-write with an error that is neither `NotFoundError` nor `TransientError`, never a `null` read (the cloud drivers this
-library ships raise a `ValidationError` naming the bucket or container, with the service's error as its `cause`);
-the replay rule above applies to `create` and `compareAndSwap`, which a driver never sends again on a throttle. The
-store's publish reads the row after one that ended without an answer and recognises its own landed write by its
-effect; when the row is unchanged it sends a **fresh** compare-and-swap from the version it read (at most three, after a
-wait on the injected clock), so both writes must fence on that version, for real, and at most one of the two lands; a
-transient fault is a `TransientError`; and
-`delete` is idempotent, with one addition.
+`WriteConflictError` and change nothing when they lose; a token is not reused, `delete` then `create` included, but for
+a collision of probability 2^-128 per pair of incarnations; reads are strongly consistent; a row is keyed by its
+namespace and segment together, so one segment name in two namespaces is two rows; `list` yields every existing row,
+`destroyed` tombstones included, with every field, however many pages the service splits the listing into; a bucket or
+container that does not exist fails a read, a listing and a write with an error that is neither `NotFoundError` nor
+`TransientError`, never a `null` read (the cloud drivers this library ships raise a `ValidationError` naming the bucket
+or container, with the service's error as its `cause`); the replay rule above applies to `create` and `compareAndSwap`,
+which a driver never sends again on a throttle. The store's publish reads the row after one that ended without an answer
+and recognises its own landed write by its effect; when the row is unchanged it sends a **fresh** compare-and-swap from
+the version it read (at most three, after a wait on the injected clock), so both writes must fence on that version, for
+real, and at most one of the two lands; a transient fault is a `TransientError`; a driver whose client may have sent a
+write more than once raises every conflict it cannot prove the write did not land before (another writer's write on the
+read-back, a compare-and-swap that finds the row gone, a read-back that finds nothing) with `unsettledConflict`, so a
+load refused after it reports `unanswered: true`; a conflict that proves it (a write sent once, a check made before
+sending) is a plain `WriteConflictError`. A registry that wraps another rethrows the conflict it was given, unchanged.
+The conformance suite does not test the mark. `delete` is idempotent, with one addition.
 
 **`create` and `compareAndSwap` take an optional third or fourth argument, `options?: RegistryWriteOptions`.**
 `{ held?: RegistryRecord | null }` is the row the caller read and is writing against: the record this registry's `get`
@@ -941,7 +1005,7 @@ this.
 
 **`leases` is the holds on a segment's generations**, each `{ holder, generation, until }`: 16 lowercase hex digits naming
 the holder, the generation held, and an epoch-millisecond instant. A load's collection spares the generation of an entry
-that has not ended, and an entry has ended `LEASE_SKEW_MS` (60 seconds) after `until`. Unlike `knownGens` it does not follow
+that has not ended, and an entry has ended 60 seconds after `until`. Unlike `knownGens` it does not follow
 the pointer: a patch that moves `currentGen` leaves it, and only a patch that names it, or the row going away, changes it.
 A writer writes at most 64 entries and a reader accepts 256; an empty list is stored as none; an entry carries no field
 beyond those three, and a stored row that carries one, a holder that is not 16 lowercase hex digits, a duplicate holder or
@@ -968,7 +1032,7 @@ before writing an object. A registry of your own may report `canWrite: false` th
 `currentGen: null` says *this segment exists and has no Storage generation yet*: the row `setRetention` mints when a
 policy is recorded **before the first load**, so fleet-wide operations — `checkConsistency`, `eraseNamespace`,
 the retention sweep — can see the segment at all. Resolution maps it onto the same path a segment with no row
-takes (every read answers empty), and the first publish advances the pointer onto it. An `IRegistryDriver` must
+takes (a direct read answers empty), and the first publish advances the pointer onto it. An `IRegistryDriver` must
 therefore:
 
 - round-trip `null` through `create`, `compareAndSwap`, `get` **and** `list` — serialization is where it gets
@@ -980,32 +1044,38 @@ therefore:
 - keep `status: 'active'` meaningful for such a row: a null pointer is a **live** segment, not a tombstone;
 - yield `destroyed` tombstones from `list()` — the sweep can only purge a row it can see.
 
-**A registry can tell a writer which row writes are its own.** A load, an erasure's rewrite and every other publish
-that meets a conflict, or a write that got no answer, has to decide whether its own write landed, and the row's
-`pointerId` (the token of the write that last set the pointer) answers it, if the writer knows the tokens of the writes
-it sent. A registry that reports them says so with `reportsWriteTokens: true` on the driver (a getter or a field), and
-calls the `onToken` function of the `RegistryWriteOptions` it is handed, once for each `create` and `compareAndSwap` it
-sends, with the token that write carries, **before it sends the request**: a write that gets no answer may still land,
-and its token has to be known by then. A write sent again with a new token reports it; one that repeats the same body
-repeats the token already reported. The token reported is the one the write records, so a write that lands leaves the
-row's `token` equal to it, and its `pointerId` too when the write names a resolved field; a write that does not land
-leaves no row carrying it. **The token is unique to that write attempt, also against another writer racing the same
-version**: a version counter alone is not enough, since a loser's write would then pass for the winner's. The writer
-counts a write as its own if and only if the row's `pointerId` is one of the tokens it was told, which is equality only,
-so it needs no read of the object and cannot mistake another writer's write of the same bytes for its own. A `pointerId`
-that is not one is another writer's write, or the writer's own write that landed and was then followed, before the
-writer read the row again, by a write that renews the row's `pointerId` over it: an erasure's renewal, or a rollback
-back onto the generation after a publish or another rollback moved the pointer off it. The writer cannot tell the two
-apart, reports none published though its generation may be current, and deletes nothing, and a re-run publishes, or
-erases. `ObjectStoreRegistry` (so
-the S3, GCS and Azure Blob registries), the in-memory registry and the local-filesystem registry report; the registry
-conformance suite holds a registry that sets the flag to the cases above, among them N writers racing one write with
-one body, which must report tokens no loser shares with the row. **A registry that wraps or extends another and
-overrides `create` or `compareAndSwap` either passes `options` through to the write it forwards, or sets
-`reportsWriteTokens` to `false`.** One that does neither reads every write of its own that landed after an error or a
-lost answer as not its own (`superseded`), and deletes nothing. A registry that sets the flag to `false`, or leaves it
-off, is settled by the object: the publish reads the footer of the object under the pointer, which names bytes and not
-the writer, so another load's identical object under the number can pass for the publish's own.
+**A registry can tell a writer which row writes are its own.** A load, an erasure's rewrite and every other publish that
+meets a conflict, or a write that got no answer, has to decide whether its own write landed, and the row's `pointerId`
+(the token of the write that last set the pointer) answers it, if the writer knows the tokens of the writes it sent. A
+registry that reports them says so with `reportsWriteTokens: true` on the driver (a getter or a field), and calls the
+`onToken` function of the `RegistryWriteOptions` it is handed, once for each `create` and `compareAndSwap` it sends,
+with the token that write carries, **before it sends the request**: a write that gets no answer may still land, and its
+token has to be known by then. A publish relies on the report coming first, both ways. A write that faults after its
+report may have landed, and [is settled by reading the row](correctness.md#row-write-settled). A `TransientError` before
+any report is taken for a fault before sending, such as the driver's own read of the row: the publish throws it at once,
+with no read of the row and no fresh write. So nothing that can land is sent before the report, a client's own resend
+included. A write sent again with a new token reports it; one that repeats the same body repeats the token already
+reported. The token reported is the one the write records, so a write that lands leaves the row's `token` equal to it,
+and its `pointerId` too when the write names a resolved field; a write that does not land leaves no row carrying it.
+**The token is unique to that write attempt, also against another writer racing the same version**: a version counter
+alone is not enough, since a loser's write would then pass for the winner's. The writer counts a write as its own if and
+only if the row's `pointerId` is one of the tokens it was told, which is equality only, so it needs no read of the
+object and cannot mistake another writer's write of the same ids for its own. A `pointerId` that is not one is another
+writer's write, or the writer's own write that landed and was then followed, before the writer read the row again, by a
+write that renews the row's `pointerId` over it: an erasure's renewal, or a rollback back onto the generation after a
+publish or another rollback moved the pointer off it. The writer [cannot tell the two
+apart](correctness.md#superseded-over-own-generation), reports none published though its generation may be current, and
+deletes nothing, and a re-run publishes, or erases. `ObjectStoreRegistry` (so the S3, GCS and Azure Blob registries),
+the in-memory registry and the local-filesystem registry report; the registry conformance suite holds a registry that
+sets the flag to the cases above, among them N writers racing one write with one body, which must report tokens no loser
+shares with the row. **A registry that wraps or extends another and overrides `create` or `compareAndSwap` either passes
+`options` through to the write it forwards, or sets `reportsWriteTokens` to `false`.** One that does neither reads a
+write of its own that landed and then met a conflict as not its own (`superseded`), and takes every `TransientError` of
+its writes, a throttle and a lost answer alike, for a fault before sending: the publish throws it at once, with no read
+of the row and no fresh write. Either way it deletes nothing. A registry that sets the flag to `false`, or leaves it
+off, is settled by the object: the publish reads the footer of the object under the pointer, which carries the write
+identity its writer drew, so another load's object under the number, of the same ids or not, does not pass for the
+publish's own (an object whose identity field is all zero is the exception).
 
 **How the store treats your driver's errors.** Throw `TransientError` for your backend's retryable faults: the
 store's read retry rides them out, and a write's caller can tell them from a deterministic failure. A registry's `get`
@@ -1013,15 +1083,15 @@ is held to the same rule. A pointer refresh rides out only a `TransientError`, s
 plain `Error` for an outage makes the read that meets it fail. The store wraps the source it reads through, a
 `StorageChunkSource` you pass as `storage` included, so do not wrap one before handing it over: that multiplies each
 read's attempts. A call of your own is yours to retry: loop over it, and back off before the next attempt when
-`isTransientError(err)` is true.
+`errorKind(err) === 'TransientError'`.
 
 ### Resilience (the store wires this by default)
 
 | Symbol | What it does |
 |---|---|
-| `DEFAULT_RETRY_POLICY` · `RetryPolicy` | the defaults (4 attempts, 50 ms base, ×2, 2 s cap, full jitter) the store's `retry` option overrides a field at a time. The retry primitive, `withRetry`, and the read-source wrapper the store builds, `RetryingStorageChunkSource`, are on `@cloudbitmaps/core`: see the [flavor-author kit](#flavor-author-kit-cloudbitmapscore) |
+| `RetryPolicy` | from `@cloudbitmaps/roaring`: the five fields the store's `retry` option overrides a field at a time. The defaults are 4 attempts, a 50 ms base delay, ×2, a 2 s cap and full jitter. The retry primitive, `withRetry`, the default policy and the read-source wrapper the store builds, `RetryingStorageChunkSource`, are internal to the engine |
 
-No write goes through the read retry. A conditional put or compare-and-swap that lands and then loses its response
+The search `subjectReport` and `eraseSubject` make under a destroyed segment, its listing included, is under the read retry. No write goes through the read retry. A conditional put or compare-and-swap that lands and then loses its response
 would, replayed blindly, find its own write already there and report it as a conflict, so a fault the drivers and the
 publish do not settle reaches the caller as a `TransientError`. So does a fault on the store's direct registry and
 bucket reads (`exists`, `segments`, `generations`, `getRetention`, and the registry scan `subjectReport`,
@@ -1029,19 +1099,21 @@ bucket reads (`exists`, `segments`, `generations`, `getRetention`, and the regis
 `report.errored`, not thrown. To retry a write that reached you, re-run the call.
 A load settles one outcome itself: when its registry write ends without an answer, it reads the row, reports a write
 that landed as `published: true`, sends a fresh compare-and-swap (at most three) when the row is unchanged, and
-otherwise throws the registry's `TransientError` and deletes nothing.
+otherwise throws the registry's `TransientError` and deletes nothing. The lifecycle helpers read back their row or object too and report a write that landed as landed
+([what each settles](correctness.md#settle-by-read-back)); a rollback's swap, after a conflict that changed only
+the row's leases, is sent again, and after no answer it is not.
 [Reliability](production.md#reliability-retries-backoff--timeouts) says how, and how to tell whether an attempt landed.
 
 ### Crypto seams
 
 | Symbol | What it does |
 |---|---|
-| `NodeAead` · `Aead` · `AeadSealed` · `WrappedDek` · `CrbmCrypto` · `aadFor` | the AES-256-GCM implementation + the crypto interfaces the `.crbm` reader/writer use. An **`Aead` implementation is handed** the associated data and never builds it. A **`CrbmCrypto` caller does** — it is the `{ aead, aadFor }` pair that `CrbmReader.open` takes, so tooling reading an *encrypted* archive builds one with `aadFor(ref, generation, scope)`, which binds each chunk, the index and the metadata section (scope `'metadata'`) to `(segment, generation)` |
-| `EraseDeps` | `{ registry }` — deps for the free-function crypto-shred (`destroySegment` / `eraseNamespace`) |
+| `Aead` · `AeadSealed` · `WrappedDek` | from `@cloudbitmaps/core/driver-kit`: the cipher a keystore hands back for a segment's key, what it seals, and the wrapped key a registry row stores. An **`Aead` implementation is handed** the associated data and never builds it; the AES-256-GCM implementation the store uses and the associated-data layout are internal, and [the format reference](../format.md#8-encryption-at-rest) specifies the layout for a reader of your own |
+| `EraseDeps` | from `@cloudbitmaps/roaring`: `{ registry }` — deps for the free-function crypto-shred (`destroySegment` / `eraseNamespace`) |
 
 ### Low-level ports & capabilities (driver-author typing)
 
-`StorageCaps` (`conditionalDelete?` included, see the [driver kit](#driver-kit--what-you-need-to-implement-a-driver)) ·
+From `@cloudbitmaps/core/driver-kit`: `StorageCaps` (`conditionalDelete?` included, see the [driver kit](#driver-kit--what-you-need-to-implement-a-driver)) ·
 `TailRead` · `StorageDeleteOptions` · `RegCaps` · `ChunkRef` · `GenKey` · `RegistryRecord` (every row carries `token` and `pointerId`; see the
 [driver kit](#driver-kit--what-you-need-to-implement-a-driver)) · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` ·
 `RegistryStatus` (`'active' | 'destroyed'`) · `GovernanceMeta` · `SegmentSize` · `RegistrySummary`
@@ -1061,18 +1133,18 @@ missing or invalid environment variable with a `ValidationError` naming the vari
 
 | Error | Fires when | What to do | Retry? |
 |---|---|---|---|
-| `ValidationError` | your input is malformed — a bad id, an illegal segment name, an out-of-range option; or a bucket or container that does not exist, which the cloud drivers report with it (S3 excepted for a zero-length tail), naming the bucket and keeping the service's error as its `cause`. Most are raised **before any storage call**; an out-of-range read and a missing bucket are found by the call itself | fix the call (for a missing bucket: the name, and the region, endpoint, project or account of the client) | no — deterministic |
+| `ValidationError` | your input is malformed — a bad id, an illegal segment name, an out-of-range option; or a bucket or container that does not exist, which the cloud drivers report with it (S3 excepted for a zero-length tail), naming the bucket and keeping the service's error as its `cause`; a load, or an `*Into` or `materializeMany` onto a cleartext segment, on a store built with `encryption: { required: true }` (a message that begins `requireEncryption:`). Most are raised **before any storage call**; an out-of-range read and a missing bucket are found by the call itself | fix the call (for a missing bucket: the name, and the region, endpoint, project or account of the client) | no — deterministic |
 | `WriteConflictError` | a write-once generation number was claimed twice, a registry compare-and-swap lost every retry, or generation collection found the segment re-created underneath it (the name now belongs to a different segment) | re-read the pointer and re-derive: re-run the operation (a load takes a fresh generation number) | no — but the *operation* is safe to re-run |
 | `IntegrityError` | bytes from storage are corrupt, oversized, fail a checksum, or fail AEAD authentication; or a registry row is not one the library wrote — not valid JSON, an envelope or record field it does not declare, no `schemaVersion`, a `status` other than `active` or `destroyed`, a token or a `pointerId` in no form a shipped registry writes (or a `pointerId` of another incarnation than the row's token, or written after it), a summary without the fingerprint of its object or its `tailBytes`, a malformed `knownGens`, or a segment or namespace other than the one whose key or file it sits under (a row copied to another name) | **investigate** — this says "this data is corrupt", not "try again". It names the chunk, or the row's key. Re-loading the segment from source repairs a generation. A bad row fails its own `get` **and every `list()` that reaches it** — its namespace's, and every unscoped one — so it stops `segments()`, the sweeps, the subject scans and `checkConsistency` across the fleet until the object is restored to a valid row or deleted | no |
-| `NotFoundError` | an object or row the caller named does not exist. Every backend, the in-memory one included, throws it for a generation object that is not there; a registry `get` of a missing row returns `null` instead. A read also throws it for an object under the generation's number that is another object than the row's summary names: it is refused as a missing one is, and not served | usually the library handles it internally (a swept generation, or a number taken again, heals forward). Reaching you means the pointer names an object that is *permanently* absent, or one the row does not name — a torn restore. `checkConsistency({ summaries: true })` finds both. See [disaster recovery](disaster-recovery.md). A load, an erasure or a collection also raises it when another writer, a rollback as a rule, moved the pointer onto a generation the call had just deleted, and the row still named it, with no object under it, when the call read it again after a wait: the message names the generation. Check `store.generations(ref)` or `checkConsistency()` first: a rollback that found its target gone puts the pointer back itself, and only while the pointer still names a missing object is a rollback to a generation still in the bucket the fix ([a rollback that races a collection](loading.md#a-rollback-that-races-a-collection)) | no |
+| `NotFoundError` | an object or row the caller named does not exist. Every backend, the in-memory one included, throws it for a generation object that is not there; a registry `get` of a missing row returns `null` instead. A read also throws it for an object under the generation's number that is another object than the row's summary names: it is refused as a missing one is, and not served | usually the library handles it internally (a swept generation, or a number taken again, heals forward). Reaching you means the pointer names an object that is *permanently* absent, or one the row does not name — a torn restore. `checkConsistency({ summaries: true })` finds both. See [disaster recovery](disaster-recovery.md). A load, an erasure or a collection also raises it when another writer, a rollback as a rule, moved the pointer onto a generation the call had just deleted, and the row still named it, with no object under it, when the call read it again after a wait: the message names the generation. Check `store.generations(ref)` or `checkConsistency()` first: a rollback that found its target gone puts the pointer back itself, and only while the pointer still names a missing object is a rollback to a generation still in the bucket the fix ([a rollback that races a collection](correctness.md#a-rollback-that-races-a-collection)) | no |
 | `UnsupportedError` | (a) the bytes are well-formed but this build cannot read them — an unknown `.crbm` major version, or a registry row with a `schemaVersion` other than 5 (a row stamped 1 to 4 is refused, as one stamped above 5 is); or (b) this store's wiring cannot perform the operation, e.g. a lifecycle helper on a store built without a backend, or a registry of your own that returns rows without a `pointerId` | wire the store with what the operation needs, or upgrade the library; for a row of an earlier schema, move the bucket's segments to a new prefix as the [CHANGELOG](../../CHANGELOG.md) says | no |
 | `StaleOperandError` | an operand a `materializeMany` call relied on changed while it ran: an operand an output subtracts changed before the publishes: its row or its object is no longer the pinned one (another generation, the name deleted and created again, or the number taken again by other bytes), `reason: 'moved'`; or an erasure ran in the store after a call with a feed began, `reason: 'erased'`. Carries `code: 'stale-operand'`, `operand` (its name in the call) and `reason` | run the call again against the current operand, or, for `'erased'`, with a feed read after the erasure | no — deterministic; the outputs that excluded it, or that were fed, were not published |
 | `CapabilityError` | the storage you passed cannot meet a capability the store requires — a storage without range reads (one of your own; the five backends all serve them), or a keystore or `encryption.required: true` on a store built on a bare `IStorageDriver` instead of a backend, which has no registry. Raised **fail-fast at construction**, never mid-operation | pass a backend, or a storage that supports range reads | no |
-| `BudgetExceededError` | the operation would pass one of its per-call limits: the request budget (`budget`, the denial-of-wallet cap on backend requests for one call), `maxBufferedBytes`, the memory ceiling of `materializeMany`, or `maxScanSegments`, the registry rows a scan may hold resident. It is refused before fanning out, except where a call grows past a limit part way: an `iterate` or a combine that plans again after a segment moved throws it at that key, and a `materializeMany` that refuses a regrouped run, or a pass that buffers more than `maxBufferedBytes`, gives it as those outputs' results, after earlier groups published. `eraseSubject` throws it only from its scan: a segment that runs the budget out while its generations are opened is listed in the ledger with `erased: false` and an `error:` note, and the call carries on. Its message states the limit and, when the call knew it before fanning out, the projected count; a scan abandoned at the limit says only "more than" the limit. The error has no fields for either, and carries no data | narrow the operation; for a request count, raise `budget` or set `budget: false`, and for `maxBufferedBytes` or `maxScanSegments`, raise that option, which `budget: false` does not lift (`store.checkConsistency` takes none: run `runConsistencyCheck` with `maxScanSegments`). For an `eraseSubject` ledger entry with a budget note, run it again with a higher `budget`. If it fires on a normal call, something is wider than you think | no — refused by policy, not by luck |
-| `KeyUnavailableError` | an encrypted segment's DEK cannot be unwrapped: the keystore holds none of the KEKs its wrappings reference — never configured, rotated away without keeping the old key, or lost. A `rollback` above the pointer of an encrypted segment also throws it when it has no key to open its target (no keystore, or one that holds none of the key's KEKs or one that does not unwrap it: the message says which), and moves nothing; a key service that did not answer in time reaches you as `TransientError` instead, a timeout as its `cause` | restore the KEK. **Without it the data is unreadable**, which is what crypto-shred relies on. For the rollback, run it on a store whose keystore opens the segment's key | no |
+| `BudgetExceededError` | the operation would pass one of its per-call limits: the request budget (`budget`, the denial-of-wallet cap on backend requests for one call), `maxBufferedBytes`, the memory ceiling of `materializeMany`, or `maxScanSegments`, the registry rows a scan may hold resident. It is refused before fanning out, except where a call grows past a limit part way: an `iterate` or a combine that plans again after a segment moved throws it at that key, and a `materializeMany` that refuses a regrouped run, or a pass that buffers more than `maxBufferedBytes`, gives it as those outputs' results, after earlier groups published. `subjectReport` can also throw it while it opens a destroyed segment's objects. `eraseSubject` throws it only from its scan: a segment that runs the budget out while its generations are opened is listed in the ledger with `erased: false` and an `error:` note, and the call carries on. It carries an option name and two numbers, and no data: `option`, the option to raise (`'budget.maxRequests'`, `'maxBufferedBytes'` or `'maxScanSegments'`); `limit`, the bound in force; and `spent`, what the call had reached, which means a different thing for each option. For `'budget.maxRequests'` it is the requests a plan needs, which raising the budget to it lets through; an enumeration stopped at the bound (`subjectReport`, `eraseSubject`'s scan), and a `subjectReport` refused while it searches a destroyed segment, report `limit + 1`, a lower bound, so raising the budget to it can be refused again. For `'maxBufferedBytes'` it is a lower bound: what the call held plus what it asked for when refused, so raising the limit to it can be refused again; only the per-output refusal, whose message says "raise maxBufferedBytes to at least N", names a figure that lets that output through. For `'maxScanSegments'` it is `limit + 1`, a lower bound: the scan stops at the first row past the bound (for the retention sweep's due-index scan, the first pointer, unread, which may be stale). Its message states the same limit, and "more than" it for an abandoned scan | narrow the operation; for a request count, raise `budget` or set `budget: false`, and for `maxBufferedBytes` or `maxScanSegments`, raise that option, which `budget: false` does not lift (`store.checkConsistency` takes `maxScanSegments`, like `retireExpired`, or narrow it with `namespace`). For an `eraseSubject` ledger entry with a budget note, run it again with a higher `budget`. If it fires on a normal call, something is wider than you think | no — refused by policy, not by luck |
+| `KeyUnavailableError` | an encrypted segment's DEK cannot be unwrapped: the keystore holds none of the KEKs its wrappings reference — never configured, rotated away without keeping the old key, or lost. A `rollback` above the pointer of an encrypted segment also throws it when it has no key to open its target (no keystore, or one that holds none of the key's KEKs or one that does not unwrap it: the message says which), and moves nothing; a key service that did not answer in time reaches you as `TransientError` instead, a timeout as its `cause`. It is also thrown, with a message that begins `requireEncryption:`, by a read of a cleartext segment on a store built with `encryption: { required: true }`: `has`, `count`, `iterate`, `stat`, `pin`, an `intersect` or an `*Into` or `materializeMany` operand, and `subjectReport`, and `eraseSubject` records it in a ledger note | restore the KEK. **Without it the data is unreadable**, which is what crypto-shred relies on. For the rollback, run it on a store whose keystore opens the segment's key. For `requireEncryption:`, there is no key to restore: encrypt the segment (load it again through a keystore into a new segment) or read it from a store built without `required` | no |
 | `LeaseExpiredError` | a read of a leased pin came after its lease ended, by `leaseUntil` or by `release()`: at every read site of the handle, including a leased handle used as an operand or an `exclude` of a combine, or as the target of an `*Into`. It carries `until` and `reason` (`'expired'` or `'released'`), and is thrown whether or not the object is still stored: a leased handle never reads empty | take a new lease (a new `pin({ leaseUntil })`) for work that outlasts it | no |
 | `LeaseLimitError` | the segment already has 64 live leases, the most one row records; nothing was written | release a lease, wait for one to end, or take one lease per job and share its handle | no |
-| `TransientError` | a transient fault your backend classified (from its storage or registry) — throttling, a 5xx, a connection reset. The raw SDK error is preserved in `cause`, except on a read `readTimeoutMs` cut off, which has none and says `timed out after N ms` | from a read of segment data, the retry layer already retried it, and reaching you means it kept failing. From a write, it is a fault the drivers and the publish did not settle (a throttled S3 or GCS object is sent again, and a load settles an unanswered registry write by reading the row), and from a direct registry or bucket read it was not retried: re-run the call. For a `load`, once the first attempt has settled, the re-run publishes whether or not that attempt landed; to know whether it did, check `store.generations(ref)` rather than replay the request. One thrown by a load's registry write has deleted nothing, and its object may still be published. One thrown by the collection after the publish comes after a landed publish: the load is current, and only the removal of older generations did not finish ([Resilience](#resilience-the-store-wires-this-by-default), [what a throttled load leaves behind](loading.md#when-a-write-is-throttled-or-gets-no-answer), [what throws instead](loading.md#when-a-load-is-refused)) | **yes** — the only class the retry layer retries |
+| `TransientError` | a transient fault your backend classified (from its storage or registry) — throttling, a 5xx, a connection reset. The raw SDK error is preserved in `cause`, except on a read `readTimeoutMs` cut off, which has none and says `timed out after N ms` | from a read of segment data, the retry layer already retried it, and reaching you means it kept failing. From a write, it is a fault the drivers and the call did not settle; it may still have landed when the read-back failed too, a delete landed after its check, or the registry reports no write tokens (a [throttled S3 or GCS object](correctness.md#object-write-resent) is sent again, and every write settles an unanswered registry write or delete by reading back its row or its object: [what each settles](correctness.md#settle-by-read-back)), and from a direct registry or bucket read it was not retried: re-run the call. For a `load`, once the first attempt has settled, the re-run publishes whether or not that attempt landed; to know whether it did, check `store.generations(ref)` rather than replay the request. One thrown by a load's registry write has deleted nothing, and its object may still be published. One thrown by the collection after the publish comes after a landed publish: the load is current, and only the removal of older generations did not finish ([Resilience](#resilience-the-store-wires-this-by-default), [what a throttled load leaves behind](correctness.md#when-a-write-is-throttled-or-gets-no-answer), [what throws instead](correctness.md#when-a-load-is-refused)) | **yes** — the only class the retry layer retries |
 
 Two things worth knowing:
 
@@ -1082,12 +1154,17 @@ Two things worth knowing:
   ids, `$metadata`). The library's own `message` is identifier-only and safe to log; serializing the whole error
   *chain* includes that metadata.
 
-**Bundle-safe predicates**, one for every error class: `isCloudRoaringError` · `isValidationError` ·
-`isWriteConflictError` · `isIntegrityError` · `isNotFoundError` · `isTransientError` · `isUnsupportedError` ·
-`isCapabilityError` · `isBudgetExceededError` · `isKeyUnavailableError` · `isLeaseExpiredError` · `isLeaseLimitError` ·
-`isStaleOperandError`. Each names the library's own class by its name, so an application's subclass of one (`class
-TenantRefused extends ValidationError`) is not matched by it; `isCloudRoaringError` and `isTransientError` match by brand,
-and do match such a subclass.
+**`errorKind(err)`** names which error class `err` is, or returns `undefined` when it is none of ours. It returns an
+`ErrorKind`, the class's name: `'CloudRoaringError'` · `'ValidationError'` · `'WriteConflictError'` ·
+`'IntegrityError'` · `'NotFoundError'` · `'TransientError'` · `'UnsupportedError'` · `'CapabilityError'` ·
+`'BudgetExceededError'` · `'KeyUnavailableError'` · `'LeaseExpiredError'` · `'LeaseLimitError'` ·
+`'StaleOperandError'`. Test for one with `errorKind(err) === 'ValidationError'`, and for any of ours with
+`errorKind(err) !== undefined`. An application's subclass of one (`class TenantRefused extends ValidationError`)
+returns `'CloudRoaringError'`, since the kind is the library's own class by its name; a subclass of `TransientError`
+returns `'TransientError'`, which is matched by brand. An error cloned out of a worker has lost its brand and returns
+`undefined`. What it gives up against `instanceof` is type narrowing: `errorKind` returns a name, not a type guard, so
+narrow with `instanceof` on an ordinary install, or with a cast after the check. It is exported from
+`@cloudbitmaps/roaring` and from `@cloudbitmaps/core/driver-kit`.
 
 **On an ordinary install, `instanceof` holds everywhere** — across `@cloudbitmaps/roaring`, the backend
 packages and `@cloudbitmaps/core` itself. Every package is published with `@cloudbitmaps/core` left
@@ -1095,21 +1172,21 @@ packages and `@cloudbitmaps/core` itself. Every package is published with `@clou
 `core.ValidationError` and the class `@cloudbitmaps/s3` throws are the same object. Catch them
 however you normally would.
 
-Reach for the predicates where that stops being true, which is not something the library can control:
+Reach for `errorKind` where that stops being true, which is not something the library can control:
 
 - a bundler that inlines `@cloudbitmaps/core` into two separate outputs;
 - two copies of core resolved side by side in one tree, which npm and pnpm will both do;
 - an error crossing a `vm` realm or an iframe.
 
-Each predicate matches a `Symbol.for` brand plus the runtime `name`, and a `Symbol.for` key is the same
-symbol in every copy and every realm, where a class object is not. So the predicates hold in all three cases,
+`errorKind` reads a `Symbol.for` brand plus the runtime `name`, and a `Symbol.for` key is the same
+symbol in every copy and every realm, where a class object is not. So it holds in all three cases,
 for copies of core that carry the same brand, as every package of one release does, and `instanceof` does not.
 An error posted from a `worker_threads` worker is cloned into a plain `Error` that keeps its message but neither
 its class nor its brand, so neither holds there: send the error's `name` with it if the receiver must tell errors
 apart. The failure is silent — a `catch` that stops matching just falls through — which
-is why library code that cannot see how it will be bundled should prefer them by default. `pnpm smoke`
-asserts both halves on every build: that the shared copy really is shared, and that the predicates classify
-an error thrown by one package and caught in another.
+is why library code that cannot see how it will be bundled should prefer it by default. `pnpm smoke`
+asserts both halves on every build: that the shared copy really is shared, and that `errorKind`, from the flavor and
+from driver-kit, classifies an error thrown by one package and caught in another.
 
 ---
 
@@ -1118,64 +1195,33 @@ an error thrown by one package and caught in another.
 Every export, by entry point. This section is the completeness anchor the sync test checks against: each entry's
 names sit under that entry's heading, and a name listed under the wrong one fails it.
 
-`@cloudbitmaps/roaring` exports, by name, what an application uses: the store's verbs and their types, the errors,
-the backends' shared types, and the constants and helpers a user calls. `@cloudbitmaps/core`'s main entry exports
-all of that too, plus what only a flavor or driver author needs, so its section lists only the names the flavor
-does not re-export. A driver author told elsewhere on this page to import `Token`, `RegistryRecord` or
-`segmentKey` from core will find each one there.
+`@cloudbitmaps/roaring` exports, by name, what an application uses: the store, its backends, the types its signatures
+name, the errors and the helpers a user calls, and nothing else. The main entry of `@cloudbitmaps/core` and its `/node` subpath are internal, outside the stability promise, and are not indexed here; the
+driver contracts, the ports the store's signatures stop at among them, are under `@cloudbitmaps/core/driver-kit`, their one home.
 
 ### `@cloudbitmaps/roaring` — values
 
-`CloudRoaring` · `Segment` · `deserializePortable` · `MemoryStorage` · `LocalFsStorage` · `CrbmStorageChunkSource` ·
-`destroySegment` · `eraseNamespace` · `InProcessKeystore` · `NodeAead` · `aadFor` ·
-`readRetentionPolicy` · `MIN_EXPIRES_AT_MS` ·
-`excludingReservedRows` · `DEFAULT_RETRY_POLICY` ·
-`CrbmReader` · `BufferReader` ·
+`CloudRoaring` · `Segment` · `deserializePortable` · `MemoryStorage` · `LocalFsStorage` ·
+`destroySegment` · `eraseNamespace` · `InProcessKeystore` · `readRetentionPolicy` · `excludingReservedRows` ·
 `CountingMetricsSink` · `RecordingAuditSink` · `CloudRoaringError` ·
 `ValidationError` · `WriteConflictError` · `IntegrityError` · `NotFoundError` · `UnsupportedError` ·
 `CapabilityError` · `TransientError` · `KeyUnavailableError` · `BudgetExceededError` ·
-`LeaseExpiredError` · `LeaseLimitError` · `StaleOperandError` · `LEASE_SKEW_MS` · `MAX_LEASE_MS` · `MAX_LEASES_PER_SEGMENT` ·
-`isCloudRoaringError` · `isWriteConflictError` · `isTransientError` · `isNotFoundError` · `isIntegrityError`
-· `isValidationError` · `isLeaseExpiredError` · `isLeaseLimitError` · `isStaleOperandError` · `isUnsupportedError`
-· `isCapabilityError` · `isBudgetExceededError` · `isKeyUnavailableError`
+`LeaseExpiredError` · `LeaseLimitError` · `StaleOperandError` · `errorKind`
 
 ### `@cloudbitmaps/roaring` — types
 
 `CloudRoaringOptions` · `CacheOptions` · `EncryptionOptions` · `RetryOptions` · `SeamOptions` ·
 `SegmentOptions` · `SubjectReport` · `SubjectSegmentRef` · `SubjectErasureEntry` · `EraseSubjectResult` ·
-`MaterializeResult` · `MaterializeRefusal` · `Expr` · `MaterializeManyOptions` · `MaterializeManyDryRunOptions` · `MaterializeManyDryRun` · `MaterializeDryRunResult` · `MaterializeManyDryRunOutcome` · `MaterializeManyOutput` · `MaterializeManyFeed` · `MaterializeManyFeedRecord` · `MaterializeManyOutcome` · `MaterializeManyRun` · `MaterializeManyStats` · `MaterializeManyOperandStats` · `MaterializeManyOutputStats` · `BaseCombineOptions` · `CombineOptions` · `MaterializeOptions`
-· `AndNotIntoOptions` · `IdIterator` · `IdRange` · `IdStream` · `LoadInput` · `PortableBitmap` · `LoadOptions` · `LoadGuard`
-· `LoadResult` · `LoadRefusal` · `GenerationEntry` · `RollbackResult` · `SegmentInfo` · `SegmentStat` · `PinAt`
-· `CrbmStorageChunkSourceOptions` · `PinOptions` · `Lease` · `LeaseEntry` ·
+`MaterializeResult` · `MaterializeRefusal` · `Expr` · `MaterializeManyOptions` · `MaterializeManyDryRunOptions` · `MaterializeManyDryRun` · `MaterializeDryRunResult` · `MaterializeManyDryRunOutcome` · `MaterializeManyOutput` · `MaterializeManyFeed` · `MaterializeManyFeedRecord` · `MaterializeManyOutcome` · `MaterializeManyRun` · `MaterializeManyStats` · `MaterializeManyOperandStats` · `MaterializeManyOutputStats` · `CombineOptions`
+· `IdIterator` · `IdStream` · `LoadInput` · `PortableBitmap` · `ReadonlyBitmap` · `LoadOptions` · `LoadGuard`
+· `LoadResult` · `LoadRefusal` · `GenerationEntry` · `GenerationMetadata` · `RollbackResult` · `SegmentInfo` · `SegmentStat` · `PinAt`
+· `PinOptions` · `Lease` · `PinnedAt` · `SegmentRef` ·
 `MemoryStorageOptions` · `LocalFsStorageOptions` · `ExportFormat` · `ExportSink` · `ExportWriter` · `ExportOptions` ·
-`ExportedSegment` · `ExportFailure` · `ExportSkipped` · `ExportManifest` · `IStorageDriver` · `IRegistryDriver` ·
-`StorageBackend` · `StorageChunkSource` · `PinnedAt` · `PinnedObject` · `SegmentRef` · `ChunkRef` · `GenKey` · `StorageCaps`
-· `TailRead` · `StorageDeleteOptions` · `RegCaps` · `RegistryRecord` · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` · `RegistryStatus` · `GovernanceMeta`
-· `RegistrySummary` · `ClearRegistrySummary` · `SealedRegistrySummary` · `KnownGeneration` · `GenerationMetadata`
-· `SegmentSize` · `IKeystore` · `Aead` · `AeadSealed` · `WrappedDek` · `CrbmCrypto` ·
+`ExportedSegment` · `ExportFailure` · `ExportSkipped` · `ExportManifest` ·
 `InProcessKeystoreOptions` · `EraseDeps` · `DestroyResult` · `DropResult` · `RetentionPolicy` ·
-`SetRetentionResult` · `RetireExpiredOptions` · `RetireExpiredResult` · `RetireEntry` ·
-`RetryPolicy` · `CrbmReaderOptions` · `BlobReader` · `BlobSink` ·
+`SetRetentionResult` · `RetireExpiredOptions` · `RetireExpiredResult` · `RetireEntry` · `RetryPolicy` ·
 `IMetricsSink` · `MetricEvent` · `MetricOpName` · `MetricsSnapshot` · `IAuditSink` · `AuditEvent` · `Clock` ·
-`Rng` · `Budget` · `BudgetOption` · `ConsistencyReport` · `ConsistencyIssue` · `ConsistencyErrorEntry` ·
-`CodecInterface` · `CodecBitmap` · `EncodedChunk` · `Token`
-
-### `@cloudbitmaps/core` — only on core
-
-What a flavor or driver author imports from `@cloudbitmaps/core` and an application does not get from
-`@cloudbitmaps/roaring`. The [flavor-author kit](#flavor-author-kit-cloudbitmapscore) and [the standalone forms of
-the store's methods](#the-standalone-forms-of-the-stores-methods) say what each is for. Every other name in
-`@cloudbitmaps/core`'s main entry is in the two `@cloudbitmaps/roaring` sections above.
-
-Values: `SegmentEngine` · `BoundedLru` · `safeMetrics` · `NOOP_METRICS` · `splitId` ·
-`mapWithConcurrency` · `resolveBudget` · `resolvePerOpBudget` · `checkBudget` · `collectWithinBudget` ·
-`DEFAULT_BUDGET` · `segmentKey` · `isStorageBackend` · `PinnedStorageChunkSource` · `withRetry` ·
-`RetryingStorageChunkSource` · `decodeSerialized` · `loadSegment` · `loadSegmentChunks` · `judgeLoad` · `compileCombineMany` · `rebindCombineMany` · `runCombineMany` · `listGenerations` · `rollbackSegment` · `segmentExists` ·
-`listSegments` · `eraseIdFromSegment` · `dropSegment` · `runConsistencyCheck` · `runExport` · `takeLease` · `releaseLease` ·
-`setSegmentRetention` · `getSegmentRetention` · `clearSegmentRetention` · `retireExpired`
-
-Types: `EngineDeps` · `EngineCombineOptions` · `SegmentReader` · `RetryDeps` · `RetryingOptions` · `LoadDeps` · `LoadJudgement` · `GuardRefusal` ·
-`CombineExpr` · `CombineManyDeps` · `CombineManyFeed` · `CombineManyFeedRecord` · `CombineManyOperand` · `CombineManyOperandStats` · `CombineManyOutcome` · `CombineManyOutput` · `CombineManyOutputStats` · `CombineManyRequest` · `CombineManyRun` · `CombineManyStats` · `CombineManyWrite` · `CompiledCombineMany` · `GenerationListDeps` · `GenerationSummary` · `PinLease` · `LeaseDeps` · `LeaseTake` · `TakenLease` · `ChunkRead` · `ReadChunksOptions` · `EraseIdDeps` · `EraseIdResult` · `RetentionDeps` · `DropDeps` · `Entropy`
+`Rng` · `Entropy` · `Budget` · `BudgetOption` · `ErrorKind` · `ConsistencyReport` · `ConsistencyIssue` · `ConsistencyErrorEntry` · `PreflightResult` · `PreflightCheck`
 
 ### `@cloudbitmaps/core/driver-kit`
 
@@ -1184,9 +1230,21 @@ The contract a storage-driver package builds against — see
 not import these.
 
 Ports and the backend brand: `IStorageDriver` · `IRegistryDriver` · `StorageBackend` · `StorageCaps` ·
-`TailRead` · `StorageDeleteOptions` · `SegmentRef` · `GenKey` · `brandAsBackend` · `STORAGE_BACKEND`
+`TailRead` · `StorageDeleteOptions` · `SegmentRef` · `GenKey` · `LifecycleVerdict` · `brandAsBackend` ·
+`STORAGE_BACKEND`
 
-Metrics: `IMetricsSink` · `MetricEvent`
+The registry row and its writes: `RegistryRecord` · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` ·
+`RegCaps` · `Token` · `RegistryStatus` · `RegistrySummary` · `ClearRegistrySummary` · `SealedRegistrySummary` ·
+`KnownGeneration` · `LeaseEntry` · `GovernanceMeta` · `GenerationMetadata`
+
+The read-source port: `StorageChunkSource` · `ChunkRef` · `ChunkRead` · `ReadChunksOptions` · `SegmentSize` ·
+`GenerationSummary`
+
+The keystore port: `IKeystore` · `WrappedDek` · `Aead` · `AeadSealed`
+
+Seams: `Entropy`
+
+Metrics: `IMetricsSink` · `MetricEvent` · `MetricOpName`
 
 A row's `pointerId`: `RESOLVED_FIELDS` · `renewsPointer` · `renewPointer` · `pointerIdOf`
 
@@ -1196,28 +1254,26 @@ Object-store registry: `ObjectStoreRegistry` · `ObjectRegistryStore` · `Object
 Keys, paths and prefixes: `normalizeObjectPrefix` · `prefixPart` · `encodeNameForKey` · `namespaceKeyPart` ·
 `encodeNameForPath` · `namespacePathPart` · `storageObjectKey` · `segmentObjectPrefix` · `parseGenerationFromKey`
 
-Driver helpers: `refuseUnknownOptions` · `requirePositiveInt` · `requireBool` · `isTransportFault` · `toTransient` ·
+Driver helpers: `checkDeleteOptions` · `checkRegistryWriteOptions` · `refuseUnknownOptions` · `requirePositiveInt` · `requireBool` · `requireNonEmptyString` · `isTransportFault` · `toTransient` ·
 `concatBytes`
 
-Boundary helpers and errors: `validateSegmentRef` · `BlobSink` · `ValidationError` · `WriteConflictError` ·
-`NotFoundError` · `IntegrityError` · `TransientError` · `isValidationError` · `isWriteConflictError` ·
-`isNotFoundError` · `isIntegrityError` · `isTransientError`
+Boundary helpers and errors: `validateSegmentRef` · `BlobSink` · `CloudRoaringError` · `ValidationError` ·
+`WriteConflictError` · `NotFoundError` · `IntegrityError` · `TransientError` · `unsettledConflict` · `errorKind` ·
+`ErrorKind`
 
 ### `@cloudbitmaps/s3`
 
 `S3Storage` · `S3StorageOptions` — the backend, both halves in one bucket.
 
-Each conditional request the backend makes — the write-once `PutObject`, a multipart upload's `CompleteMultipartUpload`,
+Each of these conditional requests — the write-once `PutObject`, a multipart upload's `CompleteMultipartUpload`,
 the registry's create, compare-and-swap and tombstone, and with `conditionalDelete` the registry's `DeleteObject` under
-`If-Match` — is sent with the SDK's retry off for that request alone, whether
-the client is one you passed or one `S3Storage` built. Every other request keeps the client's retry. The registry's
-writes are sent once. A generation's object is sent again, at most three more times, after `503 SlowDown` (or any `503`)
-and nothing else, waiting a random time under 500 ms, then 1 s, then 2 s: it carries a random id in its user metadata
+`If-Match` — is [sent with the SDK's retry off for that request alone](correctness.md#sdk-retry), whether
+the client is one you passed or one `S3Storage` built. Every other request keeps the client's retry, the storage half's conditional `DeleteObject` (below) included. The registry's
+writes are sent once. A generation's object is sent again, at most three more times, after `503 SlowDown` (or any `503`) or
+a bare `429` (AWS S3 does not send one; some S3-compatible services do) and nothing else, waiting a random time under 500 ms, then 1 s, then 2 s ([why that is safe](correctness.md#object-write-resent)): it carries a random id in its user metadata
 (`x-amz-meta-cbwid`), and a precondition failure on a re-send, or an upload S3 no longer knows, reads it back, so an
 object with its own id is a success and any other a `WriteConflictError`; with nothing stored, a `409` or an unknown
-upload is an unknown outcome, a `TransientError`. A bare `429`, which AWS S3 does not send but some S3-compatible
-services do, is not retried and is not classified transient: it surfaces as the SDK's own error, so a layer that keys on
-`TransientError` will not retry it. A transient failure of a conditional write throws `TransientError`, and the write may
+upload is an unknown outcome, a `TransientError`. A transient failure of a conditional write throws `TransientError`, and the write may
 or may not have landed ([why](production.md#reliability-retries-backoff--timeouts)). The storage half's `DeleteObject` under `If-Match`, which with `conditionalDelete` deletes an erasure's holder only
 while it is the object the erasure read, keeps the client's retry: a copy that meets its own landed delete finds
 nothing, which is its success (a `412` on it is looked at with a `HeadObject` before it is called a conflict), and one
@@ -1279,7 +1335,7 @@ retry options. Every object carries a random id in its metadata, and a `412` on 
 meeting itself (a resumable upload's, or a single request's after a re-send) reads the stored object back, so an
 object that carries its own id is a success and any other a `WriteConflictError`
 ([why](production.md#reliability-retries-backoff--timeouts)). With `conditionalDelete`, the registry removes a row with
-a delete under `ifGenerationMatch`, which the SDK retries as it does any request with a precondition: a second copy can
+a delete under `ifGenerationMatch`, which [the SDK retries as it does any request with a precondition](correctness.md#sdk-retry): a second copy can
 remove nothing the first could not, and one that meets the first's landed delete is a 404, which the registry reads as
 a lost race and re-reads. With it the storage half deletes an erasure's holder under `ifGenerationMatch` too, the
 generation its tail read reported, and there a `404` is an absent object, a no-op, and a `412` is a conflict only while
@@ -1288,14 +1344,18 @@ the metadata still shows an object.
 ### `@cloudbitmaps/azure-blob`
 
 `AzureBlobStorage` · `AzureBlobStorageOptions` — the backend, both halves in one container. Give it a
-`containerClient`, or a `connectionString` + `container` and it builds one.
+`containerClient`, or a `connectionString` + `container` and it builds one. A `connectionString` that is empty, not a
+string or not one the Azure SDK can parse throws `ValidationError`, whose message never holds the string, since it
+carries the account key.
 
 Generations are write-once via `ifNoneMatch: '*'`. The registry lets an Azure deployment
 run on **one container alone**: compare-and-swap rides blob conditions (`ifNoneMatch: '*'` to create,
 `ifMatch: <etag>` to swap), so no second service is needed to hold the `currentGen` pointer. Every request goes
 through the client's retry policy, the conditional writes included. Each conditional write carries a random id in
 the blob's metadata, and a conflict reads the stored blob back, so a blob that carries its own id is a success and
-any other a `WriteConflictError` ([why](production.md#reliability-retries-backoff--timeouts)). The client's policy sends
+any other a `WriteConflictError`; for a registry row that read-back is not definitive, since a writer that swapped in over
+a write that landed makes it report a conflict, and a load or a rollback reads the row again
+([why](production.md#reliability-retries-backoff--timeouts)). The client's policy sends
 a write again after a `503 ServerBusy` or a `500 OperationTimedOut`, and a write that every try refused throws
 `TransientError`. A load's fresh compare-and-swap after an unanswered row write goes through that policy too, so a registry
 that never answers costs up to four times the policy's tries: about 16 s per write at the SDK's default schedule (it waits 0, 4 s, then 12 s between tries), so about 64 s for the four writes, plus up to 3.5 s of the publish's own waits (derived from that schedule, not measured). The registry removes a
@@ -1319,7 +1379,7 @@ Types: `CostReport` · `PricingProfile` · `RedisSizing` · `RedisNodeType` · `
   derives its entry list from every package's own `exports` map — so each package and each subpath it declares
   is covered, with no list to maintain — and asserts each exported name appears (backtick-wrapped) under **its own
   entry's heading** in the **"Complete export index"** section — so **adding an export without documenting it
-  breaks CI**. For core's main entry that is the names the flavor does not re-export. It runs in **both**
+  breaks CI**. Core's main entry and `/node` are internal and are skipped. It runs in **both**
   directions: a name listed under an entry that does not export it, or that nothing exports any more, also fails,
   so a removed export cannot leave a stale entry behind. Two limits worth knowing rather than over-trusting:
   neither direction looks *above* that section, so the descriptive tables earlier on this page are guarded by

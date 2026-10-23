@@ -17,26 +17,27 @@
  * ABOVE `currentGen`, where generation collection deliberately never looks (it deletes strictly below the
  * pointer), so a refused load deletes its own object before returning, while the segment's row is unchanged (or
  * differs only in its leases), gone or `destroyed`, or has key material when the load wrote cleartext. Under a row
- * that is gone or keyed, one read of the object's footer must match what the load wrote first, which keeps another
- * object, though not one with the same bytes: a re-created segment's load of the same cleartext ids writes those. Once
- * another write has otherwise changed the row, the object stays: its number may by then name another writer's object,
- * and a footer cannot tell that from this load's own when that writer loaded the same ids. It is an orphan until a
+ * that is gone or keyed, one read of the object's footer must match what the load wrote first: the footer carries the
+ * write identity this load drew, so it keeps another writer's object, a re-created segment's load of the same cleartext
+ * ids included. Once another write has otherwise changed the row, the object stays: its number may by then name another
+ * writer's object, and the decision there comes from the row. It is an orphan until a
  * later load's collection takes it, and until then a rollback onto it is refused unless `allowUnknown` is passed, since the
  * row never recorded it.
  */
-import { requireFiniteNumber, requireInteger } from './check';
+import { checkRequireEncryption, requireFiniteNumber, requireInteger } from './check';
 import { type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField } from './token';
 import { type CodecBitmap, type CodecInterface, requireCodec } from './codec';
 import { bulkLoadAhead, cleartextUnderRequiredEncryption } from './bulk-load';
+import { requireEntropy } from './crbm-write';
 import { provenObject, openGenerationReader, provesOwnObject } from './crbm-open';
 import { readSeed, wantsSeed } from './ledger-seed';
 import { footerCrcOf } from './crbm/fingerprint';
 import { publishGenerationKept, type PublishResult } from './publish';
-import type { Clock, Rng } from './determinism';
+import type { Clock, Entropy, Rng } from './determinism';
 import { heldGenerations, onlyLeasesDiffer } from './leases';
 import { aadFor } from './crypto';
-import type { Aead, CrbmCrypto, IKeystore } from './crypto';
+import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import {
   KeyUnavailableError,
   ValidationError,
@@ -51,7 +52,14 @@ import {
   pointerOnDeletedError,
   watchDeletes,
 } from './generation-gc';
-import { ChunkLoadInput, type LoadInput, prepareLoadInput } from './load-input';
+import {
+  ChunkLoadInput,
+  type LoadInput,
+  isSourceError,
+  prepareLoadInput,
+  sortedLoadInput,
+  wantsSorted,
+} from './load-input';
 import { copiedMetadata } from './metadata';
 import { type ReadRetry, retryRead } from './retry';
 import { assertRegistryCanWrite } from './ports';
@@ -79,6 +87,14 @@ export interface LoadDeps {
    * bound). Absent, the read retry's source is used if it has one, and otherwise each wait is its bound.
    */
   readonly rng?: Rng;
+  /**
+   * The source of the write's identity: 12 random bytes the new generation's footer carries (for a cleartext generation;
+   * an encrypted one carries its index's AEAD nonce), so two loads of the same ids at the same number are two objects
+   * and every check that a footer is "mine" names this write. Required: a load without one (a JavaScript caller can
+   * leave it out) is refused with {@link ValidationError} before any read, keystore call or write.
+   * `@cloudbitmaps/roaring` supplies Web Crypto's by default.
+   */
+  readonly entropy: Entropy;
   /**
    * The store's read retry, for the read the guard makes of the current generation: a transient fault there is run
    * again under it rather than failing the load. Absent, the read is made once. It does not govern the write: a
@@ -185,7 +201,7 @@ export function checkedGuard(guard: LoadGuard | undefined, where: string): LoadG
 }
 
 /**
- * Options of `store.load` and {@link loadSegment}: what a load may publish (`allowEmpty`, `guard`), what it keeps
+ * Options of `store.load` and of core's `loadSegment`: what a load may publish (`allowEmpty`, `guard`), what it keeps
  * (`keep`) and what it records (`metadata`, `audit`).
  */
 export interface LoadOptions {
@@ -241,6 +257,26 @@ export interface LoadOptions {
   readonly metadata?: GenerationMetadata;
   /** Audit sink for this load: it receives `segment.publish`, or `segment.load-refused` when the load is refused. */
   readonly audit?: IAuditSink;
+  /**
+   * The ids ascend: write them as they are read, one chunk at a time, while the object uploads, so the load holds one
+   * chunk and the writer's index of the chunks written (up to about 7 MiB, about 8 MiB for an encrypted segment,
+   * derived, at the 65,536 chunks a segment can have) rather than the whole generation, whatever the segment's size.
+   * Repeats are fine (an id equal to the one before is skipped); an id lower than the one before throws
+   * `ValidationError`, naming its position and never the id. The object is the same, byte for byte, as an unsorted load
+   * of the same ids writes under the same write identity.
+   *
+   * For ids only (an iterable or an async iterable): with `{ serialized }`, `{ bitmap }` or a `RoaringBitmap32` of the
+   * flavor's own `roaring` (one from another copy loads as its ids, and takes `sorted`), and on core's
+   * `loadSegmentChunks`, it throws `ValidationError`, as does a value that is not a boolean, before any request.
+   *
+   * The ids are read after the segment's row is read and judged, and after its number and key are settled, so a load
+   * that refuses a destroyed or keyless segment reads none of them. They are read while the object uploads: an error
+   * they raise, or a refused id, fails the upload, and no object is committed, but the parts uploaded before it may
+   * already have been billed (see the production guide). That error reaches the caller as the very object raised,
+   * and the storage driver never sees it. The ids can be read once: a storage driver that runs its write again gets
+   * `IntegrityError`, and nothing is written.
+   */
+  readonly sorted?: boolean;
 }
 
 /** The bounds a guard can refuse a generation for: every {@link LoadRefusal} but a lost race. */
@@ -303,21 +339,23 @@ export interface LoadJudgement {
 export async function judgeLoad(
   ref: SegmentRef,
   cardinality: number,
-  deps: LoadDeps,
+  deps: Omit<LoadDeps, 'entropy'>,
   options: Pick<LoadOptions, 'allowEmpty' | 'guard'> = {},
 ): Promise<LoadJudgement> {
-  validateUserRef(ref);
+  validateUserRef(ref, 'judgeLoad');
   requireInteger(cardinality, { min: 0, what: 'judgeLoad: cardinality' });
   const guard = checkedGuard(options.guard, '');
   // What a load refuses before its guard, in the order it refuses it.
   assertRegistryCanWrite(deps.registry, 'load');
+  checkRequireEncryption(deps.requireEncryption);
   if (deps.requireEncryption === true && deps.keystore === undefined) {
     throw new ValidationError('requireEncryption: a load needs a keystore to write encrypted');
   }
   const row = await deps.registry.get(ref);
   if (row?.status === 'destroyed') {
     throw new ValidationError(
-      `segment "${ref.segment}" is destroyed (crypto-shredded) — refusing to write; use a new segment`,
+      `segment "${ref.segment}" is destroyed — refusing to write: no generation resolves through a destroyed row; ` +
+        `use a new segment`,
     );
   }
   const cleartext = row?.wrappedDeks === undefined || row.wrappedDeks.length === 0;
@@ -372,10 +410,11 @@ export type LoadRefusal =
    * writing: another load published, a retention change, a rollback or an erasure wrote the row, the row was
    * deleted, or a row appeared where the load found none. Once another write has changed the row, the object stays in
    * the bucket, still billed, until a later load's collection deletes it or the segment is dropped, because its
-   * generation number may by then name another writer's object; until it goes, a rollback onto it needs `allowUnknown`, as onto any generation the row does not know. Once the row is
-   * `destroyed` (dropped or crypto-shredded), the object is deleted; once the row is gone, so is an object whose footer
-   * matches what this load wrote (a re-created segment's load of the same cleartext ids writes a match), and so is a
-   * cleartext one under a row with key material.
+   * generation number may by then name another writer's object; until it goes, a rollback onto it needs
+   * `allowUnknown`, as onto any generation the row does not know. Once the row is `destroyed` (crypto-shredded,
+   * destroyed in the clear or dropped), the object is deleted; once the row is gone, so is an object whose footer
+   * matches what this load wrote (another load's object of the same ids is not a match: the footer carries each write's
+   * own identity), and so is a cleartext one under a row with key material.
    */
   | 'superseded';
 
@@ -429,6 +468,14 @@ export interface LoadResult {
   readonly collected: readonly number[];
 }
 
+/**
+ * Whether a write that threw `err` lost its number to another load: a write-once conflict the write raised. One the
+ * load's input raised (a source reading another segment through a pin, say) is the source's, and is handed on as it is.
+ */
+function lostNumberRace(err: unknown): boolean {
+  return isWriteConflictError(err) && !isSourceError(err);
+}
+
 /** `promise`, marked as observed: a caller that abandons it (a load that failed elsewhere) leaves no unhandled rejection. */
 function settled<T>(promise: Promise<T>): Promise<T> {
   promise.catch(() => undefined);
@@ -460,7 +507,7 @@ interface CurrentSize {
  */
 async function currentCardinality(
   ref: SegmentRef,
-  deps: LoadDeps,
+  deps: Omit<LoadDeps, 'entropy'>,
   record: RegistryRecord | null,
   unwrapped: PromiseLike<Aead> | undefined,
 ): Promise<CurrentSize> {
@@ -510,7 +557,8 @@ async function currentCardinality(
  *
  * `input` is ids, or a whole bitmap as `{ serialized }` portable Roaring bytes or a `{ bitmap }` with
  * `serialize('portable')` ({@link LoadInput}). A bitmap input is checked, decoded and serialized before the first
- * request, and is written from its own chunks; the generation is byte for byte the one its ids would write.
+ * request, and is written from its own chunks; the generation holds chunk for chunk what its ids would write, and carries its own write
+ * identity in the footer like any other.
  *
  * Returns what was written and whether it became current. A refusal is **not** an exception: `published: false`
  * with a `reason` is a normal outcome a caller branches on, in the same shape as a successful load, because the
@@ -522,7 +570,30 @@ export function loadSegment(
   deps: LoadDeps,
   options: LoadOptions = {},
 ): Promise<LoadResult> {
-  return runLoad(ref, (codec) => prepareLoadInput(input, codec), deps, options);
+  return runLoad(
+    ref,
+    (codec) => sortedLoadInput(prepareLoadInput(input, codec), options.sorted),
+    deps,
+    options,
+  );
+}
+
+/**
+ * Ask the keystore for the segment's data key now, when the row carries wrappings of one and the row is live: the
+ * unwrap's round trip then overlaps the guard's read and the encoding. `undefined` when there is nothing to unwrap.
+ */
+function startUnwrap(
+  row: RegistryRecord | null,
+  keystore: IKeystore | undefined,
+): { wrapped: readonly WrappedDek[]; aead: Promise<Aead> } | undefined {
+  const wrappedKeys = row?.wrappedDeks;
+  return row !== null &&
+    row.status !== 'destroyed' &&
+    wrappedKeys !== undefined &&
+    wrappedKeys.length > 0 &&
+    keystore !== undefined
+    ? { wrapped: wrappedKeys, aead: settled((async () => keystore.openDek(wrappedKeys))()) }
+    : undefined;
 }
 
 /**
@@ -554,6 +625,11 @@ export function loadSegmentChunks(
           'loadSegmentChunks takes an async iterable of { chunkKey, bitmap }',
         );
       }
+      if (wantsSorted(options.sorted)) {
+        throw new ValidationError(
+          'loadSegmentChunks takes no sorted: true: its chunks ascend by key already, and are written as they are',
+        );
+      }
       return new ChunkLoadInput(chunks);
     },
     deps,
@@ -561,17 +637,21 @@ export function loadSegmentChunks(
   );
 }
 
+/** What a load writes from, as its input was checked before the first request. */
+type PreparedLoadInput = ReturnType<typeof sortedLoadInput> | ChunkLoadInput;
+
 async function runLoad(
   ref: SegmentRef,
-  prepare: (codec: CodecInterface) => ReturnType<typeof prepareLoadInput> | ChunkLoadInput,
+  prepare: (codec: CodecInterface) => PreparedLoadInput,
   deps: LoadDeps,
   options: LoadOptions,
 ): Promise<LoadResult> {
-  validateUserRef(ref);
+  validateUserRef(ref, 'load');
   checkedAuditSink(options.audit, 'load');
   // Before any round trip: a core caller that forgot the codec learns it from this call's name, not the loader's.
   const codec = requireCodec(deps.codec, 'loadSegment');
-  const keep = options.keep ?? 1;
+  const entropy = requireEntropy(deps.entropy, 'a load');
+  const keep = options.keep === undefined ? 1 : options.keep;
   requireInteger(keep, { min: 0, what: 'keep' });
   const guard = checkedGuard(options.guard, '');
   // The metadata as of this call, checked and copied before any round trip: what is stored is what the caller passed
@@ -591,26 +671,18 @@ async function runLoad(
   // destroyed check, and the publish's first attempt all come from it. Reusing it is sound because the publish is
   // fenced on this row (its token, the pointer the guard judged, or its absence), so a row that changes before then
   // makes the publish lose rather than land on the strength of a stale read. The write reads the row again after
-  // the ids when this read found none, or found key material (see the `row` option of `bulkLoadCrbmGeneration`, whose write `bulkLoadAhead` shares).
+  // the ids (before them, for sorted ids, which it reads during the write) when this read found none, or found key
+  // material (see the `row` option of `bulkLoadCrbmGeneration`, whose write `bulkLoadAhead` shares).
   const row = await deps.registry.get(ref);
   const fromToken: Token | undefined = row?.token;
   const fromGeneration = row?.currentGen ?? undefined;
 
   // The segment's data key, asked for now so the keystore's round trip overlaps the guard's read and the encoding.
   // One unwrap serves both: the guard opens the current generation with it, and the write encrypts with it when the
-  // row it reads after the ids carries these same wrappings. Nothing is cached beyond this call. A failed unwrap
+  // row it reads again (after the ids, or before sorted ones) carries these same wrappings. Nothing is cached beyond this call. A failed unwrap
   // fails the load where the guard or the write awaits it, and `settled` keeps an abandoned one from rejecting
   // unobserved.
-  const wrappedKeys = row?.wrappedDeks;
-  const keystore = deps.keystore;
-  const unwrapped =
-    row !== null &&
-    row.status !== 'destroyed' &&
-    wrappedKeys !== undefined &&
-    wrappedKeys.length > 0 &&
-    keystore !== undefined
-      ? { wrapped: wrappedKeys, aead: settled((async () => keystore.openDek(wrappedKeys))()) }
-      : undefined;
+  const unwrapped = startUnwrap(row, deps.keystore);
 
   // Read the "before" cardinality ONLY when a bound needs it. The empty guard needs to know whether the current
   // generation is non-empty; `minRetained` and `maxGrowth` need its size. `minCardinality` compares against the new
@@ -621,10 +693,10 @@ async function runLoad(
     : { cardinality: null, fromSummary: false };
   const before = current.cardinality;
 
-  // The existence check starts here and is joined where the write needs the number (after the ids are bucketed), so
-  // its round trip overlaps the encoding. It reads only the row already in hand and the bucket, so nothing it learns
-  // depends on the guard or the ids, and the fences below are untouched: the publish still waits on the row read
-  // the guard judged, and the write still reads the row again after the ids.
+  // The existence check starts here and is joined where the write needs the number (after the ids are bucketed, or,
+  // for sorted ids, before the first is read), so its round trip overlaps the encoding. It reads only the row already
+  // in hand and the bucket, so nothing it learns depends on the guard or the ids, and the fences below are untouched:
+  // the publish still waits on the row read the guard judged, and the write still reads the row again first.
   const numbering = settled(nextLoadGeneration(ref, deps, row));
 
   // `publish: false`, deliberately: the guard has to run while the old generation is still authoritative, so the
@@ -645,6 +717,7 @@ async function runLoad(
         requireEncryption: deps.requireEncryption,
         codec: deps.codec,
         clock: deps.clock,
+        entropy,
         metadata,
         row,
       },
@@ -655,7 +728,7 @@ async function runLoad(
     // make a caller who branches on `published` (as the doc-comment tells them to) miss the one outcome they were
     // told to expect. Nothing was written, so there is nothing to clean up; the refusal is still audited, as every
     // other one is, since a downstream reconciliation needs to know the replacement it asked for did not happen.
-    if (!isWriteConflictError(err)) throw err;
+    if (!lostNumberRace(err)) throw err;
     const { generation } = await numbering;
     audit.onEvent({
       kind: 'segment.load-refused',
@@ -704,12 +777,12 @@ async function runLoad(
    *   that is gone, does not match, or cannot be read is kept. The delete passes the version that read reported, so on
    *   a storage driver that reports `conditionalDelete` it removes that object and no other: a number taken again
    *   between the read and the delete keeps the object put under it since, and the refused delete is a fault of the
-   *   cleanup, which the refusal swallows. The proof is of bytes: under no row, a re-created name's load of the same
-   *   cleartext ids writes the same ones, so a refusal that straddles a purge can delete that load's generation, which
-   *   nothing after it reports; the grace before a tombstone is purged keeps a purge out of a load's run.
-   * - Any other row: the object stays, an orphan a later load's collection takes. The footer names the object's bytes,
-   *   not the load that wrote them, and a load of the same ids writes the same bytes, so a read of it cannot tell this
-   *   load's object from a generation another load published under the number, or still will.
+   *   cleanup, which the refusal swallows. The fingerprint names one write, since the footer's checksum covers the write
+   *   identity this load drew: under no row, a re-created name's load of the same cleartext ids writes the same chunks
+   *   under another identity, so a refusal that straddles a purge keeps that load's generation.
+   * - Any other row: the object stays, an orphan a later load's collection takes. Another write has
+   *   changed the row, and the row does not say whether that write took this number: the object under it may be a
+   *   generation another load published or still will, and keeping an orphan is the cheaper failure.
    *
    * The first two delete by number, with no condition: the decision comes from the row, and the object is this
    * load's own write, of which the write reports no version.
@@ -742,8 +815,8 @@ async function runLoad(
     return now === null ? undefined : watch.settle(now);
   };
 
-  // Set when a registry write of this load's publish ended without an answer: a refusal after that cannot say whether
-  // the write landed first.
+  // Set when a registry write of this load's publish ended without an answer, or in a conflict its registry marked as
+  // one that may follow the write's own landing: a refusal after that cannot say whether the write landed first.
   let unanswered = false;
 
   // Best-effort, where it is called: the refusal or the publish's own error is the answer, and a fault in the cleanup

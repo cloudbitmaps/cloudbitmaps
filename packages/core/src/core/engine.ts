@@ -486,6 +486,28 @@ function chunkIds(chunk: CodecBitmap, chunkKey: number, w: IdWindow | null): Uin
 }
 
 /**
+ * The operand chunks of one key by ascending cardinality, equal sizes in their given order; a new array, the operands
+ * themselves are not touched. Each chunk's size is read once.
+ */
+function smallestFirst(chunks: readonly CodecBitmap[]): CodecBitmap[] {
+  const out = chunks.slice();
+  const sizes = out.map((c) => c.size);
+  for (let i = 1; i < out.length; i++) {
+    const c = out[i] as CodecBitmap;
+    const size = sizes[i] as number;
+    let j = i - 1;
+    while (j >= 0 && (sizes[j] as number) > size) {
+      out[j + 1] = out[j] as CodecBitmap;
+      sizes[j + 1] = sizes[j] as number;
+      j--;
+    }
+    out[j + 1] = c;
+    sizes[j + 1] = size;
+  }
+  return out;
+}
+
+/**
  * The keys a combine reads, ascending. Candidate keys come from the INCLUDE operands only: an exclude can subtract ids
  * from a chunk but can never introduce one, so a key no include holds cannot appear in the result however large the
  * suppression list is. That asymmetry is what makes suppression cheap.
@@ -744,7 +766,7 @@ export class SegmentEngine {
   }
 
   private async *iterateRange(seg: SegmentRef, range: IdRange): AsyncGenerator<number> {
-    const w = windowOf(range) ?? WHOLE_ID_SPACE;
+    const w = windowOf(range, 'iterate') ?? WHOLE_ID_SPACE;
     if (w === 'empty') return;
     const run = await this.planIterate(seg, w);
     try {
@@ -773,7 +795,7 @@ export class SegmentEngine {
    * 65,536 ids (256 KiB) and is the caller's to keep.
    */
   async *iterateBatches(seg: SegmentRef, range?: IdRange): AsyncGenerator<Uint32Array> {
-    const w = windowOf(range);
+    const w = windowOf(range, 'iterate');
     if (w === 'empty') return;
     const run = await this.planIterate(seg, w);
     try {
@@ -938,9 +960,9 @@ export class SegmentEngine {
    * `after` turn out to be fewer than `n`, and one that cuts its last chunk may read it and yield nothing.
    */
   async *everyNth(seg: SegmentRef, n: number, range?: IdRange): AsyncGenerator<number> {
-    requirePositiveInteger(n, 'n');
+    requirePositiveInteger(n, 'everyNth: n');
     const epoch = this.scope.epoch;
-    const w = windowOf(range);
+    const w = windowOf(range, 'everyNth');
     if (w === 'empty') return;
     const span = w ?? WHOLE_ID_SPACE;
     const { loKey, loRem, hiKey, hiRem } = span;
@@ -1134,16 +1156,18 @@ export class SegmentEngine {
   intersectChunks(
     segs: readonly SegmentRef[],
     options?: CombineOptions,
+    label?: string,
   ): AsyncGenerator<CombinedChunk> {
-    return this.combineChunks(segs, options?.exclude ?? [], 'all', 'intersect', options);
+    return this.combineChunks(segs, options?.exclude ?? [], 'all', 'intersect', options, label);
   }
 
   /** {@link union}, as chunks: see {@link intersectChunks}. */
   unionChunks(
     segs: readonly SegmentRef[],
     options?: CombineOptions,
+    label?: string,
   ): AsyncGenerator<CombinedChunk> {
-    return this.combineChunks(segs, options?.exclude ?? [], 'any', 'union', options);
+    return this.combineChunks(segs, options?.exclude ?? [], 'any', 'union', options, label);
   }
 
   /** {@link andNot}, as chunks: see {@link intersectChunks}. */
@@ -1151,8 +1175,9 @@ export class SegmentEngine {
     seg: SegmentRef,
     excludes: readonly SegmentRef[],
     options?: Omit<CombineOptions, 'exclude'>,
+    label?: string,
   ): AsyncGenerator<CombinedChunk> {
-    return this.combineChunks([seg], excludes, 'all', 'andNot', options);
+    return this.combineChunks([seg], excludes, 'all', 'andNot', options, label);
   }
 
   /**
@@ -1166,6 +1191,7 @@ export class SegmentEngine {
     mode: 'all' | 'any',
     op: 'intersect' | 'union' | 'andNot',
     options?: Omit<CombineOptions, 'exclude'>,
+    label: string = op,
   ): Promise<CombineRun | null> {
     // Validated HERE rather than in the public wrappers, deliberately. `combine` is an async generator, so a
     // throw surfaces when the caller first iterates — which is the behaviour `intersect` has always had, and
@@ -1176,17 +1202,15 @@ export class SegmentEngine {
     if (segs.length === 0) {
       throw new ValidationError(`${op} requires at least one segment`);
     }
-    if (op === 'andNot' && excludeSegs.length === 0) {
-      throw new ValidationError('andNot requires at least one segment to subtract');
-    }
-    const limit = options?.concurrency ?? DEFAULT_INTERSECT_CONCURRENCY;
-    requirePositiveInteger(limit, 'concurrency');
+    const limit =
+      options?.concurrency === undefined ? DEFAULT_INTERSECT_CONCURRENCY : options.concurrency;
+    requirePositiveInteger(limit, `${label}: concurrency`);
     // Per-op budget override (else the store budget); resolved before any I/O so a bad value fails fast. A
     // partial override inherits the store's tightening (not the generous default) — see resolvePerOpBudget.
     const budget = resolvePerOpBudget(options?.budget, this.budget);
     // The range, if any, cuts every operand's keys once, here, so what follows — alignment, the budget, the
     // metrics, the fan-out — sees only chunks inside it. Only the two edge chunks are cut again, where ids leave.
-    const w = windowOf(options);
+    const w = windowOf(options, label);
     if (w === 'empty') return null;
 
     // ① Index-map extraction: each operand's chunk-key set + its current generation, resolved ONCE here (not
@@ -1436,8 +1460,9 @@ export class SegmentEngine {
     mode: 'all' | 'any',
     op: 'intersect' | 'union' | 'andNot',
     options?: Omit<CombineOptions, 'exclude'>,
+    label?: string,
   ): AsyncGenerator<CombinedChunk> {
-    const run = await this.combinePlan(segs, excludeSegs, mode, op, options);
+    const run = await this.combinePlan(segs, excludeSegs, mode, op, options, label);
     if (run === null) return;
     const { w } = run;
     try {
@@ -1462,7 +1487,7 @@ export class SegmentEngine {
    * The AND (or OR) of one chunk key across all operands, minus the excludes that hold it, or `null` if empty.
    * Operand chunks are fetched **in parallel** (the spec's parallel byte-range reads).
    *
-   * The accumulator is a **clone** of the first operand's chunk, and that clone is load-bearing: every other
+   * The accumulator is a **clone** of one operand's chunk (the first, or for a codec that asks the one with the fewest values), and that clone is load-bearing: every other
    * bitmap here is the cached, shared Storage instance and must never be mutated, or the cache is poisoned for
    * every later reader. The remaining operands and the excludes are only *read* by the in-place ops, so they are
    * used as-is — one clone per key, not one per operand.
@@ -1490,10 +1515,17 @@ export class SegmentEngine {
     // A key the index lists but the source cannot produce bytes for reads as empty — and under AND an empty
     // operand empties the result.
     if (mode === 'all' && chunks.some((c) => c === null)) return null;
-    const first = chunks[0];
+    // For a codec that asks for it, an AND of three or more is taken smallest first: the clone is of the smallest, and the
+    // running result stays as small as the operands allow (a small array meets a large bitset or run container as a
+    // filter and never builds a bitset). The answer is the same in any order.
+    const ordered =
+      mode === 'all' && chunks.length > 2 && this.codec.intersectSmallestFirst === true
+        ? smallestFirst(chunks as CodecBitmap[]) // none is null: 'all' returned above
+        : chunks;
+    const first = ordered[0];
     const acc = first ? first.clone() : this.codec.empty();
-    for (let i = 1; i < chunks.length; i++) {
-      const other = chunks[i];
+    for (let i = 1; i < ordered.length; i++) {
+      const other = ordered[i];
       if (other === null || other === undefined) continue; // 'any' only — 'all' returned above
       if (mode === 'all') {
         acc.andInPlace(other);
@@ -2021,7 +2053,7 @@ export class SegmentEngine {
    * the read listed the segment's keys: the read then lists them again, and caches as a read begun after the call.
    *
    * The decoded-chunk cache is keyed by generation, which handles a *publish* (the new generation misses) but
-   * not a *destruction*: a segment that was erased from, dropped, shredded or retired has no newer generation
+   * not a *destruction*: a segment that was erased from, dropped, destroyed or retired has no newer generation
    * whose key would miss, so its decoded chunks stay resident and keep answering. That is why the erasing
    * process itself could report `erased: true` and then still answer `true` for the same id, out of RAM, with
    * no storage read to intercept.

@@ -18,7 +18,7 @@
  * (default `partBytes × 10,000` — S3's per-upload part limit). **Each conditional request is sent with the SDK's retry
  * off for it** ({@link sendOnce}): a replay of a write that landed and lost its response would find its own object and
  * read as a lost race. A lost response or a timeout throws {@link TransientError}, and the object may or may not exist.
- * A `503 SlowDown` is the one answer the driver sends the commit again after, at most {@link THROTTLE_RESENDS} times with
+ * A throttle (`503 SlowDown`, any other `503`, or a bare `429`) is the one answer the driver sends the commit again after, at most {@link THROTTLE_RESENDS} times with
  * backoff: every object carries a random write id in its user metadata (`x-amz-meta-cbwid`), and once the commit has
  * been sent again, a precondition failure reads the object's metadata back, so a first send that landed after all is
  * this write's own and any other object is the conflict it reads as. The unconditional requests — the reads, the
@@ -40,17 +40,16 @@
  * two objects with the same bytes, each stored whole in one request, or each in parts of the same sizes.
  */
 import {
+  errorKind,
   IntegrityError,
   NotFoundError,
   TransientError,
   ValidationError,
   WriteConflictError,
   concatBytes,
-  isNotFoundError,
-  isValidationError,
-  isWriteConflictError,
   normalizeObjectPrefix,
   parseGenerationFromKey,
+  checkDeleteOptions,
   requireBool,
   requirePositiveInt,
   segmentObjectPrefix,
@@ -103,7 +102,10 @@ import { appliesDeleteIfMatch, probeClient, type ClientFacts } from './client-pr
 /** Part size for multipart uploads. ≥ the S3 5 MiB minimum; an object that fits in one part uses a single
  * conditional PUT instead (no multipart overhead, strongest write-once). Peak write memory ≈ one part. */
 const S3_PART_BYTES = 8 * 1024 * 1024;
-/** S3 hard limit: a multipart upload has at most 10,000 parts. This × the part size is the real object ceiling. */
+/**
+ * S3 hard limit: a multipart upload has at most 10,000 parts. This × the part size is the object ceiling at that part
+ * size.
+ */
 const S3_MAX_PARTS = 10_000;
 /** S3 hard limits on one object (5 TiB) and one part (5 GiB). */
 const S3_MAX_OBJECT_BYTES = 5 * 1024 ** 4;
@@ -121,6 +123,13 @@ type Sleeper = Pick<Clock, 'sleep'>;
 const REAL_TIME: Sleeper = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
+
+/** A refusal this driver already typed: it passes on unmapped, where a raw SDK error is mapped. */
+function isTypedPassThrough(err: unknown): boolean {
+  const kind = errorKind(err);
+  return kind === 'ValidationError' || kind === 'WriteConflictError' || kind === 'NotFoundError';
+}
+
 /** Where the backoff's jitter comes from when none is injected. */
 const REAL_RNG: Rng = { next: () => Math.random() };
 
@@ -132,7 +141,7 @@ interface S3StorageDriverOptions {
   /** Optional key prefix under which all objects live (e.g. `cloudbitmaps/`). */
   readonly prefix?: string;
   /**
-   * Largest object this driver will write/advertise. Default = `partBytes × 10,000` (≈ 80 GiB at the default
+   * Largest object this driver will write/advertise. Default = `partBytes × 10,000` (≈ 78 GiB at the default
    * 8 MiB part) — the honest ceiling reachable within S3's 10,000-part limit. Set it higher and `partBytes`
    * auto-grows so 10,000 parts still cover it (raising peak write memory to ~one part); up to the 5 TiB S3 max.
    */
@@ -264,9 +273,7 @@ export class S3StorageDriver implements IStorageDriver {
           `generation already exists (write-once): ${key.segment}.${key.generation}`,
         );
       }
-      if (isValidationError(err) || isWriteConflictError(err) || isNotFoundError(err)) {
-        throw err;
-      }
+      if (isTypedPassThrough(err)) throw err;
       throw this.mapError(err);
     }
   }
@@ -433,7 +440,7 @@ export class S3StorageDriver implements IStorageDriver {
 
   async delete(key: GenKey, options?: StorageDeleteOptions): Promise<void> {
     const objectKey = storageObjectKey(this.prefix, key);
-    const ifVersion = options?.ifVersion;
+    const ifVersion = checkDeleteOptions(options);
     if (ifVersion !== undefined && this.explicitConditionalDelete !== false) await this.settle();
     const conditional =
       ifVersion !== undefined && appliesDeleteIfMatch(this.explicitConditionalDelete, this.facts);
@@ -470,7 +477,7 @@ export class S3StorageDriver implements IStorageDriver {
       await this.head(key, objectKey);
       return true;
     } catch (err) {
-      if (isNotFoundError(err)) return false;
+      if (errorKind(err) === 'NotFoundError') return false;
       throw err;
     }
   }
@@ -513,7 +520,7 @@ export class S3StorageDriver implements IStorageDriver {
   /** Map S3 read errors to the driver vocabulary; pass everything else through {@link mapError}. */
   private mapReadError(err: unknown, key: GenKey): unknown {
     err = scrubCredentials(err);
-    if (isValidationError(err)) return err;
+    if (errorKind(err) === 'ValidationError') return err;
     if (isNotFound(err)) {
       return new NotFoundError(`no such generation: ${key.segment}.${key.generation}`);
     }

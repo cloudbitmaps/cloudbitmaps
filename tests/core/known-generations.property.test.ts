@@ -15,11 +15,12 @@ import { setSegmentRetention } from '@/core/retention';
 import { ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
 import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { MIN_EXPIRES_AT_MS } from '@/index';
+import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { roaringCodec } from '@/roaring-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { CountingObjectStore } from '../helpers/counting';
 import { FULL_STRENGTH } from '../helpers/strength';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * The known-generations ledger against a model of what a publish writes and what a collection keeps, over every shipped
@@ -218,6 +219,30 @@ function modelCap(
   const recent = [...entries].reverse();
   for (const e of recent) if (keep.size < CAP && leased.has(e)) keep.add(e);
   for (const e of recent) if (keep.size < FILL) keep.add(e);
+  return entries.filter((e) => keep.has(e));
+}
+
+/**
+ * `entries` held to the cap after a rollback inserts a number the ledger lacks: the protected ones, then the others no
+ * lease holds, most recently current first, while fewer than 128 unleased are kept, then the leased ones, most recently
+ * current first, up to the cap. A leased entry is an extra, as it is for a publish, and `leased` is every generation the
+ * row's lease entries name, live or ended, since a rollback has no clock.
+ */
+function modelCapInsert(
+  entries: readonly number[],
+  protect: ReadonlySet<number>,
+  leased: ReadonlySet<number>,
+): number[] {
+  const keep = new Set(entries.filter((e) => protect.has(e)));
+  let unleased = [...keep].filter((e) => !leased.has(e)).length;
+  const recent = [...entries].reverse();
+  for (const e of recent) {
+    if (unleased >= FILL) break;
+    if (keep.has(e) || leased.has(e)) continue;
+    keep.add(e);
+    unleased += 1;
+  }
+  for (const e of recent) if (keep.size < CAP && leased.has(e)) keep.add(e);
   return entries.filter((e) => keep.has(e));
 }
 
@@ -466,7 +491,7 @@ describe.each(registries)('the known-generations ledger against its model, over 
             const storage = new MemoryStorageDriver();
             const registry = reg.make(() => t);
             const keeps = [keepA, keepB] as const;
-            const deps = { storage, registry, codec: roaringCodec, clock };
+            const deps = { storage, registry, entropy: testEntropy, codec: roaringCodec, clock };
             const model: ModelState = { ledger: undefined, pointer: undefined, leases: new Map() };
             let snapshot: { row: RegistryRecord | null; model: ModelState } | null = null;
             let holders = 0;
@@ -794,7 +819,11 @@ describe.each(registries)('the known-generations ledger against its model, over 
                       model.ledger =
                         known && moved.length <= CAP
                           ? moved
-                          : modelCap(moved, new Set([target, current]), new Set());
+                          : modelCapInsert(
+                              moved,
+                              new Set([target, current]),
+                              new Set((row.leases ?? []).map((e) => e.generation)),
+                            );
                     }
                     if (forward) counts.forwardRollbacks += 1;
                     model.pointer = target;
@@ -995,8 +1024,10 @@ describe.each(registries)('the known-generations ledger against its model, over 
           numRuns:
             Math.max(3, Math.round(runs * reg.scale)) * Number(process.env.PROP_RUNS_FACTOR ?? 1),
           // Seeded so the coverage floors below are deterministic: the same histories on every pull-request run. Set
-          // PROP_SEED to explore other ones. A full-strength run draws a random seed unless PROP_SEED is set, and does
-          // not assert the floors (the model check still runs, and fast-check prints the seed of a failure).
+          // PROP_SEED to explore other ones, or to replay a full-strength run's seed. A full-strength run draws a random
+          // seed unless PROP_SEED is set. The floors are tuned for the default seed, so a run on any other seed does
+          // not assert them (the model check still runs). The test prints its seed before the first run, and a
+          // property that overruns 0.8 of the test's timeout fails naming it.
           ...(FULL_STRENGTH && process.env.PROP_SEED === undefined
             ? {}
             : { seed: Number(process.env.PROP_SEED ?? 1) }),
@@ -1004,9 +1035,10 @@ describe.each(registries)('the known-generations ledger against its model, over 
       );
       // Not vacuous: each kind of publish and rollback was checked against the model. The shipped registries other than
       // the in-memory one run a tenth of the histories, so they are held to publishing alone.
-      const full = reg.scale === 1 && !(FULL_STRENGTH && process.env.PROP_SEED === undefined);
+      const otherSeed = FULL_STRENGTH || process.env.PROP_SEED !== undefined;
+      const full = reg.scale === 1 && !otherSeed;
       const at = (n: number | undefined): number => (full ? (n ?? -1) : -1);
-      if (FULL_STRENGTH && process.env.PROP_SEED === undefined) return;
+      if (otherSeed) return;
       expect(counts.published).toBeGreaterThan(Math.floor(floor.published * reg.scale));
       expect(counts.seeded).toBeGreaterThan(at(floor.seeded));
       expect(counts.byName).toBeGreaterThan(at(floor.byName));

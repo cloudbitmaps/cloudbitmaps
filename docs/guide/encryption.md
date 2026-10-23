@@ -4,9 +4,12 @@ Encryption is opt-in: pass a keystore and segments are encrypted; omit it and ev
 covers turning it on, erasing a segment or a namespace by destroying its key, and why the rules are what they are.
 
 What it protects: the `.crbm` objects are encrypted (payloads, the chunk index and any metadata), and so is the
-registry row's summary of the current generation, so a leaked bucket reveals neither ids, cardinality nor your
-metadata. The segment name and generation are still visible in each object's key, and an object's
-byte size still implies a rough upper bound on the set's size, because there is no padding. It also supports
+registry row's summary of the current generation, so a leaked bucket reveals no ids and none of your metadata.
+Sizes still leak, because nothing is padded: an object's byte size bounds the set's size, and gives the exact id count
+of a set that fits one chunk stored as an array (up to 4,096 ids in one 65,536-id range); its chunk index's length,
+which the footer keeps in the clear, bounds the number of chunks it holds
+([the format, section 8](../format.md#8-encryption-at-rest)). The segment name and generation are still visible in each
+object's key. It also supports
 **crypto-shred**: GDPR "right to erasure" that works even on immutable or backed-up storage.
 
 ## Before you encrypt
@@ -23,7 +26,9 @@ Read these first. They are the traps.
   was itself encrypted).
 - **The keystore applies to every segment the store touches**, including the ones you meant to leave cleartext. It is
   wired on the store, not on a segment. Use a separate store for cleartext segments, or set
-  `encryption: { required: true }` so a cleartext write or read throws.
+  `encryption: { required: true }` so a cleartext write or read throws. `required` must be exactly `true` or `false`: a
+  string such as `process.env.REQUIRE_ENCRYPTION` is refused with `ValidationError`, so compare it yourself
+  (`=== 'true'`) rather than pass it on.
 - **Back up the keystore with your data.** [The disaster-recovery guide](disaster-recovery.md#encryption--dr) covers
   what a restore needs.
 - **A lost key is usually not a business loss.** Segments are almost always derived data, so you load it again from
@@ -36,6 +41,7 @@ Each segment gets its own random **DEK**, wrapped under your KEK and stored in t
 are AES-256-GCM-encrypted with the DEK, under associated data that binds each blob to its namespace, segment,
 generation and purpose (a chunk and its key, the index, the metadata or the summary).
 
+<!-- typecheck -->
 ```ts
 import { CloudRoaring, InProcessKeystore, LocalFsStorage } from '@cloudbitmaps/roaring';
 
@@ -65,19 +71,38 @@ Every later write to that segment reuses its DEK: a reload through `store.load` 
 an `*Into` verb on such a store, and the erasure rewrite. Loading a cleartext generation onto an encrypted segment is
 refused with `KeyUnavailableError`, before anything is written. A cleartext first load that the segment's first
 encrypted load overtakes after its object is written is refused at its publish instead, as `superseded`, and its
-cleartext object is deleted. With `encryption: { required: true }`, any cleartext write or read throws.
+cleartext object is deleted. With `encryption: { required: true }`, any cleartext write or read throws. An erasure reads a cleartext
+segment's current generation, so on such a store it is refused: `eraseSubject` lists the segment as an `error:` entry
+whatever id it erases, and `subjectReport` throws `KeyUnavailableError`, so run them from a store that can read every
+segment in scope. A cleartext object left under a tombstone, or a first load's object on a segment with no generation
+yet, is still searched and deleted.
+
+`InProcessKeystore` takes `keys`, `activeKeyId` and `recoveryKeyId`, and refuses anything else with `ValidationError`
+naming it, so a misspelt `recoveryKeyID` fails where the keystore is built rather than leaving every segment with one
+wrapping. It also refuses no options, a `keys` that is not an object, and an `activeKeyId` or `recoveryKeyId` that is
+not a string.
 
 **Rotate keys without re-encrypting data.** Add a new KEK, point `activeKeyId` at it, and keep the old KEK: old
-segments keep decrypting. Use a **recovery KEK**, kept offline, so that losing the active one is not fatal.
+segments keep decrypting. Use a **recovery KEK**, kept offline, so that losing the active one is not fatal. To check it is in force, read a new
+segment's registry row: its `wrappedDeks` lists both key ids, the active one and the recovery one.
 
 **KMS and Vault.** The default is dependency-free, in-process, bring-your-own-key. `IKeystore` is the interface a KMS
-or Vault adapter would implement; none ships, and encryption never forces a cloud dependency on you.
+or Vault adapter would implement; none ships, and encryption never forces a cloud dependency on you. It is exported by
+`@cloudbitmaps/core/driver-kit`, with `WrappedDek`, `Aead` and `AeadSealed`, the types its methods name.
 
 ## Erase a segment or a namespace (crypto-shred)
 
-Destroying a segment's wrapped key makes its encrypted objects permanently unreadable, everywhere, backups included.
-Both calls are irreversible, so each makes you name the exact segment or namespace as confirmation.
+Destroying a segment's wrapped key removes it from the segment's current registry row. Every copy of the encrypted
+objects, backups and WORM copies included, is then unreadable once no retained copy of that row still holds the
+wrapped key, or once every KEK that wrapped it is destroyed ([disaster recovery](disaster-recovery.md#encryption--dr)).
+Neither call can be undone through the library (a registry restore to a point before it can), so each makes you name
+the segment or namespace as confirmation. The confirmation of `destroySegment` and `dropSegment` repeats the segment's
+**name only**: it does not check the namespace, so build the ref's `namespace` from a value you have checked. A ref
+with a key it does not take, such as a misspelt `namespace`, throws `ValidationError` instead of addressing the segment
+of that name in the default namespace; a `namespace` read from a config object that has the wrong key is `undefined`,
+which names the default namespace, and no check can see it.
 
+<!-- typecheck: backend -->
 ```ts
 import { destroySegment, eraseNamespace } from '@cloudbitmaps/roaring';
 
@@ -92,8 +117,10 @@ const { destroyed } = await eraseNamespace('tenant-42', { registry: backend.regi
 for (const r of destroyed) if (!r.destroyed) console.warn(r.segment, r.reason); // still holds data
 ```
 
-What happens: the call deletes the segment's wrapped DEK from the registry and leaves a `destroyed` tombstone. The
-encrypted objects stay in the bucket but can no longer be read. The segment reads as empty to a store that opens it
+What happens: the call deletes the segment's wrapped DEK from its current registry row and leaves a `destroyed`
+tombstone. The encrypted objects stay in the bucket, and nothing that opens the segment through that row can read
+them; any retained earlier copy of the row (a noncurrent version, a backup) still holds the wrapped DEK until your
+storage expires it. The segment reads as empty to a store that opens it
 afresh, and a load refuses a destroyed segment, so a load racing an erasure cannot bring it back. To also reclaim the
 storage, use `dropSegment` ([retention](retention.md#retention-ttl-and-pruning--what-exists-and-what-doesnt)): it
 crypto-shreds an encrypted segment and deletes its objects.
@@ -104,14 +131,26 @@ crypto-shreds an encrypted segment and deletes its objects.
 - **A cleartext segment has no key to shred.** `destroySegment` on one changes nothing and returns
   `{ destroyed: false, cryptoShredded: false, reason: 'cleartext' }` instead of throwing. `eraseNamespace` leaves such
   segments as they are and reports each the same way. `allowCleartext: true` tombstones them anyway, which stops them
-  resolving but leaves their bytes readable in the bucket. `dropSegment` is the call that deletes them.
+  resolving but leaves their bytes readable in the bucket, and the call emits a `segment.tombstone` audit event for each
+  tombstone it writes, which says so (`objectsReadable: true`) and is not an erasure receipt. `dropSegment` is the call
+  that deletes them.
 - **`destroySegment` reports why it did nothing.** `reason` is `'cleartext'` for a segment with no key, `'absent'` for no
   row, and `'already'` for a tombstone.
+- **A shred that throws `TransientError` may have landed.** A shred that gets no answer reads the row back, and
+  reports the shred as done when the row shows its own tombstone. When that read fails too, it throws the
+  `TransientError`, and the segment may already be destroyed. A re-run then answers
+  `{ destroyed: true, cryptoShredded: false, reason: 'already' }` and emits no `segment.erase`, because the tombstone
+  does not record which call wrote it or that it was a crypto-shred. If the re-run answers `'already'` for a segment
+  you had not destroyed before, record its crypto-shred yourself, with the error. `eraseNamespace` reports that
+  segment as `failed: …` with `destroyed: false`, and a retention sweep reports it as `retired` with a `fault` and
+  `cryptoShredded: true` and emits no `segment.erase` for it. When the sweep cannot read the row afterwards either,
+  its entry is `skipped` with a reason that says the tombstone may have landed. The same holds for a cleartext
+  destroy, whose re-run emits no `segment.tombstone`.
 - **`eraseNamespace` returns one `DestroyResult` per segment** and records per-segment faults instead of throwing:
   `reason: 'contended'` or `` `failed: ...` ``, with `destroyed: false`, means the segment still holds data. Inspect
   them. A `maxScanSegments` that is not a whole number of at least 1 throws `ValidationError`.
 - **`eraseNamespace` shreds eight segments at a time.** Each segment still has its own read and compare-and-swap, and
-  a fault in one is recorded against it and stops no other. `destroyed` is in the listing's order, whichever segment
+  a fault in one is recorded against it and stops no other. `destroyed` is in the order the registry listed the segments, which is unspecified and differs between backends (match entries by `segment`), whichever segment
   finishes first; the `segment.erase` events are emitted as each segment finishes, so their order is not the
   listing's, and `namespace.erase` comes last.
 - **`eraseNamespace` lists the whole namespace before it destroys anything**, and holds the listing in memory, so it
@@ -130,7 +169,7 @@ If the keystore fails, the read raises the keystore's error (`KeyUnavailableErro
 `TransientError` included) even when the object is also missing. An open that sent its tail early (every one but a
 `has()`'s first) has already sent that GET, so it is billed once for each attempt, and its answer is dropped: with the
 default read retry, a keystore that keeps throwing `TransientError` bills up to four tail reads for one read. A cold
-open waiting for the key holds up to `tailBytes` (256 KiB by default) of the object's tail. A store with no keystore
+open waiting for the key holds up to the reader's first tail read, a fixed 256 KiB, of the object's tail. A store with no keystore
 sends no tail read for an encrypted row.
 
 The tail read of an encrypted row is not sized from the row's summary, as a cleartext row's is: the summary is sealed
@@ -151,7 +190,7 @@ authenticated data, so a blob cannot be moved to another segment, another genera
 | What | Where | Encrypted segment |
 |---|---|---|
 | the ids: each chunk's payload | the generation's object | sealed |
-| the chunk index, and with it the id count and chunk count | the generation's object | sealed. The footer's count fields are zero |
+| the chunk index, and with it the id count and chunk count | the generation's object | sealed. The footer's count fields are zero, but the index's length is in the clear and bounds the chunk count (8 to 13 bytes an entry as written today), and the payload sizes still bound the id count |
 | your metadata for the generation | the object's extension block | sealed, bound to its own purpose |
 | the current generation's id count, object size, footer checksum, tail size and metadata | the registry row's summary | sealed: fixed-width numbers, then the metadata, so the length reveals only the metadata's size, never how many digits the count has |
 | the data key | the registry row, wrapped under each KEK | wrapped; removed by a crypto-shred |
@@ -184,19 +223,11 @@ messages as carrying what the seal hides.
 
 ## How it stays correct
 
-**How many seals one key takes.** Each chunk is sealed with a fresh random 96-bit nonce, and two seals under one key
-sharing a nonce stays negligibly likely below about 2³² seals. Nothing counts seals or enforces that limit. A segment
-keeps its key for its whole life, so every load and every erasure rewrite (which seals every chunk again) counts
-toward it. It is far past any realistic workload; a segment that might approach it is created again, which draws a new
-key.
-
-**A segment is never half-encrypted.** A segment's encryption is decided at its first generation. Wiring a keystore
-does not retroactively encrypt a segment that already has a cleartext generation: that load stays cleartext, and
-with `encryption: { required: true }` it is refused with a `ValidationError` instead of silently downgraded. The
-reason is that one segment cannot be half-encrypted. A pin of a superseded cleartext generation, once its reader is
-reopened, would find bytes its key cannot open. And `destroySegment` would attest that shredding one DEK made every
-copy unreadable, while the older cleartext objects stay readable from any of them.
-
-The same rule from the other side: publishing an encrypted generation onto a segment whose row carries no key
-material is refused. The only two silent outcomes there are an unreadable generation or an audit trail that claims too
-much.
+[Each chunk is sealed with a fresh random 96-bit nonce](correctness.md#seal-count), and a repeated nonce stays
+negligibly likely below about 2³² seals under one key, a limit nothing counts: a segment at the 65,536-chunk maximum reaches it after about 65,500 loads or erasure rewrites,
+230 days at one every 5 minutes. A
+segment's encryption [is decided at its first generation, so a segment is never
+half-encrypted](correctness.md#never-half-encrypted): a load onto a cleartext segment stays cleartext, or is refused
+with `encryption: { required: true }`, and an encrypted generation is never published onto a row with no key material.
+The seal count, and why a half-encrypted segment is refused either way round, are in [How encryption stays
+correct](correctness.md#how-encryption-stays-correct).

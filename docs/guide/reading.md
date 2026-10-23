@@ -29,8 +29,10 @@ temporary segment and then calling `andNot` makes an intermediate nobody wants, 
 `exclude` included, with a `ValidationError` that names it. Read directly, a segment that was never loaded is empty,
 which is right. As an operand, a mistyped name or a missing `namespace` would contribute nothing and look correct,
 and as an `exclude` it would suppress nobody and return the whole audience. Pass `allowAbsentOperands: true` when an
-operand may legitimately not exist yet. A segment that was dropped, retired by its retention policy or crypto-shredded
-is refused the same way, since it holds nothing. A segment loaded with no ids, or one that only has a retention policy,
+operand may legitimately not exist yet. A segment that was dropped, retired by its retention policy, crypto-shredded
+or
+destroyed in the clear is refused the same way, since no generation resolves through it. A segment loaded with no ids,
+or one that only has a retention policy,
 counts as existing.
 
 A combine lists its operands' chunk keys at most 16 operands at a time, then asks the registry once about each operand
@@ -43,6 +45,12 @@ object over the same backend (the store object is the identity, not its storage)
 copy of `@cloudbitmaps/roaring`, which always belongs to another store. A pin and a lease taken from this store are its
 own. The message names the verb and whether an operand, an exclude or the destination was refused, and never the
 segment, its namespace or a key. Open every operand with the `segment()` of the store that runs the call.
+
+**An intersection names at least one operand.** `intersect([])` and `intersectInto(dest, [])` are refused with a
+`ValidationError`: an intersection over nothing has no meaning, and an operand list built in a loop that came out empty
+would otherwise turn a filter into no filter. To read every id of one segment, use `iterate()`. A union or an andNot of
+nothing is the segment itself, so `union([])`, `andNot([])` and their `*Into` forms read or publish its ids, and the head
+and tail of a list (`days[0].union(days.slice(1))`) works for a list of one.
 
 **To keep a result, use the `*Into` verbs.** `intersectInto`, `unionInto` and `andNotInto` write the result as a new
 generation of another segment. See [Loading in depth](loading.md#write-a-result-into-another-segment-the-into-verbs); to write many results from one pass, see [`materializeMany`](loading.md#many-outputs-from-one-pass-materializemany).
@@ -169,11 +177,11 @@ This is the one place the bound is stated; other pages link here.
   tail early sends it whether or not the key opens, so a keystore that fails bills a tail GET for each such attempt
   (with the default read retry, up to four for a keystore that keeps throwing `TransientError`), and its answer is
   dropped. While a cold open
-  waits for the key it holds up to `tailBytes` (256 KiB by default) of the object's tail. A cleartext generation's tail
+  waits for the key it holds up to the reader's first tail read, a fixed 256 KiB, of the object's tail. A cleartext generation's tail
   read is sized from the row's summary, which records how many bytes of the object's end an open needs: a segment whose
   index is longer than 256 KiB (tens of thousands of chunks) comes in that one read, so its first `has()` is three requests
-  (the row, the tail and the chunk), not four. The size is never below the store's `tailBytes` option, and, beyond that option, never
-  more than the object holds or the store's `maxIndexBytes` (8 MiB by default) plus 4,212 bytes; a summary this store has found
+  (the row, the tail and the chunk), not four. The size is never below those 256 KiB, and, above them, never
+  more than the object holds or the reader's fixed 8 MiB cap on an index plus 4,212 bytes; a summary this store has found
   to disagree with its object is not used again. A row with no summary the store can use opens with the default tail read.
   An encrypted generation's open is not sized, because its summary is sealed under the key and sizing from it would send the
   tail read after the key: it keeps its default tail read (beside the key for an open that starts from the object; a cold `has()` waits for the key first, as before), and a wide one reads its index with one range read more.
@@ -255,7 +263,7 @@ the id, and a load, and because the store can open a generation some time after 
 from the row opens nothing, and the read after it opens whatever object is under the number by then. An object that is
 not the one the row named is a move: the read resolves the row again and reads what it names now, and never serves
 the other object, so a load that was refused, or whose publish
-[got no answer](loading.md#when-a-write-is-throttled-or-gets-no-answer), never has its object read while the row names an
+[got no answer](correctness.md#when-a-write-is-throttled-or-gets-no-answer), never has its object read while the row names an
 earlier generation. A chunk cached from one object is never served for another, as far as their sizes and footer
 checksums tell them apart, so a read does not mix the two. A segment reopened after the reader cache let it go is the
 same object, and its cached chunks still answer; with a timed refresh it is reopened from the resolution the store
@@ -333,6 +341,7 @@ an id in a chunk it did not hold when the combine began is subtracted from there
 export, reconciliation or send then describes one instant instead of whichever generations happened to be current as
 it ran. An ordinary handle re-resolves on `cache.genTtlMs`; a pinned one does not.
 
+<!-- typecheck: store -->
 ```ts
 const audience = await store.segment('active-30d').pin();
 for await (const id of audience.iterate()) {
@@ -359,18 +368,27 @@ for await (const id of audience.iterate()) {
 A pin records what it holds in `snap.pinnedAt`. `seg.pinAt({ generation, fingerprint })` reopens that generation later,
 in another task or another process, as the same kind of pinned handle `pin()` returns.
 
+<!-- typecheck: store -->
 ```ts
 const first = await store.segment('active-30d').pin();
-const { generation, fingerprint } = first.pinnedAt!;
-// … hand both to the next task, which reopens the same instant:
-const again = await store.segment('active-30d').pinAt({ generation, fingerprint });
+const at = first.pinnedAt!;
+if (at.generation === null) throw new Error('the segment had no generation to pin');
+// … hand `at` to the next task, which reopens the same instant:
+const again = await store.segment('active-30d').pinAt(at);
 ```
 
+`pinnedAt` is one of two shapes, told apart by `generation`: a pin of a generation holds a number, a `version` and a
+`fingerprint`, and a pin of a segment that had no generation holds `null` in all three. Narrowing on `generation`
+narrows the whole record, so `pinAt(at)` takes it as it is; `pinAt({ generation, fingerprint })` takes the two fields
+alone, and `pinAt` does not read the `version`.
+
+- **A pin of a segment with no generation has nothing to reopen.** Its `pinnedAt.generation` is `null`, it reads empty,
+  and `pinAt` of it throws `ValidationError`.
 - **The fingerprint is required.** A generation number is taken again once its object is deleted and the name is purged
   and loaded again, so a number alone does not name an object. A bare number, a fingerprint that is not one a pin
-  recorded, or a key other than `generation` and `fingerprint` throws `ValidationError`.
+  recorded, or a key other than `generation`, `fingerprint` and `version` throws `ValidationError`.
 - **A generation that is gone throws `NotFoundError`, and `pinAt` never reads empty.** Collected, purged, on a
-  crypto-shredded segment, or another object than the fingerprint names: each is `NotFoundError`, at the call. A
+  destroyed segment, or another object than the fingerprint names: each is `NotFoundError`, at the call. A
   generation above the pointer after a rollback is refused too. A rollback deletes nothing, though, so once a later load
   moves the pointer past it, a generation it rolled back from can be reopened while its object is still stored and
   the fingerprint matches.
@@ -398,6 +416,7 @@ const again = await store.segment('active-30d').pinAt({ generation, fingerprint 
 A job with a known end, such as a send that runs for 72 hours while a refresh job keeps loading the segment, can ask
 for its generation to be kept instead of sizing `keep` for it:
 
+<!-- typecheck: store -->
 ```ts
 const snap = await store.segment('active-30d').pin({ leaseUntil: Date.now() + 72 * 3_600_000 });
 snap.lease;            // { holder, until }
@@ -405,7 +424,7 @@ snap.lease;            // { holder, until }
 await snap.release();  // optional: lets a load's collection take the generation as soon as you are done
 ```
 
-`leaseUntil` is an absolute instant in epoch **milliseconds**, after now and at most `MAX_LEASE_MS` (14 days) from it.
+`leaseUntil` is an absolute instant in epoch **milliseconds**, after now and at most 14 days (1,209,600,000 ms) from it.
 The lease is recorded in the segment's registry row, so every load that collects the segment, from any process, leaves the
 leased generation in the bucket until the lease has ended. It is a hold on one named generation and on nothing else:
 `keep` and the rest of collection are unchanged.
@@ -442,7 +461,7 @@ leased generation in the bucket until the lease has ended. It is a hold on one n
   trusted as the registry: whoever can write it can fill its 64 places for 14 days, as whoever can write it can delete
   the segment, and a job that crashes without releasing keeps its place until its lease ends.
 - **The margin is 60 seconds, and covers clocks that differ by that much either way.** The handle ends the lease at
-  `leaseUntil` by its own store's clock, and a collector holds it for `LEASE_SKEW_MS` (60 seconds) longer by its own. A
+  `leaseUntil` by its own store's clock, and a collector holds it for 60 seconds (60,000 ms) longer by its own. A
   reader whose clock is behind a collector's by more than that, or a collector whose clock is ahead of the reader's by
   more, can find the generation collected inside the lease: a `NotFoundError` on a chunk it has not cached, never a wrong
   answer and never empty.
@@ -456,7 +475,7 @@ leased generation in the bucket until the lease has ended. It is a hold on one n
   the row's token, which a load, an erasure rewrite, a shred, a drop, a rollback and a retention write are fenced on.
   None of them is refused by it: a row that differs from the one the writer read only in its leases does not refuse the
   writer, which goes on against the row it finds, after a jittered wait and without redoing its work
-  ([how a load stays correct](loading.md#how-it-stays-correct)). A lease is one write per job, not per read, and its
+  ([how a load stays correct](correctness.md#how-a-load-stays-correct)). A lease is one write per job, not per read, and its
   release is one more. Neither changes the row's `pointerId`, so a store reading the segment keeps its open reader and
   its cached chunks across both: its next pointer refresh reads the row and nothing else.
 - **It needs a backend with a registry**: `UnsupportedError` on a bare `IStorageDriver`, and `NotFoundError` on a segment
@@ -465,60 +484,31 @@ leased generation in the bucket until the lease has ended. It is a hold on one n
 
 ### How a pin stays correct
 
-- **A pin costs a generation number, not a retained index.** The pinned reader lives in the same bounded LRU as every
-  other reader. Its decoded chunks share the store's chunk cache and its bound, under keys of their own that no live
-  read writes. So a pin is never handed a chunk a live read fetched from another generation, and it pays one GET for a
-  chunk a live read of its generation already cached. A small generation's reader also holds that generation's
-  chunk bytes, which count in the reader cache's byte bound.
-- **One call reads a segment at one generation.** A combine that holds the same segment at two generations is refused
-  with `ValidationError` when it is read, as a combine's other errors are. That covers pins of two generations, pins of
-  one generation number in two incarnations of its name, and a pin beside a live handle of the same segment.
-  Materialize one side first with `intersectInto(dest, [])`. Two pins of one object combine freely, and an `*Into` of a
-  combine that is refused throws before it reads anything.
-- **A pin is safe across a re-creation.** `pin()` records the pinned object's size and footer checksum. If the segment
-  is purged and loaded again, which starts the new segment at generation 0 again, the pin never reads the new
-  segment: what it has already read still answers, and anything it would have to fetch fails with `NotFoundError`, with
-  or without a registry. An object of another size counts as another object, damaged or not. A replacement it has
-  found is remembered, so later reads fail with no request, until the store forgets it. `store.invalidate(ref)` does
-  that, and so does a later `pin()` of the same version that opens the pinned object again. The store remembers at most
-  `cache.readerMax` of them. So once a restore puts the object back, invalidate its store: the pin then reads it
-  again, and a pin taken after that reads the object then stored as its generation.
-- **`pin()` opens its reader as it pins.** With a registry, pins of one generation taken while its row is unchanged
-  share that reader while the store keeps it open, pins taken at the same moment included. Only the first costs a tail
-  read, and a key unwrap for an encrypted segment, even if it is never read. Without a registry, every `pin()` lists the
-  segment's objects and makes the tail read. `pin()` and every pinned read are retried as the store's reads are.
-- **A segment with no current generation pins nothing and reads empty.** A pinned segment whose row is later dropped or
-  destroyed fails with `NotFoundError` once it must open its object again, rather than going empty part-way through a
-  call.
-- **A pin answers from what it holds.** It keeps the key its reader unwrapped while that reader stays open, and
-  answers from the chunks it decoded while they stay cached, and, for a small generation, from the chunk bytes its
-  reader kept while the reader stays open. Its own store invalidates it on a `load`, a `rollback` or an `*Into` of its segment, and on a
-  `dropSegment` of its segment. It also invalidates it on a `retireExpired` whose ledger lists its segment, retired or
-  not, and on an `eraseSubject` that scans its segment while it is not destroyed. A dry run of `dropSegment` or
-  `retireExpired` invalidates nothing. An invalidated pin opens its
-  object again, and fails if that object is gone or replaced, or its row is gone or destroyed. A read of the pin
-  already running when the invalidation comes, a combine on the same store with the pin as an operand included, looks
-  the pin up again before it hands out its next chunk: it carries on with what it holds where the object is still
-  there, and fails with `NotFoundError` where it is gone, so after an erasure it yields no more than [the bound a read
-  in progress has](erasure.md#who-stops-seeing-the-id-and-when). It caches nothing more of what it began reading before
-  the invalidation, so the pin's next read opens the object again too.
-
-  Anything else leaves it as it is. After a `destroySegment` beside its store, or an erasure, a drop or a retirement
-  through another store, in the same process or another, it answers from what it holds. That lasts until its store's
-  reader cache evicts the pin's reader and the store's chunk cache evicts the chunks the pin decoded, or until
-  `store.invalidate(ref)` is called on its store. Where the object it reads has been deleted, a chunk it has not cached
-  fails at once, unless its reader kept the generation's chunks, which it serves until the reader is evicted. A
-  combine on another store refuses the pin.
-- **It needs a `.crbm` reader**: a backend does, and so does a bare `IStorageDriver` or a pre-built
-  `CrbmStorageChunkSource`. Any other pre-built `StorageChunkSource` throws `UnsupportedError`.
+A pin [shares the store's bounded reader and chunk caches](correctness.md#pin-shares-the-caches), under keys of its own,
+so it is never handed a chunk a live read fetched from another generation. [One call reads a segment at one
+generation](correctness.md#one-generation-per-call): a combine that holds a segment at two generations is refused with
+`ValidationError`. A pin [records its object's size and footer checksum](correctness.md#pin-safe-across-re-creation), so
+it never reads a re-created segment's object, and where its object is gone or replaced a read that must fetch [fails
+with `NotFoundError` rather than going empty part-way through a call](correctness.md#pin-answers-from-what-it-holds).
+What invalidates a pin, what it answers from meanwhile, and what it needs are in [How a pin stays
+correct](correctness.md#how-a-pin-stays-correct).
 
 ## Read a chunk at a time: `batches()`
 
 `iterate`, `intersect`, `union` and `andNot` return an `IdStream`: `for await` it for one id at a time, or
 call `.batches()` on it for one `Uint32Array` per chunk.
 
+<!-- typecheck -->
 ```ts
-for await (const id of audience.iterate()) send(id); // one id per await
+import type { Segment } from '@cloudbitmaps/roaring';
+
+// Your segments and functions.
+declare const audience: Segment;
+declare const optOut: Segment;
+declare function sendOne(id: number): void;
+declare function sendMany(ids: Uint32Array): Promise<void>;
+
+for await (const id of audience.iterate()) sendOne(id); // one id per await
 for await (const ids of audience.iterate().batches()) await sendMany(ids); // one array per chunk
 for await (const ids of audience.andNot([optOut]).batches()) await sendMany(ids);
 ```
@@ -557,6 +547,7 @@ for await (const ids of audience.andNot([optOut]).batches()) await sendMany(ids)
 only the chunks the range overlaps. That is keyset paging: each page asks for the ids after the last one the page
 before it ended on, so no page walks from the first id. Give each page both bounds.
 
+<!-- typecheck: store -->
 ```ts
 // Your functions: each yields or consumes ids.
 declare const activeIds: Iterable<number>;
@@ -641,6 +632,7 @@ that retries a transient failure, its retries run to their limit after the calle
 `(after, through]` when you pass a range: `everyNth(1_000)` yields the 1,000th id, then the 2,000th. It is the boundary
 pass of [paging through a segment](#page-through-a-segment) without decoding every chunk.
 
+<!-- typecheck: store -->
 ```ts
 const audience = await store.segment('active-30d').pin();
 

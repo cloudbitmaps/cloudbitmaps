@@ -5,19 +5,102 @@ checklist: work down the table, and follow each link for the detail.
 
 | Check | Why it matters | Where |
 |---|---|---|
-| Permissions are granted for the actions the library issues | A missing action fails a load or, on S3, turns a missing pointer into a `403` | [Permissions](#permissions) |
+| `await store.preflight()` passes on a first run: every check is `ok`, or each `unchecked` one has been checked by hand | It finds a missing permission, a storage that overwrites and a lagging listing before the first load, and a lifecycle rule where the backend can read the rules. `ok` does not vouch for an `unchecked` check, and `lifecycle` is `unchecked` under the documented permissions | [Check the setup](#check-the-setup-with-storepreflight) |
+| Permissions are granted for the actions the library issues | A missing action fails a load or, on S3, turns a missing pointer into a `403`. Checked by `store.preflight()`, except `s3:AbortMultipartUpload` | [Permissions](#permissions) |
 | An abort rule for incomplete uploads is on the bucket | A killed process leaves multipart parts that are billed but invisible | [Bucket lifecycle](#bucket-lifecycle) |
-| Nothing expires current objects or the `registry/` prefix | An expired pointer or generation makes a live segment unreadable | [Bucket lifecycle](#bucket-lifecycle) |
+| Nothing expires current objects or the `registry/` prefix | An expired pointer or generation makes a live segment unreadable. Checked by `store.preflight()` where the backend can read the rules and the identity may (otherwise its `lifecycle` check is `unchecked`: look yourself) | [Bucket lifecycle](#bucket-lifecycle) |
 | Versioning and backups cover the data and the pointers | A restore must bring both back to the same point in time | [Versioning and backups](#versioning-and-backups) |
 | With versioning on, noncurrent versions expire after your restore window | Each generation a load collects is otherwise billed for as long as the bucket keeps it, out of sight | [Bucket lifecycle](#bucket-lifecycle) |
-| The bucket honors conditional writes and is strongly consistent, and the S3 SDK is 3.700.0 or later | Otherwise a write-once generation can be silently overwritten, and a check that a delete landed can be wrong | [Conditional writes and the S3 SDK](#conditional-writes-and-the-s3-sdk) |
-| Your reads have a timeout | Without one a hung request hangs its call. `readTimeoutMs` on `S3Storage`, `GcsStorage` and `AzureBlobStorage` bounds each read, and is off by default. It is the only bound on a GCS 8.x or Azure Blob download's body, which no client setting reaches. The library times no write, delete or listing | [Reliability](#reliability-retries-backoff--timeouts) |
-| Your job re-runs a write after a transient error | A write is retried for you only where that is safe: a throttled S3 or GCS object, and a registry write that went unanswered. Any other transient fault reaches you as `TransientError` | [Reliability](#reliability-retries-backoff--timeouts) |
+| The bucket honors conditional writes and is strongly consistent, and the S3 SDK is 3.700.0 or later | Otherwise a write-once generation can be silently overwritten, and a check that a delete landed can be wrong. `store.preflight()` checks that a second write is refused and that a read and a listing see a write, not the registry's `If-Match` or a read after a delete | [Conditional writes and the S3 SDK](#conditional-writes-and-the-s3-sdk) |
+| Your reads have a timeout | Without one a hung request hangs its call. `readTimeoutMs` on `S3Storage`, `GcsStorage` and `AzureBlobStorage` bounds each read, and is off by default. It is the only bound on a GCS 8.x or Azure Blob download's body, which no client setting reaches. The library times no write, delete or listing, and times the [lifecycle check](#check-the-lifecycle-rules-from-code)'s one read only when `readTimeoutMs` is set: at the default of `0` that read is untimed, and `store.preflight()` gives up on it after 30 seconds | [Reliability](#reliability-retries-backoff--timeouts) |
+| Your job re-runs a write after a transient error | A write is sent again for you only where that is safe: a [throttled S3 or GCS object](correctness.md#object-write-resent), and the registry write of a `load`, an `*Into` verb, an erasure's rewrite or an erasure's write to the row when the row shows it did not land. Every other write that gets no answer is [settled by reading back](correctness.md#row-write-settled) its row or its object, and one that landed is reported as landed ([what each settles](correctness.md#settle-by-read-back)). A `TransientError` reaches you for a write the read-back shows did not land, when the read-back failed too, or on a registry that reports no write tokens, which reads nothing back: run the call again. | [Reliability](#reliability-retries-backoff--timeouts) |
 | You know the request budget and the memory ceilings | A runaway call is refused, not billed | [Limits](#limits-the-per-op-budget-and-the-memory-ceilings) |
 | The keystore is backed up, if you encrypt | Losing the key makes the data permanently unreadable | [Encryption](encryption.md#before-you-encrypt) |
 | Metrics and audit sinks are wired to your stack | Both are off by default | [Observability](observability.md) |
 | Loads and the retention sweep are scheduled | Nothing in the library runs on a timer | [Schedule the work](#schedule-the-work) |
-| Loads run off the request path, on a runtime with the native addon | A load uses a core and holds a whole segment in memory | [Where to run it](#what-blocks-the-event-loop-and-where-to-run-it) |
+| Loads run off the request path, on a runtime with the native addon | A load uses a core and, unless its ids come sorted (`sorted: true`), holds a whole segment in memory | [Where to run it](#what-blocks-the-event-loop-and-where-to-run-it) |
+
+## Check the setup with `store.preflight()`
+
+Run it once on a first run or at deploy time, before the first load, under the identity the store will run with:
+
+<!-- typecheck-skip: a fragment: the page leaves `CloudRoaring`, `S3Storage` to the reader -->
+```ts
+const store = new CloudRoaring({ storage: new S3Storage({ bucket: 'bitmaps', prefix: 'cr' }) });
+const report = await store.preflight();
+for (const c of report.checks) if (c.status !== 'ok') console.log(`${c.name}: ${c.status}: ${c.detail}`);
+// Exit on both branches: after its 30 s give-up the lifecycle request may still be running, and would hold the process open.
+process.exit(report.ok ? 0 : 1);
+```
+
+```
+ registry ─► write ─► write-once ─► read ─► list ─► delete ─► lifecycle
+   get the    new      same key      read    list   remove     the backend's
+   probe row  object   again must    back    names  its own    checkLifecycle()
+   (absent)   A        be refused    A       it     object     (30 s bound)
+```
+
+The answer is `{ ok, checks }`. `checks` always holds all seven, in the order above, each as `{ name, status, detail }`,
+and `ok` is true when no check is a `problem`. `status` is `ok`, `problem` or `unchecked`; read an `unchecked` check
+yourself, since `ok` does not vouch for it. `detail` is a sentence for a person: what was found and what to do, and for
+a failed step the error's name and message.
+
+| Check | What it does | It is a `problem` when |
+|---|---|---|
+| `registry` | One read of the probe's registry row, and a look at whether the registry can write | The read fails (no permission, a missing bucket); a row exists at the probe's address; the registry reads but cannot write in this runtime |
+| `write` | Writes a small new object, the probe | The write fails |
+| `write-once` | Writes the same key again | The second write succeeds, so the storage can overwrite a generation (an S3 SDK of 3.640.0 or older, which drops `If-None-Match`, shows up here); or it fails for a reason other than the key existing |
+| `read` | Reads the object back | It is missing right after the write, or its bytes or size differ |
+| `list` | Lists the probe's segment | The listing does not name the probe, so a listing lags a write |
+| `delete` | Deletes the run's own object, with the version the read gave where the driver applies one | The delete fails: the detail names the object, which is left behind |
+| `lifecycle` | Calls the backend's [`checkLifecycle()`](#check-the-lifecycle-rules-from-code) | A rule would delete or archive the store's objects. It is `unchecked`, and `ok` stays true, when the identity lacks the two optional permissions (`s3:GetLifecycleConfiguration` on S3, `storage.buckets.get` on GCS: [neither is in the documented grants](#permissions), so this is the commonest reason); always on Azure Blob; for a backend without the check, such as a third-party one or a `brandAsBackend` wrapper that does not forward it; and when the check does not answer within 30 seconds (the fixed bound, counted on the store's clock), with the advice to run it again |
+
+**It never throws over a finding.** A step that fails, a transient fault included, is a `problem`, and for a transient
+fault the detail says to run `preflight()` again. The exception is the lifecycle step, whose failures, its timeout
+included, are `unchecked`. A step whose answer another needs makes that one `unchecked`: if the write fails,
+`write-once`, `read`, `list` and `delete` are `unchecked`. Nothing a step meets escapes: an error or a verdict that
+cannot be read, a clock that fails, an entropy source that throws (that is a `write` problem naming it: only `registry` and `lifecycle` still run, and
+the other four are `unchecked`). The one throw is a store with no backend (a store built on a bare driver or a source of your own),
+which has nothing to check: `UnsupportedError`. `preflight()` takes no options.
+
+**The probe** is one object of about 30 bytes, at `cbm.due.preflight/segments/probe.<number>.crbm` under the store's
+prefix, where `<number>` is 48 random bits. That namespace is inside the reserved `cbm.due.` prefix, which no
+application ref can name, so the probe can never be one of your segments, and no registry row is written. No scan,
+sweep, erasure, export or collection reads a probe object or row as a segment. A run's cleanup deletes only its own key,
+by version where the driver applies one. The probe sits at `<prefix>cbm.due.preflight/`, outside the namespaces your application uses. The documented grant over everything under the prefix covers it, but a grant scoped per namespace, narrower than that, does not: it shows as a `write` problem for a store that loads fine, and as a `registry` problem too when the registry grant is scoped per namespace (the probe row's read at `<prefix>registry/cbm.due.preflight/probe.reg` is refused). A step's `detail` carries the error's name and message, cut to a length, as the driver raised it, so on `LocalFsStorage` an
+`EACCES` names a host path under the store's root. A step that reads `no object was written` ran after a failed write,
+which is not proof that none landed: a write that lost its response may have stored an object. After a failed write the
+run deletes its key in case the write landed, except after a conflict, where the object under the key is another
+run's and is left alone; so a later run's `list` names the object only when that delete failed or the write landed
+after it. A probe that another run left (cut off, or still running) is named in the
+`list` detail and not deleted, since it could be a run in progress (the one exception is a probe left at the same 48-bit
+number, which another run's cleanup can remove); delete it by hand if no run is. On `LocalFsStorage`
+the probe really is a file, and a run leaves two empty directories behind.
+
+**What it costs.** About seven requests: the registry read, two writes, a tail read, a listing, a delete and the
+lifecycle request (S3 and GCS; Azure Blob spends none on the lifecycle and one more on each of the second write and the
+tail read, so eight). GCS adds one listing the first time a driver sees a missing row, which the probe's row always is on a first run, so a first run on GCS is eight, the eighth being a second listing (the check that the bucket exists). About $0.000016 a run on S3 (derived from the cost model's prices: three PUT-class and three GET-class requests; the seventh, the DELETE, is free).
+`MemoryStorage` and `LocalFsStorage` make no network request.
+
+**Timing.** The lifecycle step is the only one with a bound of its own, because the drivers' `readTimeoutMs` defaults to
+none: after 30 seconds of the store's clock it stops waiting and the check is `unchecked`. The other steps are the store's
+ordinary calls and keep their timing, so one that hangs hangs the call. `readTimeoutMs` bounds the registry read and the
+tail read; the two writes, the listing and the delete are untimed by the library, so bounding them takes a timeout on
+your client. The request the lifecycle step gave up on is not cancelled: at the default `readTimeoutMs` of `0` it runs on
+untimed and can hold a process open, so a deploy script exits explicitly once it has read the result, as the example does,
+on both branches.
+
+### What preflight does not check
+
+So check it another way: a read after a delete (the listing proves a write, not a delete); the registry's `If-Match` on
+compare-and-swap; the multipart abort permission (`s3:AbortMultipartUpload`); versioning and backups; the keystore and
+its backup, which a first load fails early and typed on; and an S3 SDK from 3.641.0 to 3.699.0. An SDK of 3.640.0 or
+older drops `If-None-Match`, which shows as a `write-once` problem. One from 3.641.0 to 3.699.0 keeps `If-None-Match` but drops `If-Match` on
+`PutObject`, which the registry's compare-and-swap needs; preflight cannot see that, because its registry check
+only reads and only a registry write refuses such an SDK. An SDK from 3.641.0 to 3.697.0 also drops `If-Match` on `DeleteObject`,
+which turns the conditional delete off without a word. So the 3.700.0 floor stays yours to check.
+[Permissions](#permissions), [Conditional writes and the S3 SDK](#conditional-writes-and-the-s3-sdk) and [Versioning and
+backups](#versioning-and-backups) cover the rest.
 
 ## Permissions
 
@@ -44,6 +127,13 @@ four; a custom role needs `storage.objects.create`, `storage.objects.get`, `stor
 **Azure Blob.** It writes blocks, commits block lists, reads blobs and their properties, lists and deletes. The
 `Storage Blob Data Contributor` role on the container covers all of them. A connection string carries the account
 key, which grants far more: prefer a `containerClient` built from a managed identity.
+
+**Two optional permissions, for the identity that checks the lifecycle rules.** A load never needs them; `store.preflight()`'s
+lifecycle step does use them. They are read-only reads of the bucket's configuration, and the identity that runs [`checkLifecycle()`](#check-the-lifecycle-rules-from-code),
+normally the store's own, needs one more: on S3, `s3:GetLifecycleConfiguration` on the bucket; on GCS,
+`storage.buckets.get` on the bucket, which `roles/storage.objectAdmin` does not include. Without it the check answers
+`unchecked` and names the permission. Azure Blob has no such permission to grant: its lifecycle policy is read through Azure Resource Manager, not
+by a blob client (see below).
 
 **A bucket or container that does not exist** fails every call with a `ValidationError`, never reads as an empty store: a
 misspelt or deleted bucket cannot answer `has` with `false` and `count` with `0`. On S3 a zero-length tail
@@ -80,6 +170,13 @@ the bill will tell you. On S3, with a few days as the grace period:
   ]
 }
 ```
+
+A sorted load (`sorted: true`) can fail after several parts have gone up, where an unsorted one refuses a bad id before
+it uploads anything: its ids are read during the upload, so an error its source throws, or an id out of order, can come
+late. The process survives that, so S3's upload is aborted and its parts are not billed past the abort, and a GCS
+resumable session that never completes never becomes an object. Azure Blob has no call to discard staged blocks, so a
+sorted load refused late on Azure leaves its blocks billed until Azure collects them, a week after the last one was
+staged.
 
 Applying a lifecycle configuration replaces the bucket's whole configuration, so merge this with any rules you have.
 This rule is for S3. What a dead writer leaves on GCS and Azure Blob, and when each cloud removes it, is in [the backup checklist](disaster-recovery.md#backup-checklist).
@@ -125,6 +222,72 @@ expired live row is a pointer lost: every generation it named looks unreferenced
 itself, it removes only the version it judged, by a conditional delete. A rule on noncurrent versions only is safe, and is the optional recipe in
 [the disaster-recovery guide](disaster-recovery.md#optional-make-a-shred-durable-with-a-registry-expiry-rule).
 
+### Check the lifecycle rules from code
+
+A backend built by this library can read the bucket's lifecycle rules and say whether one would delete or archive what
+the store keeps. `checkLifecycle` is optional on a `StorageBackend`, so on a value typed `StorageBackend` call it with
+`?.`; on every backend this library ships (`S3Storage`, `GcsStorage`, `AzureBlobStorage`, `MemoryStorage` and
+`LocalFsStorage`) it is always there:
+
+<!-- typecheck-skip: a fragment: the page leaves `S3Storage` to the reader -->
+```ts
+const backend = new S3Storage({ bucket: 'bitmaps', prefix: 'cr' });
+const verdict = await backend.checkLifecycle();
+// { status: 'ok' | 'problem' | 'unchecked', detail: 'a sentence for a person' }
+```
+
+Application code needs no import for the result's type: it is inferred from the call, and `LifecycleVerdict` stays in
+`@cloudbitmaps/core/driver-kit`, which application code does not import.
+
+It never rejects, sends one request (plus the SDK's own retries), and keeps no state. Act on `status`; `detail` is for a
+person and carries no credential. On S3 and GCS the request honours `readTimeoutMs`; a read that gets no answer in time is
+`unchecked`, and the answer is to run the check again. On S3 the timeout cancels the request; on GCS the check stops
+waiting but the request is not cancelled, and runs on until the server answers or closes it. A backend without the method (a third-party one, or a
+`brandAsBackend` wrapper that does not forward it) offers no lifecycle check, and
+[`store.preflight()`](#check-the-setup-with-storepreflight) reads that as `unchecked`.
+
+| Status | Meaning |
+|---|---|
+| `ok` | No rule would delete or archive the store's current objects. `detail` may still carry advice, such as the abort rule below. |
+| `problem` | A rule would. `detail` names it and says how to fix it: narrow it, or remove or retarget a rule that sits inside the store's prefix. |
+| `unchecked` | The check could not be made: no permission, an error, or a backend whose rules are out of reach. `detail` says what to grant, or how to check by hand. |
+
+What each backend does:
+
+| Backend | What it reads | A `problem` is |
+|---|---|---|
+| S3 | `GetBucketLifecycleConfiguration` (one `GET`-class request), with `s3:GetLifecycleConfiguration` | An enabled rule (one with no `Status` counts as enabled) with no tag filter whose prefix and the store's are one a prefix of the other, and that expires current objects (`Days` or `Date`), moves them to `GLACIER` or `DEEP_ARCHIVE` (in any of its transitions, at `Days: 0` too), or moves them to a storage class the check does not know (it names the class). Rules that only expire noncurrent versions, remove expired delete markers or abort incomplete uploads are safe, and so are a disabled rule and a tag-filtered one (the store tags nothing). No configuration at all is `ok`. |
+| GCS | The bucket's metadata (`lifecycle.rule`), with `storage.buckets.get` | A `Delete` rule, or one with an action the check does not know (it names the action) or none (`no action type`), that applies to live objects (not `isLive: false`, and not `numNewerVersions` of 1 or more, which a live object never meets, nor `daysSinceNoncurrentTime` or `noncurrentTimeBefore` at any value, which only a noncurrent version meets; a `numNewerVersions` of 0 matches every object) and whose `matchesPrefix` and `matchesSuffix`, if it has them, can match a name of the store's: a prefix and the store's are one a prefix of the other, and a suffix and `.crbm` or `.reg` are one a suffix of the other. `SetStorageClass` is safe, even to `ARCHIVE`, which stays readable. |
+| Azure Blob | Nothing: always `unchecked`, with no request | Never. Lifecycle management policies belong to the storage account, on the management plane. `detail` gives the `az storage account management-policy show` command and what to look for: every enabled rule with a `baseBlob` `delete` or `tierToArchive` action must either have a `blobIndexMatch` filter or have a `prefixMatch` that overlaps nothing in `<container>/<prefix>` (a rule with no `prefixMatch` applies to every blob in the account, so it overlaps). |
+| `MemoryStorage`, `LocalFsStorage` | Nothing | Never: always `ok`, there is no lifecycle. |
+
+The store's prefix is the `prefix` you gave the backend. With none, the store may use any key in the bucket, so a rule on
+any prefix counts, and the advice is to give the store a prefix or scope the rule away from its paths. **When a rule is
+unclear the check says `problem`:** a condition it does not interpret (an S3 object size filter, a GCS storage class or
+name pattern, an age) is judged as if it matched, so it can report a rule that would not act on the store's objects; it
+does not hide one that would. The same goes for a value it does not know: an S3 rule with no `Status`, a transition to
+a storage class it does not know, a GCS action it does not know. Fix such a rule by narrowing it, or confirm by hand that
+it cannot match and leave it.
+
+On GCS, any `403` on the bucket-metadata read gets the advice to grant `storage.buckets.get`, including a refusal that is
+a billing or network-perimeter one, which that grant would not fix.
+
+A `detail` is short whatever the bucket holds: it names at most 3 problem rules and then says "and N more", and cuts each
+rule id, prefix and error name to 64 characters and an error message to 200.
+
+**Advice is never a `problem`.** `detail` carries it whatever the status:
+
+- On S3, when no rule over the store's generation keys (`<prefix>…/segments/`, not only `<prefix>registry/`) sets
+  `AbortIncompleteMultipartUpload`, it says to add one. GCS and Azure Blob clean up an abandoned upload on their own,
+  about a week on (see [the backup checklist](disaster-recovery.md#backup-checklist)), so they give no such advice.
+  One rule on one namespace's keys counts, so the advice is left out for every namespace of the store: it does not say
+  which namespace lacks a rule.
+- On S3, a transition to `INTELLIGENT_TIERING` is safe by itself, but if the bucket turns on its archive access tiers
+  (a separate configuration this check does not read), an object in one needs a restore before it can be read: leave
+  them off for the store's prefix.
+- On S3, a transition to `STANDARD_IA`, `ONEZONE_IA` or `GLACIER_IR` keeps objects readable, but each class has a minimum
+  storage duration and a per-GB retrieval fee that the store's reads will pay.
+
 ## Versioning and backups
 
 The data, the pointers and, if you encrypt, the keys are three separate stores, and a restore must bring them back
@@ -163,6 +326,7 @@ query retries those transient faults with bounded exponential backoff and full j
 and the combines (the `*Into` verbs' reads of their operands included), a pinned handle's reads, and `pin()` itself.
 It is on by default.
 
+<!-- typecheck: backend -->
 ```ts
 import { CloudRoaring } from '@cloudbitmaps/roaring';
 
@@ -171,6 +335,7 @@ const store = new CloudRoaring({ storage: backend }); // reads already retry
 
 Tune the policy, or turn it off. The policy is partial, so name only what you change; `onRetry` goes in the same group:
 
+<!-- typecheck-skip: a fragment: the page leaves `CloudRoaring`, `backend`, `log` to the reader -->
 ```ts
 const store = new CloudRoaring({
   storage: backend, // an S3Storage, GcsStorage, ...
@@ -211,6 +376,7 @@ client that has no such option. Measured against a local server that accepts a r
 a client built with `timeout: 2000` was still pending after 12 s, and one through the default client after 75 s.
 **`readTimeoutMs` on `GcsStorage` does bound it, and it is off unless you set it:**
 
+<!-- typecheck -->
 ```ts
 import { GcsStorage } from '@cloudbitmaps/gcs';
 
@@ -229,7 +395,9 @@ further attempt starts, and the store's read retry, above, runs it again. With `
 retry policy, a read whose requests stall on every attempt fails after 4 × 2,000 ms of timeouts plus up to 350 ms of
 backoff, about 8.35 s; measured against a local server that never answers, a `has()` failed after 8.1 to 8.2 s.
 Uploads, deletes, listings and the conditional writes are not timed: an upload can rightly take longer than a read,
-and a write cut off may still land.
+and a write cut off may still land. The one read of the [lifecycle check](#check-the-lifecycle-rules-from-code) on S3 and
+GCS takes the same `readTimeoutMs`; with the default of `0` it is untimed, and one that gets no answer in time is
+`unchecked`.
 
 **What a timed-out read leaves open.** The SDK cannot cancel a request whose response has not begun, so when the
 deadline passes before the server has answered, that request keeps its connection open until the server answers or
@@ -277,6 +445,7 @@ and a throttled read throws the timeout rather than the 503. The store's read re
 stub answering two 503s and then the data, a read with `readTimeoutMs: 2_000` timed out after 2.0 s, and `has()` through
 the store returned after 4.0 s, as it did with the timeout off.
 
+<!-- typecheck-skip: a fragment: the page leaves `AzureBlobStorage`, `containerClient` to the reader -->
 ```ts
 const backend = new AzureBlobStorage({ containerClient, readTimeoutMs: 2_000 });
 ```
@@ -295,6 +464,7 @@ backoff, about 8.35 s, rather than hanging. That bound is derived, not measured:
 and 200 ms between them, and one timed-out request per attempt; any request earlier in the same attempt that did
 answer adds its own time.
 
+<!-- typecheck -->
 ```ts
 import { S3Storage } from '@cloudbitmaps/s3';
 
@@ -312,6 +482,7 @@ worst queueing your concurrency implies, which is about the concurrent reads div
 read takes (8,000 ÷ 50 × 50 ms is 8 s on a client with 50 sockets; derived), or raise `maxSockets`. A registry listing keeps up to 48 row reads open at once, so on a client you pass, at the SDK's 50 sockets, your own concurrent reads may wait for a socket while a listing runs, and that wait counts toward `readTimeoutMs`; the client the store builds has 128. The client the store builds takes it
 as an option; a client you pass is yours to set:
 
+<!-- typecheck-skip: a fragment: the page leaves `S3Storage` to the reader -->
 ```ts
 const backend = new S3Storage({ bucket: 'my-bitmaps', maxSockets: 256 });
 ```
@@ -324,6 +495,7 @@ the settings the SDK's defaults mode would have given it (the `connectionTimeout
 one): pass those yourself if you rely on them, or let `S3Storage` build the client and set `maxSockets` on it, which
 changes the limit and nothing else.
 
+<!-- typecheck-skip: imports `@smithy/node-http-handler`, which this repository does not install -->
 ```ts
 import { S3Client } from '@aws-sdk/client-s3';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
@@ -387,6 +559,7 @@ times no write, because a write abandoned in flight can still land after it was 
 or listing, on any backend. On S3 a timeout on your client turns a hung write or listing into a transient fault,
 which for a write is yours to re-run. Build the client with the timeout and pass it to the backend:
 
+<!-- typecheck-skip: imports `@smithy/node-http-handler`, which this repository does not install -->
 ```ts
 import { S3Client } from '@aws-sdk/client-s3';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
@@ -410,14 +583,20 @@ imports it. A `client` carries its own region and credentials, so passing `regio
 
 | Calls | Retried for you? |
 |---|---|
-| Reads that answer a query: `has`, `count`, `iterate`, the combines (the `*Into` verbs' reads of their operands included), a pinned handle's reads, and `pin()` | Yes, with backoff; `retry` tunes it |
-| Writes: `load`, the write half of the `*Into` verbs, and the lifecycle helpers (`eraseSubject`, `dropSegment`, `retireExpired`, `rollback` and the rest) | Only where it is safe, and not by `retry`: a throttled write-once object on S3 and GCS is sent again, and a registry write that got no answer is settled by reading the row and, if nothing changed, sent again as a fresh compare-and-swap (at most three, after a wait; [a load's writes](loading.md#when-a-write-is-throttled-or-gets-no-answer)). Any other transient fault reaches you: run the call again. The reads they make along the way are retried, with backoff: a load guard's read of the current generation, and an erasure's reads of the generation it rewrites, of the one it wrote, and of any other that may still hold the id |
+| Reads that answer a query: `has`, `count`, `iterate`, the combines (the `*Into` verbs' reads of their operands included), a pinned handle's reads, and `pin()`; and the search `subjectReport` and `eraseSubject` make under a destroyed segment, its listing included | Yes, with backoff; `retry` tunes it |
+| Writes: `load`, the write half of the `*Into` verbs, and the lifecycle helpers (`eraseSubject`, `dropSegment`, `retireExpired`, `rollback` and the rest) | Settled, and sent again only where it is safe, never by `retry`. A [throttled write-once object](correctness.md#object-write-resent) on S3 and GCS is sent again. A registry write that gets no answer is settled by [reading the row](correctness.md#row-write-settled), and through the store the read-back waits between its reads (the store passes a sleeping clock; a direct call into core's internal entry with no clock does not wait). The publish of a `load`, an `*Into` verb or an erasure's rewrite, and an erasure's write to the row before it deletes, are sent again as a fresh compare-and-swap when the row shows they did not land (at most three, after a wait; [a load's writes](correctness.md#when-a-write-is-throttled-or-gets-no-answer)). Every other lifecycle write counts as landed when the row shows its write token: the crypto-shred of `destroySegment`, `eraseNamespace`, `dropSegment` and a sweep's retirement, a drop's tombstone, `setRetention`, `clearRetention`, and a `rollback`'s move and its move back. A delete that gets no answer is settled by reading back what it removed: a sweep's delete of a tombstone or a due-index pointer counts as done when the row is gone, and a storage delete (a load's collection, an erasure's, a drop's sweep) when its object is gone (an erasure's, when another object is under the number, as a refusal). Any other outcome reaches you as the `TransientError`: run the call again. It can still have landed when the read-back failed too, a delete can land after its check, and a registry that reports no write tokens cannot show a write by its token; [what a re-run then answers](correctness.md#settle-by-read-back) lists each case. The reads they make along the way are retried, with backoff: a load guard's read of the current generation, and an erasure's reads of the generation it rewrites, of the one it wrote, and of any other that may still hold the id |
 | Registry reads and listings: `exists`, `segments`, `generations`, `getRetention`, and the registry scan that `subjectReport`, `exportSegments` and `checkConsistency` start from | No: call it again |
 
 A write that lands and then loses its response looks, from the error alone, like a write that failed, and replaying it
-would find itself already there and report a conflict. So the drivers send a conditional write once, and again only
-where an id it carries tells a replay apart (a throttled object), and the load settles an unanswered registry write by
-reading the row. A fault those do not settle reaches you as `TransientError`, and the retry is yours.
+would find itself already there and report a conflict. So [the S3 and GCS drivers send a conditional write
+once](correctness.md#sdk-retry), and again only where an id it carries tells a replay apart (a throttled object), and [every write settles an unanswered registry write by reading the row](correctness.md#row-write-settled). Two GCS
+writes keep the SDK's retry: a resumable upload (an object above `simpleUploadThresholdBytes`), which carries the same
+id, and the registry's delete under `ifGenerationMatch`, which its precondition makes safe to send twice (a copy that meets
+the first's landed delete reads as a lost race, and the retention sweep, which sends that delete, settles it by reading the row and finding it gone). Azure Blob's
+client retry can replay any write, a registry row included: [the id tells a replay from another writer's
+object](correctness.md#tagged-writes), and for a row that read-back is not definitive ([how retries stay
+correct](correctness.md#how-retries-stay-correct)). A fault those do not settle reaches you as `TransientError`, and
+the retry is yours.
 
 Re-running a `load` is safe. It takes a fresh generation number and re-reads the pointer, so it publishes whether or
 not the first attempt landed, under every guard setting. Three things to know:
@@ -435,6 +614,16 @@ To learn whether an attempt landed, check instead of replaying: compare `store.g
 before the call. A new current generation is a publish that landed. A new one above the current is an object that
 landed unpublished. While another writer is active on the segment, the listing cannot say whose either one is.
 `generations` is not retried either, so a fault there means asking again.
+
+### A write that gets no answer
+
+A lifecycle write that gets no answer [reads back its row](correctness.md#row-write-settled) or [its object](correctness.md#settle-by-read-back), and counts as landed when what it reads carries
+its own mark: [a crypto-shred](correctness.md#settle-shred), [a drop's tombstone](correctness.md#settle-tombstone),
+[a retention write](correctness.md#settle-retention) and [a rollback's move and its move
+back](correctness.md#settle-rollback) by the write's token, [a sweep's purge](correctness.md#settle-sweep) by the row
+being gone, and [a storage delete](correctness.md#settle-storage-delete) by the object being gone. Each read-back waits
+between its reads through the store. [What each settles](correctness.md#a-write-that-gets-no-answer), and what a re-run
+then answers, is in the guide to how it stays correct.
 
 ## Schedule the work
 
@@ -463,6 +652,7 @@ calls one operation may fan out to and throws `BudgetExceededError` instead of r
 at 1,000,000 units. Lower it on untrusted or multi-tenant surfaces. Raise it, or pass `budget: false`, for trusted
 bulk jobs.
 
+<!-- typecheck-skip: a fragment: the page leaves `backend`, `hugeIds`, `otherIds` to the reader -->
 ```ts
 import { CloudRoaring, BudgetExceededError } from '@cloudbitmaps/roaring';
 
@@ -478,6 +668,7 @@ try {
 } catch (e) {
   if (e instanceof BudgetExceededError) {
     // the operation would have fanned out past the ceiling; it was refused before doing the work
+    console.log(e.option, e.limit, e.spent); // 'budget.maxRequests', 50000, and the count it needed
   }
 }
 ```
@@ -485,6 +676,7 @@ try {
 The operations that take options (the combines, `subjectReport`, `eraseSubject`) accept a per-call override. A
 partial override inherits the store ceiling; it never resets it to the default:
 
+<!-- typecheck-skip: a fragment: the page leaves `userId` to the reader -->
 ```ts
 // tighten or lift the ceiling for one call:
 await store.subjectReport(userId, { namespace: 'eu', budget: { maxRequests: 5_000 } });
@@ -492,6 +684,24 @@ for await (const _ of store.segment('huge').intersect([store.segment('other')], 
   // a trusted batch job: no ceiling for this call
 }
 ```
+
+The error says which option to raise without parsing its message: `option` is the option that lifts the refusal
+(`'budget.maxRequests'`, `'maxBufferedBytes'` for `materializeMany`'s memory, or `'maxScanSegments'` for a registry
+scan), `limit` is the bound that was in force and `spent` is what the call had reached. What `spent` tells you depends
+on the option:
+
+- `'budget.maxRequests'`: the requests a plan needs. Raising the budget to it lets the call through, except for an
+  enumeration stopped at its bound (`subjectReport`, `eraseSubject`'s scan), and a `subjectReport` refused while it searches a destroyed segment, which report `limit + 1`, a lower bound:
+  raising the budget to it can be refused again, so raise it with room to spare.
+- `'maxBufferedBytes'`: a **lower bound** on the memory the call needs, namely what it held plus what it asked for at the
+  moment it was refused. Raising the limit to `spent` can be refused again further on, because the call had not finished
+  growing. The one figure that lets an output through is the per-output refusal's, whose message says "raise
+  maxBufferedBytes to at least N". For any other `maxBufferedBytes` refusal, raise the limit with room to spare, or split
+  the outputs across calls, rather than loop on `spent`.
+- `'maxScanSegments'`: `limit + 1`, a lower bound and not the size of the fleet: the scan stops at the first row past the
+  bound (for the retention sweep's due-index scan, the first pointer, unread, which may be stale). Narrow it with `namespace`, or raise the limit.
+
+`option` is a string and the other two are numbers: the error carries no id, key or segment name.
 
 The ceiling is checked before the fan-out, against work whose size is already known, so it adds nothing to the
 hot path. An `iterate` or a combine that lists its keys again after a move
@@ -504,6 +714,12 @@ that hold the key, so a large suppression list is not charged for keys it cannot
 limit, because every chunk read is size-capped by the safe deserializer. `count` on a loaded segment reads no
 payload: it answers from the row's summary, or from the index when the row has none it can use, so it approaches the ceiling only on a source that cannot serve cardinalities.
 
+`subjectReport` charges one unit per registered segment too, and, for each destroyed segment in scope, one for each
+object it opens under it beyond the one the row names (a segment's own listing and that open are in its unit). A drop
+that deleted everything costs 1 listing; a cleartext destroy with 3 objects, 7 requests; 10 objects, 21, of which 10 are
+budget units when the id is only in the oldest. A report that runs out throws `BudgetExceededError`, never a short
+answer, with `spent` at `limit + 1`, a lower bound: raise the budget with room to spare.
+
 `eraseSubject` charges one unit per registered segment, and one for each generation it opens beyond the one the
 row names. Only the enumeration can refuse the whole call. A segment that runs the budget out during the scan is
 listed in the ledger with `erased: false` and an `error:` note, before anything of it is deleted, and the scan carries
@@ -515,11 +731,22 @@ on. Re-run with a higher `budget` to finish those segments. The ledger of the er
 (`concurrency × operands × the 1 MiB a range may be`, which is the chunk cap) that does not depend on segment size. A request budget cannot express a memory
 bound, and `budget: false` ("I know my fan-out") must not silently also mean "unbounded RAM". A wide segment's parsed
 index can reach about 1.3 MB (65,536 entries at 20 B), which is why the reader cache is bounded by bytes as well as by count. A reader also keeps the chunk bytes of a generation whose whole object arrived with its tail read, when they total at most `readerMaxBytes` / `readerMax` (64 KiB by default), and those count in the same bound, so a cache of readers that each kept a whole share holds fewer than `readerMax` of them. Each open reader counts a fixed 3.75 KiB for the objects it holds around its index besides, so readers that each kept a whole share weigh the share plus 3.75 KiB plus their index: `readerMax` readers of that kind fit in the ceiling only up to the fraction share / (share + 3.75 KiB + index), about 94% at the defaults (about 965 of 1,024), about 68% with `readerMaxBytes` at 8 MiB and about 51% at 4 MiB. A deployment that raises `readerMax` for many tiny segments is bounded by `readerMaxBytes` too: 64 MiB holds about 17,000 of them, and a `readerMaxBytes` below two readers' weight (about 7.7 KB for tiny ones) keeps one reader open at a time. Lower
-`cache.readerMaxBytes` for a memory-tight deployment, such as a 128 MB Lambda that reads across many wide segments. A running combine or `iterate` holds the reader of the generation it is reading (its parsed index, any chunk bytes it kept, and the key it unwrapped on an encrypted segment) until it moves on or ends, outside `readerMax` and `readerMaxBytes`: one reader per streamed operand, for as long as the read runs, so a process with many reads open at once holds that many readers more than the cache's bound. Both caches are keyed on the segment's generation and its row's `pointerId`, so a load's publish, a rollback or an erasure's rewrite makes each store reading the segment open its reader again at its next pointer refresh and fetch again the chunks it reads next, and a lease or a `setRetention` does not ([what a lease costs](reading.md#hold-a-generation-for-a-job-a-lease)). A store with a timed refresh also keeps each segment's resolution, the few hundred bytes of its row a read resolves through and never an unwrapped key; the wrapped keys are in it. It keeps them apart from its readers: up to 8 × `readerMax` of them within `readerMaxBytes` / 16, so 8,192 and 4 MiB by default ([what they hold](sizing.md#what-each-reader-holds)). A segment whose reader the cache let go is reopened from it with no registry read, when a read needs its index or a chunk the chunk cache does not hold, and on an encrypted segment the key is unwrapped again through the keystore.
+`cache.readerMaxBytes` for a memory-tight deployment, such as a small Lambda function that reads across many wide segments. A running combine or `iterate` holds the reader of the generation it is reading (its parsed index, any chunk bytes it kept, and the key it unwrapped on an encrypted segment) until it moves on or ends, outside `readerMax` and `readerMaxBytes`: one reader per streamed operand, for as long as the read runs, so a process with many reads open at once holds that many readers more than the cache's bound. Both caches are keyed on the segment's generation and its row's `pointerId`, so a load's publish, a rollback or an erasure's rewrite makes each store reading the segment open its reader again at its next pointer refresh and fetch again the chunks it reads next, and a lease or a `setRetention` does not ([what a lease costs](reading.md#hold-a-generation-for-a-job-a-lease)). A store with a timed refresh also keeps each segment's resolution, the few hundred bytes of its row a read resolves through and never an unwrapped key; the wrapped keys are in it. It keeps them apart from its readers: up to 8 × `readerMax` of them within `readerMaxBytes` / 16, so 8,192 and 4 MiB by default ([what they hold](sizing.md#what-each-reader-holds)). A segment whose reader the cache let go is reopened from it with no registry read, when a read needs its index or a chunk the chunk cache does not hold, and on an encrypted segment the key is unwrapped again through the keystore.
+
+**A load's memory is the generation, unless its ids are sorted.** A load of ids holds the generation it builds, one
+bitmap per non-empty chunk, and a buffer of up to about 28 MB; a bitmap load holds the bitmap decoded and re-encoded.
+A load with `sorted: true` holds one chunk's ids and bitmap and the writer's index, whatever the segment's size: up to
+about 7 MiB at the 65,536 chunks a segment can have, about 8 MiB for an encrypted segment, while the footer is written
+(derived from the writer's code; [the measured
+figures](../benchmarks.md#what-a-sorted-load-holds-in-memory)). Any load adds what the backend buffers of
+the object, derived from the drivers' code and not measured: up to about twice the part or block size on S3 and Azure
+Blob at a flush (16 MiB at the 8 MiB default), up to about twice the simple-upload threshold on GCS when it switches to
+a resumable upload, next to nothing on the local filesystem, and the whole object in `MemoryStorage`
+([memory, and where a load runs](loading.md#memory-and-where-a-load-runs)). No budget bounds a load: size the process
+for these.
 
 **Neither limits how many ids a segment can hold.** A segment holds up to the full 32-bit id space, about 4.29
-billion members. `maxScanSegments`, an option of `store.retireExpired` (`store.checkConsistency` holds the default of
-250,000), counts segments, not members: 500 audience segments count as 500, whatever their size.
+billion members. `maxScanSegments`, an option of `store.retireExpired` and `store.checkConsistency` (default 250,000), counts segments, not members: 500 audience segments count as 500, whatever their size.
 
 ## What blocks the event loop, and where to run it
 
@@ -551,12 +778,11 @@ The harness, the per-run samples, the Node version and the load averages are in
 figures are not the ones in that file.
 
 Yielding is on by default for `@cloudbitmaps/roaring` users; there is nothing to configure. It needs a `Clock`,
-which the store passes to its loads and its erasures. If you call
-`@cloudbitmaps/core` directly, pass one (`clock`) or the work runs uninterrupted.
+which the store passes to its loads and its erasures.
 
 **The rule:** anything that touches a whole generation belongs out of the request path. Yielding makes a load a
 well-behaved neighbour, not a cheap one — it still burns a core for a fraction of a second, holds the whole
-generation in memory, and streams a multipart upload. Use a job runner, a queue consumer, or a short-lived task —
+generation in memory unless its ids are sorted, and streams a multipart upload. Use a job runner, a queue consumer, or a short-lived task —
 and keep `has`, `count` and `intersect` where the requests are.
 
 ## Deploying to AWS Lambda
@@ -589,47 +815,21 @@ dispatched CI run can build one and attach it to that run.
 
 ## How it stays correct
 
-**A fault costs a read some latency and a write a re-run, never correctness.** Generations are write-once, so no
-reader can pick up a half-written object. A publish only moves the pointer forward, and each attempt of its conflict
-loop re-reads the row first, so no publish can move it back. All bytes are checksum-verified before use.
-
-**Your client's own retry, and the writes it does not reach.** Each cloud SDK retries a failed request itself, under
-the store's retry. For a conditional write that retry gives the wrong answer. A write that lands and then loses its
-response is sent again, meets itself, and fails its own precondition, which reads as a lost race for a write that
-won. This covers a generation's write-once put and the registry's create, compare-and-swap and delete (a tombstone
-write, or a delete under a precondition where the backend's `conditionalDelete` is on). So the S3 and GCS packages send a conditional write with the SDK's retry off for that request alone:
-a registry row once, whatever the answer, and a generation's object once, or again after a throttle, when a random id
-in its metadata tells a first send that landed from another writer's object. A row write that gets no answer is settled
-by the load itself, which reads the row and sends a fresh compare-and-swap from it if nothing changed, at most three
-times
-([a load's writes](loading.md#when-a-write-is-throttled-or-gets-no-answer)). The Azure Blob package, whose retry has
-no per-request switch, tags each write and settles a conflict by reading it back. The GCS package does the same for an
-object above `simpleUploadThresholdBytes`, which uploads as a resumable session. The client is otherwise left as it is, a client
-you pass in included, and every other request it makes keeps the SDK's retry rules. The one exception is a GCS
-download on the client `GcsStorage` builds, which the SDK does not retry and the driver does
-([why](#reliability-retries-backoff--timeouts)). A transient failure of a
-conditional write reaches its caller as `TransientError`, and the write may or may not have landed. Where each
-package stands:
-
-| package | conditional writes |
-|---|---|
-| `@cloudbitmaps/s3` | the registry's create, compare-and-swap and delete, a `DeleteObject` under `If-Match` included, are each sent once. A generation's write-once `PutObject` or `CompleteMultipartUpload` is sent with the SDK's retry off, and again, at most three more times, after a `503 SlowDown` (or any `503`) and nothing else, waiting a random time under 500 ms, then 1 s, then 2 s. A bare `429`, which AWS S3 does not send but some S3-compatible services do, is not retried and is not classified transient: it surfaces as the SDK's own error, so a layer of yours that keys on `TransientError` will not retry it. The object carries a random id in its user metadata (`x-amz-meta-cbwid`), and a precondition failure, a `409` or an unknown upload on a re-send reads it back; with nothing stored, a `409` or an unknown upload is an unknown outcome (`TransientError`) |
-| `@cloudbitmaps/gcs` | the registry's writes are each one request, sent once. An object up to `simpleUploadThresholdBytes` (8 MiB by default) is one request, sent again, at most three more times with the same waits, after a `429` or `503` and nothing else, and carries a random id in its metadata. A larger object is a resumable upload, a session of requests that the SDK retries within, under the client's retry options; it carries the same id, as every Azure Blob write does, as described below. The registry's delete under `ifGenerationMatch` goes through the SDK's retry, which a precondition makes safe: a second copy removes nothing the first could not |
-| `@cloudbitmaps/azure-blob` | sent through the client's retry policy, which sends a request again after a network error or a 500 or 503, `503 ServerBusy` and `500 OperationTimedOut` among them. Each write is tagged with a random id in blob metadata, and a conflict is settled by reading the stored blob back, as described below. The policy runs under each fresh compare-and-swap a load sends for a row write that went unanswered, so a registry that never answers costs a load up to four times the policy's tries (sixteen requests at its default of four) before it throws: about 16 s per write at the SDK's default schedule (it waits 0, 4 s, then 12 s between tries), so about 64 s for the four writes, plus up to 3.5 s of the publish's own waits (derived from that schedule, not measured). The registry's delete under `ifMatch` is sent the same way, safe for the same reason as GCS's |
-| in-memory and local filesystem | nothing is throttled, so nothing is sent again |
-
-**Writes that are tagged.** Azure Blob's retry is a policy on the client's pipeline, a GCS resumable upload is a
-session the SDK retries within, and the S3 and GCS drivers send a generation's object again after a throttle, so each of
-those writes can meet itself. Each carries a random id in the object's metadata (`cbwid`), outside the `.crbm` bytes
-and outside the registry row's body. When such a write reports a conflict (for an S3 object or a GCS single-request
-upload, only one that follows a re-send), the backend reads the stored blob or object back with one metadata request.
-It reports success when the object carries the write's own id, and `WriteConflictError` otherwise. The read happens
-only on a conflict, works with a client you pass, and adds no option. A read-back that fails transiently throws
-`TransientError`. A generation's `.crbm` object is never overwritten, so its read-back is definitive. A registry row
-is overwritten by compare-and-swap, so a writer that swaps in over a write that landed, before the read-back, makes
-that write report `WriteConflictError`. The publish reads the row again on it, and after any registry write that ended
-without an answer, and recognises its own write there by its effect: the pointer at its generation, over its own
-object. No caller deletes a generation because of either, and a load whose row writes all go unanswered throws the
-registry's `TransientError` and keeps its object. A multipart upload whose completion ends ambiguously or exhausted is
-aborted: S3 completes an upload atomically, so a completion that had landed survives the abort and one that had not is
-cancelled.
+[A fault costs a read some latency and a write a re-run, never correctness](correctness.md#fault-costs-a-re-run):
+generations are write-once, [a publish only moves the pointer forward](correctness.md#publish-is-forward-only), and
+every byte is checksum-verified before use. [A cloud SDK's own retry gives the wrong answer for a conditional
+write](correctness.md#sdk-retry), since a write that lands and loses its response meets itself when it is sent again. So
+the S3 and GCS packages send a conditional write with the SDK's retry off for that request alone, except a GCS resumable
+upload, which the SDK retries within its session, and the GCS registry's delete. [A write that can meet itself carries a
+random id in its metadata](correctness.md#tagged-writes): every Azure Blob write, a GCS resumable upload, and [an S3 or
+GCS object sent again after a throttle](correctness.md#object-write-resent). When such a write reports a conflict, the
+backend reads the stored object back, and one that carries the write's own id is a success. For a generation's object
+that answer is definitive, since nothing overwrites it. A registry row is overwritten by compare-and-swap, so a writer
+that swaps in over a write that landed, before the read-back, makes that write report a conflict. The publish then reads
+the row again, and finds its write only while the pointer still names its generation and the row's `pointerId` is its
+own write's; overtaken by a newer load, it answers `published: false, reason: 'superseded'`, and its
+`segment.load-refused` event carries `unanswered: true`, as does the refusal of a load that lost an ordinary race at the
+registry on Azure Blob, which marks every conflict of a row write as one that may follow the write's own landing. A
+registry delete under a precondition that goes through the SDK's retry, on GCS and Azure Blob, is safe to send twice
+because of its precondition. Each package's conditional writes, and what a tagged write does on a conflict, are in [How
+retries stay correct](correctness.md#how-retries-stay-correct).

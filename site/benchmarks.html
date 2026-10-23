@@ -19,7 +19,7 @@
     <title>CloudBitmaps benchmarks — what it costs, and where it stops paying</title>
     <meta
       name="description"
-      content="Measured in-region on S3: 6 GETs and $2.40 per million cold intersects sharing 100 chunks, and a segment's first store.load() made 2 PUT + 3 GET, $11.20 per million at list prices. Past 329.15 GETs/s, 54.9 such intersects/s, Redis is cheaper."
+      content="Measured in-region on S3: 6 GETs and $2.40 per million cold intersects sharing 100 chunks, and a segment's first single-part store.load() made 2 PUT + 3 GET, $11.20 per million at list prices. Past 329.15 GETs/s, 54.9 such intersects/s, Redis is cheaper."
     />
     <link rel="stylesheet" href="cloudbitmaps.css" />
     <meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE" />
@@ -194,12 +194,12 @@
                   <td><span class="status is-shipped">Win</span></td>
                 </tr>
                 <tr>
-                  <td>1M first loads with <span class="m">store.load()</span></td>
+                  <td>1M first single-part loads with <span class="m">store.load()</span></td>
                   <td class="num">$11.20</td>
                   <td class="from">
-                    A generation written once, then the pointer moved to it: a segment's first
+                    A generation written once, then the pointer moved to it: a segment's first single-part
                     <span class="m">store.load()</span> made 2 PUT + 3 GET on real S3, with the pointer in the same bucket (the requests measured, the price the list price);
-                    a single-part load ran at 2.72 million ids a second. Each kind of steady load at <span class="m">keep: 12</span> was measured on the same run, on 0.21.0. The meter counts objects, not ids — so batch a refresh.
+                    a single-part load ran at 2.72 million ids a second. Each kind of steady load at <span class="m">keep: 12</span> was measured on the same run. The meter counts objects, not ids — so batch a refresh.
                   </td>
                   <td><span class="status is-coming">Batch it</span></td>
                 </tr>
@@ -391,7 +391,7 @@
           <li>
             <span class="rl-mark">04</span>
             <span class="rl-what">And the write side crosses nothing at all</span>
-            <span class="rl-fig">$11.20 / 1M first store.load(), measured requests</span>
+            <span class="rl-fig">$11.20 / 1M first single-part store.load(), measured requests</span>
             <span class="rl-note">
               There is no writes-per-second line here because there is no per-id write: a set changes by loading
               a <em>whole new generation</em> and advancing the registry pointer, so ingest bills per object PUT
@@ -737,7 +737,7 @@
           </div>
           <p class="tpanel-foot">
             <strong>Measured request counts at list prices</strong>, and <strong>expected</strong> where marked:
-            the second row is the code's prediction, which the run met exactly. The two load rows are a segment's first load: the requests are measured and the price is the list price; a steady load at <span class="m">keep: 12</span> is measured too, on 0.21.0, with each kind in <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/benchmarks.md#the-in-region-run--run-2026-10-13-b329d" target="_blank" rel="noopener" aria-label="The benchmarks doc's steady-load figures (opens in a new tab)">the benchmarks doc</a>. All 40
+            the second row is the code's prediction, which the run met exactly. The two load rows are a segment's first load: the requests are measured and the price is the list price; a steady load at <span class="m">keep: 12</span> is measured too, on the same run, with each kind in <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/benchmarks.md#the-in-region-run--run-2026-10-13-b329d" target="_blank" rel="noopener" aria-label="The benchmarks doc's steady-load figures (opens in a new tab)">the benchmarks doc</a>. All 40
             cold intersects — each on a fresh store, with nothing cached — returned the planned ids, checked by
             count and by sum, and each fetched 100 of 1,999 chunks per segment, the chunks the two share, and
             no other, as one range. Each also made one tail read per segment: its last 256 KiB, which holds the footer and the
@@ -824,7 +824,7 @@
               <a class="btn" href="demo.html">See the intersection</a>
               <a class="btn" href="architecture.html">Why it is cheap</a>
             </div>
-            <p class="meta">Apache-2.0 · v0.21.0 · pre-1.0 · single maintainer</p>
+            <p class="meta">Apache-2.0 · v0.23.0 · pre-1.0 · single maintainer</p>
           </div>
           <div class="install">
             <div class="install-head label"><span>Reproduce</span><span>No cloud account</span></div>
@@ -842,7 +842,7 @@ pnpm bench</code></pre>
     <footer class="foot">
       <div class="foot-inner">
         <p class="meta">
-          CloudBitmaps · v0.21.0 · Apache-2.0 <a href="demo.html">Demo</a>
+          CloudBitmaps · v0.23.0 · Apache-2.0 <a href="demo.html">Demo</a>
           <a href="flavors.html">Flavors</a> <a href="architecture.html">Architecture</a>
           <a href="usage.html">Usage</a>
         </p>

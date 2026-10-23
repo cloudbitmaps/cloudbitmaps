@@ -1,16 +1,21 @@
 /**
  * The two SDK-free backends, each as one object: `MemoryStorage` and `LocalFsStorage`.
  *
- * These live in the main entry because neither needs a cloud SDK — there is nothing to keep out of the
- * install, and it keeps the first five minutes to a single import. Their cloud siblings (`S3Storage`,
- * `GcsStorage`, `AzureBlobStorage`) ship in `@cloudbitmaps/s3`, `/gcs` and `/azure-blob` for the opposite
- * reason: each carries an SDK nobody should install for a service they do not use.
+ * These ship from `@cloudbitmaps/core/node`, not the main entry: each reaches a Node builtin (`LocalFsStorage` the
+ * filesystem, `MemoryStorage` `node:crypto` for the SHA-256 a write reports). Neither needs a cloud SDK. Their
+ * cloud siblings (`S3Storage`, `GcsStorage`, `AzureBlobStorage`) ship in `@cloudbitmaps/s3`, `/gcs` and
+ * `/azure-blob` for the opposite reason: each carries an SDK nobody should install for a service they do not use.
  *
  * Each one exists to state a location **once**. See {@link StorageBackend} for why that is worth a class.
  */
 import { join } from 'node:path';
 import { brandAsBackend, STORAGE_BACKEND } from '@/core/ports';
-import type { IRegistryDriver, IStorageDriver, StorageBackend } from '@/core/ports';
+import type {
+  IRegistryDriver,
+  IStorageDriver,
+  LifecycleVerdict,
+  StorageBackend,
+} from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from './memory';
 import { LocalFsStorageDriver } from './localfs/storage';
 import { LocalFsRegistryDriver } from './localfs/registry';
@@ -37,12 +42,24 @@ export class MemoryStorage implements StorageBackend {
   readonly storage: IStorageDriver;
   readonly registry: IRegistryDriver;
 
+  /**
+   * Builds an empty in-process backend. `options.now` is the clock for the registry's timestamps, `Date.now` by
+   * default; any other option throws `ValidationError`.
+   */
   constructor(options: MemoryStorageOptions = {}) {
     refuseUnknownOptions('MemoryStorage', options, CLOCK_OPTION_KEYS);
     checkNow('MemoryStorage', options.now);
     this.storage = new MemoryStorageDriver();
     this.registry = new MemoryRegistryDriver(options.now === undefined ? {} : { now: options.now });
     brandAsBackend(this);
+  }
+
+  /** Nothing to check: process memory has no lifecycle rules. */
+  checkLifecycle(): Promise<LifecycleVerdict> {
+    return Promise.resolve({
+      status: 'ok',
+      detail: 'MemoryStorage keeps its objects in process memory, which has no lifecycle rules',
+    });
   }
 }
 
@@ -70,11 +87,16 @@ export class LocalFsStorage implements StorageBackend {
   readonly storage: IStorageDriver;
   readonly registry: IRegistryDriver;
 
+  /**
+   * Builds a backend rooted at `root`, a non-empty directory path. `options.now` is the clock for the registry's
+   * timestamps, `Date.now` by default; any other option throws `ValidationError`.
+   */
   constructor(
+    /** The directory the backend is rooted at. */
     readonly root: string,
     options: LocalFsStorageOptions = {},
   ) {
-    if (typeof root !== 'string' || root.length === 0) {
+    if (typeof root !== 'string' || root.trim().length === 0) {
       throw new ValidationError(
         `LocalFsStorage needs a root directory: a non-empty string, got ${root === '' ? 'an empty string' : typeof root}`,
       );
@@ -87,5 +109,13 @@ export class LocalFsStorage implements StorageBackend {
       options.now === undefined ? { privateRoot: root } : { now: options.now, privateRoot: root },
     );
     brandAsBackend(this);
+  }
+
+  /** Nothing to check: a local directory has no lifecycle rules. */
+  checkLifecycle(): Promise<LifecycleVerdict> {
+    return Promise.resolve({
+      status: 'ok',
+      detail: 'LocalFsStorage keeps its objects in a local directory, which has no lifecycle rules',
+    });
   }
 }

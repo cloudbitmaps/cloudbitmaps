@@ -114,6 +114,11 @@ const FOREIGN_VERSIONS = new Map<string, string>([
       'it and every version before. A third-party version, not a claim about our release',
   ],
   [
+    '3.697.0',
+    "the last @aws-sdk/client-s3 version whose DeleteObject serializer omits If-Match, named in the production guide's " +
+      'list of what preflight does not check. A third-party version, not a claim about our release',
+  ],
+  [
     '3.698.0',
     'the first @aws-sdk/client-s3 version whose DeleteObject serializer sends If-Match, named in the production guide as ' +
       'the header the registry checks for before it removes a row with a conditional delete. A third-party version, not ' +
@@ -136,6 +141,12 @@ const FOREIGN_VERSIONS = new Map<string, string>([
     '3.641.0',
     'the first @aws-sdk/client-s3 that correctly REJECTS a colliding conditional write — the measured ' +
       "boundary @cloudbitmaps/s3's floor sits just above. A third-party version, not a claim about ours",
+  ],
+  [
+    '2.7.0',
+    "the version of the `roaring` package @cloudbitmaps/roaring pins, in the loading guide's `pnpm add roaring@2.7.0` " +
+      'for the samples that import it. A third-party version, not a claim about our release; ' +
+      '`docs-claims.test.ts` holds it to the pin',
   ],
   [
     '24.18.1',

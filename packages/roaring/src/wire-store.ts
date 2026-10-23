@@ -20,18 +20,14 @@ import {
   ValidationError,
   isStorageBackend,
 } from '@cloudbitmaps/core';
+import type { Clock, IMetricsSink, RetryPolicy, RetryingOptions, Rng } from '@cloudbitmaps/core';
 import type {
-  Clock,
-  IMetricsSink,
   IKeystore,
   IRegistryDriver,
   IStorageDriver,
-  RetryPolicy,
-  RetryingOptions,
-  Rng,
   StorageBackend,
   StorageChunkSource,
-} from '@cloudbitmaps/core';
+} from '@cloudbitmaps/core/driver-kit';
 
 /** The slice of a store's options the wiring reads; `CloudRoaringOptions` satisfies it. */
 interface StoreWiring {
@@ -57,6 +53,8 @@ interface WiredStore {
   readonly source: StorageChunkSource;
   readonly driver: IStorageDriver | undefined;
   readonly registry: IRegistryDriver | undefined;
+  /** The backend the store was given, for its optional lifecycle check; `undefined` for a bare driver or a source. */
+  readonly backend: StorageBackend | undefined;
   /** The read retry the store shares with its lifecycle reads; `undefined` when retry is off. */
   readonly retryOptions: RetryingOptions | undefined;
 }
@@ -65,7 +63,7 @@ interface WiredStore {
  * A caller's partial policy, completed from {@link DEFAULT_RETRY_POLICY}, so tuning one field does not mean restating
  * all five.
  *
- * Each field is read with `??`, not by spreading over the default: a key that is present with the value
+ * Each field is read for `undefined`, not by spreading over the default: a key that is present with the value
  * `undefined` (the ordinary shape of a value read from env or JSON, which `exactOptionalPropertyTypes`
  * being off lets through) must fall back to the default. A spread would let it replace the default with
  * `undefined`, giving `NaN` delays that `SystemClock.sleep` turns into a ~1 ms hot retry loop, with the
@@ -76,17 +74,21 @@ interface WiredStore {
  * source checks the policy.
  */
 function resolveRetryPolicy(partial: Partial<RetryPolicy>): RetryPolicy {
-  const baseDelayMs = partial.baseDelayMs ?? DEFAULT_RETRY_POLICY.baseDelayMs;
+  // Only an absent value is the default: a `null` is kept, and refused when the retrying source checks the policy.
+  const orDefault = <K extends keyof RetryPolicy>(field: K): RetryPolicy[K] =>
+    partial[field] === undefined ? DEFAULT_RETRY_POLICY[field] : (partial[field] as RetryPolicy[K]);
+  const baseDelayMs = orDefault('baseDelayMs');
   return {
-    maxAttempts: partial.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
+    maxAttempts: orDefault('maxAttempts'),
     baseDelayMs,
     maxDelayMs:
-      partial.maxDelayMs ??
-      (typeof baseDelayMs === 'number' && baseDelayMs > DEFAULT_RETRY_POLICY.maxDelayMs
-        ? baseDelayMs
-        : DEFAULT_RETRY_POLICY.maxDelayMs),
-    backoffFactor: partial.backoffFactor ?? DEFAULT_RETRY_POLICY.backoffFactor,
-    jitter: partial.jitter ?? DEFAULT_RETRY_POLICY.jitter,
+      partial.maxDelayMs === undefined
+        ? typeof baseDelayMs === 'number' && baseDelayMs > DEFAULT_RETRY_POLICY.maxDelayMs
+          ? baseDelayMs
+          : DEFAULT_RETRY_POLICY.maxDelayMs
+        : partial.maxDelayMs,
+    backoffFactor: orDefault('backoffFactor'),
+    jitter: orDefault('jitter'),
   };
 }
 
@@ -138,6 +140,7 @@ export function wireStore(
     source: resolved.source,
     driver: resolved.driver,
     registry: resolved.registry,
+    backend: isStorageBackend(options.storage) ? options.storage : undefined,
     retryOptions,
   };
 }
@@ -279,11 +282,11 @@ function resolveStorageSource(
   }
   if (hasGetChunk) {
     // Already a StorageChunkSource — used as-is. `keystore`/`requireEncryption` only apply when the store
-    // builds the source itself; with a pre-built source they are inert, so reject them rather than mislead.
+    // builds the source itself; with a source of the caller's own they are inert, so reject them rather than mislead.
     if (options.encryption?.keystore !== undefined || options.encryption?.required === true) {
       throw new ValidationError(
-        'keystore/requireEncryption apply only when the store builds its own read path; configure them on ' +
-          'the StorageChunkSource you passed instead',
+        'keystore/requireEncryption apply only when the store builds its own read path: a StorageChunkSource of ' +
+          'your own reads an encrypted segment by itself, if it must; to have the store decrypt, pass a backend',
       );
     }
     return { source: storage as StorageChunkSource, driver: undefined, registry: undefined };

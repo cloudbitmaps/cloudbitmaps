@@ -19,6 +19,11 @@
 import { requirePositiveInteger } from './check';
 import { BudgetExceededError, ValidationError } from './errors';
 
+/**
+ * The cap on one operation's fan-out: its `maxRequests` units, counted in storage chunk fetches for a read and in
+ * segments scanned for an admin scan. `eraseSubject` also charges one unit for each generation beyond the current one
+ * that it opens, in a segment it has to search generation by generation.
+ */
 export interface Budget {
   /** Max units of fan-out (Storage chunk fetches, or segments scanned) one op may issue before it is refused. */
   readonly maxRequests: number;
@@ -37,14 +42,14 @@ export type BudgetOption = Partial<Budget> | false;
 /**
  * Resolve a budget option against a fallback to a concrete `Budget`, or `null` when disabled. Validates: anything but
  * `false`, an absent value or an object of `{ maxRequests }` is refused, since a cap of the wrong shape (`5`,
- * `{ maxRequest: 5 }`) would otherwise read as no override and leave the fallback in force. `null` and a key whose value
- * is `undefined` read as absent.
+ * `{ maxRequest: 5 }`) would otherwise read as no override and leave the fallback in force. A key whose value is `undefined` reads
+ * as absent; a `null` budget and a `maxRequests` of `null` are refused.
  */
 export function resolveBudget(opt: BudgetOption | undefined, fallback: Budget): Budget | null {
   if (opt === false) return null; // explicitly disabled
-  if (opt !== undefined && opt !== null) {
-    if (typeof opt !== 'object' || Array.isArray(opt)) {
-      const got = Array.isArray(opt) ? 'an array' : `a ${typeof opt}`;
+  if (opt !== undefined) {
+    if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+      const got = opt === null ? 'null' : Array.isArray(opt) ? 'an array' : `a ${typeof opt}`;
       throw new ValidationError(`budget must be { maxRequests } or false; got ${got}`);
     }
     const unknown = Object.keys(opt).filter(
@@ -57,14 +62,15 @@ export function resolveBudget(opt: BudgetOption | undefined, fallback: Budget): 
       );
     }
   }
-  const maxRequests = opt?.maxRequests ?? fallback.maxRequests;
+  // Only an absent `maxRequests` is the fallback: a `null` is refused below.
+  const maxRequests = opt?.maxRequests === undefined ? fallback.maxRequests : opt.maxRequests;
   requirePositiveInteger(maxRequests, 'budget.maxRequests');
   return { maxRequests };
 }
 
 /**
  * Resolve a **per-op** budget override against the store's own resolved budget (never the raw global default):
- * `undefined` or `null` inherits the store budget as-is (including a disabled `null`); a partial `{}` / omitted
+ * `undefined` inherits the store budget as-is (including a disabled `null`); a partial `{}` / omitted
  * `maxRequests` inherits the store's *tightening* (so a per-op passthrough of an absent config value can't
  * silently lift a tight tenant ceiling back to the generous default); `{ maxRequests }` replaces it; `false`
  * disables. Falls back to {@link DEFAULT_BUDGET} only when the store itself has no budget (disabled).
@@ -73,7 +79,7 @@ export function resolvePerOpBudget(
   opt: BudgetOption | undefined,
   storeBudget: Budget | null,
 ): Budget | null {
-  if (opt === undefined || opt === null) return storeBudget;
+  if (opt === undefined) return storeBudget;
   return resolveBudget(opt, storeBudget ?? DEFAULT_BUDGET);
 }
 
@@ -87,6 +93,7 @@ export function checkBudget(budget: Budget | null, projectedRequests: number, op
     throw new BudgetExceededError(
       `${op} would fan out to ${projectedRequests} units, over the per-op budget of ` +
         `${budget.maxRequests} — raise \`budget.maxRequests\`, override it per-op, or set \`budget: false\``,
+      { option: 'budget.maxRequests', limit: budget.maxRequests, spent: projectedRequests },
     );
   }
 }
@@ -128,6 +135,8 @@ export async function collectWithinBudget<T>(
         `${op} would fan out to more than ${budget.maxRequests} units, over the per-op budget — the scan was ` +
           `abandoned at that point rather than completed, so no exact total is available. Raise ` +
           `\`budget.maxRequests\`, override it per-op, or set \`budget: false\``,
+        // The scan stops at the first item past the bound, so `spent` is a lower bound on the true total.
+        { option: 'budget.maxRequests', limit: budget.maxRequests, spent: out.length },
       );
     }
   }

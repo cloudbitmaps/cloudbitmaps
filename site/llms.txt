@@ -7,7 +7,7 @@
 
 ## A first example
 
-Save as a `.mjs` file (the packages are ESM-only, Node 22.12 or later) after `pnpm add @cloudbitmaps/roaring`:
+Save as a `.mjs` file (the packages are ESM-only, Node 22.12 or later) after `pnpm add @cloudbitmaps/roaring`. On npm 12 and pnpm 10 and later, allow `roaring`'s install script first or the package throws at import; pnpm 11 and later read it from `pnpm-workspace.yaml`, not `package.json` (https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/getting-started.md#install):
 
 ```js
 import { CloudRoaring, MemoryStorage } from '@cloudbitmaps/roaring';
@@ -30,8 +30,9 @@ chunks that can possibly contribute, so intersecting two 2,000,000-id segments t
 and `count()` on a published segment does zero payload reads.
 
 Install two packages: a codec and a storage — `pnpm add @cloudbitmaps/roaring @cloudbitmaps/s3` (or `npm i` the
-same two). `@cloudbitmaps/core` (the codec-agnostic engine, the `.crbm` format and the storage interfaces) is a
-dependency of both and is never installed directly; it contains no cloud SDK at all. Four storage backends: S3
+same two; allow `roaring`'s install script first, as above). `@cloudbitmaps/core` (the codec-agnostic engine, the `.crbm` format and the storage interfaces) is a
+dependency of both, installed directly only to name a driver port's type, such as IStorageDriver, which
+`@cloudbitmaps/core/driver-kit` exports (or derive it, as `CloudRoaringOptions['storage']`); it contains no cloud SDK at all. Four storage backends: S3
 (`@cloudbitmaps/s3`, which also serves an S3-compatible store such as R2 or MinIO, given its endpoint, if it
 honours S3's conditional writes and is strongly consistent, so that a read or a listing made after a write or a
 delete sees it; MinIO is the one the integration suite runs against), GCS (`@cloudbitmaps/gcs`)
@@ -56,11 +57,11 @@ moves the pointer to it by a compare-and-swap fenced on the registry row it read
 superseded, keeping one generation below the new pointer. It takes an array, a Set or an async cursor, or a bitmap you already hold (`{ bitmap }`, or `{ serialized }` for portable bytes). A backend
 (MemoryStorage / LocalFsStorage / S3Storage / GcsStorage / AzureBlobStorage) carries both the generations and the pointer and is what
 `storage` normally takes; a hand-written `{ storage, registry }` object is refused. `storage` also accepts a
-bare `IStorageDriver` (a storage driver, not a backend), which has no registry, so the store is read-only and cleartext; or an already-built
-StorageChunkSource for advanced reader wiring, which is read-only too and reads with whatever registry and
-keystore it was built with. A driver author who wants a storage and a registry of their own — an instrumented storage, a registry
+bare `IStorageDriver` (a storage driver, not a backend), which has no registry, so the store is read-only and cleartext; or a
+StorageChunkSource of your own, a read source, which is read-only too and reads as it was written to: the store
+adds no registry, no keystore and no timed refresh to it. Both ports are exported by `@cloudbitmaps/core/driver-kit`, not by `@cloudbitmaps/roaring`. A driver author who wants a storage and a registry of their own — an instrumented storage, a registry
 elsewhere — pairs them with `brandAsBackend({ storage, registry })` from `@cloudbitmaps/core/driver-kit`.
-Nothing mutates a stored bitmap, so a crash before the publish leaves the previous generation authoritative, a rerun is idempotent, and there is no partially-visible write. There is
+Nothing mutates a stored bitmap, so a crash before the publish leaves the previous generation authoritative, a rerun is a newer identical generation, and there is no partially-visible write (https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#crash-never-moves-the-pointer, https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#publish-is-forward-only). There is
 no per-id write. `intersectInto`/`unionInto`/`andNotInto` use the same protocol, publishing their result as a
 new generation of the destination segment — and check the result is plausible the same way `load` does: an empty
 or implausible combine over a non-empty destination is refused (`published: false` + `reason`) rather than
@@ -89,8 +90,8 @@ The request counts below are measured in region; prices are the default list pri
 data, the topology that ships. Measured against real S3 in us-east-1, with the request counts read off the AWS SDK
 layer: a cold intersect of two 500,000-id segments sharing 100 of their 1,999 chunks made 6 GETs, $2.40 per million,
 reading neighbouring chunks as ranges, in 104.88 ms at the median; on a spread layout it reads more bytes than it needs,
-which cross-region can cost more than the requests it saves. A segment's first store.load() made 2 PUTs and 3 GETs,
-$11.20 per million at the default prices, the requests measured on S3; a steady store.load() at keep 12 that deletes a generation by name makes 2 PUTs, 5 GETs and a free delete, $12.00 per million, the requests measured on S3. A cold count() is one request at 26.98 ms (run of 2026-10-13 from AWS CloudShell inside the
+which cross-region can cost more than the requests it saves. A segment's first single-part store.load() made 2 PUTs and 3 GETs, $11.20 per million at the default prices, the requests measured on S3
+(a multipart load made 5 PUT-class and 3 GETs, $26.20 per million); a steady single-part store.load() at keep 12 that deletes a generation by name makes 2 PUTs, 5 GETs and a free delete, $12.00 per million, the requests measured on S3. A cold count() is one request at 26.98 ms (run of 2026-10-13 from AWS CloudShell inside the
 region, whose client had 128 sockets). For
 comparison: an always-on Redis-HA line of $346/month standing, and a modelled $0.03/month for 1.2 GiB of segments at
 rest. One crossover is published, in GETs: past 329.15 sustained GETs a second, with every read missing the cache,
@@ -140,8 +141,9 @@ store. The only scheduled work is the retention sweep above (a load collects the
 store.rollback(ref, generation), to a generation still in the bucket (store.generations(ref) lists them); it
 deletes nothing. Compliance is built in: subjectReport (Art. 15) and eraseSubject (Art. 17 -- a generation
 rewrite that deletes the generation holding the bit, and any other generation that holds it, so for every segment its ledger reports `erased: true` the
-bit is physically gone from the bucket when the call returns), both scoped by a `namespace` or
-`{ allNamespaces: true }`; dropSegment; checkConsistency; exportSegments -- eject every segment to portable roaring or ndjson,
+bit is physically gone from the bucket when the call returns; a noncurrent version, a replica or a backup keeps the
+old object until its own lifecycle removes it; https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#erasure-is-a-rewrite, https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#every-holder-goes), both scoped by a `namespace` or
+`{ allNamespaces: true }`; dropSegment; checkConsistency; preflight -- a first-run check that writes, tries to write again, reads, lists and deletes one probe object, reads the registry and asks the backend for its lifecycle verdict, answering { ok, checks } and never throwing over a finding; exportSegments -- eject every segment to portable roaring or ndjson,
 which is the exit path; and the crypto-shred free functions destroySegment and eraseNamespace, which take the
 backend's registry rather than the store, so a store beside them is told with store.invalidate(ref).
 
@@ -154,7 +156,7 @@ cost $346/month to keep warm. The in-region run of 2026-10-13 measured a cold co
 
 ## Status
 
-v0.21.0, Apache-2.0, published tokenlessly with SLSA build provenance. Pre-1.0: breaking changes are possible in
+v0.23.0, Apache-2.0, published tokenlessly with SLSA build provenance. Pre-1.0: breaking changes are possible in
 a minor bump until the .crbm format freezes at 1.0.
 
 ## Links

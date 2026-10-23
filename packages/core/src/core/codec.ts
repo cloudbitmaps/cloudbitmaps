@@ -106,7 +106,7 @@ export interface CodecBitmap {
   /**
    * This set as storage chunks: ascending by chunk key, empty chunks left out, each payload exactly the bytes that
    * {@link CodecInterface.fromValues} of that chunk's low 16 bits, then {@link optimize}, then {@link serialize}
-   * would give. So a generation written from these is byte for byte the one the same ids write. It may re-encode
+   * would give. So a generation written from these holds chunk for chunk what the same ids write. It may re-encode
    * this bitmap in place first, as `optimize()` does; membership is untouched.
    *
    * **Flavor-author surface, and optional.** A load from a bitmap or from serialized bytes writes these, never
@@ -168,6 +168,16 @@ export interface CodecInterface {
    * The answer is the whole check: an `owns` that answers `true` for anything lets any object through as a bitmap.
    */
   owns?(bitmap: unknown): boolean;
+  /**
+   * Whether an intersect of three or more operands should meet each chunk's operands smallest-first (by `size`).
+   *
+   * **Optional, and off by default.** A codec whose combine cost depends on the order, because an early operand that is
+   * large and of one container kind makes the running result expensive, sets it; the engine then pays one `size` read per
+   * operand per chunk to put the sparsest first. A codec whose combines cost about the same in any order, or whose
+   * `size` is a call across a native boundary, leaves it out and keeps the operand order it was given. The answer is the
+   * same either way.
+   */
+  readonly intersectSmallestFirst?: boolean;
 }
 
 /**

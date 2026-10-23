@@ -2,15 +2,21 @@ import {
   STORAGE_BACKEND,
   ValidationError,
   brandAsBackend,
+  normalizeObjectPrefix,
+  prefixPart,
   refuseUnknownOptions,
+  requireNonEmptyString,
 } from '@cloudbitmaps/core/driver-kit';
 import type {
   IRegistryDriver,
   IStorageDriver,
+  LifecycleVerdict,
   StorageBackend,
 } from '@cloudbitmaps/core/driver-kit';
 import { Storage as GcsClient } from '@google-cloud/storage';
 import { defined } from './defined';
+import { checkGcsLifecycle } from './lifecycle';
+import { resolveReadTimeoutMs } from './read-timeout';
 import { GcsStorageDriver } from './storage';
 import { GcsRegistryDriver } from './registry';
 import { downloadClient } from './read-client';
@@ -22,7 +28,7 @@ import { downloadClient } from './read-client';
 export interface GcsStorageOptions {
   /** Target bucket (must already exist). */
   readonly bucket: string;
-  /** Optional object-name prefix under which everything lives — generations and the registry alike. */
+  /** Optional object-name prefix under which everything lives — generations and the registry alike. A string, else `ValidationError`. */
   readonly prefix?: string;
   /**
    * A constructed `@google-cloud/storage` client. One is built from the ambient credentials when absent. Its retry
@@ -39,9 +45,15 @@ export interface GcsStorageOptions {
    * built, other than an interceptor, is not carried to the twin.
    */
   readonly client?: GcsClient;
-  /** Project id for the client built when `client` is absent (refused beside `client`). Falls back to the SDK's own resolution. */
+  /**
+   * Project id for the client built when `client` is absent (refused beside `client`): a non-empty string, else
+   * `ValidationError`. Falls back to the SDK's own resolution.
+   */
   readonly projectId?: string;
-  /** Endpoint override — point it at fake-gcs-server locally. Refused beside `client`, which carries its own. */
+  /**
+   * Endpoint override — point it at fake-gcs-server locally: a non-empty string, since an empty one would send
+   * requests to the public endpoint, else `ValidationError`. Refused beside `client`, which carries its own.
+   */
   readonly apiEndpoint?: string;
   /** Largest object the backend will write and advertise (default = GCS's 5 TiB max). Must be a positive safe integer. */
   readonly maxObjectBytes?: number;
@@ -118,7 +130,18 @@ export class GcsStorage implements StorageBackend {
   readonly registry: IRegistryDriver;
   /** The client both halves share — built here unless one was supplied. */
   readonly client: GcsClient;
+  private readonly bucket: string;
+  /** The name prefix every object sits under: `''`, or `trimmed/`. */
+  private readonly keyPrefix: string;
+  private readonly readTimeoutMs: number;
 
+  /**
+   * Builds the GCS backend over one bucket, which `bucket` names. Pass `client`, or `projectId` and `apiEndpoint` to
+   * have one built, not both. `prefix` puts every object under a name prefix. Throws `ValidationError` for an unknown
+   * option, no bucket, a `now` that is not a function, a client setting beside `client`, a `maxObjectBytes` or
+   * `simpleUploadThresholdBytes` that is not a positive integer, a `conditionalDelete` that is not a boolean, an
+   * empty or non-string `apiEndpoint` or `projectId`, or an invalid `prefix` or `readTimeoutMs`.
+   */
   constructor(options: GcsStorageOptions) {
     let readClient: GcsClient;
     refuseUnknownOptions(
@@ -127,7 +150,7 @@ export class GcsStorage implements StorageBackend {
       GCS_STORAGE_OPTION_KEYS,
       'a @google-cloud/storage client goes in `client`',
     );
-    if (typeof options.bucket !== 'string' || options.bucket.length === 0) {
+    if (typeof options.bucket !== 'string' || options.bucket.trim().length === 0) {
       throw new ValidationError('GcsStorage needs a `bucket`: the name of one, a non-empty string');
     }
     if (options.now !== undefined && typeof options.now !== 'function') {
@@ -151,6 +174,15 @@ export class GcsStorage implements StorageBackend {
       this.client = options.client;
       readClient = downloadClient(options.client, true);
     } else {
+      // An empty `apiEndpoint` is no endpoint: the client would send to the public cloud, not the service meant.
+      const apiEndpoint = requireNonEmptyString('GcsStorage: `apiEndpoint`', options.apiEndpoint);
+      // A bare scheme names no host; the client's own refusal of it talks about an environment variable instead.
+      if (apiEndpoint !== undefined && /^[a-z][a-z0-9+.-]*:\/*$/i.test(apiEndpoint.trim())) {
+        throw new ValidationError(
+          'GcsStorage: `apiEndpoint` must name a host, such as "http://localhost:4443" or "storage.googleapis.com"',
+        );
+      }
+      requireNonEmptyString('GcsStorage: `projectId`', options.projectId);
       this.client = new GcsClient(
         defined({ projectId: options.projectId, apiEndpoint: options.apiEndpoint }),
       );
@@ -158,6 +190,9 @@ export class GcsStorage implements StorageBackend {
       // object, so one token fetch and one hourly refresh serve both.
       readClient = downloadClient(this.client, false);
     }
+    this.bucket = options.bucket;
+    this.keyPrefix = prefixPart(normalizeObjectPrefix(options.prefix));
+    this.readTimeoutMs = resolveReadTimeoutMs(options.readTimeoutMs);
     const shared = {
       storage: this.client,
       readStorage: readClient,
@@ -177,5 +212,17 @@ export class GcsStorage implements StorageBackend {
       ...defined({ now: options.now, conditionalDelete: options.conditionalDelete }),
     });
     brandAsBackend(this);
+  }
+
+  /**
+   * Reads the bucket's metadata (one request, plus the SDK's own retries, bounded by `readTimeoutMs` when it is set) and
+   * reports a lifecycle rule with a `Delete` action (or one it does not know) that applies to live
+   * objects whose names can be this store's: generations and registry rows alike. Needs `storage.buckets.get`, which
+   * a load never uses (`store.preflight()`'s lifecycle step does) and `roles/storage.objectAdmin` does not include: without it the answer is
+   * `unchecked`, naming the permission. Never rejects; a `detail` carries no credential. Rule reading: see the
+   * production guide.
+   */
+  checkLifecycle(): Promise<LifecycleVerdict> {
+    return checkGcsLifecycle(this.client, this.bucket, this.keyPrefix, this.readTimeoutMs);
   }
 }

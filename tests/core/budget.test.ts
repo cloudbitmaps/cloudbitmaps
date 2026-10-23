@@ -1,5 +1,5 @@
 import { BudgetExceededError } from '@/index';
-import { resolveBudget, resolvePerOpBudget, checkBudget } from '@/core/budget';
+import { resolveBudget, resolvePerOpBudget, checkBudget, collectWithinBudget } from '@/core/budget';
 import { ValidationError } from '@/core/errors';
 import { collect, loadedStore, seededStore } from '../helpers/loaded';
 import { DEFAULT_BUDGET } from '@cloudbitmaps/core';
@@ -52,6 +52,47 @@ describe('budget helper (core/budget)', () => {
   });
 });
 
+describe('the request budget names what it refused', () => {
+  /** The error a call threw. */
+  const thrown = async (call: () => unknown): Promise<unknown> => {
+    try {
+      await call();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  it('checkBudget carries the option, the limit and the exact projected count', () => {
+    const error = (() => {
+      try {
+        checkBudget({ maxRequests: 3 }, 4, 'op');
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(BudgetExceededError);
+    expect(error).toMatchObject({ option: 'budget.maxRequests', limit: 3, spent: 4 });
+  });
+
+  it('a store op refuses with the fan-out it projected, exact before any fetch', async () => {
+    const { store } = seededStore(
+      { s: THREE_CHUNKS },
+      { budget: { maxRequests: 2 }, retry: false },
+    );
+    const error = await thrown(() => collect(store.segment('s').iterate()));
+    expect(error).toMatchObject({ option: 'budget.maxRequests', limit: 2, spent: 3 });
+  });
+
+  it('collectWithinBudget stops at the first item past the bound, so spent is limit + 1', async () => {
+    async function* source(): AsyncGenerator<number> {
+      for (let i = 0; i < 100; i++) yield i;
+    }
+    const error = await thrown(() => collectWithinBudget(source(), { maxRequests: 3 }, 'op'));
+    expect(error).toMatchObject({ option: 'budget.maxRequests', limit: 3, spent: 4 });
+  });
+});
+
 describe('a budget is { maxRequests } or false', () => {
   it('refuses any other shape, so a cap the caller wrote is never silently the default', () => {
     // What plain JavaScript lets through where `{ maxRequests: 5 }` was meant: each read as no override at all.
@@ -64,9 +105,15 @@ describe('a budget is { maxRequests } or false', () => {
     );
   });
 
-  it('reads null and undefined-valued keys as absent: a per-op null inherits the store, even a disabled one', () => {
-    expect(resolvePerOpBudget(null as never, null)).toBeNull();
-    expect(resolvePerOpBudget(null as never, { maxRequests: 9 })).toEqual({ maxRequests: 9 });
+  it('reads undefined-valued keys as absent, and refuses null: a per-op budget of null is not "inherit the store"', () => {
+    expect(resolvePerOpBudget(undefined, null)).toBeNull();
+    expect(resolvePerOpBudget(undefined, { maxRequests: 9 })).toEqual({ maxRequests: 9 });
+    expect(() => resolvePerOpBudget(null as never, { maxRequests: 9 })).toThrow(
+      'budget must be { maxRequests } or false; got null',
+    );
+    expect(() => resolvePerOpBudget({ maxRequests: null } as never, null)).toThrow(
+      'budget.maxRequests must be an integer of at least 1; got null',
+    );
     expect(
       resolvePerOpBudget({ maxRequests: undefined, other: undefined } as never, { maxRequests: 9 }),
     ).toEqual({

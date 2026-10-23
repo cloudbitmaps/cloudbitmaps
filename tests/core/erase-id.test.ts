@@ -5,11 +5,18 @@ import { openGenerationReader } from '@/core/crbm-open';
 import { KeyUnavailableError, ValidationError, WriteConflictError } from '@/core/errors';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { CloudRoaring, RecordingAuditSink } from '@/index';
-import type { GenKey, IStorageDriver, IKeystore, SegmentRef, StorageDeleteOptions } from '@/index';
+import type { SegmentRef } from '@/index';
+import type {
+  GenKey,
+  IStorageDriver,
+  IKeystore,
+  StorageDeleteOptions,
+} from '@cloudbitmaps/core/driver-kit';
 import { SafeBitmap, roaringCodec } from '@/roaring-codec';
 import { collect, loadedStore } from '../helpers/loaded';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { incarnationOf } from '@/core/token';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * `eraseIdFromSegment` — subject erasure on a loaded segment, one id at a time.
@@ -35,7 +42,13 @@ async function world(keystore?: IKeystore) {
       encryption: { keystore },
     },
   );
-  const deps = { storage: w.storage, registry: w.registry, codec: roaringCodec, keystore };
+  const deps = {
+    storage: w.storage,
+    registry: w.registry,
+    entropy: testEntropy,
+    codec: roaringCodec,
+    keystore,
+  };
   /** A FRESH store: the fixture has no clock, so nothing refreshes a store's generation on a timer. */
   const reader = (): CloudRoaring =>
     new CloudRoaring({
@@ -279,7 +292,7 @@ describe('eraseIdFromSegment — encryption', () => {
     await w.load(SEG, [1, 2, 3]);
     await expect(
       eraseIdFromSegment(SEG, 2, { ...w.deps, requireEncryption: true }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    ).rejects.toBeInstanceOf(KeyUnavailableError);
     expect(await generations(w.storage, SEG)).toEqual([0]);
   });
 });
@@ -487,7 +500,7 @@ describe('eraseIdFromSegment — what a re-run after a failed collect actually r
     await w.load(SEG, [1, 2, 3]);
     await w.registry.delete(SEG);
 
-    const ledger = await w.reader().eraseSubject(2, { namespace: SEG.namespace });
+    const ledger = await w.reader().eraseSubject(2, { namespace: 'ns' });
     expect(ledger.erasedFrom).toEqual([]);
     expect(ledger.scannedSegments).toBe(0); // not scanned at all — not "scanned and found clean"
     expect(await generations(w.storage, SEG)).toEqual([0]); // and the id is STILL in the bucket

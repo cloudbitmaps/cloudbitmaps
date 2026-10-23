@@ -7,23 +7,30 @@
  * **Encryption (opt-in via `crypto`).** When a {@link CrbmCrypto} is supplied, each chunk payload is
  * AES-256-GCM-sealed (`nonce ‖ ciphertext ‖ tag`, AAD = its chunkKey) and the whole index is sealed too (its
  * nonce/tag go in the footer). The footer then sets `FLAG_ENCRYPTED` and **zeroes `chunkCount` +
- * `totalCardinality`** so a leaked object reveals neither how many chunks nor how many ids it holds — the
- * reader derives both from the decrypted index. The per-chunk CRC covers the *encrypted* on-disk bytes.
+ * `totalCardinality`**, so neither number is stored in the clear — the reader derives both from the decrypted
+ * index. Nothing is padded: the index's length bounds the number of chunks (an entry is 8 to 24 bytes) and the
+ * payload region's length bounds the set's size. The per-chunk CRC covers the *encrypted* on-disk bytes.
  *
  * **Metadata (opt-in via `metadata`).** A generation given metadata carries an extension block between the last payload
  * and the index, flagged in the footer (`FLAG_EXTENSION`), holding the metadata's canonical JSON, sealed like the index
  * when the generation is encrypted. Without metadata the bytes are exactly those of an object written before the
- * block existed.
+ * block existed, apart from the footer's write identity.
+ *
+ * **Write identity.** Every generation's footer `indexNonce` is random per write: for an encrypted one it is the index's
+ * AEAD nonce, for a cleartext one it is 12 bytes drawn from the injected `entropy`. The footer CRC covers it, so an
+ * object's fingerprint names one write, never just a set of ids.
  */
-import { ValidationError } from '../errors';
+import { IntegrityError, ValidationError } from '../errors';
+import type { Entropy } from '../determinism';
 import type { AeadSealed, CrbmCrypto } from '../crypto';
 import { metadataBytes } from '../metadata';
 import type { GenerationMetadata } from '../ports';
 import { requireInteger } from '../check';
 import { crc32c } from './crc32c';
-import { writeVarint } from './varint';
+import { varintLength, writeVarintAt } from './varint';
 import type { BlobSink } from '../blob';
 import {
+  AEAD_NONCE_BYTES,
   DEFAULT_MAX_BITMAP_BYTES,
   CONTAINER_CODEC_NONE,
   ELEMENT_WIDTH_32,
@@ -60,6 +67,15 @@ export interface CrbmWriterOptions {
   /** When set, payloads + index are AES-256-GCM-encrypted, bound to `(segment, generation, scope)` via AAD. */
   readonly crypto?: CrbmCrypto;
   /**
+   * Where the write's identity comes from: a cleartext generation draws 12 bytes from it, once, when the writer is
+   * constructed (so a source that is missing or returns the wrong shape fails before the first byte is written),
+   * and stores them in the footer's `indexNonce` slot, so two writes of the same ids at the same number are not the
+   * same object. An encrypted generation draws nothing here: the slot already holds the index's AEAD nonce, which
+   * `crypto` drew for that seal. Required, so a writer cannot be built that leaves the slot zero: a zero slot names
+   * no write, and the reader still accepts one.
+   */
+  readonly entropy: Entropy;
+  /**
    * The generation's metadata, checked against the metadata rules and copied as its canonical JSON when the writer
    * is constructed, so a later change to the caller's object never reaches the object. A value that breaks a rule
    * throws {@link ValidationError} from the constructor, before a byte is written. None, or the empty object, writes
@@ -90,6 +106,8 @@ export class CrbmWriter {
   /** Where the chunk payloads end: the extension block's start when there is metadata, else the index's. */
   private payloadEnd = 0;
   private footerCrc32c: number | undefined;
+  /** A cleartext generation's write identity, drawn at construction; `undefined` for an encrypted one. */
+  private readonly writeIdentity: Uint8Array | undefined;
 
   constructor(
     private readonly sink: BlobSink,
@@ -99,6 +117,8 @@ export class CrbmWriter {
     this.metadata = metadataBytes(options.metadata, (message) => {
       throw new ValidationError(message);
     });
+    this.writeIdentity =
+      options.crypto === undefined ? drawWriteIdentity(options.entropy) : undefined;
   }
 
   /**
@@ -161,7 +181,7 @@ export class CrbmWriter {
     }
 
     const indexPlain = this.encodeIndex();
-    // Encrypt the index too (its nonce/tag go in the footer); a leaked object then reveals no chunk metadata.
+    // Encrypt the index too (its nonce/tag go in the footer); a leaked object then hides the index's contents (its length still bounds the chunk count).
     let indexRegion = indexPlain;
     let indexNonce: Uint8Array | undefined;
     let indexTag: Uint8Array | undefined;
@@ -170,6 +190,10 @@ export class CrbmWriter {
       indexRegion = sealed.ciphertext;
       indexNonce = sealed.nonce;
       indexTag = sealed.tag;
+    } else {
+      // A cleartext generation's slot is its write identity: footer CRC covers it, so the object's fingerprint, and
+      // every proof that compares one, names this write and not just these ids.
+      indexNonce = this.writeIdentity;
     }
     const indexOffset = this.offset;
     await this.sink.write(indexRegion);
@@ -235,26 +259,48 @@ export class CrbmWriter {
     return block;
   }
 
+  /**
+   * The index region: per entry, four varints (key delta, offset gap, length, cardinality) and a fixed 4-byte
+   * little-endian crc32c. A first pass sizes the region exactly, so the bytes are written once into one buffer and no
+   * intermediate array is built.
+   */
   private encodeIndex(): Uint8Array {
-    const out: number[] = [];
+    let size = 0;
     let prevKey = 0;
     let prevEnd = PAYLOAD_START;
     for (const e of this.entries) {
-      writeVarint(out, e.chunkKey - prevKey);
-      writeVarint(out, e.offset - prevEnd);
-      writeVarint(out, e.length);
-      writeVarint(out, e.cardinality);
-      // crc32c is high-entropy → fixed 4-byte LE, not varint.
-      out.push(
-        e.crc32c & 0xff,
-        (e.crc32c >>> 8) & 0xff,
-        (e.crc32c >>> 16) & 0xff,
-        (e.crc32c >>> 24) & 0xff,
-      );
+      size +=
+        varintLength(e.chunkKey - prevKey) +
+        varintLength(e.offset - prevEnd) +
+        varintLength(e.length) +
+        varintLength(e.cardinality) +
+        4;
       prevKey = e.chunkKey;
       prevEnd = e.offset + e.length;
     }
-    return Uint8Array.from(out);
+    const out = new Uint8Array(size);
+    let pos = 0;
+    prevKey = 0;
+    prevEnd = PAYLOAD_START;
+    for (const e of this.entries) {
+      pos = writeVarintAt(out, pos, e.chunkKey - prevKey);
+      pos = writeVarintAt(out, pos, e.offset - prevEnd);
+      pos = writeVarintAt(out, pos, e.length);
+      pos = writeVarintAt(out, pos, e.cardinality);
+      // crc32c is high-entropy → fixed 4-byte LE, not varint.
+      out[pos++] = e.crc32c & 0xff;
+      out[pos++] = (e.crc32c >>> 8) & 0xff;
+      out[pos++] = (e.crc32c >>> 16) & 0xff;
+      out[pos++] = (e.crc32c >>> 24) & 0xff;
+      prevKey = e.chunkKey;
+      prevEnd = e.offset + e.length;
+    }
+    if (pos !== out.length) {
+      throw new IntegrityError(
+        `the chunk index was sized at ${out.length} bytes and encoded as ${pos}; the index was not written`,
+      );
+    }
+    return out;
   }
 
   private buildFooter(
@@ -285,13 +331,15 @@ export class CrbmWriter {
     footer[FOOTER.containerCodec] = CONTAINER_CODEC_NONE;
     footer[FOOTER.versionMajor] = VERSION_MAJOR;
     footer[FOOTER.versionMinor] = VERSION_MINOR;
-    // When encrypted, the index's AEAD nonce/tag live in these reserved slots; key_id stays zero (the wrapped
-    // DEKs live in the registry, not the object). Unencrypted: all crypto fields stay zero.
+    // `indexNonce` is always set: encrypted, it is the index's AEAD nonce (its tag goes beside it); cleartext, it is
+    // the write's random identity and `indexTag` stays zero. key_id stays zero (the wrapped DEKs live in the
+    // registry, not the object).
     if (indexNonce !== undefined) footer.set(indexNonce, FOOTER.indexNonce);
     if (indexTag !== undefined) footer.set(indexTag, FOOTER.indexTag);
     view.setBigUint64(FOOTER.generation, BigInt(this.options.generation), true);
-    // Hide chunk count + cardinality on an encrypted object (a leak reveals neither); the reader derives both
-    // from the decrypted index. Cleartext objects keep them for the O(1) count()/validation path.
+    // Zero the chunk count and cardinality on an encrypted object, so neither is stored (the index's clear length
+    // still bounds the chunk count); the reader derives both from the decrypted index. Cleartext objects keep them
+    // for the O(1) count()/validation path.
     view.setUint32(FOOTER.chunkCount, encrypted ? 0 : this.entries.length, true);
     view.setBigUint64(FOOTER.totalCardinality, BigInt(encrypted ? 0 : this.totalCardinality), true);
     view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
@@ -307,4 +355,31 @@ function framed(sealed: AeadSealed): Uint8Array {
   out.set(sealed.ciphertext, sealed.nonce.length);
   out.set(sealed.tag, sealed.nonce.length + sealed.ciphertext.length);
   return out;
+}
+
+/**
+ * A write's identity: 12 fresh bytes from the injected source, copied so a source that reuses its buffer cannot alias
+ * two writers. A missing source, or one that returns anything but a `Uint8Array` of exactly 12 bytes, is a
+ * {@link ValidationError} that says what came back.
+ */
+function drawWriteIdentity(entropy: Entropy | undefined): Uint8Array {
+  if (typeof entropy !== 'function') {
+    throw new ValidationError(
+      "a cleartext CrbmWriter needs an entropy source (`entropy`) for its write's identity",
+    );
+  }
+  const drawn: unknown = entropy(AEAD_NONCE_BYTES);
+  if (!(drawn instanceof Uint8Array)) {
+    throw new ValidationError(
+      `the entropy source must return a Uint8Array of ${AEAD_NONCE_BYTES} bytes for a write's identity; got ${
+        Array.isArray(drawn) ? 'an array' : typeof drawn
+      }`,
+    );
+  }
+  if (drawn.length !== AEAD_NONCE_BYTES) {
+    throw new ValidationError(
+      `the entropy source must return ${AEAD_NONCE_BYTES} bytes for a write's identity; got ${drawn.length}`,
+    );
+  }
+  return Uint8Array.from(drawn);
 }

@@ -28,16 +28,15 @@
  * finds nothing, and one that meets an object stored since is refused.
  */
 import {
+  errorKind,
   NotFoundError,
   TransientError,
   ValidationError,
   WriteConflictError,
   concatBytes,
-  isNotFoundError,
-  isValidationError,
-  isWriteConflictError,
   normalizeObjectPrefix,
   parseGenerationFromKey,
+  checkDeleteOptions,
   requireBool,
   requirePositiveInt,
   segmentObjectPrefix,
@@ -99,6 +98,12 @@ const REAL_TIME: Sleeper = {
 };
 /** Where the backoff's jitter comes from when none is injected. */
 const REAL_RNG: Rng = { next: () => Math.random() };
+
+/** A refusal this driver already typed: it passes on unmapped, where a raw SDK error is mapped. */
+function isTypedPassThrough(err: unknown): boolean {
+  const kind = errorKind(err);
+  return kind === 'ValidationError' || kind === 'WriteConflictError' || kind === 'NotFoundError';
+}
 
 /**
  * Objects at/under this size are uploaded in a **single simple (non-resumable) request**; larger ones switch to
@@ -232,7 +237,7 @@ export class GcsStorageDriver implements IStorageDriver {
           `generation already exists (write-once): ${key.segment}.${key.generation}`,
         );
       }
-      if (isValidationError(err) || isWriteConflictError(err) || isNotFoundError(err)) throw err;
+      if (isTypedPassThrough(err)) throw err;
       // An upload's 404 can be the bucket's: settle it before it is passed on.
       if (isNotFound(err)) await this.presence.confirm();
       throw this.mapError(err);
@@ -428,7 +433,7 @@ export class GcsStorageDriver implements IStorageDriver {
 
   async delete(key: GenKey, options?: StorageDeleteOptions): Promise<void> {
     const objectName = storageObjectKey(this.prefix, key);
-    const ifVersion = options?.ifVersion;
+    const ifVersion = checkDeleteOptions(options);
     const conditional = ifVersion !== undefined && this.conditionalDelete;
     // Idempotent: a racing/retried GC sweep of an absent object is a no-op. Not the SDK's `ignoreNotFound`, which takes
     // every 404 and so would report a delete in a missing bucket as done.
@@ -492,7 +497,7 @@ export class GcsStorageDriver implements IStorageDriver {
   /** Map GCS read errors to the driver vocabulary; pass everything else through {@link mapError}. */
   private mapReadError(err: unknown, key: GenKey): unknown {
     err = scrubCredentials(err);
-    if (isValidationError(err)) return err;
+    if (errorKind(err) === 'ValidationError') return err;
     if (isNotFound(err))
       return new NotFoundError(`no such generation: ${key.segment}.${key.generation}`);
     // A fully out-of-range request (start past EOF) — the BlobReader contract treats range errors as
@@ -572,6 +577,10 @@ class GcsUploadSink implements BlobSink {
   private readonly buffered: Uint8Array[] = [];
   private bufferedLen = 0;
   private stream: Writable | undefined; // set once we cross the threshold → resumable mode
+  /** The SDK's resumable upload under {@link stream}, which {@link abort} ends with an error: see there. */
+  private upload: Writable | undefined;
+  /** Set by {@link abort}: the held upload starts no request from then on. */
+  private abandoned = false;
   private done: Promise<unknown[]> | undefined;
   private failure: unknown;
 
@@ -631,6 +640,7 @@ class GcsUploadSink implements BlobSink {
 
   /** Cross into resumable streaming: open the stream, flush the buffered bytes, keep only ~one threshold resident. */
   private startResumable(): void {
+    this.holdUpload();
     const stream = this.file.createWriteStream({ resumable: true, ...this.tagged() });
     this.stream = stream;
     this.done = once(stream, 'finish'); // resolves on a clean commit; rejects on 'error' (e.g. 412)
@@ -705,7 +715,60 @@ class GcsUploadSink implements BlobSink {
     }
   }
 
+  /**
+   * Keep the SDK's resumable upload, the writable its write stream pipes into, so {@link abort} can end its request.
+   * The SDK hands it to the stream's duplex through `setWritable` in `startResumableUpload_`, a method of the `File`
+   * its types declare; this wraps that method on this sink's own `File`, which no other write shares. Where the method
+   * or the duplex's `setWritable` is missing, the SDK runs unchanged, nothing is kept, and an abort destroys the
+   * stream alone, as it did before.
+   */
+  private holdUpload(): void {
+    type Duplex = { setWritable?: (writable: Writable) => void };
+    const file = this.file as unknown as {
+      startResumableUpload_?: (dup: Duplex, options?: unknown) => void;
+    };
+    const start = file.startResumableUpload_;
+    if (typeof start !== 'function') return;
+    file.startResumableUpload_ = (dup, options) => {
+      const setWritable = dup.setWritable;
+      if (typeof setWritable === 'function') {
+        dup.setWritable = (writable) => {
+          this.hold(writable);
+          setWritable.call(dup, writable);
+        };
+      }
+      start.call(file, dup, options);
+    };
+  }
+
+  /**
+   * Keep `upload`, and let it start no request once this sink is abandoned. The SDK registers the listener that
+   * aborts an upload's request only as that request starts, after the session is created, so an upload abandoned
+   * before then would start its request anyway, with nothing left to end it. Each request that sends the upload's
+   * bytes, its first and every retry, begins in `startUploading`, a public method of the SDK's `Upload`. On an
+   * abandoned upload it resolves at once: the upload is destroyed already, and some of the SDK's callers do not
+   * catch a rejection.
+   */
+  private hold(upload: Writable): void {
+    this.upload = upload;
+    const held = upload as Writable & { startUploading?: () => Promise<void> };
+    const startUploading = held.startUploading;
+    if (typeof startUploading !== 'function') return;
+    held.startUploading = () => (this.abandoned ? Promise.resolve() : startUploading.call(held));
+  }
+
+  /**
+   * End an upload that will not be committed. Destroying the write stream alone leaves the resumable upload's request
+   * open: the SDK destroys its upload with no error, aborts the request only when the upload errors, and its request
+   * body waits for bytes that never come, so the socket stays open and the process alive until the service drops the
+   * connection. So the upload is destroyed with an error first, which aborts its request; the body was never ended, so
+   * no object is finalized. An upload whose request has not started yet starts none: see {@link hold}. The error is
+   * the sink's own and reaches no caller.
+   */
   async abort(): Promise<void> {
-    if (this.stream !== undefined && !this.stream.destroyed) this.stream.destroy();
+    this.abandoned = true;
+    const abandoned = new Error('the upload was abandoned before its object was committed');
+    if (this.upload !== undefined && !this.upload.destroyed) this.upload.destroy(abandoned);
+    if (this.stream !== undefined && !this.stream.destroyed) this.stream.destroy(abandoned);
   }
 }

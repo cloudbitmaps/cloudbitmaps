@@ -13,7 +13,7 @@
   "engines": {
     "node": ">=22.12"
   },
-  "packageManager": "pnpm@9.0.0",
+  "packageManager": "pnpm@10.34.6",
   "scripts": {
     "build": "pnpm -r --filter \"./packages/**\" run build",
     "smoke": "pnpm run build && node scripts/smoke.cjs",
@@ -30,7 +30,9 @@
     "site:replay:check": "node scripts/site-replay.cjs --check",
     "site:figures": "node scripts/site-figures.cjs && SITE_DIR=site-next node scripts/site-figures.cjs",
     "site:check": "python3 scripts/site-classes.py && python3 scripts/site-links.py && SITE_DIR=site-next python3 scripts/site-classes.py && SITE_DIR=site-next python3 scripts/site-links.py && pnpm -s site:figures",
-    "lint": "eslint .",
+    "docs:ties": "node scripts/summary-ties.cjs",
+    "lint": "eslint . && pnpm run lint:fn-length",
+    "lint:fn-length": "node scripts/function-length.cjs",
     "lint:fix": "eslint . --fix",
     "lint:arch": "vitest run tests/arch",
     "bench": "pnpm run build && node bench/run.cjs",
@@ -50,6 +52,7 @@
     "dr-drill": "vitest run tests/dr-drill.test.ts",
     "fuzz:seed": "node fuzz/seed-corpus.cjs",
     "fuzz:deser": "pnpm run build && node fuzz/seed-corpus.cjs safe-deserialize && mkdir -p fuzz/crashes && fuzz/node_modules/.bin/jazzer fuzz/targets/safe-deserialize.mjs fuzz/corpus/safe-deserialize --sync --includes fuzz/build -- -max_total_time=${FUZZ_SECONDS:-60} -rss_limit_mb=4096 -print_final_stats=1 -artifact_prefix=fuzz/crashes/",
+    "fuzz:deser-ts": "pnpm run build && node fuzz/seed-corpus.cjs ts-safe-deserialize && mkdir -p fuzz/crashes && fuzz/node_modules/.bin/jazzer fuzz/targets/ts-safe-deserialize.mjs fuzz/corpus/ts-safe-deserialize --sync --includes fuzz/build -- -max_total_time=${FUZZ_SECONDS:-60} -rss_limit_mb=4096 -print_final_stats=1 -artifact_prefix=fuzz/crashes/",
     "fuzz:crbm": "pnpm run build && node fuzz/seed-corpus.cjs crbm-reader && mkdir -p fuzz/crashes && fuzz/node_modules/.bin/jazzer fuzz/targets/crbm-reader.mjs fuzz/corpus/crbm-reader --includes fuzz/build -- -max_total_time=${FUZZ_SECONDS:-60} -rss_limit_mb=4096 -print_final_stats=1 -artifact_prefix=fuzz/crashes/",
     "fuzz:index": "pnpm run build && node fuzz/seed-corpus.cjs crbm-index && mkdir -p fuzz/crashes && fuzz/node_modules/.bin/jazzer fuzz/targets/crbm-index.mjs fuzz/corpus/crbm-index --sync --includes fuzz/build -- -max_total_time=${FUZZ_SECONDS:-60} -rss_limit_mb=4096 -print_final_stats=1 -artifact_prefix=fuzz/crashes/",
     "fuzz:ext": "pnpm run build && node fuzz/seed-corpus.cjs crbm-ext && mkdir -p fuzz/crashes && fuzz/node_modules/.bin/jazzer fuzz/targets/crbm-ext.mjs fuzz/corpus/crbm-ext --sync --includes fuzz/build -- -max_total_time=${FUZZ_SECONDS:-60} -rss_limit_mb=4096 -print_final_stats=1 -artifact_prefix=fuzz/crashes/",
@@ -73,6 +76,10 @@
     "bench:event-loop:check": "node bench/event-loop.cjs --check",
     "bench:load-input": "pnpm run build && node bench/load-input.cjs",
     "bench:load-input:check": "node bench/load-input.cjs --check",
+    "bench:ts-codec": "node --expose-gc bench/ts-codec.cjs --memory",
+    "bench:ts-codec:check": "node bench/ts-codec.cjs --check",
+    "bench:ts-codec-engine": "node --expose-gc bench/ts-codec-engine.cjs --all",
+    "bench:ts-codec-engine:check": "node bench/ts-codec-engine.cjs --check",
     "fuzz:install": "pnpm -C fuzz install --ignore-workspace --frozen-lockfile"
   },
   "lint-staged": {
@@ -108,10 +115,17 @@
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.70.0",
     "typescript-next": "npm:typescript@^7",
-    "vitest": "^5.0.0",
+    "vite": "^7.3.7",
+    "vitest": "^5.0.3",
     "yaml": "^2.9.1"
   },
   "pnpm": {
+    "onlyBuiltDependencies": [
+      "roaring"
+    ],
+    "ignoredBuiltDependencies": [
+      "esbuild"
+    ],
     "auditConfig": {
       "ignoreGhsas": []
     },
@@ -122,7 +136,8 @@
       "uuid": "^11.1.1",
       "esbuild": ">=0.28.2 <0.29",
       "source-map-js": ">=1.2.2 <2",
-      "shell-quote": ">=1.11.0 <2"
+      "shell-quote": ">=1.11.0 <2",
+      "launch-editor": ">=2.14.2 <3"
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@cloudbitmaps/azure-blob",
-  "version": "0.21.0",
+  "version": "0.23.0",
   "description": "Azure Blob Storage for CloudBitmaps",
   "keywords": [
     "cloudbitmaps",
@@ -37,7 +37,8 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -53,7 +54,7 @@
     "build": "node ../../scripts/build.mjs"
   },
   "dependencies": {
-    "@cloudbitmaps/core": "workspace:^",
+    "@cloudbitmaps/core": "workspace:*",
     "@azure/storage-blob": "^12"
   },
   "devDependencies": {

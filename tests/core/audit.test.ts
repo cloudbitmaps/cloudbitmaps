@@ -1,12 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import {
-  CloudRoaring,
-  CrbmStorageChunkSource,
-  RecordingAuditSink,
-  destroySegment,
-  eraseNamespace,
-} from '@/index';
-import type { AuditEvent, IKeystore, SegmentRef } from '@/index';
+import { CloudRoaring, RecordingAuditSink, destroySegment, eraseNamespace } from '@/index';
+import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
+import type { AuditEvent, SegmentRef } from '@/index';
+import type { IKeystore } from '@cloudbitmaps/core/driver-kit';
 import { NOOP_AUDIT, safeAudit } from '@/core/audit';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { roaringCodec } from '@/roaring-codec';
@@ -14,12 +10,13 @@ import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { eraseIdFromSegment } from '@cloudbitmaps/core';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { incarnationOf } from '@/core/token';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * The audit sink and every event the library emits: `segment.publish` (a load became current),
  * `segment.rollback` (the pointer moved back), `segment.load-refused` (a load's guard refused it),
  * `segment.rewrite` (a subject erasure), `segment.collect` (a subject erasure that deleted generations and rewrote
- * none), `segment.erase` (a crypto-shred), `segment.dispose` (storage reclaimed) and `namespace.erase`. Each segment
+ * none), `segment.erase` (a crypto-shred), `segment.tombstone` (a cleartext tombstone), `segment.dispose` (storage reclaimed) and `namespace.erase`. Each segment
  * event's `incarnation` is covered in `audit-incarnation.test.ts`.
  *
  * Two properties are load-bearing throughout, because an audit trail exists to prevent exactly these:
@@ -36,7 +33,7 @@ function world(keystore?: IKeystore) {
   const registry = new MemoryRegistryDriver();
   // Wide enough for every emitter here: `{ registry }` is all the crypto-shred paths need, and the erasure
   // rewrite additionally reads/writes objects, and core's `eraseIdFromSegment` takes the codec it builds bitmaps with.
-  const deps = { storage, registry, keystore, codec: roaringCodec };
+  const deps = { storage, registry, keystore, entropy: testEntropy, codec: roaringCodec };
   const store = (): CloudRoaring =>
     new CloudRoaring({
       storage: new CrbmStorageChunkSource(storage, { registry, keystore }),
@@ -359,8 +356,17 @@ describe('audit: segment.erase / namespace.erase', () => {
       audit,
     });
     expect(res.destroyed).toBe(true); // tombstoned…
-    expect(res.cryptoShredded).toBe(false); // …but not an irreversible crypto-shred
-    expect(audit.snapshot()).toEqual([]); // so no false erasure receipt
+    expect(res.cryptoShredded).toBe(false); // …but not a crypto-shred
+    // so no false erasure receipt: the tombstone is recorded as a destroy that left the objects readable
+    expect(audit.snapshot()).toEqual([
+      {
+        kind: 'segment.tombstone',
+        namespace: undefined,
+        segment: 's',
+        incarnation: incarnationOf((await w.registry.get(SEG))!.token),
+        objectsReadable: true,
+      },
+    ]);
   });
 
   it('a throwing audit sink never breaks the erase', async () => {
@@ -440,6 +446,8 @@ describe('AuditEvent union', () => {
         case 'segment.rollback':
           return e.segment;
         case 'segment.erase':
+          return e.segment;
+        case 'segment.tombstone':
           return e.segment;
         case 'segment.dispose':
           return e.segment;

@@ -10,13 +10,20 @@ import { rollbackSegment } from '@/core/rollback';
 import { IntegrityError, ValidationError, WriteConflictError } from '@/core/errors';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { CloudRoaring } from '@/index';
-import type { ChunkRef, IRegistryDriver, IStorageDriver, IKeystore, SegmentRef } from '@/index';
+import type { SegmentRef } from '@/index';
+import type {
+  ChunkRef,
+  IRegistryDriver,
+  IStorageDriver,
+  IKeystore,
+} from '@cloudbitmaps/core/driver-kit';
 import { roaringCodec } from '@/roaring-codec';
 import { collect, loadedStore, seedSegment } from '../helpers/loaded';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { brandAsBackend } from '@/core/ports';
 import { incarnationOf } from '@/core/token';
 import { FINGERPRINT } from '../helpers/fingerprint';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * The two fences that stand between the write-once protocol and a wrong answer, plus three guards. None of the
@@ -47,7 +54,13 @@ async function world(keystore?: IKeystore) {
       encryption: { keystore },
     },
   );
-  const deps = { storage: w.storage, registry: w.registry, codec: roaringCodec, keystore };
+  const deps = {
+    storage: w.storage,
+    registry: w.registry,
+    entropy: testEntropy,
+    codec: roaringCodec,
+    keystore,
+  };
   /** A FRESH store: the fixture has no clock, so nothing refreshes a store's generation on a timer. */
   const reader = (): CloudRoaring =>
     new CloudRoaring({
@@ -394,8 +407,8 @@ describe("a segment's encryption posture is decided at its first generation", ()
   it('publishGeneration refuses new key material on an advance, rather than dropping it', async () => {
     // The fence itself, and the reason it is a throw: the object is already written, so the only two silent
     // outcomes are an unreadable generation (dropping the wrapping) or a row that advertises encryption over
-    // cleartext objects — which is what makes `destroySegment` emit `segment.erase`, defined as "unreadable
-    // everywhere, backups included", over plaintext that stays readable from any copy.
+    // cleartext objects — which is what makes `destroySegment` emit `segment.erase`, the receipt of a key shred that
+    // leaves the objects unreadable once no retained copy of the row holds the key, over plaintext that stays readable from any copy.
     const keystore = new InProcessKeystore({ keys: { k1: key32() }, activeKeyId: 'k1' });
     const w = await world();
     await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1], {
@@ -525,11 +538,10 @@ describe('a materialisation reports whether it actually landed', () => {
     ]);
   });
 
-  it('a streaming combine cannot even be handed an audit sink', async () => {
-    // `audit` lives on `MaterializeOptions`, which only the writing verbs take, so handing a sink to a read verb
-    // (which could only ignore it, never attest to a publish that did not happen) is a compile error, and from plain
-    // JavaScript a `ValidationError`, rather than a silent no-op. The `@ts-expect-error` below fails the build if a read
-    // verb ever takes one.
+  it('a streaming combine refuses an audit sink', async () => {
+    // `audit` is one of the options only the writing verbs take, so a sink handed to a read verb (which could only
+    // ignore it, never attest to a publish that did not happen) is a `ValidationError` when the stream is first read,
+    // rather than a silent no-op. The options type is shared, so this is the call's check, not the compiler's.
     const w = await world();
     await w.load('a', [1, 2, 3]);
     await w.load('b', [2, 3, 4]);
@@ -538,10 +550,7 @@ describe('a materialisation reports whether it actually landed', () => {
 
     const store = w.reader();
     await expect(
-      collect(
-        // @ts-expect-error a read verb writes nothing, so it does not take an audit sink
-        store.segment('a').intersect([store.segment('b')], { audit }),
-      ),
+      collect(store.segment('a').intersect([store.segment('b')], { audit })),
     ).rejects.toThrow('intersect: unknown option "audit"');
     expect(events).toEqual([]);
   });

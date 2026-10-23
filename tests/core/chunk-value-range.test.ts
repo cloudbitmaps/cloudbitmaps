@@ -1,5 +1,5 @@
 import { publishGeneration } from '../helpers/publish';
-import { writeCrbmGeneration } from '@/core/crbm-write';
+import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
 import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { CloudRoaring, IntegrityError } from '@/index';
@@ -11,6 +11,8 @@ import { craftPortable, type CraftedContainer } from '../helpers/portable-bytes'
 import type { CodecBitmap } from '@/core/codec';
 import { brandAsBackend } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
+import { testEntropy } from '../helpers/entropy';
+import { codecLeg } from '../helpers/codec-leg';
 
 // A chunk payload holds REMAINDERS — 16-bit offsets within one chunk. Nothing upstream enforces that: the
 // byte/length caps bound size, and CRC/AEAD only prove the bytes are the bytes that were written, which anyone
@@ -81,7 +83,7 @@ describe('chunk payload value range', () => {
       { chunkKey: 1, bitmap: SafeBitmap.fromValues([70_000]) }, // corrupt: carried through by the rewrite
     ]);
     await publishGeneration(registry, { ...SEG, generation: 0 });
-    const deps = { storage, registry, codec: roaringCodec };
+    const deps = { storage, registry, entropy: testEntropy, codec: roaringCodec };
 
     await expect(eraseIdFromSegment(SEG, joinId(0, 1), deps)).rejects.toBeInstanceOf(
       IntegrityError,
@@ -102,7 +104,12 @@ describe('chunk payload value range', () => {
     await publishGeneration(registry, { ...SEG, generation: 0 });
 
     await expect(
-      eraseIdFromSegment(SEG, joinId(0, 1), { storage, registry, codec: roaringCodec }),
+      eraseIdFromSegment(SEG, joinId(0, 1), {
+        storage,
+        registry,
+        entropy: testEntropy,
+        codec: roaringCodec,
+      }),
     ).rejects.toThrow(/70000/);
     expect((await registry.get(SEG))!.currentGen).toBe(0);
   });
@@ -188,7 +195,12 @@ describe('chunk payload structure', () => {
     await publishGeneration(registry, { ...SEG, generation: 0 });
 
     await expect(
-      eraseIdFromSegment(SEG, joinId(0, 1), { storage, registry, codec: roaringCodec }),
+      eraseIdFromSegment(SEG, joinId(0, 1), {
+        storage,
+        registry,
+        entropy: testEntropy,
+        codec: roaringCodec,
+      }),
     ).rejects.toBeInstanceOf(IntegrityError);
     expect((await registry.get(SEG))!.currentGen).toBe(0);
   });
@@ -235,19 +247,23 @@ describe('chunk payload structure', () => {
     }
   });
 
-  it('checks a chunk once per fetch: not per id, and not again on a cache hit', async () => {
-    const storage = new MemoryStorageChunkSource();
-    storage.seed({ segment: 's', chunkKey: 0 }, forgeChunk([1, 2, 3, 4]));
-    const store = new CloudRoaring({ storage });
-    const seg = store.segment('s');
-    const spy = vi.spyOn(SafeBitmap, 'safeDeserialize');
-    try {
-      for (const id of [1, 2, 3, 4, 5]) await seg.has(id);
-      await seg.count();
-      await collect(seg.iterate());
-      expect(spy).toHaveBeenCalledTimes(1);
-    } finally {
-      spy.mockRestore();
-    }
-  });
+  // Spies on the native codec's decoder, which the TypeScript leg does not call.
+  it.skipIf(codecLeg() === 'ts')(
+    'checks a chunk once per fetch: not per id, and not again on a cache hit',
+    async () => {
+      const storage = new MemoryStorageChunkSource();
+      storage.seed({ segment: 's', chunkKey: 0 }, forgeChunk([1, 2, 3, 4]));
+      const store = new CloudRoaring({ storage });
+      const seg = store.segment('s');
+      const spy = vi.spyOn(SafeBitmap, 'safeDeserialize');
+      try {
+        for (const id of [1, 2, 3, 4, 5]) await seg.has(id);
+        await seg.count();
+        await collect(seg.iterate());
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 });

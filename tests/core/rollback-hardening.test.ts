@@ -17,10 +17,12 @@ import { openSummary } from '@/core/summary';
 import { incarnationOf } from '@/core/token';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { MIN_EXPIRES_AT_MS } from '@/index';
+import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { roaringCodec } from '@/roaring-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { counting } from '../helpers/counting';
+import { testEntropy } from '../helpers/entropy';
+import { withoutTokenReports } from '../helpers/no-token-reports';
 
 /**
  * A rollback proves what it moves the pointer onto. Rolling to the generation already current is a no-op only over an
@@ -37,7 +39,7 @@ const key = (): InProcessKeystore =>
 
 function world(keystore?: IKeystore, registry: IRegistryDriver = new MemoryRegistryDriver()) {
   const storage = new MemoryStorageDriver();
-  const load = { storage, registry, codec: roaringCodec, keystore };
+  const load = { storage, registry, entropy: testEntropy, codec: roaringCodec, keystore };
   return { storage, registry, load, deps: { storage, registry, keystore } };
 }
 type World = ReturnType<typeof world>;
@@ -480,7 +482,7 @@ describe("a swap with no answer is not taken for another writer's publish of the
 
   it('when the load records a ledger other than the one the swap writes, though the object is the same', async () => {
     // A row with a ledger: the target above it is an object a load wrote and never published, and the load that takes
-    // its number writes it byte for byte again, so the two summaries read the same. The swap carries the whole ledger and
+    // its number writes the same ids again. The swap carries the whole ledger and
     // adds the target; a load that keeps one generation writes the target and the one it superseded, so only the ledger
     // differs.
     const w = world();
@@ -494,22 +496,22 @@ describe("a swap with no answer is not taken for another writer's publish of the
     expect((await rowOf(w)).knownGens?.map((e) => e.generation)).toEqual([4, 5]);
   });
 
-  it('is the stated limit when the load writes the same object and the same ledger: it reads as the swap', async () => {
-    // A load that keeps every generation writes the ledger the swap would, and, writing the very object the rollback
-    // read, leaves the very row the swap would. The pointer is where the rollback asked for it, on that object, and the
-    // rollback reports and audits the move as its own.
+  it('when the load writes the same ids and the same ledger: its object has a footer of its own, so it does not read as the swap', async () => {
+    // A load that keeps every generation writes the ledger the swap would, but the object it writes under the number
+    // carries its own write identity, so the row it leaves names another object than the rollback read, and the
+    // rollback does not take the move for its own.
     const w = world();
     await loads(w, 5);
     await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 5 }, [6], {
       registry: w.registry,
       publish: false,
     });
-    expect(await racedByALoad(w, [6], 9)).toBeUndefined();
+    expect(await racedByALoad(w, [6], 9)).toBeInstanceOf(TransientError);
   });
 
   it('when the load seeds a ledger over a row with no usable ledger, which the swap does not write', async () => {
     // A rollback never starts a ledger, so over a row with none it writes none; the load that takes the number writes
-    // the very object again and seeds a ledger from the bucket, so the rows differ and the swap is not taken for it. (It
+    // the same ids again and seeds a ledger from the bucket, so the rows differ and the swap is not taken for it. (It
     // was the stated limit when a row that records no window was left by both.)
     const w = world();
     await loads(w, 6); // generation 5 holds [6]
@@ -518,38 +520,50 @@ describe("a swap with no answer is not taken for another writer's publish of the
     const row = await rowOf(w);
     await w.registry.compareAndSwap(SEG, row.token, { knownGens: undefined });
     expect(await racedByALoad(w, [6])).toBeInstanceOf(TransientError);
-    expect((await rowOf(w)).summary).toEqual(original);
+    // The load's object is another write of the same ids: the same summary but for its fingerprint.
+    expect((await rowOf(w)).summary).toMatchObject({
+      generation: 5,
+      cardinality: 1,
+    });
+    expect((await rowOf(w)).summary).not.toEqual(original);
     expect((await rowOf(w)).knownGens?.at(-1)?.generation).toBe(5);
   });
 });
 
-describe('a swap with no answer is taken for this call only from the row the swap would leave', () => {
-  const after: [string, (w: World) => Promise<unknown>][] = [
+describe('a swap with no answer is taken for this call by the token it sent', () => {
+  const after: [string, (w: World) => Promise<unknown>, boolean][] = [
     [
       'a retention write',
       (w) =>
         setSegmentRetention(SEG, { registry: w.registry }, { expiresAt: MIN_EXPIRES_AT_MS * 4 }),
+      true,
     ],
     [
       'a residency write',
       async (w) => w.registry.compareAndSwap(SEG, (await rowOf(w)).token, { residency: { r: 1 } }),
+      true,
     ],
     [
       'a status write',
       async (w) => w.registry.compareAndSwap(SEG, (await rowOf(w)).token, { status: 'destroyed' }),
+      false,
     ],
   ];
-  for (const [name, write] of after) {
-    it(`throws the TransientError when ${name} follows the landed swap`, async () => {
+  for (const [name, write, settles] of after) {
+    it(`${settles ? 'reports and audits the move' : 'throws the TransientError'} when ${name} follows the landed swap`, async () => {
       const w = world();
       await loads(w, 3);
       const audit = new RecordingAuditSink();
       const registry = noAnswer(w.registry, { meanwhile: () => write(w) });
-      await expect(
-        rollbackSegment(SEG, 0, { ...w.deps, registry }, { audit }),
-      ).rejects.toBeInstanceOf(TransientError);
+      const run = rollbackSegment(SEG, 0, { ...w.deps, registry }, { audit });
+      if (settles) {
+        await expect(run).resolves.toEqual({ fromGeneration: 2, generation: 0 });
+        expect(audit.snapshot()).toHaveLength(1);
+      } else {
+        await expect(run).rejects.toBeInstanceOf(TransientError);
+        expect(audit.snapshot()).toEqual([]);
+      }
       expect((await rowOf(w)).currentGen).toBe(0);
-      expect(audit.snapshot()).toEqual([]);
     });
   }
 
@@ -616,11 +630,28 @@ describe('a swap with no answer is taken for this call only from the row the swa
     expect(audit.snapshot()).toEqual([]);
   });
 
-  it('takes another rollback that made the same move from the same row for its own, and each call audits it', async () => {
-    // The stated limit: a cleartext rollback onto the same target from the same row leaves the very row this swap would
-    // (the same pointer, the same summary of the same object), so the two cannot be told apart. The pointer is where
-    // both asked for it, and the one move is recorded by both calls.
+  it('does not take another rollback that made the same move from the same row for its own', async () => {
+    // A cleartext rollback onto the same target from the same row leaves the very row this swap would, but the row's
+    // pointerId is that rollback's token, not one this call sent: the call throws, and only the other audits the move.
     const w = world();
+    await loads(w, 3);
+    const ours = new RecordingAuditSink();
+    const theirs = new RecordingAuditSink();
+    const registry = noAnswer(w.registry, {
+      lands: false,
+      meanwhile: () =>
+        rollbackSegment(SEG, 0, { storage: w.storage, registry: w.registry }, { audit: theirs }),
+    });
+    await expect(
+      rollbackSegment(SEG, 0, { ...w.deps, registry }, { audit: ours }),
+    ).rejects.toBeInstanceOf(TransientError);
+    expect(ours.snapshot()).toEqual([]);
+    expect(theirs.snapshot()).toHaveLength(1);
+  });
+
+  it('takes another rollback that made the same move from the same row for its own on a registry that reports no tokens, and each call audits it', async () => {
+    // The stated limit of the row-shape rule: the two cannot be told apart, so the one move is recorded by both calls.
+    const w = world(undefined, withoutTokenReports(new MemoryRegistryDriver()));
     await loads(w, 3);
     const ours = new RecordingAuditSink();
     const theirs = new RecordingAuditSink();

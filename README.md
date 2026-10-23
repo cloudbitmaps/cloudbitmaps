@@ -23,19 +23,29 @@ Three words appear everywhere:
 
 ## Install & entry points
 
-On npm 12 and pnpm 10 and later, a dependency's install script runs only if you allow it, and `roaring` needs its one
-script to fetch its native binary. Allow it first: add these two top-level keys to your `package.json` (create one with
-`pnpm init` or `npm init -y` if you have none):
-`{ "allowScripts": { "roaring": true }, "pnpm": { "onlyBuiltDependencies": ["roaring"] } }`. npm 11 runs the script but
-warns until you allow it the same way; pnpm 9 needs nothing extra. Then install:
+`roaring` needs its one install script to fetch its native binary, and newer clients run a dependency's script only if
+you allow it. Allow it first (create a `package.json` with `pnpm init` or `npm init -y` if you have none):
+
+- **npm 12:** add `{ "allowScripts": { "roaring": true } }` to your `package.json`. Without it the install exits 0 and
+  the package throws at `import`. npm 11 runs the script but warns until you allow it the same way.
+- **pnpm 11 and later:** put `allowBuilds: { roaring: true }` in a `pnpm-workspace.yaml` beside your `package.json`.
+  Those versions no longer read the `package.json` `pnpm` key. Without it the install exits 1 with
+  `ERR_PNPM_IGNORED_BUILDS`.
+- **pnpm 10:** add `{ "pnpm": { "onlyBuiltDependencies": ["roaring"] } }` to your `package.json`. Without it the
+  install exits 0 and the package throws at `import`.
+- **pnpm 9:** nothing extra.
+
+Then install:
 
 ```bash
 pnpm add @cloudbitmaps/roaring    # the store, with in-memory and local-disk backends
 pnpm add @cloudbitmaps/s3         # the storage you have: or @cloudbitmaps/gcs, or @cloudbitmaps/azure-blob
 ```
 
-Installed before allowing it? The install exited 0 and the package throws at `import`. Add the setting, then run
-`pnpm rebuild roaring` (or `npm rebuild roaring`) to run the script that was skipped (see
+Install the same version of every `@cloudbitmaps/*` package. The six release together at one version, and each one pins the exact version of `@cloudbitmaps/core` it was built with, so a flavor and a driver of different versions are two copies of `core`. A mix, such as a later `pnpm add @cloudbitmaps/s3` run beside an older `roaring`, installs with no warning and puts two copies of `core` in your tree. `new CloudRoaring({ storage: new S3Storage(...) })` then fails to compile with `TS2322 ... Property '[STORAGE_BACKEND_BRAND]' is missing`, and `instanceof` does not hold across the copies (`errorKind(err)` still classifies an error). `npm ls @cloudbitmaps/core` shows the copies; `pnpm up --latest '@cloudbitmaps/*'`, or `npm install @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z` with the same `X.Y.Z`, aligns them. Mixed minor versions always did this; mixed patch versions now do too.
+
+Installed before allowing it? The package throws at `import` (the install exited 0, or 1 on pnpm 11 and later). Add the
+setting, then run `pnpm rebuild roaring` (or `npm rebuild roaring`) to run the script that was skipped (see
 [Troubleshooting](docs/guide/getting-started.md#cannot-find-module-buildreleaseroaringnode-after-a-successful-install)).
 
 **ESM-only, Node ≥ 22.12.** For CommonJS, Jest and TypeScript details, see
@@ -43,7 +53,9 @@ Installed before allowing it? The install exited 0 and the package throws at `im
 
 You install two packages: `@cloudbitmaps/roaring` (the store) and one storage package for your cloud. Each storage
 package depends on its cloud SDK, so installing it is the whole step. `@cloudbitmaps/core`, the engine underneath,
-arrives on its own and you never install it. Install one copy of `@cloudbitmaps/roaring` in a process; a combine
+arrives on its own, and you install it only to name a driver port's type, such as `IStorageDriver`, which
+`@cloudbitmaps/core/driver-kit` exports ([the storage interfaces](docs/guide/api-reference.md#the-storage-interfaces-used-to-type-storage--registry) say how, or how to
+derive the type instead). Install one copy of `@cloudbitmaps/roaring` in a process; a combine
 refuses a segment of another store, and a segment of another copy always belongs to another store.
 The family is six packages, released together at one version:
 
@@ -94,6 +106,9 @@ const store = new CloudRoaring({
 ```
 
 It builds its own client from your usual AWS credentials. The bucket must honor conditional writes, as AWS S3 does.
+On a first run, `await store.preflight()` writes, tries to write again, reads, lists and deletes one probe object and answers `{ ok, checks }`, so a
+missing permission or a bucket that overwrites shows before the first load; the [production checklist](docs/guide/production.md#check-the-setup-with-storepreflight)
+says [what it does not check](docs/guide/production.md#what-preflight-does-not-check).
 
 ### Which backend
 
@@ -125,13 +140,15 @@ means being an early user.
   by loading a new generation. If events arrive one at a time, collect them where they arrive (Redis is good at that)
   and load the set on a schedule. Removing one id everywhere is a compliance operation (`eraseSubject`), not a
   hot-path call.
-- You need sub-millisecond answers on a small working set. A read that misses the cache makes at most one ranged GET against
-  object storage.
+- You need sub-millisecond answers on a small working set. A read that misses the cache makes one ranged GET for its
+  chunk, plus a pointer read and a ranged read of the object's tail when the segment is not open yet (three requests,
+  measured).
 - You want an addressable bit buffer. `BITPOS`, `BITFIELD` and `BITOP NOT` have no equivalent, and the stored bytes
   are not a flat bit array.
 
-A load is a batch job, not a request handler: it replaces a whole segment and holds the set in memory while it runs.
-If you need fresher data, shorten the load interval. Coming from Redis bitmaps? See
+A load is a batch job, not a request handler: it replaces a whole segment and holds the set in memory while it runs,
+unless its ids already ascend and it is given `sorted: true`, which writes them one chunk at a time. If you need fresher
+data, shorten the load interval. Coming from Redis bitmaps? See
 [the mapping, command by command](docs/guide/getting-started.md#coming-from-redis-bitmaps).
 
 ## Why CloudBitmaps
@@ -175,8 +192,8 @@ bucket as the data.
 | Operation | Cost | Kind |
 |---|---|---|
 | Cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks: 6 GETs | **$2.40 / million** | measured requests at list prices |
-| A segment's first `store.load()`: 2 PUT + 3 GET, pointer included | **$11.20 / million** | measured requests at list prices |
-| A steady `store.load()` at `keep: 12`, deleting a generation by name: 2 PUT + 5 GET and a free delete | **$12.00 / million** | measured requests at list prices |
+| A segment's first single-part `store.load()`: 2 PUT + 3 GET, pointer included | **$11.20 / million** | measured requests at list prices |
+| A steady single-part `store.load()` at `keep: 12`, deleting a generation by name: 2 PUT + 5 GET and a free delete | **$12.00 / million** | measured requests at list prices |
 
 Run from inside the region with a client of 128 sockets, a cold `count()` is one request at
 26.98 ms, a single-part load ran at 5,729,675 bytes a second, and an `andNot` against ten excludes made 33 GETs in 297.13 ms. The
@@ -187,9 +204,12 @@ Run from inside the region with a client of 128 sockets, a cold `count()` is one
 If the library breaks, you are not stuck:
 
 - **It is a library, not a service.** Your data lives in your bucket, your account or your filesystem. CloudBitmaps never sees it, and you are the data controller (see [`PRIVACY.md`](PRIVACY.md)).
-- **The files are an open format.** Each `.crbm` object is a documented container with a footer index and CRC32C checksums, wrapping standard Roaring serialization that every Roaring library (Java, Go, Python, C++, Rust, C#) reads.
+- **The files are an open format.** Each `.crbm` object is a documented container with a footer index and CRC32C checksums, wrapping standard Roaring serialization that every Roaring library (Java, Go, Python, C++, Rust, C#) reads. [The format reference](docs/format.md) gives every byte of the object and of the registry row.
 - **A bad load does not overwrite the last good one.** Generations are write-once and checksummed, and corruption is rejected before it is decoded. The one answer taken without decoding a payload, [`count()`](docs/guide/reading.md#what-count-trusts), comes from the registry row's summary, or from the index when the row has none, and is checked for internal consistency but not against the payloads. A bad load writes a new generation, and the previous one stays in the bucket for you to [roll the pointer back](docs/guide/loading.md#roll-back-a-segment) to. Under the default `keep: 1` it stays only until the next load, so roll back before you load again, or raise [`keep`](docs/guide/loading.md#generations-and-keep).
-- **You can leave.** `store.exportSegments(sink)` writes every segment's current generation to portable `roaring` or `ndjson` (a destroyed segment, crypto-shredded or dropped, is listed in the manifest's `skipped` instead). The `export-segments` command does the same for a local-filesystem store only; for S3, GCS or Azure, call `exportSegments` in code. See [Export your data](docs/guide/export.md).
+- **You can leave.** `store.exportSegments(sink)` writes every segment's current generation to portable `roaring` or
+  `ndjson` (a destroyed segment, crypto-shredded, destroyed in the clear or dropped, is listed in the manifest's
+  `skipped` instead). The `export-segments` command does the same for a local-filesystem store only; for S3, GCS or
+  Azure, call `exportSegments` in code. See [Export your data](docs/guide/export.md).
 
 How this compares with pure Roaring libraries and bitmap databases on lock-in is in
 [Beyond the bill](docs/guide/why-cloudbitmaps.md#beyond-the-bill), and what a raw copy of the bucket holds is in
@@ -232,6 +252,7 @@ How this compares with pure Roaring libraries and bitmap databases on lock-in is
   └───────────────────────────────────────────────────────────────────────┘
 ```
 
+<!-- typecheck-skip: a fragment: the page leaves `engagedFromWarehouse`, `idsFromWarehouse`, `retained` to the reader -->
 ```ts
 import { CloudRoaring } from '@cloudbitmaps/roaring';
 import { S3Storage } from '@cloudbitmaps/s3';
@@ -305,15 +326,34 @@ and `1.0`.
 
 ## Building & contributing
 
-You need **Node ≥ 22.12** and **pnpm 9**; Docker is needed only for the integration tests.
+You need **Node ≥ 22.12** and **pnpm 10**, the version `packageManager` pins (Dependabot supports pnpm up to 10, and
+pnpm 11 and later can write a lockfile GitHub's dependency graph reads as empty); Docker is needed only for the
+integration tests.
 
 ```bash
 pnpm install
 pnpm lint && pnpm lint:arch && pnpm format:check && pnpm typecheck && pnpm test && pnpm build && pnpm api:surface:check && pnpm smoke
 ```
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md) is the canonical record of how we work. [`AGENTS.md`](AGENTS.md) is the AI-agent
-operating manual (`CLAUDE.md` is a symlink to it).
+Using CloudBitmaps? Tell us in [`ADOPTERS.md`](ADOPTERS.md); questions go to
+[Discussions](https://github.com/cloudbitmaps/cloudbitmaps/discussions). [`CONTRIBUTING.md`](CONTRIBUTING.md) is the
+canonical record of how we work. [`AGENTS.md`](AGENTS.md) is the AI-agent operating manual (`CLAUDE.md` is a symlink to
+it).
+
+## Credits
+
+The Roaring Bitmap format and its algorithms are the work of Daniel Lemire and colleagues. See
+[roaringbitmap.org](https://roaringbitmap.org/) and the [Roaring format specification](https://github.com/RoaringBitmap/RoaringFormatSpec),
+which defines the portable bytes every chunk of a `.crbm` object holds. CRoaring, through the `roaring` binding, does
+today's bit math here. The papers:
+
+- S. Chambi, D. Lemire, O. Kaser, R. Godin, "Better bitmap performance with Roaring bitmaps", *Software: Practice and
+  Experience* 46(5), 2016. [arXiv:1402.6407](https://arxiv.org/abs/1402.6407)
+- D. Lemire, G. Ssi-Yan-Kai, O. Kaser, "Consistently faster and smaller compressed bitmaps with Roaring", *Software:
+  Practice and Experience* 46(11), 2016. [arXiv:1603.06549](https://arxiv.org/abs/1603.06549)
+- D. Lemire, O. Kaser, N. Kurz, L. Deri, C. O'Hara, F. Saint-Jacques, G. Ssi-Yan-Kai, "Roaring Bitmaps: Implementation
+  of an Optimized Software Library", *Software: Practice and Experience* 48(4), 2018.
+  [arXiv:1709.07821](https://arxiv.org/abs/1709.07821)
 
 ## License
 

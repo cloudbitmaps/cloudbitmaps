@@ -17,7 +17,7 @@
  * Every operand chunk is read through the source's `getChunks` and decoded through the checks on untrusted tier data,
  * and the shared chunk cache is never touched, so a batch neither evicts another reader's hot chunks nor serves
  * from them. Every output chunk is built from decoded chunks and handed on, and the write path run-optimizes it, so an
- * output is byte for byte what the same ids would load.
+ * output holds chunk for chunk what the same ids would load.
  */
 import { requireInteger, requirePositiveInteger } from './check';
 import { refuseAbsent } from './absent-operands';
@@ -39,7 +39,7 @@ import {
 } from './combine-expr';
 import { checkFeed, FeedClosed, FeedCursor, FeedStale } from './combine-feed';
 import type { CheckedFeed, CombineManyFeed } from './combine-feed';
-import type { CombineExpr, ExprNode, KeyBounds, NodeKeys } from './combine-expr';
+import type { Expr, ExprNode, KeyBounds, NodeKeys } from './combine-expr';
 import { residentBound, residentBytes, ResidentLedger, serializedBound } from './combine-ledger';
 import { mapWithConcurrency } from './concurrency';
 import { yieldEvery } from './cooperative';
@@ -63,9 +63,9 @@ import { copiedMetadata } from './metadata';
 import { incarnationOf } from './token';
 import type { ChunkRead, GenerationMetadata, SegmentRef, StorageChunkSource } from './ports';
 
-export type { CombineExpr } from './combine-expr';
+export type { Expr } from './combine-expr';
 export { MAX_EXPR_DEPTH, MAX_EXPR_NODES } from './combine-expr';
-export type { CombineManyFeed, CombineManyFeedRecord } from './combine-feed';
+export type { CombineManyFeed, MaterializeManyFeedRecord } from './combine-feed';
 
 /** The range requests a pass keeps in flight at once across all its operands, inside a client's socket pool. */
 export const MAX_RANGES_IN_FLIGHT = 64;
@@ -117,9 +117,9 @@ export interface CombineManyOperand {
 
 /** What one output asks for. */
 export interface CombineManyOutput<R> {
-  readonly expr: CombineExpr;
+  readonly expr: Expr;
   /** Subtracted from the result: a root `andNot`. */
-  readonly exclude?: readonly CombineExpr[];
+  readonly exclude?: readonly Expr[];
   readonly allowEmpty?: boolean;
   readonly guard?: LoadGuard;
   readonly metadata?: GenerationMetadata;
@@ -192,8 +192,8 @@ export interface CombineManyDeps {
 export type CombineManyOutcome<R> =
   { readonly ok: true; readonly value: R } | { readonly ok: false; readonly error: unknown };
 
-/** What the call did to one operand. */
-export interface CombineManyOperandStats {
+/** What a batch combine (a store's `materializeMany`) did to one operand: see {@link MaterializeManyStats.operands}. */
+export interface MaterializeManyOperandStats {
   /** Whether an output of the call read it. An operand no output names is not read. */
   readonly read: boolean;
   /** Whether the operand was read at a pinned generation. */
@@ -222,14 +222,18 @@ export interface CombineManyOperandStats {
   readonly chunkReads: number;
 }
 
-/** What the call did to one output. */
-export interface CombineManyOutputStats {
+/** What a batch combine (a store's `materializeMany`) did to one output: see {@link MaterializeManyStats.outputs}. */
+export interface MaterializeManyOutputStats {
   /** The names of the operands its expression reads: the stored ones in call order, then the fed ones in `feed.names` order. */
   readonly operands: readonly string[];
   /** The group that computed it (from 0), or `null` when it never ran. */
   readonly group: number | null;
   /** Clock time the group's pass began and the output's publish settled (or it failed), when it ran. */
   readonly startedAt: number | null;
+  /**
+   * Clock time (ms) when its publish settled or failed, or `null` when the output never ran. Read from the same clock
+   * as `startedAt`.
+   */
   readonly endedAt: number | null;
   /** Chunks the output holds. */
   readonly chunks: number;
@@ -239,9 +243,14 @@ export interface CombineManyOutputStats {
   readonly peakBytes: number;
 }
 
-export interface CombineManyStats {
+/**
+ * What a batch combine (a store's `materializeMany`) did: the groups it ran, its requests by class, the chunk-read budget
+ * it used, the most it held resident, and, for each operand, the generation it was pinned at, began at and ended at.
+ */
+export interface MaterializeManyStats {
   /** Groups run, the re-runs of outputs a lying index made too big included. */
   readonly groups: number;
+  /** The requests the call made, by class. */
   readonly requests: {
     /** Range requests sent for operand chunks (retries of one request count once). */
     readonly rangeReads: number;
@@ -270,6 +279,7 @@ export interface CombineManyStats {
      */
     readonly attributed: { readonly get: number; readonly put: number };
   };
+  /** The chunk-read budget: the limit in force, the reads the plan needed and the reads made. */
   readonly budget: {
     /** The limit used: `null` when lifted. */
     readonly maxRequests: number | null;
@@ -278,6 +288,9 @@ export interface CombineManyStats {
     /** Chunk reads made. */
     readonly used: number;
   };
+  /**
+   * The memory the call held: its limit, the most the ledger held at once and what the plan holds for the whole call.
+   */
   readonly memory: {
     readonly maxBufferedBytes: number;
     /** The most the ledger held at once. */
@@ -285,6 +298,7 @@ export interface CombineManyStats {
     /** What the plan holds for the whole call, charged to the ledger: operand indexes, and each output's keys and expression. */
     readonly planBytes: number;
   };
+  /** How many chunk keys the call skipped reading. */
   readonly chunks: {
     /** Index keys not read because no output needed them there, summed over groups. */
     readonly pruned: number;
@@ -294,13 +308,14 @@ export interface CombineManyStats {
   /** What the feed delivered, when the call had one: records read, chunk keys evaluated from it, ids checked. */
   readonly feed?: { readonly records: number; readonly keys: number; readonly ids: number };
   /** By operand name, an object with no prototype, so any name is a key. */
-  readonly operands: Readonly<Record<string, CombineManyOperandStats>>;
-  readonly outputs: readonly CombineManyOutputStats[];
+  readonly operands: Readonly<Record<string, MaterializeManyOperandStats>>;
+  /** One entry per output of the call, in the order the call gave them. */
+  readonly outputs: readonly MaterializeManyOutputStats[];
 }
 
 export interface CombineManyRun<R> {
   readonly outputs: readonly CombineManyOutcome<R>[];
-  readonly stats: CombineManyStats;
+  readonly stats: MaterializeManyStats;
 }
 
 interface CompiledOutput {
@@ -359,9 +374,13 @@ export function compileCombineMany<R>(request: CombineManyRequest<R>): CompiledC
     max: MAX_BATCH_PARALLELISM,
     what: 'publishConcurrency',
   });
-  requireInteger(request.concurrency, { min: 1, max: MAX_BATCH_PARALLELISM, what: 'concurrency' });
-  assertIdBound('after', request.after);
-  assertIdBound('through', request.through);
+  requireInteger(request.concurrency, {
+    min: 1,
+    max: MAX_BATCH_PARALLELISM,
+    what: 'materializeMany: concurrency',
+  });
+  assertIdBound('after', request.after, 'materializeMany');
+  assertIdBound('through', request.through, 'materializeMany');
   const index = new Map<string, number>();
   operands.forEach((op, i) => index.set(op.name, i));
   const feed =
@@ -703,10 +722,11 @@ interface Held {
   charge: number;
 }
 
-const budgetError = (limit: number, what: string): BudgetExceededError =>
+const budgetError = (limit: number, spent: number, what: string): BudgetExceededError =>
   new BudgetExceededError(
     `materializeMany: ${what} would hold more than maxBufferedBytes (${limit}) resident — raise maxBufferedBytes, ` +
       'or split the outputs across calls',
+    { option: 'maxBufferedBytes', limit, spent },
   );
 
 /**
@@ -825,7 +845,7 @@ class Run<R> {
   }
 
   async execute(): Promise<CombineManyRun<R>> {
-    this.window = windowOf(this.req);
+    this.window = windowOf(this.req, 'materializeMany');
     if (this.checkedFeed !== undefined) this.feed = this.openFeed(this.checkedFeed);
     await this.readIndexes();
     await this.refuseAbsentOperands();
@@ -858,8 +878,8 @@ class Run<R> {
       codec: this.codec,
       base: this.fedBase,
       charge: (bytes) => {
-        if (!this.ledger.reserve(bytes, () => this.reclaim())) {
-          throw budgetError(this.req.maxBufferedBytes, 'the feed');
+        if (!this.ledger.reserve(bytes, (needed) => this.reclaim(needed))) {
+          throw this.refuse(bytes, 'the feed');
         }
       },
       release: (bytes) => this.ledger.release(bytes),
@@ -897,20 +917,25 @@ class Run<R> {
     }
   }
 
+  /** The refusal for `needed` more resident bytes than the ledger has room for: what it held plus what it was asked for. */
+  private refuse(needed: number, what: string): BudgetExceededError {
+    return budgetError(this.req.maxBufferedBytes, this.ledger.used + needed, what);
+  }
+
   /**
    * Make room in the ledger. The plans kept for later groups give way first: they are rebuilt when their group starts,
    * and the outputs were judged without them. A fed output cannot be run again (the feed is read once), so a fed call
    * gives up its fed outputs and the feed next, as soon as the ledger passes the budget; only then is a stored-only
    * buffer evicted, to run again alone.
    */
-  private reclaim(): boolean {
+  private reclaim(needed: number): boolean {
     if (this.dropKeptPlans()) return true;
     if (this.feed !== undefined) {
       let fed = this.feed.heldBytes;
       for (const o of this.running)
         if (o.compiled.fed.length > 0 && o.status === 'live') fed += o.charged;
       if (fed > 0) {
-        this.failFed(budgetError(this.req.maxBufferedBytes, 'the feed and the fed outputs'));
+        this.failFed(this.refuse(needed, 'the feed and the fed outputs'));
         return true;
       }
     }
@@ -1011,6 +1036,11 @@ class Run<R> {
       `materializeMany: the plan alone (${what}) passes maxBufferedBytes (${this.req.maxBufferedBytes}) with ` +
         `${this.planCharge} bytes already held for it, before any chunk is read — raise maxBufferedBytes, or split ` +
         'the outputs across calls',
+      {
+        option: 'maxBufferedBytes',
+        limit: this.req.maxBufferedBytes,
+        spent: this.ledger.used + bytes,
+      },
     );
   }
 
@@ -1095,6 +1125,7 @@ class Run<R> {
             `materializeMany: output ${o.index} needs about ${alone} bytes resident with its operands, and the plan holds ` +
               `${base}, over maxBufferedBytes (${this.req.maxBufferedBytes}) — raise maxBufferedBytes to at least ` +
               `${alone + base}`,
+            { option: 'maxBufferedBytes', limit: this.req.maxBufferedBytes, spent: alone + base },
           ),
         );
         continue;
@@ -1199,6 +1230,7 @@ class Run<R> {
           `materializeMany would read ${this.planned} chunks over ${groups.length} group(s), over the budget of ` +
             `${this.limit} — raise \`budget.maxRequests\`, raise maxBufferedBytes so fewer groups re-read the operands, ` +
             'or set `budget: false`',
+          { option: 'budget.maxRequests', limit: this.limit, spent: this.planned },
         );
       }
     }
@@ -1242,6 +1274,7 @@ class Run<R> {
       const error = new BudgetExceededError(
         `materializeMany: re-running outputs would read ${plan.reads} more chunks, past the budget of ${budget} ` +
           `(${this.chunkReads} read)`,
+        { option: 'budget.maxRequests', limit: budget, spent: this.chunkReads + plan.reads },
       );
       for (const o of members) this.fail(o, error);
       return;
@@ -1259,7 +1292,7 @@ class Run<R> {
     // plans kept for later groups give way first: the outputs were judged without them.
     const fixed = plan.fixedBytes + plan.planBytes;
     if (!this.ledger.tryCharge(fixed) && !(this.dropKeptPlans() && this.ledger.tryCharge(fixed))) {
-      const error = budgetError(this.req.maxBufferedBytes, 'the operand streams');
+      const error = this.refuse(fixed, 'the operand streams');
       for (const o of members) this.fail(o, error);
       return;
     }
@@ -1351,7 +1384,7 @@ class Run<R> {
       for (const o of victims) if (o.status === 'live') this.fail(o, error);
     };
     const w = this.window === 'empty' ? null : this.window;
-    const makeRoom = (): boolean => this.reclaim();
+    const makeRoom = (needed: number): boolean => this.reclaim(needed);
     const feed = this.feed !== undefined && this.feed.active ? this.feed : undefined;
     const fedBase = this.fedBase;
     let at = 0;
@@ -1475,10 +1508,7 @@ class Run<R> {
               try {
                 const resident = residentBytes(bytes.length);
                 if (!this.ledger.reserve(resident, makeRoom)) {
-                  throw budgetError(
-                    this.req.maxBufferedBytes,
-                    `operand "${c.op.spec.name}" at chunk ${key}`,
-                  );
+                  throw this.refuse(resident, `operand "${c.op.spec.name}" at chunk ${key}`);
                 }
                 held += resident;
                 decoded.set(
@@ -1566,7 +1596,7 @@ class Run<R> {
     key: number,
     kc: KeyContext,
     w: IdWindow | null,
-    makeRoom: () => boolean,
+    makeRoom: (needed: number) => boolean,
   ): void {
     const result = evaluate(o.compiled.node, kc);
     if (result === null) return;
@@ -1588,7 +1618,7 @@ class Run<R> {
     // The chunk now belongs to the buffer: its temporary charge is exchanged for the buffer's.
     kc.drop(held);
     if (!this.ledger.reserve(resident, makeRoom)) {
-      throw budgetError(this.req.maxBufferedBytes, `output ${o.index}`);
+      throw this.refuse(resident, `output ${o.index}`);
     }
     if (o.status !== 'live') {
       // This very output was evicted to make room, and its buffer went with it.
@@ -1678,7 +1708,7 @@ class Run<R> {
         if (!admitted) {
           if (o.solo || o.compiled.fed.length > 0) {
             // A fed output cannot run again: the feed was read once.
-            this.fail(o, budgetError(this.req.maxBufferedBytes, `publishing output ${o.index}`));
+            this.fail(o, this.refuse(transient, `publishing output ${o.index}`));
           } else {
             // The buffers filled the budget, so the object it would write has no room beside them: it runs again alone.
             this.dropBuffer(o);
@@ -1757,10 +1787,10 @@ class Run<R> {
 
   // ---- stats ------------------------------------------------------------------------------------------------
 
-  private stats(): CombineManyStats {
-    const operands: Record<string, CombineManyOperandStats> = Object.create(null) as Record<
+  private stats(): MaterializeManyStats {
+    const operands: Record<string, MaterializeManyOperandStats> = Object.create(null) as Record<
       string,
-      CombineManyOperandStats
+      MaterializeManyOperandStats
     >;
     for (const op of this.operands) {
       const pinned = op.spec.pinnedGeneration !== undefined;
@@ -1889,14 +1919,14 @@ class KeyContext {
 
   constructor(
     private readonly ledger: ResidentLedger,
-    private readonly makeRoom: () => boolean,
+    private readonly makeRoom: (needed: number) => boolean,
     readonly chunks: { get(operand: number): CodecBitmap | undefined },
   ) {}
 
   /** Charge `bytes` for a bitmap this evaluation made. */
   take(bytes: number): void {
     if (!this.ledger.reserve(bytes, this.makeRoom)) {
-      throw budgetError(this.ledger.limit, 'a chunk being evaluated');
+      throw budgetError(this.ledger.limit, this.ledger.used + bytes, 'a chunk being evaluated');
     }
     this.temp += bytes;
   }

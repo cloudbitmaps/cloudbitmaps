@@ -74,7 +74,7 @@ the data: what a cold intersect, an `andNot` and a load cost, and how long they 
 ### The in-region run — run `2026-10-13-b329d`
 
 > **Measured** against real S3 in `us-east-1` on 2026-10-13 (UTC), from AWS CloudShell in the same region, with the
-> published `0.21.0` packages and a client of 128 sockets, the number this release's own client allows: a round-trip
+> packages then published (the evidence names the version, as `packageVersion`) and a client of 128 sockets, the number this release's own client allows: a round-trip
 > floor of 8 ms (7.63 ms). The run's report explains every figure:
 > [`bench/calibration/2026-10-13-b329d.md`](../bench/calibration/2026-10-13-b329d.md). The evidence beside it is the
 > harness's own results file. [`tests/docs/calibration-reports.test.ts`](../tests/docs/calibration-reports.test.ts)
@@ -106,10 +106,10 @@ chunks lie in the object, not how many there are.
   Every load was a segment's first, and made 2 PUT + 3 GET single-part and, for a multipart load, 5 PUT-class + 3 GET.
 - **`andNot`** of a 1,999-chunk segment against ten excludes took 297.13 ms at the median and made 33 GETs: for each
   of the eleven operands, a pointer read, a tail read and one range read.
-- **A steady `store.load()` at `keep: 12` is measured**, on `0.21.0`. One segment was loaded in 18 loads, and each
+- **A steady `store.load()` at `keep: 12` is measured**, on the same run. One segment was loaded in 18 loads, and each
   load made the requests of its kind (the table below). A segment's first load made 2 PUT + 3 GET. A reload made
-  2 PUT + 2 GET. A load that deleted by name made 2 PUT + 5 GET and a delete. Each load that collects, by name or by listing, reads the registry once more after its last delete, the GET `0.21.0` adds to a load that
-  collects, which sees a rollback that landed during the collection
+  2 PUT + 2 GET. A load that deleted by name made 2 PUT + 5 GET and a delete. Each load that collects, by name or by listing, reads the registry once more after its last delete, a GET a load that
+  collects makes to see a rollback that landed during the collection
   ([the loading guide](guide/loading.md#a-rollback-that-races-a-collection)). The table has what each made.
 - **The rounds sit above the rounds model.** A cold intersect took 3.7 rounds against the model's 3, and the sweeps
   5.9 and 8.7. The client had 128 sockets and no stage held more than 11 requests in flight, so a socket limit did not
@@ -122,7 +122,7 @@ chunks lie in the object, not how many there are.
 | A segment's first single-part `store.load()` in the calibration run, a 1.05 MB segment, pointer included | 2 PUT + 3 GET | $0.0000112 | **$11.20** | derived |
 | A segment's first multipart `store.load()` in the calibration run, a 12.6 MB segment | 5 PUT-class + 3 GET | $0.0000262 | **$26.20** | derived |
 
-A steady load, by kind of load, at `keep: 12` on the same run, on `0.21.0`: the requests are measured, and
+A steady load, by kind of load, at `keep: 12` on the same run: the requests are measured, and
 the price is the list price.
 
 | Kind of load | Loads | Requests | One | Per million | Median time |
@@ -152,8 +152,8 @@ instead for the pointer refresh: at most one GET per segment every 2 s while the
 
 - **Lambda.** A function's cold start and initialisation need a run from inside one.
 - **Other shapes**: more operands, other combine shapes, the `*Into` verbs.
-- **Chunks that lie far apart.** A layout whose shared chunks are more than 1 MiB apart in an object makes more than
-  one range request; the run's layouts, packed and spread, were one range.
+- **Chunks that lie far apart.** Shared chunks with more than 256 KiB between them, or spread over more than 1 MiB, make
+  more than one range request; the run's layouts, packed and spread, were one range.
 - **Bytes outside the region.** Inside the region S3 Standard does not bill the bytes read. Across regions and to the
   internet it does, and the transfer can cost more than the requests saved
   ([production](guide/production.md#reading-ranges-the-bytes-between-chunks)). The spread layout's ranges read
@@ -301,7 +301,7 @@ _Measured on Apple M3 Pro (arm64, node v24.18.1). **The bound is the retained he
   inside their grace. On a registry that reports `conditionalDelete` the sweep's purge removes a retired row for good,
   so a namespace that churns short-lived segments does not grow it; elsewhere each purged row stays as a tombstone the
   scan reads, and the total is every name the namespace ever held (the
-  [retention guide](guide/retention.md#how-it-stays-correct) says which backends are which).
+  [how retention stays correct](guide/correctness.md#how-retention-stays-correct) says which backends are which).
 - **Chunk-skipping intersection holds at scale** — intersecting two large multi-chunk segments fetches only the
   shared chunks and skips the rest by key alignment (the crown jewel, on the ids-per-segment axis). The
   load-bearing figure there is the chunk **count** — 100 fetched of 2,000 — because key alignment does not depend
@@ -362,6 +362,77 @@ an x64 Linux runner and fails the build if the workload is OOM-killed or creeps;
 number moves with the machine and the network as well, which is why the latency figures above come from a run
 inside the region and not from a laptop.
 
+## What a sorted load holds in memory
+
+> **Measured** by `tests/core/load-sorted-heap.test.ts`, which every pull request runs at the reduced size and a
+> nightly run at the full size, on GitHub's Ubuntu runners with the newest Node 22 and Node 24 that `setup-node`
+> installs, and which was run by hand on an Apple M3 Pro with Node 24.18.1, on 2026-10-17. The figures are heap
+> readings, not RSS.
+
+**How it is measured.** A warm-up load runs first, as a precaution. Then three `sorted: true` loads of ten and a
+hundred times as many ids, spread over the same 8,192 chunks (array containers, ids three apart), so the writer's index
+is the same size at every tier, and an unsorted load of the largest tier's ids: a million on a pull request, ten
+million at full size. The ids come from a generator, and the storage hashes what it is sent and keeps none of it, so
+neither the input nor a backend's buffer is in the figure. Every 65,536 ids and at every sink write of 32 KiB or more,
+the test lets a turn of the event loop pass, forces four synchronous major collections, and reads the JS heap, external
+memory and the native memory roaring's bitmaps hold, by roaring's own count (on Node 24 the heap statistics' external
+figure leaves roaring's out). Each figure is the highest reading over the one taken just before the load. Every run
+prints its readings in its log.
+
+**The bound, enforced on every CI run.** A sorted load's peak stays **under 3 MiB** at every tier, and the largest
+tier's within 0.5 MiB of the smallest's. An unsorted load of the largest tier's ids peaks at least four times as high
+as the sorted one, at most two chunk bitmaps are alive at any reading of a sorted load, and the two write the same
+object. A run that breaks one fails, naming every reading.
+
+**What it typically reads: about 1.1 MiB** for a sorted load at 8,192 chunks, at every tier from 10,000 to 10,000,000
+ids, on both CI Node versions and on the M3 Pro; the unsorted load grows with its ids. The cap is more than twice that,
+and the slack more than twice the largest difference read between tiers. The contrast has about twice the room it needs:
+the unsorted load of a million ids has read about eight times the sorted one's peak. The smallest tier reads a little
+higher than the larger two on every run, with the warm-up or without it, and why is not known; it makes the flat line's
+difference smaller, never larger. What the test can detect, measured by keeping part of what a load writes: a leak of
+more than about 20% of the serialized data on a pull request, and about 5% at full size.
+
+**What these leave out.** They are samples after collection, not a high-water mark: what lives between two readings
+and is gone by the next is not in them. The index's encoding writes into one buffer sized to the index, so it builds no
+temporary array beside it. Measured by hand once, the same way, over all 65,536 chunks (4,000,000 ids, before the
+warm-up was added): 6.76 MiB for a sorted load, against 37.78 MiB for the unsorted load. That reading is taken as the
+encoded index reaches the sink, so it holds the writer's entries and the encoded index. For that load's shape (an
+inference from "the same way": the heap test's generator, 61 to 62 ids and a payload of 138 to 140 bytes in each
+chunk) the index is 589,824 bytes, 9 bytes a chunk, 0.56 MiB, so the entries are about 6.2 MiB. At the footer a sorted
+load therefore holds about 110 bytes a chunk, **up to about 7 MiB at the 65,536 chunks a segment can have** (6.76 MiB
+measured; 6.9 MiB at the densest index roaring payloads give, 11 bytes a chunk).
+
+An encrypted segment holds more. The cipher seals the index with `cipher.update` and then `Buffer.concat` of its
+output (`packages/core/src/drivers/crypto.ts`), so while it runs the plain index, `update`'s output and the
+concatenated copy are all live: three index-sized buffers, two more than a cleartext segment holds. That is
+6.2 + 3 x 0.56 = 7.9 MiB for the measured shape and 6.2 + 3 x 0.69 = 8.3 MiB for the densest, so **about 8 MiB**, about
+125 bytes a chunk (derived from the writer's code and the measured figures). The index grows with the chunk count,
+never with the ids.
+
+Before the encoding wrote into a buffer it built a temporary array first, one number for each byte of the index (9 to
+11.5 a chunk), and that array was live beside the entries while the index was encoded. The probe
+`bench/index-encoder.cjs` replays the old and the new encoding over entries held live, each in a fresh process, with a
+forced major collection before each reading, over the heap and the array buffers together. Run
+`node bench/index-encoder.cjs` (or `--shape wide`) to reproduce the figures. Its `load` shape is the heap test's
+generator described above; its `wide` shape is synthetic, with payloads of 64 to 60,063 bytes (more than a roaring chunk
+makes) and cardinalities of 1 to 65,536, so its index is 11.5 bytes a chunk. Every entry is read once before the
+baseline. Figures are MiB over the entries; the three columns are the array at the end of the encoding, the array and
+the copy `Uint8Array.from` makes together (the peak), and the index buffer the new encoding writes (measured, M3 Pro,
+Node 24):
+
+| Shape | Chunks | Index | Before: array | Before: array and copy | After: index buffer |
+| ----- | -----: | ----: | ------------: | ---------------------: | ------------------: |
+| load | 8,192 | 0.07 MiB | 0.60 MiB | 0.67 MiB | 0.07 MiB |
+| load | 65,536 | 0.56 MiB | 4.54 MiB | 5.11 MiB | 0.56 MiB |
+| wide | 8,192 | 0.09 MiB | 0.92 MiB | 1.01 MiB | 0.09 MiB |
+| wide | 65,536 | 0.72 MiB | 6.97 MiB | 7.68 MiB | 0.72 MiB |
+
+The array is eight to ten times the index (8.1 for `load`, 9.7 for `wide`). At 65,536 chunks the encoding no longer
+holds about 4 or 6.3 MiB of it at the end (3.98 MiB for `load`, 6.25 MiB for `wide`), and no longer holds about 4.5 or
+7 MiB at the peak (4.55 and 6.96 MiB). A
+backend's upload buffer comes on top of all of it:
+[memory, and where a load runs](guide/loading.md#memory-and-where-a-load-runs).
+
 ## Caveats
 
 - **Default rates, one cluster** (`aws-us-east-1-ondemand` against `ONE_REDIS_HA_CLUSTER`, cache off). Your
@@ -370,10 +441,11 @@ inside the region and not from a laptop.
   works through. Feed your own `PricingProfile` and workload to `estimateCost()` from `@cloudbitmaps/tools`.
 - **Model, not a cloud bill** — the dollars in the crossover chart come from the cost formulas + published
   rates. Measured AWS dollars live in [Real-cloud calibration](#real-cloud-calibration--aws).
-- **Three kinds of number here.** The crossover chart is _modeled money_ (estimator, deterministic, CI-gated);
+- **Three kinds of number here, and one heap reading.** The crossover chart is _modeled money_ (estimator, deterministic, CI-gated);
   the at-scale table is _measured memory + wall-clock_ (a real run, the fleet on local disk and the large
-  intersect in memory, machine-dependent, never CI-gated — shared runners are too noisy); and the real-cloud section is _measured AWS cost_ (owner-run against
-  a real account, on 2026-10-13, from inside the region). Only the third is cloud-calibrated, and even then the dollars are
+  intersect in memory, machine-dependent, never CI-gated — shared runners are too noisy); the sorted load's figure is
+  _measured heap_ from a unit test, whose bounds CI holds; and the real-cloud section is _measured AWS cost_ (owner-run against
+  a real account, on 2026-10-13, from inside the region). Only the last is cloud-calibrated, and even then the dollars are
   published prices applied to wire-metered requests, not the invoice itself.
 - **Rates are the vendor's to change, and are region-specific.** Every dollar figure in this document uses the
   default `aws-us-east-1-ondemand` rates, dated where it was measured; the crossover is drawn against

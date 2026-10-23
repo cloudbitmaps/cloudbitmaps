@@ -9,6 +9,7 @@ import { listGenerations, rollbackSegment } from '@/core/rollback';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { CloudRoaring, MemoryStorage } from '@/index';
 import { roaringCodec } from '@/roaring-codec';
+import { testEntropy } from '../helpers/entropy';
 
 // Many random cases, and a shrink after a failure, can outrun the default 5 s limit on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
@@ -65,7 +66,7 @@ async function run(ops: Op[], encrypted: boolean): Promise<void> {
     : undefined;
   const backend = new MemoryStorage();
   const { storage, registry } = backend;
-  const deps = { storage, registry, codec: roaringCodec, keystore };
+  const deps = { storage, registry, entropy: testEntropy, codec: roaringCodec, keystore };
   const writer = new CloudRoaring({ storage: backend, retry: false, encryption: { keystore } });
   const model = new Map<number, { ids: Set<number>; metadata: GenerationMetadata | undefined }>();
   await loadSegment(OTHER, OTHER_IDS, deps);
@@ -119,8 +120,14 @@ async function run(ops: Op[], encrypted: boolean): Promise<void> {
       if (r.published) model.set(r.generation, { ids: new Set(op.ids), metadata: op.metadata });
     } else if (op.kind === 'union') {
       if (current === null) continue;
+      // A destination cannot also be a source, so the current ids are loaded into a segment of their own first.
+      const base = model.get(current)!;
+      await loadSegment({ namespace: 'ns', segment: `base${step}` }, [...base.ids], deps, {
+        keep: 0,
+        allowEmpty: true,
+      });
       const r = await writer
-        .segment('s', { namespace: 'ns' })
+        .segment(`base${step}`, { namespace: 'ns' })
         .unionInto(
           writer.segment('s', { namespace: 'ns' }),
           [writer.segment('o', { namespace: 'ns' })],
@@ -130,7 +137,6 @@ async function run(ops: Op[], encrypted: boolean): Promise<void> {
             ...(op.metadata === undefined ? {} : { metadata: op.metadata }),
           },
         );
-      const base = model.get(current)!;
       if (r.published) {
         model.set(r.generation, {
           ids: new Set([...base.ids, ...OTHER_IDS]),

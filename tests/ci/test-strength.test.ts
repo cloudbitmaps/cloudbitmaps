@@ -19,6 +19,12 @@ const SIZES_BEFORE_THE_REDUCTION: Record<HeavyName, number> = {
   retentionPurgeSegments: 10_000,
   eraseNamespaceScanRows: 250_000,
   combineLedgerSamples: 8_000,
+  // Added with the switch already in place: the size it was written at.
+  sortedLoadHeapIds: 10_000_000,
+  codecOracleProperties: 200,
+  codecOracleSubsets: 65_536,
+  codecOracleMutations: 100_000,
+  eraseFenceFuzzRuns: 40_000,
 };
 
 const TESTS = fileURLToPath(new URL('..', import.meta.url));
@@ -93,6 +99,20 @@ describe('the test-strength switch', () => {
     );
     const readers = files.filter((f) => readFileSync(join(TESTS, f), 'utf8').includes(VARIABLE));
     expect(readers).toEqual([join('helpers', 'strength.ts')]);
+  });
+
+  it('runs the nightly lane on a pull request that changes the workflow, the switch or a heavy test, and on no other path', () => {
+    const NIGHTLY = '.github/workflows/full-nightly.yml';
+    const wf = readYaml<{ on?: { pull_request?: { paths?: string[] } } }>(NIGHTLY);
+    const paths = wf.on?.pull_request?.paths ?? [];
+    // The heavy tests are read off the switch, so a new one is held here the day its row is added.
+    const wanted = new Set([
+      NIGHTLY,
+      'tests/helpers/strength.ts',
+      ...names.map((name) => `tests/${HEAVY_SIZES[name].file}`),
+    ]);
+    expect(new Set(paths).size, `${NIGHTLY} lists a path twice`).toBe(paths.length);
+    expect([...paths].sort(), `${NIGHTLY}'s pull_request.paths`).toEqual([...wanted].sort());
   });
 
   it('is on for the nightly lane: every step that runs the unit suite has the variable set to full', () => {

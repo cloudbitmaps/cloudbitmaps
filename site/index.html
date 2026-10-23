@@ -35,7 +35,7 @@
     <meta property="og:title" content="CloudBitmaps — set operations at object-storage prices" />
     <meta
       property="og:description"
-      content="Roaring Bitmaps over object storage — a bounded RAM cache over write-once .crbm generations in your own bucket, and Redis has no Roaring type at all. 1.2 GiB of ID sets at rest costs $0.03/mo against $346 standing for reserved RAM; past 329.15 reads/s, use a standing cluster."
+      content="Roaring Bitmaps over object storage — a bounded RAM cache over write-once .crbm generations in your own bucket, and Redis has no built-in Roaring type. 1.2 GiB of ID sets at rest costs $0.03/mo against $346 standing for reserved RAM; past 329.15 reads/s, use a standing cluster."
     />
     <meta property="og:url" content="https://cloudbitmaps.pages.dev/" />
     <meta property="og:image" content="https://cloudbitmaps.pages.dev/assets/logo-light.png" />
@@ -122,7 +122,7 @@
                  publishing a whole new generation, so there is no `add` or `remove` to count. The
                  write model is the one thing that does not carry over from a Redis bitmap, which is why
                  the second meta line below says so in the hero rather than three sections down. -->
-            <p class="eyebrow">Distributed, cloud-native bitmaps · roaring shipped · v0.21.0</p>
+            <p class="eyebrow">Distributed, cloud-native bitmaps · roaring shipped · v0.23.0</p>
             <h1>Big sets, the same six calls, and no node to pay for while idle.</h1>
             <p class="hero-lede">
               CloudBitmaps keeps large id-sets as immutable objects in storage you already own, and
@@ -213,7 +213,7 @@
               cheaper
             </p>
             <p class="panel-row is-pair">
-              <span>A segment's first <span class="m">store.load()</span> and pointer · requests measured, list price</span><span>$11.20&nbsp;per&nbsp;1M</span>
+              <span>A segment's first single-part <span class="m">store.load()</span> and pointer · requests measured, list price</span><span>$11.20&nbsp;per&nbsp;1M</span>
             </p>
             <p class="link-row"><a href="benchmarks.html">Method, the crossover and caveats →</a></p>
           </aside>
@@ -382,8 +382,9 @@
             <p class="trade-body">
               Not just on hits. Our cache tier is in-process RAM, but a miss is a ranged
               <span class="m">GET</span> against object storage, where a resident set is a memory read.
-              A sub-millisecond tail needs the whole set resident, which is a different machine — and an
-              S3 read from inside the region took about 26 ms at the median in the most recent run that timed it.
+              A sub-millisecond tail needs the whole set resident, which is a different machine — and a
+              ranged chunk GET from inside the region took about 29 ms at the median in the most recent run that
+              timed it.
             </p>
             <p class="trade-title">The set changes one id at a time.</p>
             <p class="trade-body">
@@ -752,11 +753,12 @@
             <!-- The driver and dependency counts live in the `keys-stats` strip, so each is stated once.
                  `Apache-2.0` and the version stay together on one line, as on every page's closing meta line;
                  `tests/docs/version-claims.test.ts` holds every version on the site to the release. -->
-            <p class="meta">Apache-2.0 · v0.21.0</p>
+            <p class="meta">Apache-2.0 · v0.23.0</p>
           </div>
           <div class="install">
             <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
             <pre><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
+<span class="c"># npm 12 and pnpm 10+: allow roaring's install script first (see the install guide)</span>
 
 <span class="c"># the codec you want, and the storage you have</span>
 <span class="c"># also: @cloudbitmaps/gcs, @cloudbitmaps/azure-blob</span>
@@ -769,7 +771,7 @@
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.21.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
         <a href="flavors.html">Flavors</a>
         <a href="architecture.html">Architecture</a>
         <a href="usage.html">Usage</a>

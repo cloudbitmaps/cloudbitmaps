@@ -12,9 +12,9 @@
  * The engine is **storage-agnostic and I/O-free**: it enumerates via an {@link IRegistryDriver}, reads each
  * segment's current generation via a store's `segment(...).iterate()`, and writes bytes through an injected
  * {@link ExportSink} — so it never imports `node:fs` (the `export-segments` CLI supplies a filesystem sink; a
- * test supplies an in-memory one; you could supply an S3 uploader). Crypto-shredded (`destroyed`) segments are
- * skipped (their bytes are unrecoverable); an encrypted segment is decrypted transparently **iff** the store was
- * wired with its keystore — so the export is **cleartext**, and protecting it is on you.
+ * test supplies an in-memory one; you could supply an S3 uploader). `destroyed` segments are
+ * skipped (no generation resolves through one); an encrypted segment is decrypted transparently **iff** the
+ * store was wired with its keystore — so the export is **cleartext**, and protecting it is on you.
  *
  * **Enumeration** = the registry's known set. Every loaded segment has a registry row (the publish writes it),
  * so the registry is complete by construction; a segment loaded without a registry is not exportable here — wire
@@ -29,12 +29,12 @@
 import { requirePositiveInteger } from '../core/check';
 import { ValidationError } from '../core/errors';
 import { isReservedRow } from '../core/registry-scan';
-import type { CodecInterface } from '../core/codec';
+import type { CodecBitmap, CodecInterface } from '../core/codec';
 import { requireCodec } from '../core/codec';
 import type { IRegistryDriver, SegmentRef } from '../core/ports';
 import { validateUserNamespace, validateSegmentRef } from '../core/validate';
 
-/** Output format for {@link runExport} / `CloudRoaring.exportSegments`. */
+/** Output format for `CloudRoaring.exportSegments`. */
 export type ExportFormat = 'roaring' | 'ndjson';
 
 /** A writer for one segment's output — inject a filesystem file, an S3 upload, stdout, or a test buffer. */
@@ -52,17 +52,14 @@ export interface ExportWriter {
 
 /** A destination the export writes each segment to. `ext` is `.roaring` or `.ndjson`. */
 export interface ExportSink {
+  /** Opens the writer for one segment. `ext` is `.roaring` or `.ndjson`, by the export's format. */
   open(ref: SegmentRef, ext: string): Promise<ExportWriter> | ExportWriter;
 }
 
+/** Options of an export: the format, the namespace to scope it to, and the ndjson batch size. */
 export interface ExportOptions {
   /** Output format; defaults to `'roaring'`. */
   readonly format?: ExportFormat;
-  /**
-   * Bitmap codec that builds the exported bitmap for the `'roaring'` format. Optional in the type; a **flavor**'s
-   * store passes its own (see `requireCodec`). Not needed for `'ndjson'`, which streams plain ids.
-   */
-  readonly codec?: CodecInterface;
   /** Scope the export to one namespace; omit to export every registered segment. */
   readonly namespace?: string;
   /** `ndjson` flush threshold in ~bytes (ids are ASCII, so ≈ chars); defaults to 64 KiB. */
@@ -71,7 +68,9 @@ export interface ExportOptions {
 
 /** Per-segment result recorded in the {@link ExportManifest}. */
 export interface ExportedSegment {
+  /** The segment's name. */
   readonly segment: string;
+  /** The segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /** Ids written (the segment's effective cardinality at export time). */
   readonly count: number;
@@ -84,29 +83,39 @@ export interface ExportedSegment {
  * single corrupt/undecryptable segment never blocks the rest of the dump.
  */
 export interface ExportFailure {
+  /** The name of the segment that could not be exported. */
   readonly segment: string;
+  /** That segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
   /** Why it failed (an error message) — e.g. a corrupt storage object, or an encrypted segment with no keystore. */
   readonly error: string;
 }
 
 /**
- * A registered segment the export did not read, and why. `'destroyed'` is a tombstone: the segment was crypto-shredded
- * or dropped, so it resolves no generation and has nothing to export.
+ * A registered segment the export did not read, and why. `'destroyed'` is a tombstone: the segment was
+ * crypto-shredded,
+ * destroyed in the clear or dropped, so it resolves no generation and has nothing to export.
  */
 export interface ExportSkipped {
+  /** The name of the segment that was skipped. */
   readonly segment: string;
+  /** That segment's namespace, or `undefined` for the default one. */
   readonly namespace?: string;
+  /** Why it was skipped: `'destroyed'`, a tombstone. */
   readonly reason: 'destroyed';
 }
 
-/** What {@link runExport} produced — a self-describing summary the CLI persists as `manifest.json`. */
+/** What `CloudRoaring.exportSegments` produced — a self-describing summary the CLI persists as `manifest.json`. */
 export interface ExportManifest {
   /** Schema version of this manifest shape (currently `1`) — insurance for evolving the format post-1.0. */
   readonly version: number;
+  /** The format the segments were written in. */
   readonly format: ExportFormat;
+  /** How many segments were exported. */
   readonly totalSegments: number;
+  /** How many ids were written, over all segments. */
   readonly totalIds: number;
+  /** One entry for each segment exported. */
   readonly segments: readonly ExportedSegment[];
   /**
    * Segments that could not be read (empty when everything succeeded). Its presence in the manifest is the point:
@@ -136,6 +145,28 @@ export interface SegmentReader {
 
 const UTF8 = new TextEncoder();
 const DEFAULT_NDJSON_BATCH_BYTES = 64 * 1024;
+/** Ids added to the exported bitmap per call. */
+const EXPORT_BATCH = 1 << 16;
+
+/**
+ * Add every id to `bitmap` and return how many there were. The ids arrive ascending, so each batch goes in with one call
+ * that touches each container once, not one `add` per id.
+ */
+async function addAll(bitmap: CodecBitmap, ids: AsyncIterable<number>): Promise<number> {
+  const batch = new Uint32Array(EXPORT_BATCH);
+  let held = 0;
+  let count = 0;
+  for await (const id of ids) {
+    batch[held++] = id;
+    count += 1;
+    if (held === EXPORT_BATCH) {
+      bitmap.addMany(batch);
+      held = 0;
+    }
+  }
+  if (held > 0) bitmap.addMany(batch.subarray(0, held));
+  return count;
+}
 
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -162,12 +193,16 @@ const errMessage = (err: unknown): string => (err instanceof Error ? err.message
  * `reader` is any object with `segment(name, { namespace? })` returning a handle with `pin()`, which resolves to
  * `{ iterate(): AsyncIterable<number> }` (see {@link SegmentReader}). A reader without that shape throws a
  * `ValidationError` before any file is opened.
+ *
+ * `options.codec` builds the exported bitmap for the `'roaring'` format, and a **flavor**'s store passes its own (see
+ * `requireCodec`); `'ndjson'` streams plain ids and needs none. It is this function's alone: the store's
+ * `exportSegments` takes {@link ExportOptions}, which has no codec, because the store always exports with its own.
  */
 export async function runExport(
   reader: SegmentReader,
   registry: IRegistryDriver,
   sink: ExportSink,
-  options: ExportOptions = {},
+  options: ExportOptions & { readonly codec?: CodecInterface } = {},
 ): Promise<ExportManifest> {
   // A sink without `open` would fail every segment, one by one, into `failed`: refused before anything is read.
   if (sink === null || typeof sink !== 'object' || typeof sink.open !== 'function') {
@@ -236,10 +271,7 @@ export async function runExport(
       writer = await sink.open(ref, ext);
       if (format === 'roaring') {
         const bm = requireCodec(options.codec, "runExport({ format: 'roaring' })").empty();
-        for await (const id of ids) {
-          bm.add(id);
-          count += 1;
-        }
+        count = await addAll(bm, ids);
         if (count === 0 && (await rowIsGone(ref))) return await skipGone(ref, writer);
         const out = bm.serialize(); // portable RoaringBitmap32 — the cross-language CRoaring format
         await writer.write(out);

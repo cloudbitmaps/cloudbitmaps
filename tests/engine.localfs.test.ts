@@ -1,8 +1,9 @@
-import { writeCrbmGeneration } from '@/core/crbm-write';
+import { writeCrbmGeneration } from './helpers/crbm-write';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CloudRoaring, CrbmStorageChunkSource } from '@/index';
+import { CloudRoaring } from '@/index';
+import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { SafeBitmap } from '@/roaring-codec';
 import { splitId } from '@/core/bit-route';
 import { collect } from './helpers/loaded';

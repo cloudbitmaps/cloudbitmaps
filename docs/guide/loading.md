@@ -1,8 +1,11 @@
 # Loading in depth
 
 [Getting started](getting-started.md#load-real-data) shows one load. This page covers the rest of the write side:
-why a load is refused, what a load accepts, how many old generations to keep, how to roll back, how to write a
-result into another segment, and how to write many results from one pass, with operands that arrive as records, a set you hold included. How loads stay correct under crashes and races is at the end.
+what a load accepts, how many old generations to keep, how to roll back, how to write a result into another segment,
+and how to write many results from one pass, with operands that arrive as records, a set you hold included. Why a load
+is refused, and how loads stay correct under crashes and races, each have a summary here; the full text is in
+[When a load is refused](correctness.md#when-a-load-is-refused) and
+[How a load stays correct](correctness.md#how-a-load-stays-correct).
 
 ## Load a segment
 
@@ -10,6 +13,7 @@ result into another segment, and how to write many results from one pass, with o
 number, write one immutable object, move the pointer, and collect what the move superseded. The fourth is the one
 that gets left out when the sequence is composed by hand, so segments pile up old generations that everybody pays for.
 
+<!-- typecheck: store -->
 ```ts
 // Your function: yields the ids your warehouse query returns.
 declare function idsFromWarehouse(): AsyncIterable<number>;
@@ -35,155 +39,32 @@ silently did nothing.
 
 ## When a load is refused
 
-A load that is refused returns `published: false` and a `reason`. It does not throw. The previous generation stays
-current, and the result still carries the numbers (`cardinality`, `cardinalityBefore`) so you can log what was
-refused.
-
-**A bound is judged after the write, before the publish.** The load writes the new generation's object first, unpublished,
-then judges it, and only then moves the pointer. A refused load has written its object and deletes it, one write and one
-delete, unless another write changed the segment's row meanwhile in more than its leases: then the object stays in the
-bucket, an orphan that a later load's collection takes, and until it goes a rollback onto it is refused unless it passes
-`allowUnknown`, since the row never recorded it ([why, and the exceptions](#how-it-stays-correct)). Nothing a reader sees changes. To judge the outputs of a `materializeMany` call without writing anything, use a
-[dry run](#look-before-you-publish-a-dry-run).
-
-| `reason` | Means | What to do |
-|---|---|---|
-| `'empty'` | The ids produced nothing, and the segment is not empty. | Usually an upstream query that failed quietly. Fix it and re-run, or pass `allowEmpty: true` if emptying the segment is the point. |
-| `'min-cardinality'` | The set has fewer ids than `guard.minCardinality`. | Check the source. Lower the guard if the smaller set is real. |
-| `'min-retained'` | The set is smaller than `guard.minRetained` times the current segment. | The same: a shrink bigger than you allowed. |
-| `'max-growth'` | The set is larger than `guard.maxGrowth` times the current segment. | A growth bigger than you allowed: often a source that landed twice, or a join on the wrong key. Check the source. Raise the guard if the larger set is real. |
-| `'superseded'` | Another writer got there first: another load took the same generation number, or the segment's row changed while this load was writing, or appeared where it found none. | Re-run the load. |
-
-A refused load also emits `segment.load-refused` to the `audit` sink you pass.
-
-**The two ratio bounds.** `minRetained` is a floor and `maxGrowth` a ceiling on the new size as a multiple of the
-current one: `{ minRetained: 0.5, maxGrowth: 2 }` accepts anything from half to twice what the segment holds. Neither
-judges a first load, and `maxGrowth` does not judge a load onto an empty segment either, since no ceiling is a multiple
-of zero; `0` means no bound, on both. The bounds are checked in the order of the table, so a load that breaks an older
-bound as well keeps that reason. Each compares in floating point, so do not rely on the exact boundary
-(`100 × 1.15` is `114.99999999999999`). Setting either one makes the load read the current size, `allowEmpty: true` or
-not, and fence its publish on what it read ([below](#where-the-guard-reads-the-size-of-the-current-generation)).
-
-A ratio judges a small segment harshly: 40 ids growing to 70 is 1.75 times. To refuse a growth only when it is also
-larger than an absolute number of ids, set each load's `maxGrowth` from the segment's current size `before`:
-`maxGrowth: before ? Math.max(1.5, 1 + 1000 / before) : 0` refuses only above both `before × 1.5` and
-`before + 1000`, since `new > max(f × b, b + d)` is the same as `new > b × max(f, 1 + d / b)`. With no current size
-(a first load, or an empty segment) it passes `0`, no bound, as the bound itself would judge nothing there. `before` is
-`await segment.count()`, what your last load left (its `cardinality` if it published, its `cardinalityBefore` if it
-was refused), or a `materializeMany` dry run's `cardinalityBefore` ([below](#look-before-you-publish-a-dry-run)). The rule
-is exact while nothing else writes the segment in between.
-
-A key shift keeps the size: a join on the wrong key can replace a segment's members with as many others, which no ratio
-sees. To refuse one, count how many of the current ids the new set keeps before you load it, reading the segment a chunk
-at a time:
-
-```ts
-declare const next: InstanceType<typeof RoaringBitmap32>; // the set you are about to load
-const before = await store.segment('active-us').count();
-let kept = 0;
-for await (const batch of store.segment('active-us').iterate().batches()) {
-  for (const id of batch) if (next.has(id)) kept++;
-}
-if (before > 0 && kept < 0.8 * before) throw new Error('refusing a load that keeps under 80% of the segment');
-await store.load({ segment: 'active-us' }, { bitmap: next }, { guard: { maxGrowth: 1.5 } });
-```
-
-It reads the current generation once, and nothing fences it against another writer between the count and the load. For
-the outputs of a `materializeMany` call, count it with a dry run ([below](#recipes-over-a-dry-run)).
-
-**What throws instead.** A refusal is an outcome. A throw is a fault:
-
-- invalid options or ids, or a crypto-shredded segment: `ValidationError`;
-- a key the keystore cannot provide: `KeyUnavailableError`;
-- a current generation that will not open when the load has to read its size for a guard, which it does only when the
-  segment's row has no usable summary of it (see [the guard's size](#where-the-guard-reads-the-size-of-the-current-generation)): `IntegrityError`;
-- a failure from your backend's storage or registry service, such as `TransientError`, which does not by itself mean
-  the load did not take effect ([below](#when-a-write-is-throttled-or-gets-no-answer));
-- a failure in the collection's own reads or deletes, which can be raised after the publish landed, so a throw does not
-  by itself mean the load did not take effect. A collection, by name or by listing, that finds another writer has moved
-  the row since the load's publish (a load, a rollback, a purge) stops and returns what it deleted in `collected`: a load
-  that took effect does not throw for a race it won;
-- a rollback that moved the pointer onto a generation the load had just deleted, one its collection took or its own
-  refused object, and still named it when the load read the row again, after a wait on the store's clock:
-  `NotFoundError`. After the publish it says the load took effect at its generation; after a refusal it names the
-  refusal, after the `segment.load-refused` event when the load answers the refusal rather than its publish raising
-  it. The pointer may then name a missing object: check `store.generations(ref)` or `checkConsistency()`, and roll back
-  to a generation the bucket holds only if it does, since a rollback that found its target gone puts the pointer back
-  itself ([a rollback that races a collection](#a-rollback-that-races-a-collection)).
-
-The `*Into` verbs throw on the same superseded condition instead of reporting it.
-
-A load that throws may already have consumed its input, a one-shot iterable included: retry with a fresh source, not the
-one that was passed.
+[A refused load returns `published: false` and a `reason` rather than throwing, and the previous generation stays
+current](correctness.md#refusal-is-reported-not-thrown): [`'empty'` (the ids produced nothing over a segment that is not
+empty), `'min-cardinality'`, `'min-retained'` and `'max-growth'` (a `guard` bound), or `'superseded'` (another writer
+got there first)](correctness.md#what-each-reason-means). It also emits `segment.load-refused` to the `audit` sink you
+pass. What to do about each reason, how the two ratio bounds judge, how
+to bound a growth in ids or refuse a key shift, and what throws instead of a refusal are in
+[When a load is refused](correctness.md#when-a-load-is-refused).
 
 ### When a write is throttled or gets no answer
 
-A load makes two writes, and the backend handles each on its own terms.
-
-**The generation's object** is written once, to a number no other object holds, so a write the service refuses as too
-fast can be sent again. S3 answering `503 SlowDown` (or any `503`), and GCS answering `429` or `503`, make the driver
-send the write again, up to three more times, after a random wait under 500 ms, then under 1 s, then under 2 s; Azure
-Blob's client does the same under its own retry policy. Every object carries a random id in its metadata, because a
-service does not promise that a request it throttled was not applied: a re-send that meets an object carrying its own id
-is a write that landed, and one that meets any other object is a `WriteConflictError`, as any collision is. On S3, a
-refusal of a concurrent write (`409`) or an unknown upload ID after a re-send can be the first send still applying, so
-with nothing stored yet it is an unknown outcome, a `TransientError`, and never a report that nothing was written. A
-lost response, a timeout or a `500` is not sent again. A write throttled on every send throws `TransientError`, and its
-object may or may not exist. A load on the in-memory or the local-filesystem driver has nothing to throttle.
-
-A multipart upload whose completion is throttled on every send, or ends ambiguously, is aborted. S3 completes an upload
-atomically, so the abort never tears an object: a completion that had landed survives it, and one that had not is
-cancelled and its parts are reclaimed. Either way no object is deleted.
-
-**The registry row**: the S3 and GCS drivers send each row write once, whatever the answer. When a write ends without an
-answer (a throttle, a lost response, a timeout), it may have landed, and may still be on its way. The load reads the row
-again and decides from what it holds:
-
-| The row, read again | The load |
-|---|---|
-| names this load's generation, and, on a registry that reports write tokens, its `pointerId` is the token of a write this load sent; on one that does not, the object under it has a footer matching the one this load wrote | `published: true`: taken as the write having landed with only its response lost. On a registry that does not report tokens, another load's object with the same bytes passes this too (below) |
-| names this load's generation, but on a registry that reports write tokens its `pointerId` is not the token of a write this load sent; on one that does not, the footer of the object under the number is not the one this load wrote; or the row belongs to another incarnation of the name | `published: false`, `reason: 'superseded'`: the load reports none published and deletes nothing. On a registry that reports tokens this is usually another load's publish of that number; the paragraph on `superseded` refusals below says what else it can mean |
-| has moved on, because another write changed it | `published: false`, `reason: 'superseded'`: this load's write can no longer land. A load that found no row is refused by any row that appeared meanwhile, guarded or not |
-| is still as the write found it | the load sends a fresh compare-and-swap from the row it just read, after a wait on the store's clock: at most three, after under 500 ms, then 1 s, then 2 s. It is a new request, not a replay, and it carries the version the first one did, so the registry lets at most one of the two land. Each is settled by this same table. Still unanswered, the load throws the registry's own `TransientError` |
-
-Whether the write that set the row's pointer is the load's own is settled by the token of each write. A registry that
-reports tokens (the in-memory, local-filesystem, S3, GCS and Azure Blob registries do) tells the load the token of each
-write it sends, before it sends it (a write sent again with a new token reports it; one that repeats the same body
-repeats the token already reported). The row's `pointerId` names the writer of the write that last set the pointer, so
-the pointer is over this load's write if and only if the `pointerId` is one of those tokens. The object's bytes play no
-part, so another load of the same cleartext ids, which writes the same bytes under the number once an erasure has freed
-it, is not mistaken for this one: this load reports `superseded`, audits no `segment.publish` and deletes nothing. The
-same check runs after a write the registry refused as a conflict, since a client that re-sends a write can meet its own
-landed copy, and after a write that went unanswered. A registry of your own that does not report tokens is settled by
-the object instead: the load reads the footer of the object under the pointer and takes a match as its own, and a
-footer names bytes, not the writer, so such a registry can report another load's identical publish as this load's. On
-Azure Blob the client's retry policy runs under each of those writes too, so a registry that
-never answers costs the load up to four times the client's tries before it throws: about 16 s per write at the SDK's
-default schedule (it waits 0, 4 s, then 12 s between tries), so about 64 s for the four writes, plus up to 3.5 s of the
-publish's own waits (derived from that schedule, not measured).
-
-**What a thrown `TransientError` leaves behind.** The object this load wrote stays, above the pointer, and nothing is
-deleted: the write may still reach the registry after the load has returned, and a pointer that lands over a deleted
-object is the one state no reader can recover from. Re-run the load. It numbers its generation past the orphan, publishes
-whether or not the first attempt landed, and collection removes the orphan once a generation above it is current. To know
-whether the first attempt landed, check `store.generations(ref)` rather than replaying the request.
-
-A refusal that follows a write that went unanswered cannot say whether that write landed first, so the generation may have
-been current for a while before another writer moved on: its `segment.load-refused` audit event carries `unanswered:
-true`.
-
-On a registry that reports write tokens, a `superseded` refusal over a row that names this load's generation says only
-that the row's `pointerId` is not the token of a write this load sent. Usually another load published that number. It
-can also be this load's own write that landed, followed before the load read the row again by a write that renews the
-row's `pointerId` over it: an erasure's renewal, or a rollback back onto the generation after a publish or another
-rollback moved the pointer off it. The load cannot tell the two apart, so it reports none published though its
-generation may be current, and deletes nothing. A re-run publishes a new generation.
+[A load makes two writes](correctness.md#a-load-makes-two-writes). The generation's object goes to a number no other
+object holds, so [a write the service throttles is sent again](correctness.md#object-write-resent), and a random id in
+the object's metadata tells a re-send that landed from another writer's object. A registry row write that ends without
+an answer may still land, so [the load reads the row again and decides from what it
+holds](correctness.md#row-write-settled), deleting nothing until it has. A load that throws `TransientError` [leaves its
+object above the pointer](correctness.md#transient-error-leaves-its-object): re-run it. The outcomes, each backend's
+retries and waits, and [what a `superseded` refusal over the load's own generation can
+mean](correctness.md#superseded-over-own-generation) are in [When a write is throttled or gets no
+answer](correctness.md#when-a-write-is-throttled-or-gets-no-answer).
 
 ## What a load accepts
 
 **Any id source, in any order, with duplicates.** The input is a sync or async iterable, consumed lazily and
 deduplicated as it goes: an array, a `Set`, a generator, a file stream, a warehouse cursor. Or a whole bitmap, below.
 
+<!-- typecheck: store -->
 ```ts
 // Your function: pages through the warehouse and yields each user id.
 declare const warehouse: { paginate(query: string): AsyncIterable<Array<{ user_id: number }>> };
@@ -198,11 +79,61 @@ res; // { generation, published, cardinality, collected, ... }: what was written
 
 Pass the cursor itself. The one way to make a load expensive is to build the whole id list in memory first.
 
+**Ids that already ascend: `sorted: true`.** A load of ids holds the whole generation in memory before it writes it
+([memory](#memory-and-where-a-load-runs), below). When your source yields its ids in ascending order, as a query with an
+`ORDER BY` on the id, a sorted file or a merge of sorted runs does, pass `sorted: true`: the load cuts the ids into one
+chunk at a time and writes each chunk while the object uploads, so it holds one chunk and the writer's index of the
+chunks written, up to about 7 MiB, about 8 MiB for an encrypted segment (derived), whatever the segment's size.
+
+<!-- typecheck: store -->
+```ts
+// Your function: yields the ids in ascending order, as `ORDER BY user_id` returns them.
+declare function idsInOrder(): AsyncIterable<number>;
+
+await store.load({ segment: 'audience:all' }, idsInOrder(), { sorted: true });
+```
+
+- **It writes the same object.** The generation is the one an unsorted load of the same ids writes, byte for byte
+  under the same write identity, and everything else holds unchanged: the guard and the empty refusal, `keep`, the
+  fenced publish, encryption and the result.
+- **Ascending, with repeats.** An id equal to the one before it is skipped. An id lower than the one before it throws
+  `ValidationError` naming its position and never the id (`ids[41]: lower than the id before it; …`): sort at the
+  source, or leave `sorted` off. A bad id is refused as it is without the option, at its position.
+- **For ids only.** With `{ serialized }`, `{ bitmap }`, a bitmap `deserializePortable` returned, or a
+  `RoaringBitmap32` of the `roaring` this package uses, `sorted: true` throws `ValidationError` before any request:
+  those are held whole already and written from their own containers. A bitmap from another copy of `roaring` loads as
+  the ids it iterates, which ascend, so it takes `sorted`. A `sorted` that is not a boolean throws too. The `*Into`
+  verbs do not take it.
+- **The segment is judged before an id is read.** The row and its refusals (a destroyed segment, an encrypted one the
+  load has no keystore for, `requireEncryption` on a cleartext one), the generation number and the key are all settled
+  first, so a load refused there reads none of your ids.
+- **Your ids are read during the upload.** An error your source throws, or an id that is refused, therefore fails the
+  upload part way. No object is committed, on any backend, and the error reaches you as the very object your source
+  threw: a database error that happens to carry a 409 or an `ECONNRESET` is not reported as a lost race or a storage
+  fault. The parts uploaded before it may already be billed, though: S3 aborts its multipart upload, a GCS resumable
+  session never becomes an object, and Azure Blob has no call to discard staged blocks, so they are billed until Azure
+  collects them, a week after the last one was staged ([before production](production.md#bucket-lifecycle)). Without
+  `sorted`, a bad id is refused before anything is uploaded.
+- **Read once.** A storage driver may run its write again after a failed attempt, which a source read once cannot
+  serve, so a sorted load whose ids are asked for a second time throws `IntegrityError` rather than writing a shorter
+  object. The drivers this project ships run it once.
+- **A long stream is a long load.** The row is read before the stream and fenced at the publish after it, as for an
+  unsorted load, so a write to the row while your ids stream (another load, a `setRetention`) makes the load
+  `superseded`. A segment destroyed while they stream is caught the same way, and the object the load wrote is
+  deleted under the `destroyed` row ([how a load stays correct](correctness.md#how-a-load-stays-correct)).
+
 **A bitmap you already hold.** When the segment is the result of set algebra you ran in memory, pass the bitmap
 rather than its ids. `{ bitmap }` takes anything with `serialize('portable')`, such as `roaring`'s `RoaringBitmap32`;
 `{ serialized }` takes bytes you already have in the portable Roaring format, from a file, a queue message, or an
 export (`exportSegments`' `'roaring'` format writes it, so an export loads straight back).
 
+The samples that build a bitmap import the `roaring` package from npm, the native bitmap library (not
+`@cloudbitmaps/roaring`), so add it to your own `package.json`: `pnpm add roaring@2.7.0` is the version
+`@cloudbitmaps/roaring` uses, so the two share one copy and a bare bitmap takes the fast path (another
+version works, slower). Under pnpm a package your own
+`package.json` does not list cannot be imported.
+
+<!-- typecheck: store -->
 ```ts
 import roaring from 'roaring';
 const { RoaringBitmap32 } = roaring;
@@ -216,9 +147,9 @@ await store.load({ segment: 'audience:retained' }, { bitmap: retained });
 await store.load({ segment: 'audience:imported' }, { serialized: bytes });
 ```
 
-- **It is the same load.** The generation is byte for byte the one the same ids write (on an encrypted segment, chunk
-  for chunk: each write seals its chunks with a fresh nonce, so two writes of one set are never the same bytes), and
-  everything above holds unchanged: the guard and the empty refusal, `keep`, the fenced publish, encryption and the result.
+- **It is the same load.** The generation holds chunk for chunk what the same ids write (every write also carries its
+  own write identity in the footer, and an encrypted one seals its chunks with a fresh nonce, so two writes of one set
+  are never the same bytes), and everything above holds unchanged: the guard and the empty refusal, `keep`, the fenced publish, encryption and the result.
 - **It is checked first.** The bytes are size-capped at 537,403,396 bytes, more than any canonical 32-bit bitmap
   serializes to (call `runOptimize()` before serializing a bitmap that is over it), checked structurally the way
   every stored chunk is, and decoded by the safe deserializer, all before the load's first request. Bytes that fail
@@ -244,9 +175,9 @@ await store.load({ segment: 'audience:imported' }, { serialized: bytes });
 - **It holds more than the bitmap.** At its peak a bitmap load holds a decoded copy of the bitmap and its
   re-encoded bytes, each about the size of the serialization, on top of the bytes you passed and what the backend
   buffers of the object it writes (one 8 MiB part on S3).
-- **A bare `RoaringBitmap32` passed where ids go takes the same path**, when it comes from the copy of `roaring` that
-  `@cloudbitmaps/roaring` uses. One from another copy is loaded as the ids it iterates, which is correct and slower;
-  `{ bitmap }` works with either.
+- **A bare bitmap `deserializePortable` returned takes the same path where ids go, and so does a bare
+  `RoaringBitmap32` from the copy of `roaring` that `@cloudbitmaps/roaring` uses.** A `RoaringBitmap32` from another
+  copy loads as the ids it iterates, which is correct and slower; `{ bitmap }` works with either.
 - **A byte array is not ids.** A `Uint8Array`, `Uint8ClampedArray` or `Buffer` passed as ids is refused with
   `ValidationError`, because each byte would be loaded as an id. Pass bytes as `{ serialized }`, and ids as a
   `Uint32Array` or an array of numbers. Every other typed array is ids. The refusal is made when the load runs: a byte
@@ -266,8 +197,9 @@ no id split (`tests/roaring/load-no-per-id.test.ts`).
 ### Parts of one segment, built separately
 
 A refresh split by id range across several processes builds one part of the segment in each. A load writes one
-generation from one process, so the parts reach one process, which joins them and loads the union once.
+generation from one process, so the parts reach one process, which checks them, joins them and loads the union once.
 
+<!-- typecheck -->
 ```ts
 import roaring from 'roaring';
 import { CloudRoaring, ValidationError, deserializePortable } from '@cloudbitmaps/roaring';
@@ -278,13 +210,16 @@ export function partBytes(part: InstanceType<typeof RoaringBitmap32>): Uint8Arra
   return part.serialize('portable');
 }
 
-// In the joining process: decode every part, join them, refuse an overlap, and load once.
+// In the joining process: check and decode every part, join them, refuse an overlap, and load once.
 export async function loadParts(
   store: CloudRoaring,
   ref: { segment: string; namespace?: string },
   shipped: Uint8Array[],
 ) {
-  const parts = shipped.map((bytes) => deserializePortable(bytes)); // ValidationError if malformed
+  const parts = shipped.map((bytes) => {
+    const checked = deserializePortable(bytes); // ValidationError if malformed
+    return RoaringBitmap32.deserialize(checked.serialize('portable'), 'portable');
+  });
   const union = RoaringBitmap32.orMany(parts);
   const total = parts.reduce((sum, part) => sum + part.size, 0);
   if (union.size !== total) {
@@ -294,18 +229,26 @@ export async function loadParts(
 }
 ```
 
-- **Decode with `deserializePortable`, not `RoaringBitmap32.deserialize`.** Parts that cross between processes are
-  untrusted input, as stored bytes are. `RoaringBitmap32.deserialize` hands the bytes to the native decoder, which
-  bounds its reads and checks nothing else: bytes of the wrong shape decode into a bitmap whose sizes and answers are
-  wrong, and some shapes crash the process. `deserializePortable(bytes)` makes the check a `{ serialized }` load makes
-  first (the size cap, the structural check, exactly one bitmap) and only then decodes, and throws `ValidationError`
-  for bytes that fail it. It takes a `Uint8Array`, which a Node `Buffer` is. A single part that needs no joining goes
-  straight to `store.load(ref, { serialized: bytes })`.
+- **Check with `deserializePortable`, then decode with `roaring`.** Parts that cross between processes are untrusted
+  input, as stored bytes are. `RoaringBitmap32.deserialize` hands the bytes to the native decoder, which bounds its
+  reads and checks nothing else: bytes of the wrong shape decode into a bitmap whose sizes and answers are wrong, and
+  some shapes crash the process. `deserializePortable(bytes)` makes the check a `{ serialized }` load makes first (the
+  size cap, the structural check, exactly one bitmap) and throws `ValidationError` for bytes that fail it. It takes a
+  `Uint8Array`, which a Node `Buffer` is. What it returns is a `ReadonlyBitmap`, with `size`, `has(id)`, ascending
+  iteration and `serialize('portable')`; the rest of `roaring`'s API (the union here) is reached by decoding its bytes
+  with `roaring`, which is the second line of the map. Passing the `ReadonlyBitmap` itself to a method of the `roaring` package from npm answers
+  wrongly, and `JSON.stringify` of one gives `"{}"`: write `JSON.stringify([...bitmap])`
+  ([why](api-reference.md#decode-portable-bytes--deserializeportablebytes)).
+- **The recipe costs about four passes over a part where a native decode makes one.** Each part's bytes are checked,
+  decoded twice and serialized once. The second decode is made from the checked bitmap's own bytes, never from the
+  bytes you were sent: a `SharedArrayBuffer` can change between the check and a decode of the original, and the library
+  copies a shared buffer only for its own decode. A single part that needs no joining goes straight to
+  `store.load(ref, { serialized: bytes })`.
 - **Overlap is refused by the size check.** `orMany` merges parts that share ids without a word, so a range that two
   workers both built would load as if nothing were wrong. The members of disjoint parts add up to the members of their
   union, and they add up to fewer when any id is in two parts, so the recipe compares the two and refuses.
 - **A range boundary may fall inside a chunk.** A chunk is the 65,536 ids that share their high 16 bits. When a
-  boundary splits one, both parts hold a piece of it and the union merges them, so the generation is the same bytes a
+  boundary splits one, both parts hold a piece of it and the union merges them, so the generation holds the same chunks a
   load of the whole set writes. Cutting on whole chunks keeps each part's chunks its own, and a union of parts like
   that copies containers rather than merging them.
 - **It costs the requests of one load.** The parts never touch storage: they are bytes in your processes, so one part
@@ -322,6 +265,7 @@ export async function loadParts(
 computed from, when its data landed, the run that built it. It goes on `load`, on every `*Into` verb, and on a load of a
 bitmap.
 
+<!-- typecheck-skip: a fragment: the page leaves `ids` to the reader -->
 ```ts
 await store.load({ segment: 'audience:active' }, ids, {
   metadata: { definition: 'v41', landedAt: 1_790_000_000_000, run: 'r-2204' },
@@ -331,11 +275,11 @@ await store.load({ segment: 'audience:active' }, ids, {
 - **What it may hold.** A flat object of string keys and string or finite-number values. Nothing nested, and no boolean,
   `null`, `NaN`, `Infinity`, array or class instance. A key is at most 128 bytes and the whole record at most 1,024 bytes
   as canonical JSON: keys sorted by UTF-16 code unit, no whitespace, braces and quotes counted. Text has to be
-  well-formed (a lone surrogate is refused), and `__proto__` is not a key. `undefined` and `{}` store nothing: a load given either writes byte for byte the object a load given no `metadata` writes. Anything that breaks a rule is a
+  well-formed (a lone surrogate is refused), and `__proto__` is not a key. `undefined` and `{}` store nothing: a load given either writes an object with no extension block, as a load given no `metadata` does. Anything that breaks a rule is a
   `ValidationError`, thrown **before the load makes a request**: nothing is read and nothing is written.
 - **It is copied when you call.** What is stored is the record as it was at the call, whatever the load's id source
-  takes to run and whatever you do to your object meanwhile. Key order never changes the bytes, so the same record
-  gives the same object.
+  takes to run and whatever you do to your object meanwhile. Key order never changes the bytes of the metadata, so the same record
+  gives the same block.
 - **Published with the pointer, and immutable.** The metadata is in the generation's object, and the segment's row
   carries a summary of the current generation (its id count, its metadata and its object's fingerprint), written by the
   same compare-and-swap that
@@ -368,16 +312,32 @@ allows, or larger than `guard.maxGrowth` allows, is refused. A guard that has to
 no usable summary, meets an object it cannot read and judges against nothing. Leave `minRetained` and `maxGrowth` out to
 repair a segment whose row remembers a size: `allowEmpty: true` lifts neither refusal. See [disaster recovery](disaster-recovery.md).
 
-**Memory is bounded by the distinct set, not by the input.** A load holds one compressed bitmap per non-empty chunk, so a
-billion duplicate-heavy ids stream through holding only the distinct result. The buffer between the input and the
-bitmaps holds at most 1,048,576 ids, about 28 MB measured, whatever the key distribution. On S3 the writer also buffers
-up to one upload part (8 MiB by default); an object that fits in one part goes up as a single PUT. A load still holds
-the whole generation in memory, which suits a batch job and not a request handler.
+## Memory, and where a load runs
+
+**Without `sorted`, memory is bounded by the distinct set, not by the input.** A load holds one compressed bitmap per
+non-empty chunk, so a billion duplicate-heavy ids stream through holding only the distinct result. The buffer between
+the input and the bitmaps holds at most 1,048,576 ids, about 28 MB measured, whatever the key distribution. Such a load
+holds the whole generation in memory, which suits a batch job and not a request handler.
+
+**With `sorted: true`, memory does not grow with the ids.** The load holds one chunk's ids (a fixed buffer of 65,536 of
+them, 256 KiB) and that chunk's bitmap, and the writer's index of the chunks written so far, which it needs for the
+object's footer. The index grows with the chunks a segment has, never with its ids: while the footer is written it
+takes about 110 bytes a chunk (about 125 on an encrypted segment, where sealing the index holds two more copies of it
+beside the plain one), so **up to about 7 MiB** at the 65,536 chunks a segment can have, **about 8 MiB encrypted**
+(derived from the writer's code and the measured figures). The measured figures, how they were taken, and what an
+unsorted load of the same ids holds are in [the benchmarks](../benchmarks.md#what-a-sorted-load-holds-in-memory).
+
+**Either way, the backend buffers some of the object** (derived from the drivers' code, not measured). On S3 and Azure
+Blob the writer buffers up to one upload part or block (8 MiB by default) and copies it into one body to send it, so it
+holds up to about twice that at a flush, 16 MiB at the default; an object smaller than one part goes up as a single
+request. On GCS it buffers up to the simple-upload threshold (8 MiB by default), about twice that when it switches to a
+resumable upload, and then the stream's own buffer. `LocalFsStorage` writes to a file as it goes and holds next to
+nothing. `MemoryStorage` holds the whole object, as it holds every object.
 
 **A load is a batch job, not a request handler.** It streams the object to the bucket and is CPU-heavy in short bursts
 (serializing about 65,000 chunks for a segment spread across the id space). It yields the event loop periodically, so
-it is a well-behaved neighbour, but it still burns a core for a fraction of a second and holds a whole generation in
-RAM. Run it from a job runner, a queue consumer, a scheduled task or a short-lived container, and keep the request
+it is a well-behaved neighbour, but it still burns a core for a fraction of a second and, unless its ids are sorted,
+holds a whole generation in RAM. Run it from a job runner, a queue consumer, a scheduled task or a short-lived container, and keep the request
 path for `has`, `count` and `intersect`. See [where to run it](production.md#what-blocks-the-event-loop-and-where-to-run-it).
 
 **Do not load an empty segment "to create it".** A never-loaded segment already answers `count() → 0`,
@@ -389,6 +349,7 @@ There is no `create`, so you can never collide with an existing segment: `store.
 does no I/O. A segment starts existing when something is first loaded into it. A load replaces whatever was there, so
 the question worth asking before one is usually "is there data here already?", not "will this fail?".
 
+<!-- typecheck: store -->
 ```ts
 // Reporting, and skipping work you do not need to do:
 if (await store.exists({ segment: 'users' })) {
@@ -406,6 +367,7 @@ two lines. That is usually fine for a batch job that owns its segment. When it i
 To see everything you have, ask the registry. **Do not keep your own list of segment names beside the store.** That
 list is a second source of truth, and it drifts from this one the first time a load fails halfway:
 
+<!-- typecheck: store -->
 ```ts
 for await (const s of store.segments({ namespace: 'active-daily' })) {
   console.log(s.segment, s.currentGen, s.status);
@@ -491,7 +453,7 @@ numbered above the new one (a load takes a free number under them), and the new 
 deletes **by name** each generation that fell out of the window, after re-reading the row before each delete, and reads the row once more after the last
 delete, which sees a rollback that landed between the read before it and the delete
 ([below](#a-rollback-that-races-a-collection)). It lists nothing. A segment that loads cleanly therefore pays two pointer
-reads and one delete for collection at any `keep` up to 64, not a listing: on S3 a steady load that deletes by name makes
+reads and one delete for collection at any `keep` up to 64, not a listing: on S3 a steady load of a single-part segment that deletes by name makes
 2 PUT-class requests, 5 GET-class and a delete, 8 requests, with the delete free ([what each term
 counts](cost.md#what-each-term-counts)). The window is drawn from the order in the ledger, so the generation the
 publish superseded, which was current, comes first, then the ones made current before it. A publish over a row that has
@@ -499,7 +461,7 @@ no usable ledger (a registry repaired by hand, or a row restored without its led
 starts a ledger from the bucket instead (the first publish of an incarnation, over no row or a row with no pointer, writes
 the new generation alone): the generations a count by `keep` keeps, with the live-leased ones beside them,
 which can include a number a refused or crashed load took, and the publishes after it carry that number until the
-window pushes it out ([below](#how-it-stays-correct)). A usable ledger is never started again, however wide: one that
+window pushes it out ([an orphan is collected later](correctness.md#how-a-load-stays-correct)). A usable ledger is never started again, however wide: one that
 names more than 64 generations below the pointer that no lease holds (a `keep` above 64 leaves up to 127) keeps its
 order, the generations a live lease holds and the ones a rollback left above the new number, and the load that follows
 it with a `keep` of 64 or less collects by listing, counting the ledger's own names first, instead of by name. The
@@ -548,11 +510,12 @@ neither is this one. An `*Into` always lists when it is given a `keep`.
 | `store.load` | **It does.** Collection is part of the call, keeping `keep` generations (default 1): by name at any `keep` up to 64, by listing on every 16th generation and in the cases above. |
 | an `*Into` | **You do.** Pass `keep` to collect on the way through: it lists the destination and deletes every generation below the new one beyond `keep`, however many earlier `*Into` calls kept. Without it nothing is collected, and the next `store.load` of the destination lists twice when its number was free (once to seed the ledger, once to collect; it sends no separate write), collects everything below its pointer beyond its `keep`, and records the window it kept. This is the step `store.load` exists to stop you forgetting. |
 | `eraseSubject` | **Yes**, with `keep: 0`: the generation holding the bit must not survive the call. Collection's range leaves out three kinds of object, so the erasure deletes each itself, by name: a holder above the pointer, which a `rollback` leaves there; a first load's object that holds the id on a segment with no generation yet; and an object no read of the segment can open, which it cannot search and deletes whatever the id. |
-| `retireExpired` | **Yes**, for the tombstones it wrote itself, and only with `purgeTombstones` (on by default) and after the grace period. It collects a straggler generation before purging the row. A tombstone a hand-run `dropSegment` or a crypto-shred left is never touched. |
+| `retireExpired` | **Yes**, for the tombstones it wrote itself, and only with `purgeTombstones` (on by default) and after the grace period. It collects a straggler generation before purging the row. A tombstone a hand-run `dropSegment`, a crypto-shred or a cleartext destroy left is never touched. |
 | `dropSegment` | Deletes every generation of the segment it drops, and reports any it could not in `generationsRemaining`. |
 
 An `*Into` that collects on the way through:
 
+<!-- typecheck: store -->
 ```ts
 // Deletes every generation below the new one but one, the one it superseded, kept as a grace window.
 // `collected` lists what it deleted.
@@ -586,6 +549,7 @@ footer checksum of each object, in the order they were made current. It holds th
 numbers above them. The checksum is in the object's footer, which is in the clear, so a rollback needs no key to check it.
 `generations` marks each generation `known` or not, so you can see which targets need no flag before you ask.
 
+<!-- typecheck: store -->
 ```ts
 import { RecordingAuditSink } from '@cloudbitmaps/roaring';
 
@@ -615,9 +579,9 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
   (see "What happens to the generations above the new pointer" below), and `seg.pinAt` can reopen it, with its
   fingerprint, once a later load has moved the pointer past it. It is fenced on the row it read, so a load that lands
   meanwhile is never undone: the rollback throws `WriteConflictError`, or, when its own swap got no answer, that
-  `TransientError` (below). A load that evicts the target from the row's record between the rollback's read and its
-  swap is such a write. Every collection and the erasure takes what it will delete out of the record before it deletes, or never deletes what
-  the row names, so none of them races a rollback that is held to the record: a load removes what it evicts from the record in the publish,
+  `TransientError` (below), and records no move. A load that evicts the target from the row's record between the rollback's read and its
+  swap is such a write. [Every collection and the erasure takes what it will delete out of the record before it deletes, or never deletes what
+  the row names](correctness.md#every-delete-reads-the-row), so none of them races a rollback that is held to the record: a load removes what it evicts from the record in the publish,
   its pass that keeps by count skips every generation the row names when it re-reads the row, an erasure's rewrite leaves
   only the rewrite in it, and an erasure that rewrites nothing removes each generation it will delete from it in a write
   made before its first delete. A rollback that read the row before such a write loses its swap with
@@ -629,7 +593,7 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
   rollback without `allowUnknown` cannot bring an erased generation back even when a delete failed, except through those
   two cases, until the erasure is re-run. Check
   `store.generations(ref)` before acting: while the pointer names a missing object, roll back to a generation in the
-  bucket ([a rollback that races a collection](#a-rollback-that-races-a-collection)).
+  bucket ([a rollback that races a collection](correctness.md#a-rollback-that-races-a-collection)).
 - **A generation the row does not know** throws `ValidationError` before any request to storage, naming the ones it
   does know. That covers an object a crashed load left, one a refused load kept, one sealed under a key no row holds (such
   as the one the loser of two concurrent first loads leaves) and a load published after the point a registry was restored
@@ -638,8 +602,9 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
 - **A known generation whose object is not the one the row recorded** throws `IntegrityError` before the target is
   opened, with or without a keystore: another object was stored under the number, for example by a write that never
   published after the original was collected. It reports as another object, not as a failed decryption. What is compared
-  is the footer's checksum: damage inside an object whose footer is intact, and a change of a cleartext object's metadata
-  that keeps the footer's bytes (the same ids, other metadata of the same length), are not seen by it, and a read of the
+  is the footer's checksum: damage inside an object whose footer is intact, and an edit made in place to a cleartext
+  object's metadata block that keeps the footer (another write of the same ids, whatever its metadata, carries its own
+  write identity, so its footer differs), are not seen by it, and a read of the
   generation reports the first. `allowUnknown`
   moves onto it, and the row then records its checksum.
 - **A generation that is not in the bucket** throws `NotFoundError` naming the ones that are, once the row knows it or
@@ -689,26 +654,37 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
   collection that is not fenced on the row took it, or an erasure deleted one above the pointer) or is another object
   (a load took its number meanwhile), the pointer, the old summary and the old record are put back, the target
   leaves the record, and the rollback throws `NotFoundError`. That read takes the place of a listing of the bucket.
-- A swap of the pointer that gets no answer (`TransientError`) is settled by reading the row. When the row is the one
-  the swap leaves (the row the rollback read, with the target as its pointer, the summary the swap wrote and the record it wrote (none, over a row with no usable record: a rollback starts no record, a
-  load seeds one, so a load's write differs there), and nothing else changed but its leases and its pointerId), the target is checked as after any swap, and the
-  pointer put back if the target went meanwhile. Otherwise the rollback throws that `TransientError`, and the pointer
-  may still move, since the write may yet land: run the rollback again, which finds the pointer where it is. A load or
-  another writer that moved the row meanwhile is left standing, and the rollback throws that `TransientError` rather
-  than `WriteConflictError`. Some writes leave the very row the swap would, and cannot be told from it. On a cleartext
-  segment: another rollback onto the same target, whatever row it read, and a load that wrote, under the target's
-  number, the very object the rollback read and recorded the record the rollback would (a load that keeps every
-  generation, onto a row whose record the rollback carried). On an encrypted segment, the swap's sealed summary tells every other write
+- A swap of the pointer that gets no answer (`TransientError`), or that meets a conflict, [is settled by reading the
+  row](correctness.md#rollback-settles-its-swap).
+  On a registry that reports write tokens (every shipped one does), the swap is the rollback's own when the row's
+  pointer is at the target and its `pointerId` is the token of a swap this call sent (a resend reports a token of its
+  own, and every one is kept). Whatever else was written to the row since (a lease, a retention or residency write, a
+  ledger-only write) does not matter: the target is checked as after any swap, the pointer put back if the target went
+  meanwhile, the move audited and reported. Otherwise the rollback throws: the `TransientError` after no answer, and
+  after a conflict a `WriteConflictError` that says the rollback could not confirm its swap is the one the row shows,
+  and the pointer may still move after no answer, since the write may yet land: run the rollback again, which finds the pointer where it
+  is. A load or another writer that moved the pointer meanwhile is left standing. Another rollback's identical move is
+  not taken for this one's, though it leaves the very row the swap would: its `pointerId` is its own token. A write that
+  renews the `pointerId` over the rollback's landed swap (an erasure's renewal, or a write of the pointer back onto the
+  target) reads as another writer's too, since the two cannot be told apart, and the rollback then throws and records no
+  move: run it again, which finds the pointer where it is and reports a no-op. A registry that reports no tokens
+  settles a swap that got no answer by the row the swap would leave: the row the rollback read, with the target as its
+  pointer, the summary the swap wrote and the record it wrote (none, over a row with no usable record: a rollback
+  starts no record, a load seeds one, so a load's write differs there), and nothing else changed but its leases and
+  its pointerId. Some writes leave that very row, and cannot be told from the swap there. On a cleartext segment:
+  another rollback onto the same target, whatever row it read, and a load that wrote, under the target's number, the
+  very object the rollback read and recorded the record the rollback would (a load that keeps every generation, onto a
+  row whose record the rollback carried). On an encrypted segment, the swap's sealed summary tells every other write
   apart, except when the rollback had no key at hand and wrote no summary: then another such rollback onto the same
-  target cannot be told apart. The pointer is then where the rollback asked for it, and the rollback reports the move as
-  its own.
+  target cannot be told apart. The pointer is then where the rollback asked for it, and the rollback reports the move
+  as its own. A conflict on such a registry is never settled as landed.
 - A load keeps one generation below the one it publishes by default (`keep: 1`), so there is one to roll back to. Pass
   a larger `keep` on the loads of a segment you may want to roll further back.
 - Each move emits `segment.rollback` to the `audit` sink you pass
   ([the audit trail](observability.md#audit-trail-security--compliance-events)), carrying `unknown: true` when the row
   did not vouch for the target (`allowUnknown`, or one of the two cases above), and this store drops its cached view of
-  the segment. A rollback whose swap got no answer and that takes another writer's identical move for its own (above)
-  emits it too, so that one move is recorded twice.
+  the segment. A rollback whose swap got no answer, on a registry that reports no tokens, and that takes another
+  writer's identical move for its own (above) emits it too, so that one move is recorded twice.
 - **Requests** (measured, memory driver, cleartext segment, index within the tail read): a known target is **4**: the
   row, the target's tail, the swap, and its footer once more. A target the row does not know is refused after **1**, the
   row. The current generation is **2**, the row and its footer. A target that is not in the bucket, with `allowUnknown`,
@@ -718,8 +694,9 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
 **Why rollback is not forward-only.** Forward-only is right for a writer: a load whose ids came from upstream loses
 nothing by being out-raced, and regressing would let a slow loader silently undo a fast one. It is wrong for an
 operator who has looked at the segment and knows which generation they want. So rollback refuses rather than guesses.
-A crypto-shredded segment throws `ValidationError`, since every generation of it is unreadable, and rolling to the
-generation already current is a reported no-op once one footer read finds its object in the bucket, and, when the row
+A destroyed segment (crypto-shredded, destroyed in the clear or dropped) throws `ValidationError`, since no
+generation resolves through a destroyed row, and rolling to the generation already current is a reported no-op once
+one footer read finds its object in the bucket, and, when the row
 knows it, with the checksum it recorded (another footer under the number throws `IntegrityError`, and so does a footer that fails its own checks: a no-op
 reports no segment as fine over a corrupt current footer). When the object
 is gone (a collection raced an earlier move), it throws `NotFoundError` naming the generations that are there, so
@@ -768,6 +745,7 @@ that listed to take a number counts instead of keeping only what the ledger name
 The three combines each have a twin that writes the result as a **new generation of a destination segment** instead
 of streaming it to you: `intersectInto`, `unionInto`, `andNotInto`.
 
+<!-- typecheck: store -->
 ```ts
 // Your functions: each yields ids.
 declare const shopperIds: Iterable<number>;
@@ -811,6 +789,7 @@ otherwise. Five properties follow from "a write is a load":
 - **An empty or implausible result is refused, not published.** A combine that comes out empty over a non-empty
   destination leaves it alone and reports it:
 
+  <!-- typecheck-skip: a fragment: the page leaves `audience`, `dest`, `eligible` to the reader -->
   ```ts
   const res = await audience.intersectInto(dest, [eligible]);
   if (!res.published) {
@@ -821,9 +800,10 @@ otherwise. Five properties follow from "a write is a load":
 
   An empty result into a destination that was never loaded still publishes: there is nothing to protect. Pass
   `allowEmpty: true` when emptying the destination is the point, and `guard: { minCardinality, minRetained, maxGrowth }` for the
-  same bounds `load()` takes, judged against what the destination held. A refusal is reported, not thrown; a lost race
-  still throws `WriteConflictError`, and a rollback onto the object the refusal deleted throws `NotFoundError`, as a
-  load's does ([what throws instead](#when-a-load-is-refused)). A refused call also emits `segment.load-refused` to
+  same bounds `load()` takes, judged against what the destination held. [A refusal is reported, not
+  thrown](correctness.md#refusal-is-reported-not-thrown); a lost race still throws `WriteConflictError`, and a rollback
+  onto the object the refusal deleted throws `NotFoundError`, as a load's does ([what throws
+  instead](correctness.md#what-throws-instead)). A refused call also emits `segment.load-refused` to
   `audit`, since a materialization is a load.
 
 A `WriteConflictError` from an `*Into` means the destination changed underneath the call, and it does not by itself
@@ -831,7 +811,42 @@ mean nothing was published. The same error covers a pointer that moved, a row re
 supersession at all (a `setRetention`), and a purge. Re-read
 the destination and decide; do not treat it as "the write did not happen". A call that involves a released or lapsed
 lease is refused earlier and harder, with `LeaseExpiredError`. An `*Into` publishes with the fences a load does: see
-[which fence a publish carries](#how-it-stays-correct).
+[which fence a publish carries](correctness.md#which-fence).
+
+**The destination cannot also be a source.** An `*Into` whose `dest` is the segment it is called on, one of its operands
+or one of its excludes is refused with `ValidationError`, before any request, and names the verb and the segment. The call
+reads its sources at the generation this store last resolved, which can be up to `cache.genTtlMs` old, and publishes
+fenced on the destination's row as it stands: with the destination also a source, another process's newer load of it
+would be replaced by a result built from the one before, and no conflict would be raised. A segment is the same segment
+however its handle was made: a second handle, a pin of it and the same name in the same namespace all count. `materializeMany` applies
+the same rule to each `dest`, and `store.load` refuses ids that a stream of this library read from the segment it is
+loading (`store.load(x, x.intersect([y]))`), for the same reason. That check covers a stream of the same store, or of a
+store built over the same registry driver object; a copy between two stores over different backends loads as it always
+did. Two separate store instances built over the same bucket cannot be told apart, so it does not cover them, and the
+advice below applies there.
+
+**This release has no fenced in-place update of a segment from its own content.** Write the result into a new segment and
+point readers at it, for example a dated target or a pair of segments you alternate between. A load of ids derived from
+the segment it writes, in two steps (`x.intersectInto(tmp, …)` then `store.load(x, tmp.iterate())`) or through a stream of
+your own that wraps a read of `x`, is not refused and is **unfenced**: it publishes over whatever `x` is by then, so it is
+safe only where nothing else writes `x`. A single writer that knows no other writer exists may update in place that way.
+
+**`intersectInto(dest, [])` is refused.** An intersection over nothing has no meaning, and a list built in a
+loop that came out empty would otherwise turn a filter into no filter. A union or an andNot with nothing is the segment
+itself, so `unionInto(dest, [])` and `andNotInto(dest, [])` publish its ids. To copy a segment, or a pin of it, into a
+segment of its own, use `materializeMany` with the segment as its one operand. It reads each chunk once, at one instant,
+where a combine that names the segment twice reads it twice and, on a live segment, can write a chunk that holds two
+generations:
+
+<!-- typecheck-skip: a fragment, `src` and `dest` are segments the reader already holds -->
+```ts
+// src and dest are segments of this store. `keep` is how many earlier generations of dest the call keeps.
+await store.materializeMany({
+  operands: { src },
+  outputs: [{ dest, expr: { or: ['src'] } }],
+  keep: 2,
+});
+```
 
 To suppress the result of an intersection, pass `exclude` to `intersectInto` instead of writing a temporary segment and
 then calling `andNotInto`. The suppression folds into the same chunk-aligned pass, and each exclude is read only where
@@ -844,8 +859,9 @@ error. The dangerous direction is the quiet one: a mistyped include collapses an
 while a mistyped exclude removes a safeguard and you do not. Both throw a `ValidationError` naming the segment. A
 segment with a registry row that is not a tombstone is accepted even when it holds no ids, because somebody created it
 deliberately: a row minted by `setRetention` before its first load, or a segment loaded empty. A name with no registry
-row is refused, and so is a `destroyed` tombstone (a segment dropped, retired or crypto-shredded). `store.exists()`
-answers `false` for a row minted ahead of its first load, which a combine still accepts. Pass
+row is refused, and so is a `destroyed` tombstone (a segment dropped, retired, crypto-shredded or destroyed in
+the clear). `store.exists()` answers `false` for a row minted ahead of its first load, which a combine still accepts.
+Pass
 `allowAbsentOperands: true` to combine against a name that may not exist yet; it then reads as empty.
 
 To write many results over the same operands, see [many outputs from one pass](#many-outputs-from-one-pass-materializemany).
@@ -863,6 +879,7 @@ store the call runs on, as for `intersect`, `union`, `andNot` and the `*Into` ve
 second store object over the same backend, or of another installed copy of `@cloudbitmaps/roaring` is refused with a
 `ValidationError` before any request. Open each with this store's `segment()`.
 
+<!-- typecheck: store -->
 ```ts
 const run = await store.materializeMany({
   operands: {
@@ -894,9 +911,9 @@ outcome is unknown (`TransientError`), a damaged operand (`IntegrityError`), a l
 pinned exclude that moved (`StaleOperandError`), the memory budget (`BudgetExceededError`). One output's refusal or error
 never stops another. The call throws only for bad input (`ValidationError` naming the output index and the path in the
 expression, before any request), an operand that names no segment unless `allowAbsentOperands`, and a `budget` its own
-plan exceeds, the last two before any chunk is read. Each output's generation is byte for byte what the same ids would
-load (chunk for chunk on an encrypted segment), since every chunk goes through the codec's canonical encoding before it is
-written.
+plan exceeds, the last two before any chunk is read. Each output's generation holds, chunk for chunk, what the same ids would
+load, since every chunk goes through the codec's canonical encoding before it is written; the footer of each carries its
+own write identity.
 
 **`keep` is required.** An `*Into` keeps every generation unless told otherwise, and a thousand outputs would leave a
 thousand uncollected destinations on every refresh. The call's `keep` applies to every output, and an output's own
@@ -1048,6 +1065,7 @@ output of the call.
 Conditions too many to hold or to store (tens of thousands of audience queries, say) can be **fed** to the call as records in
 chunk-key order, beside the stored operands. The call keeps one chunk key of them at a time.
 
+<!-- typecheck-skip: a fragment: the page leaves `countsFromTheWarehouse`, `records` to the reader -->
 ```ts
 await store.materializeMany({
   operands: { unsub: store.segment('global-unsub', { namespace: 'suppression' }) }, // stored, as above
@@ -1063,7 +1081,7 @@ await store.materializeMany({
 });
 ```
 
-An output names a fed operand as it names a stored one, and one name is not both. The call's outputs are byte for byte what the
+An output names a fed operand as it names a stored one, and one name is not both. The call's outputs hold, chunk for chunk, what the
 same operands stored would publish.
 
 **The records.** `key` is `id >>> 16`, an integer from 0 to 65,535, and never below the previous record's. A key may arrive
@@ -1144,6 +1162,7 @@ A few conditions, or a suppression list the caller already holds as a bitmap, go
 one chunk key (`id >>> 16`) and the ids a name holds there, in ascending key order; a key may arrive as several records,
 each naming an operand once. This walks the sets you hold, by chunk key, and yields them in that order:
 
+<!-- typecheck-skip: a fragment: the page leaves `lapsed`, `vip` to the reader -->
 ```ts
 import type { RoaringBitmap32 } from 'roaring';
 
@@ -1196,7 +1215,7 @@ await store.materializeMany({
 });
 ```
 
-The outputs are byte for byte what the same sets stored would publish. Everything said of a feed above holds: every record
+The outputs hold, chunk for chunk, what the same sets stored would publish. Everything said of a feed above holds: every record
 is checked, a fed call runs as one group and needs `maxBufferedBytes`, a set that holds no id is refused unless its name is
 in `mayBeEmpty`, and an erasure that this store runs while the call runs refuses it. The sets are your copy, which no
 erasure reaches: build them from the source after any erasure.
@@ -1213,6 +1232,7 @@ it as a stored operand: the call then reads only the chunks the two share, at th
 and writes nothing: no object, no pointer, no audit event. Use it to look at a whole refresh before any of it is live,
 for instance to hold a landing in which a third of the segments moved more than usual.
 
+<!-- typecheck-skip: a fragment: the page leaves `operands`, `outputs` to the reader -->
 ```ts
 const review = await store.materializeMany({ operands, outputs, keep: 12, dryRun: true });
 for (const [i, o] of review.outputs.entries()) {
@@ -1253,17 +1273,18 @@ is an ordinary one: every guard and every race check runs, judged against each `
   rebuild them from the source rather than replay them. Or publish through candidates: write each accepted output to a
   scratch segment of its own, which `eraseSubject` sweeps like any other, then publish each candidate to its `dest` in a
   second call whose output is `expr: '<candidate>'`, and drop the candidates.
-- **The same ids give the same chunks.** On an encrypted segment each write seals with a fresh nonce, so the objects of
-  the two calls are not the same bytes.
+- **The same ids give the same chunks.** Each write carries its own write identity in the footer (and an encrypted one
+  seals with a fresh nonce), so the objects of the two calls are never the same bytes.
 
 #### Recipes over a dry run
 
 - **A growth ceiling with an absolute floor.** Set each output's `guard.maxGrowth` in the publishing call from the dry
   run's `cardinalityBefore`: `before ? Math.max(1.5, 1 + 1000 / before) : 0` refuses only above both `before × 1.5` and
-  `before + 1000` ([the two ratio bounds](#when-a-load-is-refused)).
+  `before + 1000` ([the two ratio bounds](correctness.md#when-a-load-is-refused)).
 - **The overlap with what is live.** A key shift keeps the size, so compare members. One call cannot read its own
   destination, so count the overlap in a second dry run that reads each `dest` as an operand:
 
+  <!-- typecheck-skip: a fragment: the page leaves `operands`, `outputs` to the reader -->
   ```ts
   const overlap = await store.materializeMany({
     operands: { ...operands, ...Object.fromEntries(outputs.map((o, i) => [`live-${i}`, o.dest])) },
@@ -1285,335 +1306,28 @@ is an ordinary one: every guard and every race check runs, judged against each `
 
 ## How it stays correct
 
-
-This section is the mechanism. You do not need it to use a load, and it is here so you can check the guarantees.
-
-**Generation numbering is the load's.** Generations are write-once, and a load takes the next number itself: the one
-after the pointer it read, `currentGen + 1`, when one existence check finds no object holding it, and otherwise one
-above the pointer and above every object in the bucket, from a listing. A brand-new segment starts at `0`. The check is
-there on purpose. A load that wrote its object and crashed before publishing leaves an object above `currentGen`, and a
-writer consulting only the pointer would pick that same number and conflict on every retry. A load can therefore
-number below an object above the pointer, such as one a rollback left there, but never onto one: write-once refuses a
-put to a number an object holds, and a load that loses that race reports `superseded`. A number whose object was
-deleted can be taken again, so nothing identifies a generation by its number alone: caches key on the number and the
-row's `pointerId` (the token of the last write that named a field a read resolves through, at any value, as every
-publish does), checked against the object the row's summary names whenever a reader opens it for a row with a summary
-the store can use, and a reader
-that finds another object under the number re-reads the segment rather than serve it.
-
-**A load overlaps its round trips with its encoding.** The existence check, and the keystore's unwrap of an encrypted
-segment's key, are sent before the ids are bucketed and encoded, and the write waits for their answers only when it
-needs them. The keystore is asked for the key once per load, and that one key serves both the guard's read of the
-current generation and the write; it is used only if the row the write reads after the ids still carries the same
-wrappings, and a load of a crypto-shredded row never asks for it. What a fence rests on keeps its order: the row the
-guard judges is read first, a first load or an encrypted segment reads the row again after the ids, and the publish is
-fenced on the row the guard judged.
-
-What changes is the order in which a failure surfaces, never whether anything is written. A failed existence check
-(and the listing it falls back to) is raised after the ids have been consumed, so the encoding's error, or the refusal
-of the second row read (a crypto-shredded segment), can be raised instead of it; either way nothing is written or
-published. A load that fails or is refused after its first row read may already have made its one keystore call for an
-existing encrypted segment, which a load that failed earlier did not.
-
-**Publish is forward-only, so a rerun is safe.** The object is written first. Only once it is durable does the load
-advance the registry pointer, with a compare-and-swap that never moves backwards. Run the same job twice and the second
-load is simply a newer identical generation. Run two loads of one segment at once and at most one of them lands; the
-other reports `published: false` with `reason: 'superseded'`. If both took the same generation number, the second to
-write it is refused by the write-once put and writes nothing. If not, the publish that lands second finds the row
-changed since its load read it, or finds a row where its load read none, and is refused, whatever its options: two
-first loads of a segment with no row race to create it, and the one that loses is refused whichever number it holds.
-The row the refusal then reads is another writer's, so its object stays in the bucket (unless the loser wrote
-cleartext and the winner's row holds key material, or the row has since been dropped or purged, as the paragraph on
-crashes below says): it is an orphan, collected as the
-paragraph on orphans below says, and billed until then, or until `dropSegment` or the retention sweep removes the
-segment. A load that won the number can still be refused by its guard. Publishing the
-generation that is already current is a no-op that reports success, unless the publish is fenced (below), in which
-case it is refused.
-
-**The row records the window, and the write that moves the pointer writes it.** The ledger of kept generations goes in the
-same compare-and-swap as the pointer, derived from the very row that write is conditioned on, so the window a load deletes
-by is the window that row held and no other. A publish keeps the `keep` most recently current generations below its own,
-the ones a live lease holds and the ones a rollback left above its own, and nothing else; a publish over a row with no
-usable ledger starts one from the bucket: the window a listing keeps, which can name the number a refused load took,
-and later publishes keep naming it until the window pushes it out (see the paragraph on orphans below). A purge and
-re-create leaves the row with no ledger, which only makes the next load start one; a write that leaves the pointer where
-it is (`setRetention`, a crypto-shred aside) keeps it. A `rollback` carries the ledger it found, moving the target to its
-end, so the next load draws its window from the order generations were made current, and starts none over a row that
-had none.
-
-**Which fence a publish carries.** Forward-only is right for a writer whose content does not depend on what was
-current: a load's ids come from upstream, so winning a race loses nothing it knew about. It is wrong for a writer that
-derived its content from a particular generation, and such a writer publishes with `expectFrom` and `expectToken`.
-The publish then lands only while the pointer is still exactly there, on the same row, and reports `superseded`
-otherwise, so the caller can re-derive. Every load that finds a row fences its publish on the row's token, and every
-load that finds none fences on that absence, guarded or not, so a row that appeared meanwhile refuses it: another
-first load's, one `setRetention` made, or a drop's tombstone. A guarded load (the default, since the empty refusal
-needs the size of the current generation) also fences on the pointer it judged. An unguarded load carries no fence on
-the pointer, which is right for it: there was nothing to judge, and its ids come from upstream. An
-[`*Into`](#write-a-result-into-another-segment-the-into-verbs) is a load and publishes the same way. Forward-only would be wrong for the erasure rewrite, whose object is one generation minus a
-bit and which is numbered above everything in the bucket: a forward-only publish would out-rank a concurrent publish
-and then delete it, so the rewrite fences on its source generation and the row's token instead.
-
-**The registry write goes out on the row the load read, and the store's own condition still decides.** A publish hands
-the registry the row it read (or the fact that it found none), so a registry that keeps the version of the object it
-read sends the compare-and-swap, or the create-only write, at once, with no read of the row first. The S3, GCS and Azure
-Blob registries do. The write is conditioned on the object's own version (`If-Match` on S3 and Azure Blob,
-`ifGenerationMatch` on GCS, `If-None-Match` for a row that was absent), so a row another writer changed after the load
-read it fails the write exactly as a lost race does, and the load reports `superseded`. The row the load read is never
-what settles a write that got no answer: that is read again, as above.
-
-**A crash never moves the pointer.** If the process dies mid-write, the object never completes (every storage driver
-commits atomically: a hard link, a conditional PUT, a multipart complete) and the pointer still names the previous
-generation, which readers keep serving. A load that dies between the write and the publish leaves an orphan: an object
-that was never current. So does a load whose registry write ended without an answer that the row could settle (it throws
-`TransientError`). A refused load that finds the row unchanged, changed only in its leases, or `destroyed` deletes its
-object by number: the decision comes from the row, and the object is this load's own write, of which the write reports
-no version. One that finds the row gone, or holding key material where the load wrote cleartext (which has no place in
-an encrypted segment's bucket), deletes its object only once one read of its footer matches the object this load wrote,
-since by then its generation number may name another writer's object (a re-created segment's, say). That keeps another
-object, but not one with the same bytes, which a re-created segment's load of the same cleartext ids writes: a refusal
-that straddles a purge can delete that load's generation, and nothing reports it. The grace a retention sweep waits
-before it purges a tombstone (`tombstoneGraceMs`, 24 h by default) is what keeps a purge out of a load's run. The delete
-passes the version that read reported, so on a storage driver that reports `conditionalDelete` an object put under the
-number since is kept; one the read does not match stays, an orphan. Under any other row another write changed, the
-object stays, an orphan, whatever its number: the footer names the object's bytes, not the load that wrote them, and a
-load of the same ids writes the same bytes, so the read cannot tell this load's object from a generation another load
-published under the number, or still will. Above the pointer an erasure deletes an object that holds the id it erases
-and a load can take the freed number; below it a rollback can lower the pointer and let a load take the number again,
-and a generation another load published can sit in a window the row does not record.
-
-**An orphan is collected later, and a rollback refuses it until then.** A publish never adds an orphan to the row's
-list: what it adds is the generation it superseded, which was current. A load whose check meets it numbers above it by a
-listing and, once its own generation is current, that listing deletes the orphan, which is below the pointer, where the
-row's window does not name it. Where the row has no usable ledger, that listing keeps a window from what it finds, the
-generation the load superseded first and then the newest by number, and, at a `keep` up to 64, its publish wrote it as
-the ledger: the orphan can take a place in that window, and the publishes after it carry it in the row's window until the
-window pushes it out. A load with a `keep` above 64 counts the ledger's own most recently current names first and then
-the newest others by number, so an orphan takes a place only when the ledger names fewer than `keep`. An orphan stranded elsewhere below the pointer waits for the next
-listing, at most 16 generations on, unless a window holds it. Until it goes, [`rollbackSegment`](#roll-back-a-segment)
-refuses it as a target unless the caller passes `allowUnknown`: the row never recorded it, so a rollback throws
-`ValidationError` before any request to storage, and with the override it publishes what no load published, an empty
-generation a guard refused among them. Two cases do not refuse it: the orphan is below the pointer and the row has no
-usable ledger or the orphan is numbered below a full ledger's bound, where the pointer alone decides, and the orphan is
-one a ledger seeded over a row with none recorded, which the row then knows.
-Nothing yet
-tells an orphan from a published generation under the same number: a number is taken again once its object is deleted
-(after a rollback below it, or an erasure's delete above the pointer), so a `segment.publish` audit event naming the
-number can belong to an earlier object under it ([the roadmap](../ROADMAP.md) plans a ledger that tells a generation a load published from one a seed
-recorded). There is no half-loaded state a reader can observe: a read resolves one generation and reads whole,
-checksum-verified chunks from it.
-
-**A miss is a re-read, not a failure.** If the generation an unpinned read is on is swept, the storage driver throws
-`NotFoundError`. The storage source drops the stale snapshot, re-resolves `currentGen` and retries once, covering both
-the fetch and the reopen, which are separate round trips. The call then serves the newer, committed generation: a move
-forward within that segment's lifetime, never a torn object. A second miss is pathological (collection outrunning
-resolution) and propagates instead of fabricating an absent answer. The one case that answers empty instead of
-throwing is a segment with no generation left to serve at all, dropped or crypto-shredded, where reading empty is the
-documented outcome.
-
-**The exposure window is the TTL, not the length of your call.** A snapshot is re-checked every `cache.genTtlMs`, so at
-most `ceil(genTtlMs ÷ gap between publishes)` publishes can land under any snapshot a read actually uses: one, at the
-2 s default, against any realistic publish cadence. A sixty-second `intersect` does not need a sixty-second window. A
-pinned handle is the exception: it is never re-resolved, so its window is the length of the job it serves. So is a
-store with no timed refresh (no registry, `cache: { genTtlMs: 0 }`, or a pre-built `StorageChunkSource` built with no clock), whose
-snapshot lasts until an eviction, a read that finds its generation swept, or an invalidation moves it on, however long
-that takes. There no finite `keep` covers it, and the re-read above is the mechanism that keeps it correct. A store
-with a timed refresh serves a small generation's chunks from memory (its reader kept them), so a sweep of the
-generation is noticed there at the next refresh, within `cache.genTtlMs`, and not by the read.
-
-**What collection does, precisely.** A listing pass deletes generations strictly below `currentGen`, keeping the most
-recent `keep` of them, so a read still fetching from the just-superseded generation need not re-resolve mid-call. It
-deletes nothing while `currentGen` is `null`, because an object under a pointer-less row is either a load about to
-publish or an orphan, and the two cannot be told apart safely. The one exception: on a `destroyed` segment (a drop or
-crypto-shred tombstone) every generation is garbage and all are collected, because no reader can resolve a tombstoned
-segment.
-
-A by-name pass takes the generations the load's publish pushed out of the row's window, which it learned from the
-list it wrote, and is bound by the same rules. It re-reads the row before **each** delete. It stops, deleting nothing
-more and returning what it has, when the row is gone, when the pointer has fallen below the generation the load
-published (a rollback does that, and so does a name purged and re-created that has not yet loaded as far), or when the
-row's own list no longer vouches for the name: the list is gone (a rollback drops it), or it now names the generation,
-which a rollback and later loads with a wider `keep` can bring about. The publish already landed, so the load returns as
-published, and the pointer is wherever the operator put it. A publish landing meanwhile moves the pointer up and changes
-nothing. A fault is not a lost race: a registry read or a delete that throws rejects the load, after its publish landed
-and with the pointer at the published generation, so re-read the pointer rather than assuming. Every generation it
-deletes is below the one it published and below the pointer it just read, so it never touches the current generation.
-A load whose check of the previous current object finds it gone, the state a lifecycle rule or a partial restore leaves
-and `checkConsistency` reports, lists instead, and keeps the newest `keep` generations a listing finds, and records
-them: the check is the guard's read of the object, or, for a guard that took the size from the row's summary, one
-zero-byte read before the pass takes a name. A load that makes no such check, one with `allowEmpty` and neither `minRetained` nor `maxGrowth`,
-cannot tell, and deletes the names its list pushed out.
-
-The listing pass a load runs on a row that has a window (every 16th generation, a check that met an object, a caller
-that asks for a listing) deletes every generation below the pointer that the row does not name, whether the row
-names it as the publish wrote it or as it reads after the listing (a load that published meanwhile keeps its own window),
-and re-proves before each delete that the row still has a window and still does not name the generation. Where it cannot
-prove a delete it stops, and the load returns. A pass that keeps by a count (a `keep` above 64, or a first load over a row
-with no usable ledger) keeps `keep` of the generations it finds. Where the row's ledger is usable, that is the ledger's
-own most recently current names below the pointer first, up to 127 of them and the ones that are there, then the newest
-others by number, `keep` in all; the generation the load superseded is the ledger's newest name below the pointer, so it
-comes first, and one whose object has gone does not count, so the window still holds `keep`. A name the ledger holds
-only for a lease is older than that span, takes no place in it, and is spared beside it. Before each delete the pass
-reads the row again and spares every name the row knows then, which a publish or a rollback that landed since can have
-added. A pass that protects what the row names (a number the listing chose, or every sixteenth generation) counts as well
-when the generation the load superseded is not in its listing. Where the row has no usable ledger, it keeps the one the load superseded first and then the newest by number, the
-window its publish wrote. It puts the superseded generation first only while the lower of its two reads of the pointer,
-the one before its listing and the one after, is the load's own generation. Otherwise another writer moved the pointer
-before the pass first read it, or a rollback lowered it by the second read, and the generation that pointer superseded is
-not one this load knows, so the window is the newest by number. A publish that lands after the first read, or a rollback
-down and forward again to the load's generation, leaves the superseded generation first. Whatever it keeps, every
-generation it deletes is below that lower pointer. It writes nothing: the publish it follows wrote the window, so it
-moves the row's token once less than a pass that recorded its result in a write of its own.
-
-**A lease on a pinned generation is read from the row a collection already holds.** A load's collection, by name or by
-listing, spares a generation that a live lease in the row names, and goes on to the next: the by-name pass reads the row
-before each delete and the listing pass re-proves it, so a lease that lands while the pass runs is seen at the next name,
-and one that lands in the round trip between that read and the delete is not. The `keep` window is chosen without
-looking at leases. A leased generation it leaves out takes no place in it, and the record of the window leaves it out;
-one it holds anyway, such as the generation the load superseded, takes its place there as any other would. The
-collection that runs for an erasure, a shred, a drop and a retention expiry does not read leases at all. A lease is
-written by one compare-and-swap on the row, so it is one more writer of the row, but never one that refuses the others:
-see the next paragraph. A load's publish drops the leases that have ended from the row in its own write, at no request
-of its own. A load with no clock (`deps.clock` absent, which the store never is) cannot tell a live lease from an ended
-one, so its collection reads none and its publish prunes none.
-
-**A lease write does not refuse a writer fenced on the row's token.** Invariant 1's fence stays: a load, an erasure
-rewrite and a rollback publish only against the row they read. But readers write a segment's leases, in numbers no
-operator controls, and each write moves the token. So a writer that finds the token moved re-reads the row, and when
-it differs from the one the writer read only in its leases (the same incarnation, and every other field equal, the
-update time and the token aside), it waits, reads the row again, and goes on against that row, without writing its
-object again and without deriving its content again. The wait is a random time of up to 25 ms, growing with each retry
-to up to 400 ms, taken on the store's clock; a writer given no clock `sleep` retries without waiting, and one given no
-`rng` waits the whole bound. A difference in anything else, the pointer, the kept window, the summary, a retention
-policy, the key wrappings, the status or the row's `pointerId` (another writer named the pointer, even at the value it
-had), refuses. This covers a load's publish, an erasure rewrite's publish, an erasure's renewal of
-the row and the re-proof before each delete above the pointer, a rollback's swap and its undo, a retention write, and
-a shred or a drop, which re-read the row on every attempt and do not count a lost race to a lease write. Each waits
-out at most 136 such changes (a take and a release by each of the 64 holders a row can hold, and a few more) and then
-reports what it would have: `superseded`, or `WriteConflictError`. The rule is what lets an erasure, a shred, a drop
-and a retention write win over leases that readers write without limit.
-
-A segment can be purged and re-created while a paginated listing is in flight, so both branches re-read the registry
-row afterwards and reconcile with it:
-
-- On a tombstone, the row must still be the same row, compared by its **token**. A generation number is not an
-  identity, and a re-created name can wear the very `currentGen` the tombstone held.
-- On the ordinary branch, the cutoff becomes the **lower** of the two pointers. A load numbers its generation from the
-  pointer and what is in the bucket, so numbering restarts at 0 once a row is purged and the bucket emptied. A re-created name then wears a lower pointer than the one read before the listing, and deleting
-  "everything below it" would take the new incarnation's live object. A publish landing mid-listing moves the pointer
-  forward and so changes nothing, which is what keeps routine collection working on a busy segment.
-
-The row is re-proved before **every** delete, not once after the listing, because the deletes are one round trip each.
-If the segment changed underneath the pass, a collection that is not a load's throws `WriteConflictError`; re-run it, and
-note that a refusal part-way through may already have deleted objects it will now never report. A load's own pass stops
-instead and returns what it deleted. A re-proof that finds the pointer on a generation the pass already deleted is not a
-race it won, on either pass, and throws `NotFoundError` ([below](#a-rollback-that-races-a-collection)). One more consequence of the reconcile:
-`keep` counts distinct generations, not listing entries, so a listing that enumerates the same generation twice cannot
-eat the grace window.
-
-**A list is not a receipt, so verify the bucket.** A collection pass that returns an empty list may have found nothing
-to collect, and one that returns a name may have been beaten to it by a concurrent collector, which is the outcome and
-not a failure. A caller that needs a receipt, as the erasure rewrite does, therefore checks that the generation is gone
-from the bucket, not that it is a member of the returned list. A by-name pass's list is no receipt either, since it
-names the generation it asked to delete whether or not it was there.
-
-**`g < currentGen` is a safe bound only against a pointer read after the listing.** A pointer read before it can be
-higher than the one a purge and re-creation or a rollback leaves behind, which is why the ordinary branch above takes
-the lower of the two.
+A load [takes the next generation number itself](correctness.md#numbering-is-the-loads), [writes its object first, and
+only once the object is durable moves the pointer](correctness.md#publish-is-forward-only), by a compare-and-swap that
+never moves it backwards and [is fenced on the row the load read](correctness.md#which-fence). So [a crash never moves
+the pointer](correctness.md#crash-never-moves-the-pointer), [a rerun is a newer identical generation, and of two loads
+racing on one segment at most one lands](correctness.md#publish-is-forward-only). A load that dies between its write and
+its publish leaves an orphan, which [a later load's collection removes](correctness.md#orphan-collected-later). A load's
+collection [deletes only below the pointer on an active segment, keeps the window the row
+records](correctness.md#what-collection-does), [spares a generation a live lease
+holds](correctness.md#lease-read-from-the-row), and [re-proves the row before every
+delete](correctness.md#collection-re-proves-the-row). The whole mechanism is in [How a load stays
+correct](correctness.md#how-a-load-stays-correct).
 
 ### A rollback that races a collection
 
-Every loop that deletes generations reads the segment's row just before each delete. A rollback that is held to the
-row's record of its generations (`knownGens`) is kept out of all of them:
-
-- a load's collection by name removes the generations it deletes from the record in its publish, before it deletes
-  anything, so a rollback onto one is refused as unknown, or, when it read the row before that publish, loses its swap
-  with `WriteConflictError`;
-- a load's pass that keeps by count never deletes a generation the row names when it re-reads the row;
-- a refused load's own object is in no record, so it is not a target;
-- an erasure's rewrite leaves only itself in the record, before it collects, and an erasure that rewrites nothing takes
-  each generation it will delete out of the record in a write made before its first delete.
-
-What is left is a rollback that is not held to the record: `allowUnknown`, or a target below the pointer on a row with no
-usable record or below a full record's bound. It can meet a deleter and land on the very generation being deleted, inside
-the round trip that remains between the read of the row and the delete:
-
-```
-deleting call        reads the row: g may go ──────── round trip ──────────────────▶ deletes g
-rollbackSegment(g)         reads g's footer: g is there │ moves the pointer onto g │ reads g's footer: g is there
-                                                                                        └▶ the row names g, and g is gone
-```
-
-The rollback reads the target's footer after it moves the pointer, so a delete that lands before that check is caught
-there: the rollback puts the pointer back and throws `NotFoundError`. A delete that lands after it is not, and the
-rollback reports success over an object that is gone. Below the pointer that is a rollback onto a generation a
-collection is taking; above it, a rollback onto an erasure's holder or a refused load's own object.
-
-**An erasure takes what it will delete out of the row's ledger first.** Before its first delete, in one write after its
-search, it removes from the row's ledger of known generations each holder it will delete by name and every name below the
-pointer that its collection will delete ([what the write is, and its races](erasure.md#how-it-stays-correct)). Its
-collections then spare every generation the row names when they read the row before a delete, so they spare what a load
-or a rollback has made known since; the call takes such a name out of the ledger again, below the generation it found
-current, before it deletes it, so a generation the call deletes is one the row no longer names.
-
-**Nothing can restore a deleted object, so the deleting call detects it.** Every read of the row it makes after a
-delete, and one more read after its last delete when nothing read the row since, is held to what it deleted. A row of
-the same incarnation whose pointer names one of those generations, with no object under that number, is the state: one
-zero-byte read of the object decides that last part, and it is made only when the row names a deleted number, because a
-number can be taken again (after a rollback below it, a load can number it afresh and publish, and then the object is
-there and nothing is wrong). On a storage driver that ignores a delete's condition, an erasure's stale delete can remove
-a load's object published under a number taken again; the same read reports that too. A tombstone's collection makes no
-such read: no rollback moves a `destroyed` row's pointer. One delete is not held to this: a refused erasure rewrite's
-delete of the object above the winner's pointer whose footer matches its rewrite, made after it renews the row, which a rollback onto that object in
-the round trip between the renewal and the delete leaves named by the pointer, with nothing reported;
-`checkConsistency()` finds it.
-
-**It gives the rollback's own check time to finish.** The more common order is the other one: the rollback's check runs
-after the delete, finds the object gone and puts the pointer back, and the deleting call's read lands between the move
-and the undo. A rollback client no nearer the store than the deleting call is always in that order:
-
-```
-deleting call       reads: g may go → deletes g → reads: names g, g is gone → reads again: the pointer is back
-rollbackSegment(g)    moves the pointer onto g ──→ reads g's footer: g is gone ──→ puts the pointer back
-```
-
-So a read that finds the pointer on a deleted generation with no object under it is not yet the answer. The call
-reads the row again at once and, on a store (which always has a clock), again after waits of 250, 500 and 1,000 ms,
-1.75 s in all, and it reports the state only when every one of those reads still names a deleted generation that is
-missing. A rollback's check is one footer read and one
-compare-and-swap, two round trips, so the waits cover a rollback client a few hundred milliseconds further
-from the store than the deleting call. A caller of the core functions that passes no clock gets only the read at once.
-A rollback whose undo takes longer than that can still be reported while it is undoing, which is why the message says
-to look before acting. A rollback whose swap got no answer is one: it puts the pointer back only after its own request
-timeout and a read of the row, often longer than the 1.75 s the deleting call waits.
-
-What the caller sees is `NotFoundError` naming the generation, in place of the answer it would have given:
-
-| The delete | The message says | Already sent |
-|---|---|---|
-| a load's collection, after its publish landed | the load took effect at its generation, and its collection deleted the one the pointer named | `segment.publish` |
-| a refused load's delete of its own object | the load was refused, naming the refusal, and published nothing | `segment.load-refused` for a refusal the load answers (a guard's, or a publish that answered `false`); nothing for one its publish raised as a `ValidationError` or `KeyUnavailableError`, whose name and message it carries |
-| the erasure's collection, after its rewrite published | an erasure deleted the generation | `segment.rewrite` |
-| the erasure's deletes when it rewrote nothing | an erasure deleted the generation | `segment.collect` when nothing left in the bucket holds the id; nothing when a holder is left |
-
-**What to do.** Look before you act: `store.generations(ref)` lists what the bucket holds and marks the current
-generation, and `checkConsistency()` reports the segment as `missing-storage-generation` while its pointer names a
-missing object. Act only if the pointer still names one; a rollback that found its target gone has put the pointer back
-itself, and the segment needs nothing: a rollback then would undo a load that took effect. While the pointer does name
-a missing object, every read that opens the segment's current generation fails: roll back to a generation the bucket
-holds (a target the row does not know needs `allowUnknown`), or load the segment again, which moves the pointer onto the load's own
-new generation. The erasure also needs a re-run, as its ledger entry says
-([reading the ledger](erasure.md#reading-the-ledger)).
-
-**What it costs.** One registry read after a loop's last delete, when no read followed it, and none for a loop that
-deleted nothing: a steady load makes one more GET than it would without it. On S3 a load that deletes by name costs
-$12.00 per million at the default prices, for 2 PUT-class requests, 5 GET-class and a delete
-([the cost guide](cost.md#what-each-term-counts)). The rest is made only when a read finds the row naming a deleted
-number, which a call where nothing raced never sees: one zero-byte read of that object, and when it is gone, up to four
-more reads of the row over the waits above, each followed by a zero-byte read while the row still names a deleted
-number.
-
-**What it does not do.** It detects; it repairs nothing, and the rollback that moved the pointer is not undone. The
-argument that it sees every such landing rests on a store that is consistent for a read after a write, as every
-shipped backend is: a delete that lands before the rollback's check is seen by the rollback, and one that lands after
-it can finish only after the rollback's move, so the call's next read of the row sees the move.
+[Every loop that deletes generations reads the segment's row just before each delete, and a rollback held to the row's
+`knownGens` is kept out of all of them](correctness.md#every-delete-reads-the-row). One that is not (`allowUnknown`, or
+a target the pointer alone decides) can land on a generation in the round trip between that read and the delete. The
+deleting call then [finds the pointer on a generation it deleted](correctness.md#deleting-call-detects) and, [once its
+reads of the row over the next 1.75 s all still find it there](correctness.md#rollback-check-gets-time), throws
+`NotFoundError` naming it rather than answer; [it repairs nothing](correctness.md#rollback-race-limits). One delete is
+not held to this, [a refused erasure rewrite's delete of its own object](correctness.md#deleting-call-detects), which
+only `checkConsistency()` finds. [Look with `store.generations(ref)` or `checkConsistency()` before
+acting](correctness.md#rollback-race-what-to-do): [a rollback that races a
+collection](correctness.md#a-rollback-that-races-a-collection) says what each delete reports, what to do, and what the
+check costs.

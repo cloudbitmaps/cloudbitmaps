@@ -3,7 +3,7 @@ import { DEFAULT_MAX_SCAN_SEGMENTS, drainRegistry } from '@/core/registry-scan';
 import type { IRegistryDriver, RegistryRecord } from '@/core/ports';
 import { FULL_STRENGTH, heavy } from '../helpers/strength';
 
-// `eraseNamespace` lists its namespace resident and then destroys each segment, irreversibly. Its listing is held
+// `eraseNamespace` lists its namespace resident and then destroys each segment's key. Its listing is held
 // to the same ceiling as every other fleet scan, and the refusal has to come before the first destroy: a namespace
 // that is too large is refused whole, never erased part-way.
 
@@ -69,6 +69,14 @@ describe('eraseNamespace bounds its registry scan', () => {
     ).rejects.toBeInstanceOf(BudgetExceededError);
     // `allowCleartext` makes every one of them destroyable, so an erase that had started would show here.
     expect(await statuses(registry)).toEqual(Array(6).fill('active'));
+  });
+
+  it('refuses a null ceiling before listing anything, as it does any malformed one', async () => {
+    const reg = listingOf(3);
+    await expect(
+      eraseNamespace(NS, reg, { confirmNamespace: NS, maxScanSegments: null as unknown as number }),
+    ).rejects.toThrow(/maxScanSegments/);
+    expect(reg.yielded()).toBe(0);
   });
 
   it('abandons the listing at the ceiling, and never reads or writes a row', async () => {

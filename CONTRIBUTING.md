@@ -18,6 +18,13 @@ Every change must pass these locally, and CI runs each of them on every pull req
 
 - `pnpm lint` · `pnpm lint:arch` · `pnpm format:check` · `pnpm typecheck` · `pnpm test` · `pnpm build` ·
   `pnpm api:surface:check` · `pnpm smoke`
+- `pnpm lint` also runs the function-length gate (`pnpm lint:fn-length`, `scripts/function-length.cjs`): no function in
+  `packages/*/src` may be over 100 code lines (blank lines and comment-only lines are not counted), and the ones that
+  already were are listed with their sizes in `scripts/function-length-baseline.json`, a ratchet that can only go
+  down. It fails on a new function over the limit, on a baselined one that grew, and on one that shrank while its
+  entry stayed: after you shorten one, run `pnpm lint:fn-length --update` to lower or drop its entry and commit the
+  result. It never records growth. A function that has a new name or place is re-keyed with `pnpm lint:fn-length --update --rename '<oldKey>' '<newKey>'` (the failure message prints the command); that step trusts whoever runs it, so review a changed key in `scripts/function-length-baseline.json` like code, and the command prints each re-key it makes. The script's header states what it cannot see (a rename changes a function's
+  identity, lines are counted rather than complexity, `tests/` and `scripts/` are not checked).
 - `pnpm test:integration` — against the docker-compose backends (MinIO, fake-gcs-server,
   Azurite) — no real cloud account needed. Locally it needs Docker with the backends started first
   (`docker compose up -d`, as [`tests/README.md`](tests/README.md) says), and a change that touches a driver runs it
@@ -30,13 +37,18 @@ Every change must pass these locally, and CI runs each of them on every pull req
   directions.
 - `pnpm smoke` loads **every** built package through its own `exports` map under both ESM and `require()` —
   the entry list is derived from each manifest, so a declared entry that does not load fails the build. It checks
-  that core's error predicates classify an error the built `@cloudbitmaps/s3` throws, and that the store takes a
-  backend that package builds, so the predicates are wired across a real package boundary; and it asserts that
+  that `errorKind`, from the flavor and from driver-kit, classifies an error the built `@cloudbitmaps/s3` throws, and that the store takes a
+  backend that package builds, so the classifier is wired across a real package boundary; and it asserts that
   core, the flavor and the S3 package share **one** copy of core — every package leaves `@cloudbitmaps/core`
   external, so `instanceof` holds across them and a regression to a bundled copy would break it silently. Both
   halves are the class of bug the source-graph tests structurally cannot see. It cannot see whether the brands are
   registered `Symbol.for`s, since with one shared copy of core a plain `Symbol` passes too; that is
-  [`tests/core/error-predicates.test.ts`](tests/core/error-predicates.test.ts)'s to prove.
+  [`tests/core/error-kind.test.ts`](tests/core/error-kind.test.ts)'s to prove. It also compiles, against the built
+  packages under NodeNext, Bundler and Node10 resolution, every import from a workspace package on the README, the
+  guides, the package READMEs and the site, so a sample cannot import a name its package does not export, and fails
+  on a line that starts such an import and does not parse; the API reference's block of derived port types, each
+  alias held to the port it names; and the typed fixture
+  [`tests/smoke/typed-surface.ts`](tests/smoke/typed-surface.ts), which names every type the flavor exports.
 
 - `pnpm api:surface:check` (after `pnpm build`) guards **signatures**, which the API reference's name check does not.
   `scripts/api-surface.cjs` reads the declarations the build emitted for every public entry point and compares one line
@@ -44,18 +56,55 @@ Every change must pass these locally, and CI runs each of them on every pull req
   them, with the snapshot committed in [`api-surface/`](api-surface/README.md). A change you meant to make regenerates
   it with `pnpm api:surface` (it builds first), and the snapshot diff in your pull request is what a reviewer reads.
   On a pull request the `api-surface-base` workflow also runs `node scripts/api-surface.cjs --against origin/<base>`,
-  with no build: an entry the base branch lists that is **removed or changed** (a parameter rename included) fails unless
-  `api-surface/allowed.json` names it with a reason in a row this change adds; a row the base already has, with the same
-  reason, excuses nothing. That is a public-contract change: it needs the maintainer's agreement before you build it. A new export, a new
-  class member, an optional member of an interface or object type, and any member of a type that is itself new are
-  additions and pass. A **required** member (a property or method without `?`, or an index, call or construct signature)
-  added to an interface or object type the base already has is a change, because it breaks everyone who implements or
-  builds that type: it fails with "a required member added to an existing interface" unless a row excuses it. An empty
-  allowlist is the normal state. What it does not see: a change in behaviour behind an
-  unchanged signature (that is for tests); an overload appended after the last one (it reads as an addition); a type
-  from outside the workspace, beyond its name in the signature; a member added to a class, abstract or not, which
-  binds a subclass; and, after a TypeScript upgrade that changes how
-  declarations print, it needs one `--write`.
+  with no build: an entry that is **removed, changed or added** against the base branch's snapshot (a parameter rename
+  included) fails unless `api-surface/allowed.json` names it with a reason in a row this change adds; a row the base
+  already has, with the same reason, excuses nothing. A removal or a change is a public-contract change and an addition
+  is a new promise: each needs the maintainer's agreement before you build it. An addition (a new export, a new member,
+  optional ones included, or a new type with its members, which one `Name*` row covers; the row stops where the name
+  ends, so it never covers `NameOptions`) fails with "a new public entry; add a reason row". A new `(referenced)` key,
+  a public signature that starts naming a type no entry exports, which a caller can reach but cannot import, fails with
+  "… export it, or add a reason row": export the type, or say in the row why it stays unexported. A **required**
+  member (a property or method without `?`, or an index, call or construct signature) added to an interface or object
+  type the base already has fails with "a required member added to an existing interface", because it breaks everyone
+  who implements or builds that type. A class that declares no constructor is recorded with the one it inherits, or
+  with `constructor();` when its chain declares none, and a private constructor is recorded as declared, so declaring
+  one of another shape, a private one included, reads as a change. An empty allowlist is the normal state. A package
+  can list an entry in `cloudbitmaps.internalEntries` in its `package.json`:
+  that entry is outside the stability promise (today, `@cloudbitmaps/core`'s main entry and
+  `@cloudbitmaps/core/node`). It is not in `surface.json`,
+  a type only it exported is recorded as `(referenced)` when a public signature names it, and its own lines are in
+  `api-surface/internal.json`, which `--check` keeps current so a change to it shows in a diff. Making an entry
+  internal is itself a change the gate asks for: a row `{"entry": "<specifier> (internal)", "reason": …}`. Because
+  all six packages publish at one version and pin each other exactly (`workspace:*`), **core's main entry and `/node` may change
+  freely between releases**: each package resolves the exact core it was built with, so a flavor never meets an internal entry other than its own, and the release reviewer still reads the
+  `api-surface/internal.json` diff. Its known limits, the ones the
+  [api-surface README](api-surface/README.md) lists:
+
+  - A change in behaviour behind an unchanged signature: that is for tests.
+  - A type from outside the workspace: it is known by its name in the signatures that use it.
+  - Private members: they are not public and are not recorded, except a private constructor.
+  - An overload appended after the last: overloads are compared in declared order, so it reads as an addition rather
+    than a change (it still needs a row).
+  - A member added to a class, abstract or not: it reads as a new entry, not as a required member, though an abstract
+    one binds a subclass (it still needs a row).
+  - A parameter rename: it reads as a change, and needs a row.
+  - A constructor declared outside the workspace (`extends Error`) or on a base that is not a class: it is not recorded,
+    so declaring one reads as an addition. A class whose chain reaches a dependency that declares none is recorded with
+    `constructor();`.
+  - A generic base: an inherited constructor prints as its base declares it, type parameters included, so a class
+    extending `Base<string>` that then declares the same constructor with the type filled in reads as a change.
+  - A base that is an intersection with a second construct signature (`typeof Root & (new (k: number) => Root)`): only
+    the class's constructor is recorded; the base's own line carries the whole type, so a change to it is still seen.
+  - A class merged with an interface of the same name: the gate stops with `two entries for <key>` rather than record
+    it; give the two different names.
+  - A class merged with a namespace of the same name: the gate stops with `<key>.prototype has no declaration`; give the
+    two different names.
+  - A type the snapshot tells apart by file (a name taken twice in one package, recorded with its path after the name):
+    it is not followed between its exported and `(referenced)` keys, so such a move reads as a removal, a change or an
+    addition, and needs a row.
+  - A type of a newly internal entry is followed by its name, so another type of the same name that another entry of the
+    package newly exports is compared with it, which reads as a change: rename the collision.
+  - A TypeScript upgrade that changes how declarations print: it needs one `pnpm api:surface`.
 
 CI runs more than these. Its `build & test` job also holds the site and the benchmark pages to their sources
 (`site:replay:check`, `bench:scale:check`, `site:figures`, `site-classes.py`, `site-links.py`, `bench:sizing:check`,
@@ -75,9 +124,13 @@ before changing one of the heavy tests or the code under it. [`tests/README.md`]
 them and their sizes.
 
 A fresh clone must pass `install → lint → lint:arch → format:check → typecheck → test → build → smoke` with
-**no manual setup** (Node ≥22.12, the floor the packages declare — `.nvmrc` pins the major, 22, and the dev tools
-want a current 22: lint-staged, which the pre-commit hook runs, declares 22.22.1 or later — and pnpm 9; Docker only
-for `test:integration`).
+**no manual setup** (Node ≥22.12, the floor the packages declare — `.nvmrc` pins the major, 22, and the dev tools want a
+current 22: lint-staged, which the pre-commit hook runs, declares 22.22.1 or later — and pnpm 10, the version
+`package.json` pins. pnpm 11 and later refuse to run against that pin unless told to ignore it; run that way, they stop
+reading the `pnpm` block of `package.json`, where the overrides and the install-script allowance live, and when they
+manage their own version they write a `pnpm-lock.yaml` of two YAML documents, which GitHub's dependency graph and
+Dependabot read as having no dependencies. `tests/ci/pnpm-config.test.ts` fails on the pin and on such a lockfile.
+Docker only for `test:integration`).
 Every command runs from the **repo root** — it is a pnpm workspace, and the root scripts cover all six packages.
 
 ## Repo layout (a pnpm workspace of six packages)
@@ -87,27 +140,30 @@ The `@cloudbitmaps` family is six packages, so this repo is a workspace
 
 | Path | Package | Holds |
 |---|---|---|
-| `packages/core/src/` | **`@cloudbitmaps/core`** (zero runtime deps, no cloud SDK) | the codec-agnostic `SegmentEngine` + the `CodecInterface` seam, the driver ports, the in-memory and local-filesystem drivers, the `.crbm` format, the load/publish write path, generation GC, erasure, crypto, registry, consistency, budget, eject — plus `driver-kit`, the declared contract a driver package builds against |
+| `packages/core/src/` | **`@cloudbitmaps/core`** (zero runtime deps, no cloud SDK) | the codec-agnostic `SegmentEngine` + the `CodecInterface` seam, the driver ports, the in-memory and local-filesystem drivers (exported from `@cloudbitmaps/core/node`, the internal subpath for what needs a Node builtin), the `.crbm` format, the load/publish write path, generation GC, erasure, crypto, registry, consistency, budget, eject — plus `driver-kit`, the declared contract a driver package builds against |
 | `packages/roaring/src/` | **`@cloudbitmaps/roaring`** (depends on core) | the flavor: the roaring codec (internal, not exported), the `CloudRoaring` facade, the `export-segments` CLI, and the test-only conformance SDK |
-| `packages/{s3,gcs,azure-blob}/src/` | **`@cloudbitmaps/{s3,gcs,azure-blob}`** (depend on core + their SDK) | one package per storage **service**, each a real dependency on its own SDK. They build against `@cloudbitmaps/core/driver-kit` and nothing else of ours — never a flavor, never a sibling |
-| `packages/tools/src/` | **`@cloudbitmaps/tools`** (depends on core; no third-party dependency) | offline tools that need nothing internal from a store: the cost model (`estimateCost`, `groundedReport`, the price lists). It imports `@cloudbitmaps/core`'s public main entry alone, and keeps its own copies of the few store figures it prices, which a test holds equal to core's |
+| `packages/{s3,gcs,azure-blob}/src/` | **`@cloudbitmaps/{s3,gcs,azure-blob}`** (depend on core + their SDK) | one package per storage **service**, each a real dependency on its own SDK. They build against `@cloudbitmaps/core/driver-kit`, and from core's main entry the S3 and GCS drivers take only the types `Clock` and `Rng`, type-only imports the build erases — never a flavor, never a sibling |
+| `packages/tools/src/` | **`@cloudbitmaps/tools`** (depends on core; no third-party dependency) | offline tools that need nothing internal from a store: the cost model (`estimateCost`, `groundedReport`, the price lists). It imports `@cloudbitmaps/core`'s main entry alone, and keeps its own copies of the few store figures it prices, which a test holds equal to core's |
 | `tests/` (repo root) | — | **all** tests, deliberately *not* per package: many drive the facade and core internals together, so the `@/…` alias is remapped onto the packages (`@/index` → the facade, `@/roaring-codec` → the codec, `@/s3/*` → the S3 driver package, `@/*` → core) in `vitest.config.ts` + the root `tsconfig.json`. [`tests/README.md`](tests/README.md) maps each directory and every documentation gate |
 | `bench/` · `fuzz/` · `scripts/` · `site/` · `docs/` | — | the benchmarks ([`bench/README.md`](bench/README.md)), fuzz targets ([`fuzz/README.md`](fuzz/README.md)), the build, release and gate scripts ([`scripts/README.md`](scripts/README.md)), the static site ([`site/README.md`](site/README.md)), and the docs trees below |
 
 A user installs **two packages** — a flavor (`@cloudbitmaps/roaring`) and the storage they have
-(`@cloudbitmaps/s3`, `/gcs` or `/azure-blob`); core arrives as a dependency of both and is never installed
-directly. `@cloudbitmaps/tools` is a third, for whoever prices a store, and needs neither a flavor nor a driver package. The dependency arrow is one-way — `pnpm lint` fails if core imports a flavor or a driver package, if
-core or the flavor names a cloud SDK, or if `core/` reaches a driver impl, and `pnpm smoke` fails if a built main
-entry outside a driver package names an SDK or a driver package. `pnpm lint` also fails if `@cloudbitmaps/tools` imports anything of
-core's but its public main entry (a subpath, a path into core's source, the `@/` alias), a flavor, a driver package, a
+(`@cloudbitmaps/s3`, `/gcs` or `/azure-blob`); core arrives as a dependency of both, and is
+installed directly only to name a driver port's type from `@cloudbitmaps/core/driver-kit`
+([the storage interfaces](docs/guide/api-reference.md#the-storage-interfaces-used-to-type-storage--registry)). `@cloudbitmaps/tools` is a third, for whoever prices a store, and needs neither a flavor nor a driver package. The dependency arrow is one-way — `pnpm lint` fails if core imports a flavor or a driver package, if
+core or the flavor names a cloud SDK, or if `core/` reaches a driver impl, and `pnpm smoke` fails if a built entry
+(every `exports` entry) outside a driver package names an SDK or a driver package. `pnpm lint` also fails if `@cloudbitmaps/tools` imports anything of
+core's but its main entry (a subpath, a path into core's source, the `@/` alias), a flavor, a driver package, a
 cloud SDK or a node builtin. `pnpm lint:arch` proves each of those lint rules fires.
 
 `core/` is also **runtime**-agnostic: `pnpm lint` fails on any `node:*` import under `packages/core/src/core` (a dynamic `import()` is refused there
 whatever its source), and
 on the `fetch` and `crypto` globals there, and on the global object that would reach them (`globalThis`, `self`,
-`window`, `global`) and on `eval` and the `Function` constructor, so the seam stays loadable where no node builtin exists (a V8 isolate — Workers, Deno Deploy). Randomness, time and I/O reach it through injected seams — `Clock`, `Rng`, `BlobReader`, the
+`window`, `global`) and on `eval` and the `Function` constructor, so the seam stays loadable where no node builtin exists (a V8 isolate — Workers, Deno Deploy). `pnpm smoke` fails if a built entry of core other than `/node`, or
+`@cloudbitmaps/tools`, reaches a `node:*` specifier or does not load in a context without Node's builtins. Randomness, time and I/O reach it through injected seams — `Clock`, `Rng`, `BlobReader`, the
 driver ports — which is what makes that enforceable rather than aspirational. **Anything needing a builtin belongs
-in a driver** — either one of the driver packages, or `packages/core/src/drivers/` where the SDK-free memory and local-filesystem drivers live.
+in a driver** — either one of the driver packages, or `packages/core/src/drivers/` where the SDK-free memory and
+local-filesystem drivers live; a driver in core is exported from `@cloudbitmaps/core/node`, never from the main entry.
 
 ## Adding a storage driver package
 
@@ -244,7 +300,10 @@ order:
    - **testing quality** — are the invariants + edge cases actually covered? property/oracle adequacy,
      determinism, no flaky/slow tests,
    - **docs & spec fidelity** — does the code match its own doc-comments and the
-     [hard invariants](AGENTS.md#hard-correctness-invariants)? are the roadmap/guide/changelog current?
+     [hard invariants](AGENTS.md#hard-correctness-invariants)? are the roadmap/guide/changelog current? Run
+     `pnpm docs:ties --changed` and read each summary it lists against each claim beside it: the gate holds that a
+     restatement links its claim, and only this reading holds what it says
+     ([tie a summary to its claim](#tie-a-summary-to-the-claim-it-restates)),
    - **anything else** the domain suggests.
 
    Triage → fix the real ones in the same change, or record them in the PR
@@ -313,6 +372,41 @@ inside the published `.d.ts` and sourcemaps. **CI-enforced** by
 which spell the forms out to define the rule. A shell or Python script is not scanned, so keep ids out of those by
 hand. Ids a reader *can* resolve are fine and stay: the seven hard invariants in
 [`AGENTS.md`](AGENTS.md), a `§` section of a public guide, and a `#123` issue or PR on this repository.
+
+### Tie a summary to the claim it restates
+
+[`docs/guide/correctness.md`](docs/guide/correctness.md) says how each guarantee holds under crashes, races and faults,
+and every other page that states one of those guarantees is a restatement of it. Each claim there opens with an
+anchor of its own, as [a crash never moves the pointer](docs/guide/correctness.md#crash-never-moves-the-pointer) does
+(`<a id="crash-never-moves-the-pointer"></a>**A crash never moves the pointer.**`), a section's opening paragraph
+included, and a page that restates the claim, in short or in its own words, links it from the same paragraph, list
+item or table row, as this one does: `[a crash never moves the pointer](correctness.md#crash-never-moves-the-pointer)`,
+relative in `docs/` and the root pages, and absolute
+(`https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#…`) in a package README, on the
+site and in `llms.txt`. A link to a heading is navigation, not a tie. Each guide keeps one summary of its part of
+`correctness.md`, under `How it stays correct` or the section's own heading: it links its own section's heading once,
+and no other section's, and each claim it restates is linked from its paragraph.
+
+- **A new claim** gets an anchor at its start, with a key no other claim has: lower-case words joined by hyphens that
+  name what the claim says, never a heading's slug. A key is a link target other pages keep, so a reworded claim keeps
+  its key.
+- **An edited claim, or an edited summary**: run `pnpm docs:ties --changed`, read each summary against each claim it
+  lists, and fix what no longer says the same thing. Under each changed claim it also lists the restatements the
+  baseline excuses, which nothing ties yet. On a branch stacked on another pull request's, pass that branch,
+  `pnpm docs:ties --changed --against origin/<its branch>`, or the list holds that pull request's changes too. The
+  adversarial review's docs-fidelity lens reads the same list.
+- **A failure names a claim**: link it only if the claim states what your sentence says. A run of copied words can
+  come from a claim's neighbour, so the message quotes the run and, where it comes from another claim than the one
+  named, names that one too; a tie to either passes. If the claim (or, for a run of copied words, neither claim) does
+  not state your sentence, reword it.
+- **CI-enforced** by [`tests/docs/summary-ties.test.ts`](tests/docs/summary-ties.test.ts), and `pnpm docs:ties` runs the
+  same check by hand: it reads every tracked page, finds a restatement by its claim's signature or by a run of words
+  copied from the claim, and fails on one whose block does not link that claim. The restatements untied when the gate
+  was written are listed in `tests/docs/summary-ties.json`, which only shrinks: editing one of those sentences makes it
+  fail as new, so tie it, and then `pnpm docs:ties --update` drops its row. A restatement that matches no signature
+  passes untied, so a review that finds one adds a signature to [`scripts/summary-ties.cjs`](scripts/summary-ties.cjs),
+  with a real sentence it must match and a real look-alike it must not, and in the same change ties every sentence the
+  new signature matches, since the baseline cannot take a row for them.
 
 ## Code style
 
