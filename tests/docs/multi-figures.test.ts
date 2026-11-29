@@ -18,8 +18,9 @@ import { join } from 'node:path';
  *  - docs/ROADMAP.md: the run id with its anchor, in both of the places the roadmap names the measurement;
  *  - bench/calibration/multi/README.md: each run's row (found by its run id): date, version, harness, the floor,
  *    the requests and the bill;
- *  - CHANGELOG.md [Unreleased]: the entry on the first run: run id, version, the requests, the bill, the bound, the
- *    fastest and slowest median `intersect` and the bytes read of the two objects' sets it names.
+ *  - CHANGELOG.md: the entry that names the latest run (each run adds one, newest first): run id, version, the requests,
+ *    the bill, the bound, the fastest and slowest median `intersect` and the bytes read of the two objects' sets it names.
+ * What a later run must update, and in which files, is in bench/calibration/multi/README.md, "A later run".
  * Numbers are matched whole: no digit, comma or point beside them, so 118.80 does not satisfy 18.80.
  *
  * KNOWN LIMITS. It reads figures, not the sentences around them: the prose about what was not measured, and the
@@ -147,7 +148,10 @@ const COUNT_UNITS = ' (?:GET-class|PUT-class|bytes)';
 
 describe('the multi suite figures', () => {
   it('takes the latest run by when it started, and finds its section on the benchmarks page', () => {
-    expect(runs.length).toBeGreaterThanOrEqual(1);
+    expect(
+      runs.length,
+      'bench/calibration/multi/ holds no finished run file',
+    ).toBeGreaterThanOrEqual(1);
     expect(
       section(latest),
       'docs/benchmarks.md has no section headed with the latest run id',
@@ -199,10 +203,10 @@ describe('the multi suite figures', () => {
         `$${projectedUSD(e)}`,
         `#the-multi-operand-suite--run-${e.runId}`,
       ];
-      const slowest = [...p.multiIntersect.shapes].sort((a, b) => a.p50ms - b.p50ms);
+      const byMedian = [...p.multiIntersect.shapes].sort((a, b) => a.p50ms - b.p50ms);
       need.push(
-        `${ms(slowest[0]!.p50ms)} ms (\`${slowest[0]!.shape}\`)`,
-        `${ms(slowest[slowest.length - 1]!.p50ms)} ms (\`${slowest[slowest.length - 1]!.shape}\`)`,
+        `${ms(byMedian[0]!.p50ms)} ms (\`${byMedian[0]!.shape}\`)`,
+        `${ms(byMedian[byMedian.length - 1]!.p50ms)} ms (\`${byMedian[byMedian.length - 1]!.shape}\`)`,
         `${ms(Math.min(...p.multiIntersect.shapes.map((s) => s.p99ms)))} to ${ms(Math.max(...p.multiIntersect.shapes.map((s) => s.p99ms)))} ms`,
       );
       const missing = lacking(row!, need);
@@ -215,12 +219,20 @@ describe('the multi suite figures', () => {
     }
   });
 
-  it("the changelog's entry on the first run holds the run's figures", () => {
+  it("the changelog's entry on the latest run holds the run's figures", () => {
     const log = flat('CHANGELOG.md');
-    const at = log.indexOf('**The multi suite has run on S3');
-    expect(at, 'CHANGELOG.md has no entry on the multi suite run').toBeGreaterThanOrEqual(0);
-    const stop = log.indexOf(' - **', at + 4);
-    const entry = log.slice(at, stop < 0 ? undefined : stop);
+    const at = log.indexOf(latest.runId);
+    expect(
+      at,
+      `CHANGELOG.md has no entry naming the latest run, ${latest.runId}: each run adds one (bench/calibration/multi/README.md, "A later run")`,
+    ).toBeGreaterThanOrEqual(0);
+    const start = log.lastIndexOf('- **', at);
+    expect(
+      start,
+      `the CHANGELOG line naming ${latest.runId} is not an entry ("- **…")`,
+    ).toBeGreaterThanOrEqual(0);
+    const stop = log.indexOf(' - **', at);
+    const entry = log.slice(start, stop < 0 ? undefined : stop);
     const p = latest.phases;
     const byMedian = [...p.multiIntersect.shapes].sort((a, b) => a.p50ms - b.p50ms);
     const byK = (name: string): Shape => p.multiIntersect.shapes.find((s) => s.shape === name)!;

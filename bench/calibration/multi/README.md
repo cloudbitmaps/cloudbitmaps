@@ -33,3 +33,17 @@ latest run and cannot move them.
 | report · evidence | when, and from where | what it established |
 |---|---|---|
 | no report file · [`2026-11-29-17b36.json`](2026-11-29-17b36.json) | 2026-11-29 (UTC), `us-east-1`, from AWS CloudShell in `us-east-1` (round-trip floor 5.09 ms, so in-region), against the published `0.27.0` packages, harness `c1beb4f3` | The suite's first committed run (an earlier run of 2026-11-19 was not committed, because two of its checksums were written as bare twelve-digit numbers, which the harness now writes grouped), the one [the benchmarks page](../../../docs/benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36) publishes: thirty operands loaded (25 single-part and 5 multipart: 75 PUT-class and 90 GET-class, as expected), then 20 cold `intersect` and 20 cold `intersectCount` reads of each of the seven shapes, **all exact** (**measured**). Both read stages made exactly the expected 0 PUT-class and 2,380 GET-class (**measured**); the whole run made 79 PUT-class and 4,861 GET-class, $0.002339 against a projected upper bound of $0.011360, no discarded sample, not partial. Median `intersect` 100.3 ms (`k5-core5`) to 187.0 ms (`k5-5M`), 99th percentile (the slowest of 20) 133.4 to 256.6 ms (**measured**). Each read's bytes against the k objects' bytes are in the benchmarks page's table. It measured an `intersect` and an `intersectCount`, not a `union` or `andNot` over k operands, run-encoded containers, unequal sizes, or a speed-up over a pairwise fold. |
+
+## A later run
+
+A new run moves the published figures to it. In the same change:
+
+- add its row to the table above, and keep the earlier rows;
+- rename the section of [`docs/benchmarks.md`](../../../docs/benchmarks.md) to ``## The multi-operand suite — run `<run id>` ``
+  and restate its figures from the new file: the page carries one section, for the newest run, and an earlier run keeps
+  only its row here;
+- point both of [`docs/ROADMAP.md`](../../../docs/ROADMAP.md)'s links to the new section's anchor;
+- add an entry to `CHANGELOG.md` `[Unreleased]` that names the new run id with its figures.
+
+`tests/docs/multi-figures.test.ts` holds each of these to the newest file by `startedAt`, and its failure names the one that
+is missing.
