@@ -276,6 +276,12 @@ the XML responses they read.
 `uuid` is deliberately pinned to `^11.1.1` rather than left open: the advisory is fixed at 11.1.1, and an
 unbounded range resolved to 14.x, which is three majors of blast radius for no security benefit.
 
+One development-only advisory has no override: `minimatch`
+([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), moderate, denial of service from a crafted glob
+pattern), reached through `eslint` and `typescript-eslint`. Its fix is `minimatch` 11, which those tools do not accept yet, so
+no override inside their major fits; the glob patterns are this repository's own, so a crafted one needs write access. It
+ends when `eslint` accepts `minimatch` 11. The production gate does not see it, so the accepted-advisories list below stays empty.
+
 **None of these overrides reach consumers.** A `pnpm.overrides` entry applies to *this workspace's* install
 tree and is not part of any published manifest, so an installed `@cloudbitmaps/*` package resolves by the
 ranges its own manifest declares. What a consumer actually gets is counted **per package** — none for
