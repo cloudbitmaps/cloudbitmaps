@@ -13,6 +13,18 @@ so, and so do the module headers in the code.
 
 ### Added
 
+- **The multi suite has run on S3: an `intersect` and an `intersectCount` over three to ten operands, in seven shapes.**
+  This is the suite's first committed run, `2026-11-29-17b36`, from AWS CloudShell in `us-east-1` (round-trip floor 5.09 ms, so in-region) against the published
+  `0.27.0` packages: 20 cold reads of each verb in each shape, every one exact, each stage at exactly the requests the engine
+  was expected to make (0 PUT-class and 2,380 GET-class in each read stage), no discarded sample. The median `intersect` ran
+  from 100.3 ms (k = 5, 5 % core) to 187.0 ms (k = 5 at 5,000,000 ids), and a call read 2,002,139 of the 6,117,098 bytes of
+  its three objects at k = 3 and 6,673,802 of 20,390,329 at k = 10 (**measured**). The run made 79 PUT-class and 4,861 GET-class
+  requests and cost $0.002339, against a projected upper bound of $0.011360. The evidence is
+  `bench/calibration/multi/2026-11-29-17b36.json`, committed unedited; [the benchmarks page](docs/benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36)
+  publishes every shape, and `tests/docs/multi-figures.test.ts` holds its figures to the file. Not measured: a `union` or an
+  `andNot` over k operands, run-encoded containers, unequal sizes, or a speed-up over a pairwise fold. An earlier run of 2026-11-19 was not committed, because two of its checksums were written as bare twelve-digit numbers, which the harness now writes grouped. No library code,
+  package or version changes.
+
 - **A bitmap-api bench pass records a digest of the build it measured.** `bench/bitmap-api.cjs` imports the built
   `packages/roaring/dist` and `packages/core/dist`, which git ignores, so the `head` it recorded could differ from the
   code it timed when it was run by hand over a stale build. A pass now records `environment.built` (a SHA-256 of each
@@ -32,7 +44,7 @@ so, and so do the module headers in the code.
   (derived from the counts; the exact expected requests cost $0.002315), and the ceiling to give is
   `CR_CALIBRATE_MAX_USD=0.02`, 1.76 times the bound. The run will not establish a `union` or `andNot` over k operands, nor a
   speed-up over a pairwise fold. Evidence goes under
-  `bench/calibration/multi/`, with its own gate. The suite has not run on S3, so nothing here is a measurement, and the
+  `bench/calibration/multi/`, with its own gate. Nothing in this entry is a measurement (the suite's first run is the entry above), and the
   other suites' projections, stages, expected counts and evidence are unchanged. No library code, package or version
   changes.
 - **The batch suite can run `materializeMany` at another `publishConcurrency`, and its evidence records what a comparison
