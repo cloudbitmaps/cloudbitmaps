@@ -48,15 +48,19 @@
  *   SCALE_IDS_PER_SEG=256            ids seeded per segment        SCALE_INTERSECT_CHUNKS=2000
  *   SCALE_INTERSECT_DENSITY=1000     ids per 65,536-id chunk       SCALE_INTERSECT_OVERLAP=0.05
  *   SCALE_INJECT=1                   inject into docs/site         SCALE_TASK=inject|check   render or verify only
+ *   SCALE_SETTLE_LOAD=2.5            1-minute load the run waits under before measuring (two readings a minute apart,
+ *                                    after at least 3 minutes)     SCALE_SETTLE_MAX_MIN=30   longest wait, in minutes
  *                                                                  SCALE_TASK=fleet|intersect, SCALE_N (internal)
  */
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
+const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const workFolder = require('./lib/work-folder.cjs');
 const { readTailBytes, tailsRead } = require('./lib/tail-bytes.cjs');
+const { settleOptions, waitForSettledLoad } = require('./lib/load-settle.cjs');
 
 /**
  * The built library, loaded only by the modes that measure. Rendering and checking the table read the committed
@@ -331,6 +335,19 @@ function gitCommit() {
 }
 
 async function parent() {
+  // The build that `pnpm bench:scale` runs first leaves its load on the machine; measuring starts once it has settled.
+  const settle = await waitForSettledLoad({
+    ...settleOptions(process.env),
+    readLoad: () => os.loadavg()[0],
+    now: Date.now,
+    sleep,
+    log: console.log,
+  });
+  console.log(
+    settle.met
+      ? `  load settled: under ${settle.threshold} at two readings a minute apart, after ${Math.round(settle.waitedMs / 1000)} s`
+      : `  load did NOT settle: still ${settle.lastLoad.toFixed(2)} (wanted under ${settle.threshold}) after ${Math.round(settle.waitedMs / 1000)} s; measuring anyway`,
+  );
   const loadStart = os.loadavg();
   const fleets = [];
   for (const n of FLEETS) {
@@ -353,6 +370,14 @@ async function parent() {
       commit: gitCommit(),
       loadavgStart: loadStart.map((n) => round(n, 1)),
       loadavgEnd: os.loadavg().map((n) => round(n, 1)),
+      settle: {
+        met: settle.met,
+        waitedSeconds: Math.round(settle.waitedMs / 1000),
+        thresholdLoad: settle.threshold,
+        minWaitSeconds: settle.minWaitMs / 1000,
+        maxWaitSeconds: settle.maxWaitMs / 1000,
+        lastLoadBeforeStart: round(settle.lastLoad, 1),
+      },
     },
     cap: CAP,
     idsPerSegment: IDS_PER_SEG,
