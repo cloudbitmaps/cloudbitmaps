@@ -703,8 +703,8 @@ raise a floor, never lower one.
 
 `node bench/calibrate-aws.cjs --suite multi` measures an `intersect` over **three to ten operands** on S3, and the
 matching `intersectCount`. It is a suite of its own, so the default, large and batch suites' projections, stages and
-evidence are untouched. It **has not run on S3**: the suite exists, is projected and rehearsed against MinIO, and the
-first run is still to be made, so no figure of it is published.
+evidence are untouched. It has run on S3 once, run `2026-11-29-17b36` from AWS CloudShell in `us-east-1` against the published
+`0.27.0` packages: every read exact and at the expected requests, and [the benchmarks page](../docs/benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36) publishes its figures.
 
 **What a k-way intersect reads.** The engine takes the chunk keys present in *every* operand, starting from the smallest
 key set, and reads each operand at those keys only: per operand a pointer read and a tail read (the index, no payload),
@@ -802,8 +802,8 @@ overlaps beyond 5, 20 and 50 %; k above 10; `union` and `andNot` over k operands
 operand and cannot prune; `andNot` of one include against ten excludes is the default suite's measurement); an
 `intersect` with `exclude`; warm reads; other regions or storage classes; latency across CloudShell sessions. A near-miss
 band of 50 chunks is one shape, not a general claim. The suite shows that the k-way key plan reads only the common chunks
-on S3; it does **not** show a speed-up over a pairwise fold, which would need a stage that runs the folds. Nothing here
-has run on S3 yet, so there is nothing measured to qualify.
+on S3; it does **not** show a speed-up over a pairwise fold, which would need a stage that runs the folds. The one run measured
+the k-way plan alone, so no figure here is a comparison.
 
 ### What it does not measure
 
@@ -811,7 +811,7 @@ The default suite's scope is the three measurements above, on one workload shape
 
 - **The `*Into` verbs and a union at the default suite's size.** The [large suite](#the-large-suite) measures them, on
   operands of a million to ten million ids; the default suite's operands hold 500,000.
-- **Other shapes of combine** — an intersect of more than two operands (the [multi suite](#the-multi-operand-suite) is built to measure it and has not run on S3), or an `andNot` with a different include
+- **Other shapes of combine** — a `union` or an `andNot` over more than two operands (the [multi suite](#the-multi-operand-suite) measures an `intersect` and an `intersectCount` over three to ten, and not these, run-encoded containers or unequal sizes), or an `andNot` with a different include
   operand. This suite measures two operands, and one include operand against ten excluded.
 - **Lambda.** CloudShell is a long-lived shell inside the region; a function's cold start and initialisation are
   a separate figure, which needs a run from inside a function.

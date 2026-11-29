@@ -438,6 +438,54 @@ run's three kept calls made 504 more GET-class requests in all (168 a call) than
 already hold a generation, not the `target` shape and not the `*Into` side. It is one client with 128 sockets and 2 CPUs, one storage
 class in one region, three calls on cold stores, in a session of two runs.
 
+## The multi-operand suite — run `2026-11-29-17b36`
+
+> **Codec:** the TypeScript codec, the one the store uses in the release the run installed (named by the evidence's `packageVersion`).
+>
+> **Measured** against real S3 in `us-east-1` on 2026-11-29 (UTC), from AWS CloudShell in the same region (2 CPUs, a
+> round-trip floor of 5.09 ms to the region, so in-region), through the published `0.27.0` packages. This is the first
+> committed run of the harness's [multi suite](../bench/README.md#the-multi-operand-suite); an earlier run of 2026-11-19 was
+> not committed, because two of its checksums were written as bare twelve-digit numbers, which the harness now writes grouped. The evidence is
+> [`bench/calibration/multi/2026-11-29-17b36.json`](../bench/calibration/multi/2026-11-29-17b36.json). It has no report
+> file; this section and the gate over it (`tests/docs/multi-figures.test.ts`), with the evidence's own gate (`bench/lib/multi-evidence.cjs`), are its record.
+
+**What was run.** Thirty operands loaded through `store.load()` (25 single-part objects and 5 multipart: 75 PUT-class,
+90 GET-class, exactly the expected requests), then, for each of seven shapes, 20 cold `intersect` reads (streamed and
+drained, every id counted and summed) and 20 cold `intersectCount` reads, each on a store that had read nothing. Every one of
+the 280 reads returned exactly the ids the layout holds (**measured**; the stage records nothing for an inexact read), and each made
+the requests the engine was expected to make. No sample was discarded, and the run was not partial.
+
+**Time, and what a read fetched.** Latency is per call, as a median (p50) and a 99th percentile (p99), in milliseconds; with 20 reads a
+shape, the 99th percentile is the slowest read (**measured**). "Bytes read" is the bytes a call fetched in all (pointer, tail
+and range reads), against the bytes of the k stored objects it intersected:
+
+| shape | `intersect` p50 / p99 | `intersectCount` p50 / p99 | median GET-class a call | bytes read, of the objects' bytes |
+| --- | --- | --- | --- | --- |
+| `k3` (3 operands, 1,000,000 ids, 20 % core) | 107.9 / 147.3 | 99.9 / 139.6 | 9 | 2,002,139 of 6,117,098 |
+| `k5` (5 operands, 1,000,000 ids, 20 % core) | 114.2 / 147.1 | 115.8 / 195.0 | 15 | 3,336,901 of 10,195,164 |
+| `k10` (10 operands, 1,000,000 ids, 20 % core) | 166.9 / 222.7 | 160.5 / 216.4 | 30 | 6,673,802 of 20,390,329 |
+| `k5-5M` (5 operands, 5,000,000 ids, 20 % core) | 187.0 / 256.6 | 168.8 / 218.7 | 20 | 11,336,110 of 50,189,064 |
+| `k5-core5` (5 operands, 1,000,000 ids, 5 % core) | 100.3 / 170.6 | 98.3 / 132.4 | 15 | 1,818,908 of 10,195,044 |
+| `k5-core50` (5 operands, 1,000,000 ids, 50 % core) | 154.0 / 192.3 | 148.5 / 194.9 | 15 | 6,372,747 of 10,195,044 |
+| `k5-nearmiss` (5 operands, a 50-chunk band held by all but one) | 111.7 / 133.4 | 113.8 / 141.8 | 15 | 3,336,888 of 3,376,270 |
+
+The requests of a call do not grow with the core: 3 an operand at 1,000,000 ids (a pointer, a tail and one range) in every
+shape, and 4 an operand at 5,000,000 ids, where each operand's core read passes the engine's 1 MiB read cap. The bytes do,
+from 1,818,908 of 10,195,044 at a 5 % core to 6,372,747 at a 50 % core. In the near-miss shape the call reads 3,336,888 of the
+objects' 3,376,270 bytes: its objects are small because they hold only the core and four bands, and the call still reads the core's
+chunks in all five. That is not a comparison with a pairwise fold, which this suite does not run.
+
+**Requests.** Each read stage made exactly 0 PUT-class and 2,380 GET-class requests (**measured**, each equal to the
+expected count). The `multiLoad` stage made 75 PUT-class, 90 GET-class. The whole run, the bucket's own requests included, made
+79 PUT-class and 4,861 GET-class, and the bill at the `aws-us-east-1-ondemand` list prices was 0.002339 USD (`cost` in the file),
+against a projected upper bound of 0.011360 USD (**derived** from the counts before the run).
+
+**What these figures are not.** An `intersect` and an `intersectCount`, in these seven shapes, on stores that had read nothing,
+from one client with 2 CPUs, in one region, 20 reads a shape in one CloudShell session. Not measured: a `union` or an `andNot`
+over k operands, run-encoded containers, operands of unequal sizes, the chunk-skipping ratio at other overlaps than these
+cores, and a speed-up over a pairwise fold (the suite has no stage that runs the folds). The latencies of runs from different
+CloudShell sessions are not comparable, so no difference between a shape's two verbs, or between shapes, is called a speed-up.
+
 ## Counting a combine — counted in memory, and measured on S3
 
 > **Counted**, not measured. These are the requests and bytes the engine makes, taken by running it over the in-memory
@@ -869,7 +917,9 @@ throughput on S3. These are not published yet:
   `publishConcurrency` other than the default 8 and the 64 of one run ([`2026-11-19-86991`](#many-outputs-from-one-call--run-2026-11-19-86991-publishconcurrency-64)), the `target` shape (operands of 3,000,000 ids) and the `*Into` side. The `*Into` verbs and combines on
   operands of about a million, five million and ten million ids are [measured](#large-operands--run-2026-11-03-fbbb8), with
   operands of 1,374 to 1,497 chunks, 20 % shared; operands that are run-encoded, or with other overlaps, are not.
-- **Other combine shapes** — more than two operands, and other overlaps than the sweep's, against a real object store.
+- **Other combine shapes** — an `intersect` and an `intersectCount` over three to ten operands are [measured](#the-multi-operand-suite--run-2026-11-29-17b36)
+  in seven shapes. Not measured: a `union` or an `andNot` over k operands, run-encoded containers, operands of unequal sizes, other
+  overlaps than those shapes' and the sweep's, and a comparison with a pairwise fold, against a real object store.
 - **A steady `store.load()` at another `keep`.** The run above measured `keep: 12`; the requests at a `keep` of 1, or of 64, are counted by the engine and not measured on S3.
 - **GCS and Azure Blob in-region runs** — the run measured S3 only.
 
