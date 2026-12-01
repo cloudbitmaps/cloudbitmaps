@@ -255,7 +255,7 @@ smuggles in a breaking change.
 | forced | reached us via | note |
 | --- | --- | --- |
 | `undici >=6.29.1 <7` | `roaring` (the test oracle, a dev dependency) -> `node-gyp` | |
-| `brace-expansion >=5.0.12 <6` | `eslint` / `typescript-eslint`, through `minimatch` | |
+| `brace-expansion >=5.0.12 <6` | `eslint` / `typescript-eslint`, through `minimatch` minimatch 11 asks for the same floor itself; the override stays so a looser upstream range cannot lower it |
 | `nanoid >=3.3.18 <4` | the vitest toolchain | |
 | `uuid ^11.1.1` | `@google-cloud/storage` | |
 | `esbuild >=0.28.2 <0.29` | a direct devDependency, and `vitest` -> `vite` | |
