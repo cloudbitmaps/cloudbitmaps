@@ -55,6 +55,7 @@
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
+const { performance } = require('node:perf_hooks');
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -339,7 +340,7 @@ async function parent() {
   const settle = await waitForSettledLoad({
     ...settleOptions(process.env),
     readLoad: () => os.loadavg()[0],
-    now: Date.now,
+    now: () => performance.now(), // monotonic: a wall-clock step (an NTP correction) must not stretch the wait
     sleep,
     log: console.log,
   });

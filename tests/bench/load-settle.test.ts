@@ -62,6 +62,44 @@ describe('waiting for the load to settle', () => {
     expect(settleOptions({ SCALE_SETTLE_LOAD: '0', SCALE_SETTLE_MAX_MIN: '' })).toEqual(DEFAULTS);
   });
 
+  it('a value of only whitespace is unset, so it never skips the wait; 0 still does', () => {
+    for (const blank of [' ', '\t', '\n', ' \t\n ']) {
+      expect(settleOptions({ SCALE_SETTLE_MAX_MIN: blank, SCALE_SETTLE_LOAD: blank })).toEqual(
+        DEFAULTS,
+      );
+    }
+    expect(settleOptions({ SCALE_SETTLE_MAX_MIN: '0' }).maxWaitMs).toBe(0);
+  });
+
+  it('a skipped run is not unreachable', async () => {
+    const r = await waitForSettledLoad({ ...machine(() => 9), maxWaitMs: 0 });
+    expect(r).toMatchObject({ skipped: true, unreachable: false });
+  });
+
+  it('a clock that steps back stretches the wait by the step, but the loop still ends once that clock reads the maximum', async () => {
+    let t = 0;
+    let slept = 0;
+    let stepped = false;
+    const r = await waitForSettledLoad({
+      readLoad: () => 9,
+      now: () => t,
+      sleep: async (ms: number) => {
+        slept += ms;
+        t += ms;
+        if (!stepped && t >= 2 * MIN) {
+          stepped = true;
+          t -= 5 * MIN;
+        }
+      },
+      maxWaitMs: 10 * MIN,
+    });
+    expect(r.met).toBe(false);
+    expect(r.waitedMs).toBeGreaterThanOrEqual(10 * MIN);
+    // Slept time is the maximum plus the size of the step: why the bench passes a monotonic clock.
+    expect(slept).toBe(10 * MIN + 5 * MIN);
+    expect(r.readings).toBeLessThan(40);
+  });
+
   it('SCALE_SETTLE_MAX_MIN=0 means do not wait', () => {
     expect(settleOptions({ SCALE_SETTLE_MAX_MIN: '0' }).maxWaitMs).toBe(0);
   });

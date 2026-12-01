@@ -4,8 +4,9 @@
  * load reads under `threshold` at two readings at least `pollMs` apart (a sleep cut short by the maximum does not make a pair), both taken at or after `minWaitMs` (a reading before it
  * never counts), and gives up at `maxWaitMs`: a timeout is returned, not thrown, because the run goes on and its record
  * says it did not settle. A `maxWaitMs` of 0 skips the wait: one reading, no sleep, `skipped: true`. A `maxWaitMs` under
- * `minWaitMs + pollMs` leaves no room for the two readings, so it can only time out: the wait still runs to the maximum
- * and the result says `unreachable: true`. The load reader, the clock and the sleep are injected, so a test runs it in
+ * `minWaitMs + pollMs` (and above 0) leaves no room for the two readings, so it can only time out: the wait still runs to the maximum
+ * and the result says `unreachable: true`; a skipped run is never `unreachable`. A value that is unset, empty or only whitespace is
+ * ignored by `settleOptions`. The elapsed time is read from the injected clock, which a caller should make monotonic. The load reader, the clock and the sleep are injected, so a test runs it in
  * milliseconds; `settleOptions` reads the knobs from the environment.
  */
 'use strict';
@@ -17,20 +18,25 @@ const DEFAULTS = Object.freeze({
   maxWaitMs: 30 * 60_000,
 });
 
+// A value that is unset, empty or only whitespace is not a number (`Number(' ')` is 0, which would skip the wait).
+function isUnset(v) {
+  return v === undefined || String(v).trim() === '';
+}
+
 function positive(v, dflt) {
   const n = Number(v);
-  return v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? n : dflt;
+  return !isUnset(v) && Number.isFinite(n) && n > 0 ? n : dflt;
 }
 
 function nonNegative(v, dflt) {
   const n = Number(v);
-  return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : dflt;
+  return !isUnset(v) && Number.isFinite(n) && n >= 0 ? n : dflt;
 }
 
 /**
  * The settle options from `SCALE_SETTLE_LOAD` (threshold, default 2.5) and `SCALE_SETTLE_MAX_MIN` (longest wait in
- * minutes, default 30; 0 skips the wait). A value that is not a positive number (a non-negative one for the maximum) is
- * ignored.
+ * minutes, default 30; 0 skips the wait). A value that is empty, only whitespace or not a positive number (a non-negative one for
+ * the maximum) is ignored.
  */
 function settleOptions(env) {
   return {
@@ -52,7 +58,7 @@ async function waitForSettledLoad(deps) {
   const minWaitMs = deps.minWaitMs ?? DEFAULTS.minWaitMs;
   const pollMs = deps.pollMs ?? DEFAULTS.pollMs;
   const maxWaitMs = deps.maxWaitMs ?? DEFAULTS.maxWaitMs;
-  const unreachable = maxWaitMs < minWaitMs + pollMs;
+  const unreachable = maxWaitMs > 0 && maxWaitMs < minWaitMs + pollMs;
   const start = now();
   let previous = Infinity;
   let previousAt = 0;
