@@ -1032,7 +1032,7 @@ describe('the codec oracle: the golden .crbm files', () => {
     .sort();
 
   it('lists the cleartext objects of the corpus', () => {
-    expect(files.length).toBe(6);
+    expect(files.length).toBe(7);
   });
 
   it.each(files)(

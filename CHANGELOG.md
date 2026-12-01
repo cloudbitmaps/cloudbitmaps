@@ -11,6 +11,24 @@ so, and so do the module headers in the code.
 
 ## [Unreleased]
 
+### Breaking
+
+- **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** No stored byte changes: every object and golden file written before still reads, and
+  the writer stamps what it stamped (minor 0). What changes is what a reader does with bytes it did not write.
+  A `versionMinor` above the highest this build reads (1.0) is an `UnsupportedError`:
+  `.crbm format 1.<m> needs a newer reader; this build reads 1.0: upgrade @cloudbitmaps/core`. A major above 1 keeps its
+  text, `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`, and an
+  unknown flag bit now ends with the same request (`.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`).
+  A `versionMinor` that is not the minimum its content implies, the one function `minimumMinor` that the writer
+  stamps, is an `IntegrityError` (for this build, any minor above 0 is the first refusal). The version and flag gate now runs
+  before the reserved-byte and geometry checks and before any decryption, so a newer object that also sets a reserved byte
+  reports "upgrade", where it used to report a damaged footer. The footer-only reads (a pin's, a rollback's and an
+  erasure's check of an object's footer) run the same gate. A registry row stamped with a schema newer than the build reads is still an
+  `UnsupportedError`, now with the upgrade request in its text; the row reader is a table of schemas, with one entry,
+  schema 5. `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
+  `v1.0-unknown-section.crbm`, an object whose extension block holds a section type no reader knows, which is skipped.
+  An object that a tool or test stamped with a minor above 0 no longer opens.
+
 ### Added
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then

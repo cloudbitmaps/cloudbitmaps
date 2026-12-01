@@ -50,8 +50,8 @@ import {
   PREAMBLE_BYTES,
   PAYLOAD_CODEC_ROARING_PORTABLE,
   VERSION_MAJOR,
-  VERSION_MINOR,
 } from './format';
+import { HEADER_BYTES, HEADER_START, READS_MINOR, minimumMinor } from './version';
 
 export interface CrbmWriterOptions {
   /** Self-describing generation number (also encoded in the object key). */
@@ -101,6 +101,8 @@ export class CrbmWriter {
   private finished = false;
   /** The metadata's canonical JSON, copied at construction; `undefined` leaves the footer's extension flag clear. */
   private readonly metadata: Uint8Array | undefined;
+  /** The `versionMinor` this object is stamped with: {@link minimumMinor} of what it holds. */
+  private readonly minor: number;
   /** Bytes written so far, the footer included once {@link finish} has run. */
   private written = 0;
   /** Where the chunk payloads end: the extension block's start when there is metadata, else the index's. */
@@ -119,6 +121,37 @@ export class CrbmWriter {
     });
     this.writeIdentity =
       options.crypto === undefined ? drawWriteIdentity(options.entropy) : undefined;
+    // Stamped in the preamble now and the footer later. Everything it depends on is known here.
+    this.minor = minimumMinor(
+      this.interpretationHeader(),
+      this.metadata === undefined ? [] : [EXT_SECTION_METADATA],
+    );
+    if (this.minor > READS_MINOR) {
+      throw new ValidationError(
+        `this object needs format ${VERSION_MAJOR}.${this.minor}, which this build does not read back`,
+      );
+    }
+  }
+
+  /** The footer's interpretation header, bytes [20, 32), as the options make it (its stamp left zero). */
+  private interpretationHeader(): Uint8Array {
+    const header = new Uint8Array(HEADER_BYTES);
+    const view = new DataView(header.buffer);
+    view.setUint32(
+      FOOTER.flags - HEADER_START,
+      FLAG_LITTLE_ENDIAN |
+        (this.options.crypto !== undefined ? FLAG_ENCRYPTED : 0) |
+        (this.metadata === undefined ? 0 : FLAG_EXTENSION),
+      true,
+    );
+    view.setUint16(
+      FOOTER.payloadCodecId - HEADER_START,
+      this.options.payloadCodecId ?? PAYLOAD_CODEC_ROARING_PORTABLE,
+      true,
+    );
+    header[FOOTER.elementWidth - HEADER_START] = this.options.elementWidth ?? ELEMENT_WIDTH_32;
+    header[FOOTER.containerCodec - HEADER_START] = CONTAINER_CODEC_NONE;
+    return header;
   }
 
   /**
@@ -231,7 +264,7 @@ export class CrbmWriter {
     const preamble = new Uint8Array(PREAMBLE_BYTES);
     preamble.set(MAGIC, 0);
     preamble[4] = VERSION_MAJOR;
-    preamble[5] = VERSION_MINOR;
+    preamble[5] = this.minor;
     // bytes 6-7 reserved = 0
     await this.sink.write(preamble);
     this.preambleWritten = true;
@@ -328,7 +361,7 @@ export class CrbmWriter {
     footer[FOOTER.elementWidth] = this.options.elementWidth ?? ELEMENT_WIDTH_32;
     footer[FOOTER.containerCodec] = CONTAINER_CODEC_NONE;
     footer[FOOTER.versionMajor] = VERSION_MAJOR;
-    footer[FOOTER.versionMinor] = VERSION_MINOR;
+    footer[FOOTER.versionMinor] = this.minor;
     // `indexNonce` is always set: encrypted, it is the index's AEAD nonce (its tag goes beside it); cleartext, it is
     // the write's random identity and `indexTag` stays zero. key_id stays zero (the wrapped DEKs live in the
     // registry, not the object).

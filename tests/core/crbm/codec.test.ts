@@ -219,34 +219,20 @@ describe('version & feature gating', () => {
     );
   });
 
-  it('tolerates an unknown minor version, and finds the extension block by its flag', async () => {
-    const sink = new BufferSink();
-    const writer = new CrbmWriter(sink, {
-      entropy: zeroEntropy,
-      generation: 1,
-      metadata: { def: 'v9' },
-    });
-    for (const c of SAMPLE) await writer.addChunk(c.chunkKey, c.payload, c.cardinality);
-    await writer.finish();
-    const bytes = patchFooter(sink.bytes(), (_view, footer) => {
-      footer[FOOTER.versionMinor] = 9;
-    });
-    bytes[5] = 9; // the preamble's minor, which must agree with the footer's
-    const reader = await CrbmReader.open(new BufferReader(bytes));
-    expect(reader.chunkKeys()).toEqual([0, 5, 65_535]);
-    expect(reader.metadata).toEqual({ def: 'v9' });
-  });
-
-  it('finds the extension block by its flag, not the minor: a minor above 0 without the flag reads no block', async () => {
-    const bytes = patchFooter(await build(SAMPLE), (_view, footer) => {
-      footer[FOOTER.versionMinor] = 9;
-    });
-    bytes[5] = 9;
-    const reader = await CrbmReader.open(new BufferReader(bytes));
-    expect(reader.metadata).toBeUndefined();
-    expect(reader.chunkKeys()).toEqual(
-      (await CrbmReader.open(new BufferReader(await build(SAMPLE)))).chunkKeys(),
-    );
+  it('refuses a minor above the one this build reads, with or without the block, naming both versions', async () => {
+    for (const metadata of [{ def: 'v9' }, undefined]) {
+      const sink = new BufferSink();
+      const writer = new CrbmWriter(sink, { entropy: zeroEntropy, generation: 1, metadata });
+      for (const c of SAMPLE) await writer.addChunk(c.chunkKey, c.payload, c.cardinality);
+      await writer.finish();
+      const bytes = patchFooter(sink.bytes(), (_view, footer) => {
+        footer[FOOTER.versionMinor] = 9;
+      });
+      bytes[5] = 9; // the preamble's minor, which must agree with the footer's
+      await expect(CrbmReader.open(new BufferReader(bytes))).rejects.toThrow(
+        '.crbm format 1.9 needs a newer reader; this build reads 1.0: upgrade @cloudbitmaps/core',
+      );
+    }
   });
 
   it('refuses the extension flag with no block before the index', async () => {

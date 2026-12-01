@@ -31,6 +31,7 @@ import { MAX_RANGES_IN_FLIGHT, planChunkReads } from './plan-reads';
 import type { ChunkExtent, PlannedRead } from './plan-reads';
 import { readVarint } from './varint';
 import { fingerprintFor, sizePart } from './fingerprint';
+import { checkStamp, checkVersionGate } from './version';
 import {
   AEAD_NONCE_BYTES,
   AEAD_TAG_BYTES,
@@ -47,11 +48,9 @@ import {
   EXT_TRAILER_BYTES,
   FLAG_ENCRYPTED,
   FLAG_EXTENSION,
-  FLAG_LITTLE_ENDIAN,
   FOOTER,
   FOOTER_BYTES,
   FOOTER_CRC_COVERAGE,
-  KNOWN_FLAGS,
   MAGIC,
   MAX_CHUNK_CARDINALITY,
   PAYLOAD_START,
@@ -170,8 +169,10 @@ function checkedFooter(
   if (crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)) !== storedFooterCrc) {
     throw crbmIntegrity('.crbm footer CRC mismatch');
   }
-  // Only a footer of the layout this build reads: another major version's open is refused for its version, not here.
-  if (footer[FOOTER.versionMajor] === VERSION_MAJOR) checkFooterFields(footer, fview, size);
+  // The version and flag gate first: an object this build does not read says "upgrade", never "damaged", and nothing
+  // about its other bytes is judged (or decrypted) before then.
+  checkVersionGate(footer, fview);
+  checkFooterFields(footer, fview, size);
   return { footer, fview, storedFooterCrc };
 }
 
@@ -398,26 +399,10 @@ export class CrbmReader {
     const maxIndexBytes = options.maxIndexBytes ?? DEFAULT_MAX_INDEX_BYTES;
     const { bytes: tail, size } = await blob.getTail(tailBytes);
     const { footer, fview, storedFooterCrc } = checkedFooter(tail, size);
-    const versionMajor = footer[FOOTER.versionMajor]!;
-    if (versionMajor !== VERSION_MAJOR) {
-      const next =
-        versionMajor > VERSION_MAJOR
-          ? 'upgrade @cloudbitmaps/core'
-          : 'no release writes that version, so this library did not write the object';
-      throw new UnsupportedError(
-        `.crbm major version ${versionMajor} not supported; this build reads major version ${VERSION_MAJOR}: ${next}`,
-      );
-    }
     const flags = fview.getUint32(FOOTER.flags, true);
     const encrypted = (flags & FLAG_ENCRYPTED) !== 0;
     if (encrypted && options.crypto === undefined) {
       throw new ValidationError('.crbm is encrypted but no decryption key (crypto) was provided');
-    }
-    if ((flags & FLAG_LITTLE_ENDIAN) === 0) {
-      throw new UnsupportedError('.crbm big-endian layout not supported (v1 is little-endian)');
-    }
-    if ((flags & ~KNOWN_FLAGS) !== 0) {
-      throw new UnsupportedError(`.crbm has unknown flag bits set: 0x${flags.toString(16)}`);
     }
 
     // Payload-decoding contract: the
@@ -483,7 +468,7 @@ export class CrbmReader {
     // Validate the front preamble too, but only when this GET already covers it (no extra request).
     const tailCoversFrom = size - tail.length;
     if (tailCoversFrom === 0) {
-      checkPreamble(tail, versionMajor, versionMinor);
+      checkPreamble(tail, VERSION_MAJOR, versionMinor);
     }
 
     // --- Index: already in the tail, or one more GET ---
@@ -530,6 +515,7 @@ export class CrbmReader {
     let payloadEnd = indexOffset;
     let metadata: GenerationMetadata | undefined;
     let metadataLength = 0;
+    let sectionTypes: readonly number[] = [];
     if (hasExtension) {
       const trailerStart = indexOffset - EXT_TRAILER_BYTES;
       if (trailerStart < PAYLOAD_START) {
@@ -570,12 +556,15 @@ export class CrbmReader {
       if (crc32c(covered) !== tview.getUint32(4, true)) {
         throw crbmIntegrity('.crbm extension block CRC mismatch');
       }
-      ({ metadata, metadataLength } = extensionContents(
+      ({ metadata, metadataLength, sectionTypes } = extensionContents(
         covered.subarray(0, sectionsLength),
         options.crypto,
       ));
       payloadEnd = extStart;
     }
+
+    // The stamp is what the content needs; the sections are known only now, so this is the first point it can be held.
+    checkStamp(footer, sectionTypes);
 
     // Payloads live in [PAYLOAD_START, payloadEnd), which ends at the extension block when there is one; an
     // encrypted payload is at least its nonce and tag.
@@ -996,7 +985,12 @@ export function parseExtension(
 function extensionContents(
   sections: Uint8Array,
   crypto: CrbmCrypto | undefined,
-): { metadata: GenerationMetadata | undefined; metadataLength: number } {
+): {
+  metadata: GenerationMetadata | undefined;
+  metadataLength: number;
+  sectionTypes: readonly number[];
+} {
+  const sectionTypes: number[] = [];
   const view = new DataView(sections.buffer, sections.byteOffset, sections.byteLength);
   let metadata: GenerationMetadata | undefined;
   let metadataLength = 0;
@@ -1020,10 +1014,11 @@ function extensionContents(
     const body = sections.subarray(pos, pos + length);
     pos += length;
     lastType = type;
+    sectionTypes.push(type);
     if (type === EXT_SECTION_METADATA)
       ({ metadata, metadataLength } = metadataSection(body, crypto));
   }
-  return { metadata, metadataLength };
+  return { metadata, metadataLength, sectionTypes };
 }
 
 /** The metadata section's record: its canonical JSON, opened first when the object is encrypted. */

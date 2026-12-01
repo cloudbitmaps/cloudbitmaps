@@ -95,6 +95,12 @@ const SCOPE_SUMMARY = 3;
  * the last three.
  * Length-prefixed so distinct `(namespace, segment)` pairs can never collide. Pure (no crypto) — just the
  * authenticated label.
+ *
+ * The rule for any associated data that also binds the footer's interpretation header (footer bytes [20, 32): flags,
+ * codec id, element width, container codec, version and reserved bytes): the header goes in verbatim, as the footer's
+ * own bytes, and is never re-serialised from parsed fields; and the reader's version and flag gate runs before any
+ * AEAD call, so an object of a newer format is refused as such and never reported as a failed decryption. This
+ * construction does not bind the header, so the rule changes no code here.
  */
 export function aadFor(
   ref: { readonly namespace?: string; readonly segment: string },
