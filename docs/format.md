@@ -546,7 +546,10 @@ safe integer of at least 112 and the CRC fits in 32 bits. Because the footer's c
 the same ids and metadata at the same number have different fingerprints, except for a chance of about 2^-32 (the
 checksum's 32 bits; the size adds nothing when the two objects are the same size). Two objects with the same fingerprint
 are one write as far as a CRC can tell. That holds when the writers drew their identities from a random source: two
-objects whose identity is all zero, or a repeated one, match when their other bytes match.
+objects whose identity is all zero, or a repeated one, match when their other bytes match. On a cleartext object the
+identity stays a free field and a documented limit: a reader accepts any value there, and the checksum that covers it is
+linear, so a fingerprint names a write only against honest writers ([SECURITY](../SECURITY.md#what-is-not-authenticated-by-design)).
+No keyed identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
 Because the footer is stored in the clear, a reader computes the fingerprint of an encrypted object with no key, from
 one read of a footer's worth of bytes. Compare fingerprints for equality; do not interpret them. A fingerprint read from a footer alone identifies the footer
 and proves nothing about the body ([section 6](#6-the-footer)): decide from it only whether to keep or skip an object,
@@ -812,15 +815,15 @@ beyond it: a change that breaks a reader may land in any minor release. These ar
 9. **Reserved bytes.** Answered for the bytes a reader now refuses when non-zero: preamble bytes 6 and 7, the footer's
    `reserved2` and `keyId`, and the cleartext `indexTag`. A meaning given to any of them is therefore a change an older
    reader refuses, so it needs a new `versionMajor` or a flag bit. Still open: the cleartext `indexNonce`, which holds a
-   write identity and is accepted with any value. Is it a field a reader may interpret or refuse in 1.x, or one it never
-   reads?
+   write identity and is accepted with any value. Answered: it stays a free field and a documented limit, and no keyed
+   identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
 10. **`versionMinor`.** No reader branches on it. Is it informational only, and does the comparison of the preamble with
     the footer stay?
 11. **Reader leniencies.** Answered, refused today: an index `gap` above 0; bytes between the last payload and the
     payload region's end; bytes between the index and the footer; bytes after a payload's bitmap. Still accepted, and
     open to be refused, kept, or required: overlong varints; a cardinality that is not compared with the payload; the
-    bytes of a cleartext object's `indexNonce` (an all-zero value included); a `versionMinor`; an unknown extension
-    section type.
+    a `versionMinor`; an unknown extension section type. Answered: the bytes of a cleartext object's `indexNonce` (an
+    all-zero value included) stay accepted, a free field and a documented limit.
 12. **Caps a writer promises to stay within.** Only the extension block's 4 KiB is written as a rule today. The
     others are what a reader of this library accepts: an index of 8 MiB, a payload of 1 MiB, a row of 1 MiB, a ledger of
     192 entries written and 384 read, leases 64 and 256, 8 wrapped keys, governance objects of 64 KiB, metadata of 1 KiB
