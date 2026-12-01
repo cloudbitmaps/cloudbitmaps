@@ -18,11 +18,13 @@
  *   - `--retry-download` (CI passes it): when a binary is missing or its checksum differs, give the DOWNLOAD one more
  *     chance and verify again against the same table. Its only cause worth retrying is a failed prebuilt download
  *     (GitHub answering the release asset with an error such as `618 jwt:expired`), after which node-pre-gyp compiles
- *     from source and the compiled binary never matches. The retry deletes the failed `native/<key>/` folder and runs
- *     `pnpm rebuild roaring`, which downloads the prebuilt again. It is made at most once and never accepts
- *     anything new: only a checksum already in the table passes, so a download that succeeds with a different
- *     checksum (a real upstream change) fails on both attempts. An unknown key under `--strict` fails at once with
- *     no retry, because a second download cannot record its row. Each attempt prints what it saw and why it retried.
+ *     from source and the compiled binary never matches. The retry deletes the `native/<key>/` folder of each
+ *     mismatched binary (none when nothing was found) and runs `pnpm rebuild roaring` (ten minutes at most), which
+ *     downloads the prebuilt again. It is made at most once and never accepts anything new: under `--strict` only a
+ *     recorded checksum passes, so a download that succeeds with a different checksum (a real upstream change)
+ *     fails on both attempts, and so does a retry that does not recreate a binary that failed. An unknown key under
+ *     `--strict` fails at once with no retry, because a second download cannot record its row. Each attempt prints
+ *     what it saw and why it retried.
  * The key is the prebuilt's own directory name (version + node ABI + platform + arch + libc), so a from-source
  * build on some runner shows up as a mismatch there rather than being silently accepted.
  */
@@ -35,7 +37,7 @@ const sha256Of = (file) => crypto.createHash('sha256').update(fs.readFileSync(fi
 
 /**
  * Reads `nativeDir` once and classifies every binary against the table.
- * Returns { missing, rows: [{ key, dir, file, sha256, status: 'ok' | 'mismatch' | 'unknown', expected }] }.
+ * Returns { missing, nativeDir, rows: [{ key, dir, file, sha256, status: 'ok' | 'mismatch' | 'unknown', expected }] }.
  */
 function inspect({ nativeDir, version, known }) {
   const dirs = fs.existsSync(nativeDir)
@@ -51,7 +53,7 @@ function inspect({ nativeDir, version, known }) {
     const status = expected === undefined ? 'unknown' : expected === sha256 ? 'ok' : 'mismatch';
     return { key, dir, file, sha256, status, expected };
   });
-  return { missing: rows.length === 0, rows };
+  return { missing: rows.length === 0, rows, nativeDir };
 }
 
 /**
@@ -93,6 +95,17 @@ function verifyWithRetry({ verify, rebuild, strict, retryDownload, log, warn }) 
     result = verify();
     verdict = classify(result, strict);
     report(result, strict, attempts, log, warn);
+    // A mismatched binary that is absent from the second inspection was not downloaded again, so a pass beside
+    // it would verify only the other binaries.
+    const lost = failedDirs.filter(
+      (d) => !result.rows.some((r) => r.dir === d && r.status === 'ok'),
+    );
+    if (lost.length)
+      warn(
+        'verify-roaring-prebuilt: attempt 2: the retry did not recreate a recorded binary for ' +
+          lost.join(', '),
+      );
+    return { ok: verdict === 'pass' && lost.length === 0, attempts };
   }
   return { ok: verdict === 'pass', attempts };
 }
@@ -100,7 +113,7 @@ function verifyWithRetry({ verify, rebuild, strict, retryDownload, log, warn }) 
 function report(result, strict, attempt, log, warn) {
   const tag = `verify-roaring-prebuilt: attempt ${attempt}:`;
   if (result.missing) {
-    warn(`${tag} no roaring.node found`);
+    warn(`${tag} no roaring.node found under ${result.nativeDir}`);
     return;
   }
   for (const row of result.rows) {
@@ -108,7 +121,10 @@ function report(result, strict, attempt, log, warn) {
       log(`verify-roaring-prebuilt: OK ${row.key}`);
     } else if (row.status === 'unknown') {
       log(`RECORD ${row.key} ${row.sha256}`);
-      if (strict) warn(`${tag} unknown key ${row.key} under --strict; a retry cannot record it`);
+      if (strict)
+        warn(
+          `${tag} unknown key ${row.key} fails under --strict until its row is recorded; it is not retried`,
+        );
     } else {
       // A mismatch has one overwhelmingly likely cause, and it is not a changed upstream artifact: the
       // prebuilt DOWNLOAD failed and node-pre-gyp fell back to compiling from source. The install log says so
@@ -122,7 +138,7 @@ function report(result, strict, attempt, log, warn) {
         `${tag} MISMATCH for ${row.key}\n  expected ${row.expected}\n  got      ${row.sha256}\n` +
           `  re-read  ${again === row.sha256 ? 'identical (stable on disk)' : `DIFFERENT (${again}) — the file is changing under us`}\n` +
           `  size     ${bytes} bytes\n` +
-          `  FIRST check the install log above for "falling back to source compile": a failed prebuilt\n` +
+          `  FIRST check the "pnpm rebuild roaring" output above for "falling back to source compile": a failed prebuilt\n` +
           `  download means this binary was built here, and its hash will never match a recorded one.\n` +
           `  Only if a prebuilt really was downloaded is this an upstream artifact change; verify with the\n` +
           `  roaring maintainers before touching roaring-prebuilt-checksums.json.`,
@@ -131,7 +147,31 @@ function report(result, strict, attempt, log, warn) {
   }
 }
 
-module.exports = { inspect, classify, verifyWithRetry };
+/**
+ * Builds the retry's download step. The returned function deletes the `native/<dir>/` folder of each failed binary
+ * (node-pre-gyp keeps an existing binary and skips the download), then re-runs roaring's own install script with
+ * `pnpm rebuild roaring`, killed after ten minutes. On Windows pnpm is a `.cmd` file, which Node refuses to spawn
+ * without a shell, so the command goes through one as a single string (Node 24 warns about an argument array
+ * beside a shell). It throws when the spawn fails, times out or exits non-zero.
+ */
+function makeRebuild({ nativeDir, cwd, platform, spawn }) {
+  return (failedDirs) => {
+    for (const d of failedDirs)
+      fs.rmSync(path.join(nativeDir, d), { recursive: true, force: true });
+    const opts = { cwd, stdio: 'inherit', timeout: 600000, killSignal: 'SIGKILL' };
+    const r =
+      platform === 'win32'
+        ? spawn('pnpm rebuild roaring', { ...opts, shell: true })
+        : spawn('pnpm', ['rebuild', 'roaring'], opts);
+    if (r.error) throw r.error;
+    if (r.status !== 0)
+      throw new Error(
+        `pnpm rebuild roaring exited with status ${r.status}${r.signal ? ` (signal ${r.signal})` : ''}`,
+      );
+  };
+}
+
+module.exports = { inspect, classify, verifyWithRetry, makeRebuild };
 
 if (require.main === module) {
   const strict = process.argv.includes('--strict');
@@ -142,23 +182,14 @@ if (require.main === module) {
   const table = path.join(__dirname, 'roaring-prebuilt-checksums.json');
   const known = fs.existsSync(table) ? JSON.parse(fs.readFileSync(table, 'utf8')) : {};
 
-  // Deletes each failed native/<key>/ folder (node-pre-gyp keeps an existing binary), then re-runs roaring's own
-  // install script, which downloads the prebuilt again.
-  const rebuild = (failedDirs) => {
-    for (const dir of failedDirs)
-      fs.rmSync(path.join(nativeDir, dir), { recursive: true, force: true });
-    const r = spawnSync('pnpm', ['rebuild', 'roaring'], {
-      cwd: path.join(__dirname, '..'),
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    });
-    if (r.error) throw r.error;
-    if (r.status !== 0) throw new Error(`pnpm rebuild roaring exited with status ${r.status}`);
-  };
-
   const { ok } = verifyWithRetry({
     verify: () => inspect({ nativeDir, version: pkg.version, known }),
-    rebuild,
+    rebuild: makeRebuild({
+      nativeDir,
+      cwd: path.join(__dirname, '..'),
+      platform: process.platform,
+      spawn: spawnSync,
+    }),
     strict,
     retryDownload,
     log: (m) => console.log(m),

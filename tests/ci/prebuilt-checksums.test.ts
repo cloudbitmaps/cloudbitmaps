@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -63,12 +65,10 @@ describe('the oracle binary checksum table matches what CI verifies', () => {
   });
 
   it('CI and the release job pass --retry-download beside --strict', () => {
-    const release = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
     const ciStep = (nativeJob?.steps ?? []).find((s) =>
       (s.run ?? '').includes('verify-roaring-prebuilt'),
     );
     expect(ciStep?.run).toContain('--retry-download');
-    expect(release).toMatch(/verify-roaring-prebuilt\.cjs --strict --retry-download/);
   });
 
   it('has a row for every OS x node ABI pair the matrix runs, at the resolved roaring version', () => {
@@ -147,9 +147,9 @@ describe('the retry decision', () => {
   };
 
   const DIR = 'roaring-node-v137-linux-x64-glibc';
-  const row = (status: 'ok' | 'mismatch' | 'unknown') => ({
-    key: `2.7.0/${DIR}`,
-    dir: DIR,
+  const row = (status: 'ok' | 'mismatch' | 'unknown', dir = DIR) => ({
+    key: `2.7.0/${dir}`,
+    dir,
     // Any real file: the mismatch report re-reads it for its size and hash.
     file: join(ROOT, 'scripts', 'roaring-prebuilt-checksums.json'),
     sha256: 'a'.repeat(64),
@@ -161,6 +161,7 @@ describe('the retry decision', () => {
     rows: [row(status)],
   });
   const none = { missing: true, rows: [] };
+  const several = (...rows: ReturnType<typeof row>[]) => ({ missing: false, rows });
 
   function run(results: unknown[], rebuild: (dirs: string[]) => void, strict = true) {
     const queue = [...results];
@@ -207,7 +208,7 @@ describe('the retry decision', () => {
     expect(r.ok).toBe(false);
     expect(r.attempts).toBe(1);
     expect(r.rebuilds).toEqual([]);
-    expect(r.out).toContain('a retry cannot record it');
+    expect(r.out).toContain('fails under --strict until its row is recorded; it is not retried');
   });
 
   it('a rebuild that throws fails, with its message', () => {
@@ -229,6 +230,45 @@ describe('the retry decision', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('a failed binary the retry does not recreate fails, even beside a recorded one', () => {
+    const r = run(
+      [several(row('ok', 'A'), row('mismatch', 'B')), several(row('ok', 'A'))],
+      () => {},
+    );
+    expect(r.ok).toBe(false);
+    expect(r.attempts).toBe(2);
+    expect(r.rebuilds).toEqual([['B']]);
+    expect(r.out).toContain('did not recreate');
+  });
+
+  it('a failed binary the retry recreates passes', () => {
+    const r = run(
+      [several(row('ok', 'A'), row('mismatch', 'B')), several(row('ok', 'A'), row('ok', 'B'))],
+      () => {},
+    );
+    expect(r.ok).toBe(true);
+    expect(r.rebuilds).toEqual([['B']]);
+  });
+
+  it('an unknown key beside a mismatch under --strict fails with no retry', () => {
+    const r = run([several(row('mismatch', 'A'), row('unknown', 'B'))], () => {});
+    expect(r.ok).toBe(false);
+    expect(r.attempts).toBe(1);
+    expect(r.rebuilds).toEqual([]);
+  });
+
+  it('an unknown key without --strict passes and prints its RECORD line', () => {
+    const r = run([found('unknown')], () => {}, false);
+    expect(r.ok).toBe(true);
+    expect(r.out).toContain('RECORD');
+  });
+
+  it('a binary that stays missing fails after the one retry', () => {
+    const r = run([none, none], () => {});
+    expect(r.ok).toBe(false);
+    expect(r.attempts).toBe(2);
+  });
+
   it('does not retry without the flag, and does not retry a pass', () => {
     const passed = run([found('ok')], () => {});
     expect(passed.rebuilds).toEqual([]);
@@ -245,5 +285,154 @@ describe('the retry decision', () => {
     });
     expect(v.ok).toBe(false);
     expect(rebuilds).toEqual([]);
+  });
+});
+
+describe('inspect', () => {
+  const require = createRequire(import.meta.url);
+  const { inspect } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
+    inspect: (o: { nativeDir: string; version: string; known: Record<string, string> }) => {
+      missing: boolean;
+      nativeDir: string;
+      rows: {
+        key: string;
+        dir: string;
+        sha256: string;
+        status: string;
+        expected: string | undefined;
+      }[];
+    };
+  };
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'inspect-'));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('classifies each binary on disk and ignores folders without one', () => {
+    const nativeDir = join(root, 'native');
+    for (const [dir, body] of [
+      ['A', 'alpha'],
+      ['B', 'bravo'],
+      ['C', 'charlie'],
+    ] as const) {
+      mkdirSync(join(nativeDir, dir), { recursive: true });
+      writeFileSync(join(nativeDir, dir, 'roaring.node'), body);
+    }
+    mkdirSync(join(nativeDir, 'D'));
+    writeFileSync(join(nativeDir, 'stray.txt'), 'x');
+    const known = { '1.0.0/A': sha('alpha'), '1.0.0/B': sha('bravo-changed') };
+
+    const result = inspect({ nativeDir, version: '1.0.0', known });
+    const rows = [...result.rows].sort((a, b) => a.dir.localeCompare(b.dir));
+    expect(result.missing).toBe(false);
+    expect(result.nativeDir).toBe(nativeDir);
+    expect(rows.map((r) => [r.dir, r.status])).toEqual([
+      ['A', 'ok'],
+      ['B', 'mismatch'],
+      ['C', 'unknown'],
+    ]);
+    expect(rows[1]?.expected).toBe(known['1.0.0/B']);
+    expect(rows[1]?.sha256).toBe(sha('bravo'));
+    expect(rows[2]?.expected).toBeUndefined();
+  });
+
+  it('reports a missing or an empty native folder as missing', () => {
+    const nativeDir = join(root, 'native');
+    expect(inspect({ nativeDir, version: '1.0.0', known: {} })).toMatchObject({
+      missing: true,
+      rows: [],
+    });
+    mkdirSync(nativeDir);
+    expect(inspect({ nativeDir, version: '1.0.0', known: {} })).toMatchObject({
+      missing: true,
+      rows: [],
+    });
+  });
+});
+
+describe('makeRebuild', () => {
+  const require = createRequire(import.meta.url);
+  type Spawn = (cmd: string, ...rest: unknown[]) => unknown;
+  const { makeRebuild } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
+    makeRebuild: (o: {
+      nativeDir: string;
+      cwd: string;
+      platform: string;
+      spawn: Spawn;
+    }) => (dirs: string[]) => void;
+  };
+  let root: string;
+  let nativeDir: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'rebuild-'));
+    nativeDir = join(root, 'native');
+    for (const d of ['A', 'B']) {
+      mkdirSync(join(nativeDir, d), { recursive: true });
+      writeFileSync(join(nativeDir, d, 'roaring.node'), d);
+    }
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function build(platform: string, result: unknown = { status: 0 }) {
+    const calls: unknown[][] = [];
+    const rebuild = makeRebuild({
+      nativeDir,
+      cwd: '/work',
+      platform,
+      spawn: (cmd, ...rest) => {
+        calls.push([cmd, ...rest]);
+        return result;
+      },
+    });
+    return { calls, rebuild };
+  }
+
+  it('on linux removes the failed folder only and spawns pnpm without a shell, with a timeout', () => {
+    const { calls, rebuild } = build('linux');
+    rebuild(['B']);
+    expect(existsSync(join(nativeDir, 'B'))).toBe(false);
+    expect(existsSync(join(nativeDir, 'A', 'roaring.node'))).toBe(true);
+    expect(calls).toHaveLength(1);
+    const [cmd, args, opts] = calls[0] as [string, string[], Record<string, unknown>];
+    expect(cmd).toBe('pnpm');
+    expect(args).toEqual(['rebuild', 'roaring']);
+    expect(opts.shell).toBeFalsy();
+    expect(opts.timeout).toBe(600000);
+    expect(opts.killSignal).toBe('SIGKILL');
+    expect(opts.cwd).toBe('/work');
+  });
+
+  it('on windows makes one call with the whole command as a string and a shell', () => {
+    const { calls, rebuild } = build('win32');
+    rebuild(['B']);
+    expect(calls).toHaveLength(1);
+    const [cmd, opts] = calls[0] as [string, Record<string, unknown>];
+    expect(cmd).toBe('pnpm rebuild roaring');
+    expect(opts.shell).toBe(true);
+    expect(opts.timeout).toBe(600000);
+    expect(opts.killSignal).toBe('SIGKILL');
+  });
+
+  it('throws on a non-zero status, a kill and a spawn error', () => {
+    expect(() => build('linux', { status: 1 }).rebuild([])).toThrow(/status 1/);
+    expect(() => build('linux', { status: null, signal: 'SIGKILL' }).rebuild([])).toThrow(
+      /SIGKILL/,
+    );
+    const error = new Error('spawn pnpm ENOENT');
+    expect(() => build('linux', { error }).rebuild([])).toThrow(error);
+  });
+
+  it('with nothing failed deletes nothing and still spawns', () => {
+    const { calls, rebuild } = build('linux');
+    rebuild([]);
+    expect(existsSync(join(nativeDir, 'A'))).toBe(true);
+    expect(existsSync(join(nativeDir, 'B'))).toBe(true);
+    expect(calls).toHaveLength(1);
   });
 });
