@@ -44,6 +44,9 @@ pnpm fuzz:ops
 pnpm fuzz:seed              # (re)generate the seed corpus only
 ```
 
+`fuzz/.npmrc` sets `minimum-release-age=10080` (7 days, in minutes): this install ignores `pnpm-workspace.yaml`, so the
+root's setting does not reach it, and a `pnpm -C fuzz update` still never takes a version younger than a week.
+
 Each script builds first (including the fuzz-only internals — see below), (re)generates the seed corpus, then
 fuzzes. Instrumentation is scoped with `--includes fuzz/build` — a SUBSTRING match against module paths, so it
 works from a checkout of any name. Widen it and jazzer instruments dependencies too, which buries the signal;

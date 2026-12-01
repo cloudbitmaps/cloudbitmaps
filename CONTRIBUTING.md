@@ -259,6 +259,14 @@ peer, and no package pulls an SDK for a service the user does not use. Keep it t
 4. **Every direct dependency must be describable in one line** — purpose, and why it is not our own code. One
    nobody can describe is removed.
 
+**A version must be 7 days old to be installed.** `pnpm-workspace.yaml` sets `minimumReleaseAge: 10080` (minutes), the
+same 7 days as the `cooldown` in `.github/dependabot.yml`, so `pnpm install`, `pnpm add`, `pnpm update` and `pnpm dlx`
+refuse a version published more recently, whoever runs them (`fuzz/.npmrc` carries the same age for `fuzz/`, whose install ignores the workspace file; `pnpm dlx` does not read the setting, which is why the one `dlx` here pins an exact, old version); a test holds the two numbers equal. Dependabot's cooldown
+does not cover its security updates, so a security fix younger than 7 days will not resolve until the pull request that
+takes it adds the package, by exact name, to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and names it in its
+description. That entry may stay: it only lets through the versions that package has had, and removing it later is
+tidiness, not a requirement. Check a package's age with `npm view <pkg> time --json`.
+
 What we own rather than depend on, and why: the package build (`scripts/build.mjs`: esbuild for the bundles,
 `tsc` for the declarations) and the architecture checks (`eslint.config.js` + `tests/arch`). What we deliberately keep
 as tools: `husky` + `lint-staged` for the pre-commit hook — lint-staged's handling of *partially staged* files (it

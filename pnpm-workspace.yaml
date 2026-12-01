@@ -18,3 +18,14 @@
 # core never imports a flavor or a driver package (that would be a cycle), which `pnpm lint:arch` proves.
 packages:
   - 'packages/*'
+
+# A version published less than 7 days ago (10080 minutes) is never resolved: not by `pnpm install`, `pnpm add`,
+# `pnpm update` or `pnpm dlx`, and not just by Dependabot. It is the same cooldown `.github/dependabot.yml` keeps,
+# so a package that days ago was a compromised release never reaches the lockfile; a test holds the two equal.
+# Dependabot's cooldown does not apply to its security updates, so a security fix younger than 7 days is let
+# through by naming the package here, exactly, in the pull request that takes it (see CONTRIBUTING.md,
+# "Dependency policy"):
+#
+#   minimumReleaseAgeExclude:
+#     - some-package
+minimumReleaseAge: 10080
