@@ -538,7 +538,13 @@ describe('the public door: hostile bytes', () => {
       ),
       { numRuns: cases },
     );
-    expect(accepted, 'mutations the door accepts').toBeGreaterThan(total / 50);
-    expect(refused, 'mutations the door refuses').toBeGreaterThan(total / 50);
+    // Both outcomes must occur, or the fuzz is only testing one side of the verdict. The door accepts about 3.3% of
+    // mutations (2.2% to 5.0% over 200 independent seeds, standard deviation 0.47%) and refuses the rest, so a floor of
+    // total / 50 sat under 3 standard deviations from the mean and failed about one run in several hundred. The floor
+    // is total / 250 (10 of 2,500 on a pull request): at the lowest measured acceptance rate, 2.16%, the chance of
+    // 10 or fewer of 2,500 is under 1 in 10^12, while a generator that stopped producing either outcome counts 0.
+    const floor = Math.floor(total / 250);
+    expect(accepted, 'mutations the door accepts').toBeGreaterThanOrEqual(floor);
+    expect(refused, 'mutations the door refuses').toBeGreaterThanOrEqual(floor);
   }, 600_000);
 });
