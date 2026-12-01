@@ -15,6 +15,11 @@ Three checks, from the same premise: a page nobody linked, a page nobody listed 
    the pages declare. A one-way "every page is listed" check passes a sitemap that still advertises a deleted page,
    and a one-way "every listing exists" check passes one that leaves a page out. Rebuilding the sitemap from the
    canonicals is a one-liner; the point of the check is that the rebuild cannot be forgotten.
+
+3. LINK PREVIEWS. Every page must declare its preview tags exactly once, and the image they name must be a whole
+   PNG on the page's own origin whose size equals the declared width and height. A scraper drops or crops an image
+   that disagrees with its tags, and the only symptom is a bare link in a feed. Facebook and LinkedIn read `og:*`
+   from `property` only; X reads `twitter:*` from `name` or `property`.
 """
 
 import re, sys, glob, os, struct
@@ -324,12 +329,18 @@ else:
 # because X does not fall back to `og:image:alt`. The image URL must sit on the page's own origin (the scheme and
 # host of its `og:url`, else its canonical), and its path must name a file under site/ that is a PNG whose header
 # size equals `og:image:width` x `og:image:height`: a scraper rejects or crops an image that disagrees with its
-# declared size. Only origins are compared, so a page whose `og:url` carries a path is not penalised for it.
+# declared size, and a file cut short (no closing IEND chunk) is not a whole PNG. `og:*` tags count only when
+# spelled with `property` (Facebook and LinkedIn ignore `name`); `twitter:*` tags count with `name` or `property`.
+# A tag spelled the wrong way counts as missing. The alt, width and height values must be non-empty after
+# stripping; a missing `content` is empty. Only origins are compared, so a page whose `og:url` carries a path is
+# not penalised for it.
 PREVIEW_TAGS = (
     'og:image', 'og:image:width', 'og:image:height', 'og:image:alt',
     'twitter:card', 'twitter:image', 'twitter:image:alt',
 )
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+PNG_IEND = b'\x00\x00\x00\x00IEND\xaeB\x60\x82'
+NON_EMPTY_TAGS = ('og:image:width', 'og:image:height', 'og:image:alt', 'twitter:image:alt')
 
 
 def png_size(path):
@@ -337,10 +348,17 @@ def png_size(path):
     try:
         with open(path, 'rb') as f:
             head = f.read(24)
+            f.seek(0, os.SEEK_END)
+            tail = b''
+            if f.tell() >= 12:
+                f.seek(-12, os.SEEK_END)
+                tail = f.read(12)
     except OSError as e:
         return f'cannot be read ({e.strerror})'
     if len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b'IHDR':
         return 'is not a PNG it can read (bad signature or IHDR)'
+    if tail != PNG_IEND:
+        return 'is not a whole PNG (no IEND chunk at its end)'
     return struct.unpack('>II', head[16:24])
 
 
@@ -350,16 +368,22 @@ for page in pages:
     values = {}
     for name, attrs in site_markup.tags(open(page).read()):
         if name == 'meta':
-            key = attrs.get('property') or attrs.get('name')
-            if key in PREVIEW_TAGS or key == 'og:url':
-                values.setdefault(key, []).append(attrs.get('content', ''))
+            for attr in ('property', 'name'):
+                key = attrs.get(attr)
+                if key is None or (attr == 'name' and key.startswith('og:')):
+                    continue
+                if key in PREVIEW_TAGS or key == 'og:url':
+                    values.setdefault(key, []).append(attrs.get('content', ''))
         elif name == 'link' and 'canonical' in attrs.get('rel', '').lower().split():
             values.setdefault('canonical', []).append(attrs.get('href', ''))
     for tag in PREVIEW_TAGS:
         n = len(values.get(tag, []))
         if n != 1:
-            preview_problems.append(f'{where}: {tag} appears {n} time(s), needs exactly one')
+            preview_problems.append(f'{where}: {tag} appears {n} time(s), needs exactly one (og:* tags must use property=, twitter:* may use name= or property=)')
     one = {t: values[t][0] for t in PREVIEW_TAGS if len(values.get(t, [])) == 1}
+    for tag in NON_EMPTY_TAGS:
+        if tag in one and not one[tag].strip():
+            preview_problems.append(f'{where}: {tag} has an empty content, needs a value')
     if one.get('twitter:card', 'summary_large_image') != 'summary_large_image':
         preview_problems.append(f'{where}: twitter:card is "{one["twitter:card"]}", needs "summary_large_image"')
     image = one.get('og:image')
