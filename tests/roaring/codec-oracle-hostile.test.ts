@@ -538,12 +538,16 @@ describe('the public door: hostile bytes', () => {
       ),
       { numRuns: cases },
     );
-    // Both outcomes must occur, or the fuzz is only testing one side of the verdict. The door accepts about 3.3% of
-    // mutations (2.2% to 5.0% over 200 independent seeds, standard deviation 0.47%) and refuses the rest, so a floor of
-    // total / 50 sat under 3 standard deviations from the mean and failed about one run in several hundred. The floor
-    // is total / 250 (10 of 2,500 on a pull request): at the lowest measured acceptance rate, 2.16%, the chance of
-    // 10 or fewer of 2,500 is under 1 in 10^12, while a generator that stopped producing either outcome counts 0.
-    const floor = Math.floor(total / 250);
+    // Both outcomes must occur, or the fuzz is only testing one side of the verdict. Over 200 seeds at 2,500 mutations
+    // the door accepted 2.16% to 4.96% of them: mean about 83, standard deviation about 12. That is above the
+    // binomial's 9, because the mutations of one source are correlated. The floor of 16 (0.64%) fails a healthy run
+    // with probability about 1e-8 at the measured spread (normal model), and under 1e-6 even at a pessimistic
+    // standard deviation of 14; a beta-binomial with the same spread gives far less. It still catches a broken
+    // generator: an accept rate that collapses to 0.4% fails 95% of the time, and one that collapses to 0.6% about
+    // half the time, while a one-sided generator counts 0 and always fails. The old floor of 50 sat under 3 standard
+    // deviations from the mean and failed about one run in several hundred. Math.max(1, ...) keeps the check
+    // meaningful if a smaller run size is ever added.
+    const floor = Math.max(1, Math.floor(total / 150));
     expect(accepted, 'mutations the door accepts').toBeGreaterThanOrEqual(floor);
     expect(refused, 'mutations the door refuses').toBeGreaterThanOrEqual(floor);
   }, 600_000);
