@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -61,6 +62,15 @@ describe('the oracle binary checksum table matches what CI verifies', () => {
     ).toContain('--strict');
   });
 
+  it('CI and the release job pass --retry-download beside --strict', () => {
+    const release = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+    const ciStep = (nativeJob?.steps ?? []).find((s) =>
+      (s.run ?? '').includes('verify-roaring-prebuilt'),
+    );
+    expect(ciStep?.run).toContain('--retry-download');
+    expect(release).toMatch(/verify-roaring-prebuilt\.cjs --strict --retry-download/);
+  });
+
   it('has a row for every OS x node ABI pair the matrix runs, at the resolved roaring version', () => {
     const matrix = nativeJob?.strategy?.matrix;
     const osCount = (matrix?.os ?? []).length;
@@ -120,5 +130,120 @@ describe('the oracle binary checksum table matches what CI verifies', () => {
       `the table has ${forVersion.length} rows for ${version} but the matrix runs ${osCount * nodeCount} ` +
         `pairs (${forVersion.join(', ')})`,
     ).toBe(osCount * nodeCount);
+  });
+});
+
+describe('the retry decision', () => {
+  const require = createRequire(import.meta.url);
+  const { verifyWithRetry } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
+    verifyWithRetry: (o: {
+      verify: () => unknown;
+      rebuild: (dirs: string[]) => void;
+      strict: boolean;
+      retryDownload: boolean;
+      log: (m: string) => void;
+      warn: (m: string) => void;
+    }) => { ok: boolean; attempts: number };
+  };
+
+  const DIR = 'roaring-node-v137-linux-x64-glibc';
+  const row = (status: 'ok' | 'mismatch' | 'unknown') => ({
+    key: `2.7.0/${DIR}`,
+    dir: DIR,
+    // Any real file: the mismatch report re-reads it for its size and hash.
+    file: join(ROOT, 'scripts', 'roaring-prebuilt-checksums.json'),
+    sha256: 'a'.repeat(64),
+    expected: 'b'.repeat(64),
+    status,
+  });
+  const found = (status: 'ok' | 'mismatch' | 'unknown') => ({
+    missing: false,
+    rows: [row(status)],
+  });
+  const none = { missing: true, rows: [] };
+
+  function run(results: unknown[], rebuild: (dirs: string[]) => void, strict = true) {
+    const queue = [...results];
+    const out: string[] = [];
+    const rebuilds: string[][] = [];
+    const verdict = verifyWithRetry({
+      verify: () => queue.shift(),
+      rebuild: (dirs) => {
+        rebuilds.push(dirs);
+        rebuild(dirs);
+      },
+      strict,
+      retryDownload: true,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    return { ...verdict, rebuilds, out: out.join('\n') };
+  }
+
+  it('mismatch, then retry, then match passes', () => {
+    const r = run([found('mismatch'), found('ok')], () => {});
+    expect(r.ok).toBe(true);
+    expect(r.attempts).toBe(2);
+    expect(r.rebuilds).toEqual([[DIR]]);
+    expect(r.out).toContain('retrying the prebuilt download once');
+    expect(r.out).toContain('verify-roaring-prebuilt: OK');
+  });
+
+  it('a missing binary is retried the same way', () => {
+    const r = run([none, found('ok')], () => {});
+    expect(r.ok).toBe(true);
+    expect(r.rebuilds).toEqual([[]]);
+  });
+
+  it('mismatch, then retry, then mismatch fails (a real upstream change)', () => {
+    const r = run([found('mismatch'), found('mismatch')], () => {});
+    expect(r.ok).toBe(false);
+    expect(r.attempts).toBe(2);
+    expect(r.rebuilds).toHaveLength(1);
+  });
+
+  it('an unknown key under --strict fails with no retry', () => {
+    const r = run([found('unknown')], () => {});
+    expect(r.ok).toBe(false);
+    expect(r.attempts).toBe(1);
+    expect(r.rebuilds).toEqual([]);
+    expect(r.out).toContain('a retry cannot record it');
+  });
+
+  it('a rebuild that throws fails, with its message', () => {
+    const r = run([found('mismatch')], () => {
+      throw new Error('pnpm rebuild roaring exited with status 1');
+    });
+    expect(r.ok).toBe(false);
+    expect(r.out).toContain('pnpm rebuild roaring exited with status 1');
+  });
+
+  it('makes one retry at most, however many attempts fail', () => {
+    const r = run([found('mismatch'), found('mismatch'), found('ok')], () => {});
+    expect(r.rebuilds).toHaveLength(1);
+    expect(r.ok).toBe(false);
+  });
+
+  it('a retry that turns up an unknown key under --strict still fails', () => {
+    const r = run([found('mismatch'), found('unknown')], () => {});
+    expect(r.ok).toBe(false);
+  });
+
+  it('does not retry without the flag, and does not retry a pass', () => {
+    const passed = run([found('ok')], () => {});
+    expect(passed.rebuilds).toEqual([]);
+    const out: string[] = [];
+    const queue = [found('mismatch')];
+    const rebuilds: string[][] = [];
+    const v = verifyWithRetry({
+      verify: () => queue.shift(),
+      rebuild: (d) => rebuilds.push(d),
+      strict: true,
+      retryDownload: false,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    expect(v.ok).toBe(false);
+    expect(rebuilds).toEqual([]);
   });
 });
