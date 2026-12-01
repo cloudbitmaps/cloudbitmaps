@@ -126,7 +126,13 @@ const guards = require_(join(ROOT, 'bench', 'lib', 'calibrate-guards.cjs')) as {
   STORE_PREFIX: string;
   PRICED_REGION: string;
   checkRunRegion: (region: unknown) => string;
-  leftoversHint: (i: { notOurs: boolean; rehearse: boolean; runId: string }) => string;
+  leftoversHint: (i: {
+    notOurs: boolean;
+    rehearse: boolean;
+    runId: string;
+    suite?: string;
+  }) => string;
+  batchBucketNote: (i: { suite: string; runId: string; maxVersions: number }) => string;
   MAX_LISTING_PAGES: number;
   stampOf: (iso: string) => string;
   EVIDENCE_DIR: string;
@@ -201,7 +207,14 @@ const meterLib = require_(join(ROOT, 'bench', 'lib', 'aws-meter.cjs')) as {
   meter: (
     client: unknown,
     tally?: unknown,
-  ) => { put: number; get: number; bytesDown: number; byCommand: Record<string, number> };
+  ) => {
+    put: number;
+    get: number;
+    bytesDown: number;
+    byCommand: Record<string, number>;
+    noObject: number;
+    reads: Record<'whole' | 'suffix' | 'range', { n: number; bytes: number }>;
+  };
   classify: (command: string) => 'put' | 'get' | 'free';
   rangeShape: (range: unknown) => 'whole' | 'suffix' | 'range';
   priceTally: (
@@ -843,7 +856,7 @@ describe('a rehearsal cannot be committed as the evidence', () => {
     const text = processLib.resultsJson({
       rounds: 18.388563978644598,
       meanInFlight: 11.129749221924502,
-      sum: 0.1 + 0.2,
+      ratio: 0.1 + 0.2,
       p50ms: 1059.2655,
       getUSD: 92948 * 0.4e-6,
       gets: 92948,
@@ -853,7 +866,7 @@ describe('a rehearsal cannot be committed as the evidence', () => {
     expect(JSON.parse(text)).toEqual({
       rounds: 18.388563979,
       meanInFlight: 11.129749222,
-      sum: 0.3,
+      ratio: 0.3,
       p50ms: 1059.2655,
       getUSD: 0.0371792,
       gets: 92948,
@@ -1778,6 +1791,7 @@ describe('the meter counts every attempt the SDK makes, not every send', () => {
       destroy: () => void;
     };
     HeadBucketCommand: new (i: { Bucket: string }) => unknown;
+    GetObjectCommand: new (i: { Bucket: string; Key: string }) => unknown;
   };
 
   /** A stand-in S3 that fails the first `failures` requests with 503, then answers 200. */
@@ -1895,6 +1909,48 @@ describe('the meter counts every attempt the SDK makes, not every send', () => {
     }
   });
 
+  // A read is filed under a kind (range, suffix, whole) only when it returns an object, so the GET-class that returned none
+  // (a HEAD, a read that found nothing) are counted apart, and `get` is always the kinds plus that count.
+  it('counts the GET-class that returned no object apart, so get is the three kinds of read plus that count', async () => {
+    const server = createServer((req, res) => {
+      if (req.url?.includes('missing')) {
+        res.writeHead(404, { 'content-type': 'application/xml' });
+        res.end('<Error><Code>NoSuchKey</Code><Message>no</Message></Error>');
+        return;
+      }
+      const ranged = req.headers.range !== undefined;
+      const len = ranged ? 10 : 136;
+      res.writeHead(ranged ? 206 : 200, { 'content-length': String(len) });
+      res.end(req.method === 'HEAD' ? undefined : Buffer.alloc(len));
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    const client = clientFor(`http://127.0.0.1:${port}`, 1);
+    const tally = meterLib.meter(client);
+    const { HeadObjectCommand, GetObjectCommand } = require_('@aws-sdk/client-s3') as Record<
+      string,
+      new (i: { Bucket: string; Key: string; Range?: string }) => unknown
+    >;
+    const kinds = () => tally.reads.whole.n + tally.reads.suffix.n + tally.reads.range.n;
+    try {
+      expect(tally.noObject).toBe(0);
+      await client.send(new HeadObjectCommand!({ Bucket: 'b', Key: 'k' }));
+      expect([tally.get, kinds(), tally.noObject]).toEqual([1, 0, 1]);
+      await client.send(new GetObjectCommand!({ Bucket: 'b', Key: 'k', Range: 'bytes=0-9' }));
+      await client.send(new GetObjectCommand!({ Bucket: 'b', Key: 'k', Range: 'bytes=-10' }));
+      await client.send(new GetObjectCommand!({ Bucket: 'b', Key: 'k' }));
+      expect([tally.get, kinds(), tally.noObject]).toEqual([4, 3, 1]);
+      await expect(
+        client.send(new GetObjectCommand!({ Bucket: 'b', Key: 'missing' })),
+      ).rejects.toBeDefined();
+      expect([tally.get, kinds(), tally.noObject]).toEqual([5, 3, 2]);
+      expect(tally.get).toBe(kinds() + tally.noObject);
+    } finally {
+      client.destroy();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
   it('counts a retried request once per attempt', async () => {
     const server = await flakyS3(1);
     const client = clientFor(server.url, 3);
@@ -1904,9 +1960,46 @@ describe('the meter counts every attempt the SDK makes, not every send', () => {
       expect(server.hits()).toBe(2); // the premise: the SDK really did retry
       expect(tally.get).toBe(2);
       expect(tally.byCommand.HeadBucketCommand).toBe(2);
+      // Neither attempt filed a kind of read: a request that returns no object is counted apart, so `get` stays the sum.
+      expect(tally.noObject).toBe(2);
     } finally {
       client.destroy();
       await server.close();
+    }
+  });
+
+  it('files a GetObject that was retried and then served once, and counts its retries apart', async () => {
+    const server = await flakyS3(1);
+    const client = clientFor(server.url, 3);
+    const tally = meterLib.meter(client);
+    try {
+      await client.send(new s3.GetObjectCommand({ Bucket: 'b', Key: 'k' }));
+      expect(server.hits()).toBe(2); // the premise: the SDK really did retry
+      const kinds = tally.reads.whole.n + tally.reads.suffix.n + tally.reads.range.n;
+      // One object came down: one kind of read. The failed first attempt returned none, and is counted apart.
+      expect([tally.get, kinds, tally.noObject]).toEqual([2, 1, 1]);
+    } finally {
+      client.destroy();
+      await server.close();
+    }
+  });
+
+  it('files a GetObject that answers without a length as an object, and adds no bytes', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200); // chunked: no content-length
+      res.end(Buffer.alloc(5));
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    const client = clientFor(`http://127.0.0.1:${port}`, 1);
+    const tally = meterLib.meter(client);
+    try {
+      await client.send(new s3.GetObjectCommand({ Bucket: 'b', Key: 'k' }));
+      expect([tally.get, tally.reads.whole.n, tally.noObject]).toEqual([1, 1, 0]);
+      expect(tally.bytesDown).toBe(0);
+    } finally {
+      client.destroy();
+      await new Promise<void>((done) => server.close(() => done()));
     }
   });
 
@@ -1918,6 +2011,7 @@ describe('the meter counts every attempt the SDK makes, not every send', () => {
       await expect(client.send(new s3.HeadBucketCommand({ Bucket: 'b' }))).rejects.toBeDefined();
       expect(server.hits()).toBe(2);
       expect(tally.get).toBe(2);
+      expect(tally.noObject).toBe(2);
     } finally {
       client.destroy();
       await server.close();
@@ -2467,7 +2561,9 @@ describe('teardown — what counts as done', () => {
     expect(teardown).toContain('bucketIsGone(');
     expect(teardown).not.toContain('probeMeansAbsent(');
     expect(teardown).toContain('uploadIsGone(');
-    expect(teardown).toContain('TEARDOWN_PASSES');
+    // The limits are the suite's own (`teardownLimits`), the default ones for the default and large suites.
+    expect(teardown).toContain('TEARDOWN.passes');
+    expect(src).toContain('teardownLimits(');
     expect(src).toMatch(/fixedPuts:\s*1 \/\* CreateBucket \*\/ \+ TEARDOWN_PUTS/);
   });
 
@@ -2492,7 +2588,7 @@ describe('teardown — what counts as done', () => {
     expect(teardown.slice(check, teardown.indexOf(']);', check))).toMatch(/uploads\.map/);
     expect(check).toBeLessThan(teardown.indexOf('new s3.AbortMultipartUploadCommand'));
     expect(check).toBeLessThan(teardown.indexOf('new s3.DeleteObjectsCommand'));
-    expect(teardown).toContain('MAX_LISTING_PAGES');
+    expect(teardown).toContain('TEARDOWN.pages');
     expect(src).toContain('prefix: STORE_PREFIX');
     // What LEFTOVERS says last: how to remove them, unless --cleanup would only refuse again.
     expect(guards.leftoversHint({ notOurs: false, rehearse: true, runId: '2026-09-23-a' })).toBe(
@@ -2501,7 +2597,56 @@ describe('teardown — what counts as done', () => {
     expect(guards.leftoversHint({ notOurs: true, rehearse: false, runId: '2026-09-23-a' })).toMatch(
       /inspect it by hand/,
     );
-    expect(teardown).toContain('leftoversHint({ notOurs, rehearse: REHEARSE, runId })');
+    // A bucket of the batch suite holds more versions than a default bucket's cleanup can delete in one command, so the
+    // hint names the suite, and so does the large suite's: it is always the command that finishes the job.
+    for (const suite of ['batch', 'large']) {
+      expect(
+        guards.leftoversHint({ notOurs: false, rehearse: false, runId: '2026-09-23-a', suite }),
+      ).toBe(
+        `  remove them with: node bench/calibrate-aws.cjs --suite ${suite} --cleanup 2026-09-23-a`,
+      );
+      expect(
+        guards.leftoversHint({ notOurs: false, rehearse: true, runId: '2026-09-23-a', suite }),
+      ).toBe(
+        `  remove them with: node bench/calibrate-aws.cjs --rehearse --suite ${suite} --cleanup 2026-09-23-a`,
+      );
+    }
+    expect(
+      guards.leftoversHint({
+        notOurs: false,
+        rehearse: false,
+        runId: '2026-09-23-a',
+        suite: 'default',
+      }),
+    ).toBe('  remove them with: node bench/calibrate-aws.cjs --cleanup 2026-09-23-a');
+    expect(teardown).toContain(
+      'leftoversHint({ notOurs, rehearse: REHEARSE, runId, suite: SUITE })',
+    );
+  });
+
+  // A cleanup told no suite cannot tell a batch bucket from a default one, and its default limits (3 passes, 10 pages) cannot
+  // clear one. What it leaves or refuses therefore names the command that can: the exact one, with the id and the flag.
+  it('names `--suite batch --cleanup <id>` where a cleanup without the suite stops on a batch bucket', () => {
+    const note = guards.batchBucketNote({
+      suite: 'default',
+      runId: '2026-09-23-a',
+      maxVersions: 15_200,
+    });
+    expect(note).toContain('node bench/calibrate-aws.cjs --suite batch --cleanup 2026-09-23-a');
+    expect(note).toContain('15200');
+    // A cleanup that named a suite already has that suite's limits: nothing to add.
+    for (const suite of ['batch', 'large']) {
+      expect(guards.batchBucketNote({ suite, runId: '2026-09-23-a', maxVersions: 15_200 })).toBe(
+        '',
+      );
+    }
+    // It is on all three stops: the page-limit refusal, the passes' error and the printed hint.
+    const src = readFileSync(join(ROOT, 'bench', 'calibrate-aws.cjs'), 'utf8');
+    const teardownSrc = src.slice(src.indexOf('const teardown = '));
+    expect(teardownSrc).toContain('inspect it by hand${batchNote}');
+    expect(teardownSrc).toContain('delete passes${batchNote}');
+    expect(teardownSrc).toMatch(/leftoversHint\(\{[^}]*\}\)\s*\+\s*\(notOurs \? '' : batchNote\)/);
+    expect(src).toMatch(/MODE === 'cleanup'\s*\? batchBucketNote\(/);
   });
 
   // The account pin holds for `--cleanup`, the mode that deletes, as it does for a run.

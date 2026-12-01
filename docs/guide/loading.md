@@ -24,7 +24,7 @@ const r = await store.load({ segment: 'audience:active' }, idsFromWarehouse(), {
 if (!r.published) console.warn(`load refused: ${r.reason} (${r.cardinalityBefore} → ${r.cardinality})`);
 ```
 
-`r` is the result: `{ generation, published, reason?, size, sha256, chunkCount, cardinality, cardinalityBefore, collected }`.
+`r` is the result: `{ generation, published, reason?, size, sha256, chunkCount, cardinality, cardinalityBefore, collected, strays }`.
 
 `sha256` is the SHA-256 of the object as stored, and an empty string when another load took the generation number
 first. The library does not keep it or check it on read: reads are checked with CRC32C. Record it if you want an
@@ -99,10 +99,9 @@ await store.load({ segment: 'audience:all' }, idsInOrder(), { sorted: true });
 - **Ascending, with repeats.** An id equal to the one before it is skipped. An id lower than the one before it throws
   `ValidationError` naming its position and never the id (`ids[41]: lower than the id before it; …`): sort at the
   source, or leave `sorted` off. A bad id is refused as it is without the option, at its position.
-- **For ids only.** With `{ serialized }`, `{ bitmap }`, a bitmap `deserializePortable` returned, or a
-  `RoaringBitmap32` of the `roaring` this package uses, `sorted: true` throws `ValidationError` before any request:
-  those are held whole already and written from their own containers. A bitmap from another copy of `roaring` loads as
-  the ids it iterates, which ascend, so it takes `sorted`. A `sorted` that is not a boolean throws too. The `*Into`
+- **For ids only.** With `{ serialized }`, `{ bitmap }`, a `RoaringBitmap`, or
+  any iterable with a `serialize` method (a `RoaringBitmap32` is one), `sorted: true` throws `ValidationError` before any request:
+  those are held whole already and written from their own containers. A `sorted` that is not a boolean throws too. The `*Into`
   verbs do not take it.
 - **The segment is judged before an id is read.** The row and its refusals (a destroyed segment, an encrypted one the
   load has no keystore for, `requireEncryption` on a cleartext one), the generation number and the key are all settled
@@ -123,27 +122,28 @@ await store.load({ segment: 'audience:all' }, idsInOrder(), { sorted: true });
   deleted under the `destroyed` row ([how a load stays correct](correctness.md#how-a-load-stays-correct)).
 
 **A bitmap you already hold.** When the segment is the result of set algebra you ran in memory, pass the bitmap
-rather than its ids. `{ bitmap }` takes anything with `serialize('portable')`, such as `roaring`'s `RoaringBitmap32`;
+rather than its ids. A `RoaringBitmap` loads as it is; `{ bitmap }` takes anything with
+`serialize('portable')`, such as `roaring`'s `RoaringBitmap32`;
 `{ serialized }` takes bytes you already have in the portable Roaring format, from a file, a queue message, or an
 export (`exportSegments`' `'roaring'` format writes it, so an export loads straight back).
 
-The samples that build a bitmap import the `roaring` package from npm, the native bitmap library (not
-`@cloudbitmaps/roaring`), so add it to your own `package.json`: `pnpm add roaring@2.7.0` is the version
-`@cloudbitmaps/roaring` uses, so the two share one copy and a bare bitmap takes the fast path (another
-version works, slower). Under pnpm a package your own
-`package.json` does not list cannot be imported.
+The sample builds its bitmaps with `RoaringBitmap` from `@cloudbitmaps/roaring`, which needs nothing else installed. A
+bitmap from the `roaring` package on npm (a native library of your own) loads the same way, with no change to the load.
+Where a sample imports `roaring`, `pnpm add roaring@2.7.0` is the version the samples are tested against, and any version
+whose bitmaps have `serialize('portable')` works, since a load recognises a bitmap by that method. `roaring` has an
+install script of its own, so allow it as that package documents. Under pnpm a package your own `package.json` does not
+list cannot be imported.
 
 <!-- typecheck: store -->
 ```ts
-import roaring from 'roaring';
-const { RoaringBitmap32 } = roaring;
+import { RoaringBitmap } from '@cloudbitmaps/roaring';
 // Your bitmaps: conditions evaluated once each, combined in memory.
-declare const active: InstanceType<typeof RoaringBitmap32>;
-declare const churned: InstanceType<typeof RoaringBitmap32>;
+declare const active: RoaringBitmap;
+declare const churned: RoaringBitmap;
 declare const bytes: Uint8Array; // portable Roaring, from wherever you keep it
 
-const retained = RoaringBitmap32.andNot(active, churned);
-await store.load({ segment: 'audience:retained' }, { bitmap: retained });
+const retained = RoaringBitmap.andNot(active, churned);
+await store.load({ segment: 'audience:retained' }, retained);
 await store.load({ segment: 'audience:imported' }, { serialized: bytes });
 ```
 
@@ -162,26 +162,28 @@ await store.load({ segment: 'audience:imported' }, { serialized: bytes });
   container and per byte: the structural check, which reads an array container's values once, and the checksum the
   write computes anyway.
 - **It yields, except for two whole-bitmap steps.** Two steps do not yield, each for a time that grows with the
-  bitmap's bytes: the input check and the native decode, which run at the call, before the load's first request;
+  bitmap's bytes: the input check and the decode, which run at the call, before the load's first request;
   and re-encoding the bitmap before the write. The load yields on each side of the re-encode, and every 1,024
   containers while it cuts, re-checks and writes them. At the 537,403,396-byte cap they take about 400 ms or more and
   about 250 ms (derived: twice a load of 256 MiB of bitsets on an Apple M3 Pro, where the decode alone took 189–211 ms
   and the re-encode 113–136 ms; a smaller load understates them, since their time grows faster than the bytes).
 - **The bytes must not change while the call runs.** A buffer that another thread is still writing (an `fs.read`
-  or a `crypto.randomFill` into it that has not finished, say) can be decoded as bytes the check never saw. The load
-  checks every container again as it writes it, so such a load throws `IntegrityError` and publishes nothing rather
-  than a generation readers refuse; but bytes that change into another valid bitmap load as that bitmap. Await the
-  write before you load the buffer.
+  or a `crypto.randomFill` into it that has not finished, say) is copied once, and the copy is checked and decoded, so
+  no generation readers refuse is published (the load also checks every container again as it writes it, and throws
+  `IntegrityError` on one that fails); but bytes that change into another valid bitmap load as that bitmap, and which
+  bytes the copy holds is whatever the buffer held at that instant. Await the write before you load the buffer.
 - **It holds more than the bitmap.** At its peak a bitmap load holds a decoded copy of the bitmap and its
   re-encoded bytes, each about the size of the serialization, on top of the bytes you passed and what the backend
   buffers of the object it writes (one 8 MiB part on S3).
-- **A bare bitmap `deserializePortable` returned takes the same path where ids go, and so does a bare
-  `RoaringBitmap32` from the copy of `roaring` that `@cloudbitmaps/roaring` uses.** A `RoaringBitmap32` from another
-  copy loads as the ids it iterates, which is correct and slower; `{ bitmap }` works with either.
+- **A bare bitmap takes the same path where ids go.** An iterable with a `serialize` method (a `RoaringBitmap32` from
+  any copy of `roaring`, or a `RoaringBitmap`) passed where ids go loads as `{ bitmap }`: its
+  `serialize` decides, and it is not iterated. Its `serialize('portable')` must return portable Roaring bytes. An
+  object that is not iterable is not read this way: it is `{ serialized }` or `{ bitmap }` as the only key, or refused.
 - **A byte array is not ids.** A `Uint8Array`, `Uint8ClampedArray` or `Buffer` passed as ids is refused with
   `ValidationError`, because each byte would be loaded as an id. Pass bytes as `{ serialized }`, and ids as a
   `Uint32Array` or an array of numbers. Every other typed array is ids. The refusal is made when the load runs: a byte
-  array is an iterable of numbers, so the compiler accepts one as ids.
+  array is an iterable of numbers, so the compiler accepts one as ids. A byte array that carries a `serialize` method of its own is refused
+  too.
 - **Parts of one segment, built separately.** Join them in one process and load the union once: a load writes one
   generation from one process. [The recipe](#parts-of-one-segment-built-separately) is below.
 
@@ -189,10 +191,35 @@ await store.load({ segment: 'audience:imported' }, { serialized: bytes });
 **How fast a bitmap loads.** `pnpm bench:load-input` measures a load from ids against one from a bitmap, on five sets
 up to 14.4M members, and on one container layout at 10 % and at 90 % density. That pair holds nine times the members
 in the same containers, so a path that works per id is expected to cost about nine times as much on the second, and
-one that does not is expected to cost about the same. Its figures have not been measured yet. What is checked on every
-change is that a 12M-member load from a bitmap calls none of the per-id routes: no iteration, no build from values,
-no id split (`tests/roaring/load-no-per-id.test.ts`).
+one that does not is expected to cost about the same.
+
+Measured on an Apple M3 Pro (Node v24.22.1, commit `0dd03888`, `store.load()` onto in-memory storage through the
+built package, the median of 5 runs, each in a fresh process, on 2026-11-10, with a one-minute load average of 2.2 at
+the start of the run and 2.8 at its end). Every input of a set wrote the same bytes, apart from the write's identity in
+the footer, which is what the run records:
+
+| set | ids, a plain array | ids, an async generator | `{ bitmap }` | `{ serialized }` |
+| --- | --- | --- | --- | --- |
+| dense: 72 % of 16M, 245 bitset containers | 449 ms | 1,997 ms | 15 ms | 15 ms |
+| sparse: 184 members in each of 65,536 chunks | 750 ms | 2,514 ms | 193 ms | 186 ms |
+| runs: ranges of 1 to 400 ids, to 12M members, stored in 275 chunks | 449 ms | 2,197 ms | 16 ms | 15 ms |
+
+On the density pair, a load from ids took 5.4× as long at 90 % as at 10 % from a plain array (8.2× through an async
+generator), and a load from a bitmap took 0.9× as long: the bitmap's cost follows its containers, not its members,
+while the id path's follows its members (less than the full nine times, likely because part of each load does not depend
+on the member count). The worst event-loop stall of any load from a bitmap, on any of the five sets, was 49 ms (the worst
+trial, where the table's figures are medians). The stall is read by a separate `setImmediate` chain beside the load,
+so it is a different instrument from the wall time. The times are the CPU cost on memory storage; a real bucket adds
+the same upload for every input. They are one machine's wall-clock figures, not a promise.
+
+What is checked on every change is that a 12M-member load from a bitmap calls none of the per-id routes: no
+iteration, no build from values, no id split (`tests/roaring/load-no-per-id.test.ts`).
 <!-- load-input:end -->
+
+That bench is a different measurement from the in-memory table of a load of a `RoaringBitmap`
+([the class against native](roaring-codec.md#the-public-class-against-native-in-memory)), which times `store.load(ref,
+{ bitmap })` on memory storage and the `serialize` and `deserialize` inside it, and does not compare a load from ids with
+one from a bitmap.
 
 ### Parts of one segment, built separately
 
@@ -201,13 +228,11 @@ generation from one process, so the parts reach one process, which checks them, 
 
 <!-- typecheck -->
 ```ts
-import roaring from 'roaring';
-import { CloudRoaring, ValidationError, deserializePortable } from '@cloudbitmaps/roaring';
-const { RoaringBitmap32 } = roaring;
+import { CloudRoaring, RoaringBitmap, ValidationError } from '@cloudbitmaps/roaring';
 
 // In each worker: its range's part, as portable Roaring bytes. Send these to the joining process.
-export function partBytes(part: InstanceType<typeof RoaringBitmap32>): Uint8Array {
-  return part.serialize('portable');
+export function partBytes(part: RoaringBitmap): Uint8Array {
+  return part.serialize();
 }
 
 // In the joining process: check and decode every part, join them, refuse an overlap, and load once.
@@ -216,12 +241,13 @@ export async function loadParts(
   ref: { segment: string; namespace?: string },
   shipped: Uint8Array[],
 ) {
-  const parts = shipped.map((bytes) => {
-    const checked = deserializePortable(bytes); // ValidationError if malformed
-    return RoaringBitmap32.deserialize(checked.serialize('portable'), 'portable');
-  });
-  const union = RoaringBitmap32.orMany(parts);
-  const total = parts.reduce((sum, part) => sum + part.size, 0);
+  const union = new RoaringBitmap();
+  let total = 0;
+  for (const bytes of shipped) {
+    const part = RoaringBitmap.deserialize(bytes); // ValidationError if malformed
+    total += part.size;
+    union.orInPlace(part);
+  }
   if (union.size !== total) {
     throw new ValidationError(`the parts overlap: ${total} ids in them, ${union.size} in their union`);
   }
@@ -229,22 +255,20 @@ export async function loadParts(
 }
 ```
 
-- **Check with `deserializePortable`, then decode with `roaring`.** Parts that cross between processes are untrusted
-  input, as stored bytes are. `RoaringBitmap32.deserialize` hands the bytes to the native decoder, which bounds its
-  reads and checks nothing else: bytes of the wrong shape decode into a bitmap whose sizes and answers are wrong, and
-  some shapes crash the process. `deserializePortable(bytes)` makes the check a `{ serialized }` load makes first (the
-  size cap, the structural check, exactly one bitmap) and throws `ValidationError` for bytes that fail it. It takes a
-  `Uint8Array`, which a Node `Buffer` is. What it returns is a `ReadonlyBitmap`, with `size`, `has(id)`, ascending
-  iteration and `serialize('portable')`; the rest of `roaring`'s API (the union here) is reached by decoding its bytes
-  with `roaring`, which is the second line of the map. Passing the `ReadonlyBitmap` itself to a method of the `roaring` package from npm answers
-  wrongly, and `JSON.stringify` of one gives `"{}"`: write `JSON.stringify([...bitmap])`
-  ([why](api-reference.md#decode-portable-bytes--deserializeportablebytes)).
-- **The recipe costs about four passes over a part where a native decode makes one.** Each part's bytes are checked,
-  decoded twice and serialized once. The second decode is made from the checked bitmap's own bytes, never from the
-  bytes you were sent: a `SharedArrayBuffer` can change between the check and a decode of the original, and the library
-  copies a shared buffer only for its own decode. A single part that needs no joining goes straight to
-  `store.load(ref, { serialized: bytes })`.
-- **Overlap is refused by the size check.** `orMany` merges parts that share ids without a word, so a range that two
+- **Check with `RoaringBitmap.deserialize`, then join.** Parts that cross between processes are untrusted input, as
+  stored bytes are. `RoaringBitmap.deserialize(bytes)` makes the check a `{ serialized }` load makes first (the size cap,
+  the structural check, exactly one bitmap) and throws `ValidationError` for bytes that fail it, an empty buffer included
+  (a part with no ids is `new RoaringBitmap().serialize()`, which is not empty bytes). It takes a `Uint8Array`, which a
+  Node `Buffer` is, and returns a mutable [`RoaringBitmap`](api-reference.md#build-and-combine-bitmaps-by-themselves--roaringbitmap)
+  that owns its storage, so the union is built in the same package. The parts may also be built with the `roaring`
+  package from npm: decode what its `serialize('portable')` wrote the same way.
+  A `RoaringBitmap` is not a `RoaringBitmap32`: do not pass it to a method of the `roaring` package from npm, and
+  `JSON.stringify(bitmap)` gives `"{}"`, so write `JSON.stringify([...bitmap])` when you mean the ids.
+- **The recipe costs four passes over a part.** Each part's bytes are checked and decoded once, on a copy the
+  library makes first (a `SharedArrayBuffer` can change between a check and a decode of the original), the union is
+  one `orInPlace` per part, and the load serializes the union and checks and decodes it once more. A single part that
+  needs no joining goes straight to `store.load(ref, { serialized: bytes })`.
+- **Overlap is refused by the size check.** `orInPlace` merges parts that share ids without a word, so a range that two
   workers both built would load as if nothing were wrong. The members of disjoint parts add up to the members of their
   union, and they add up to fewer when any id is in two parts, so the recipe compares the two and refuses.
 - **A range boundary may fall inside a chunk.** A chunk is the 65,536 ids that share their high 16 bits. When a
@@ -254,8 +278,8 @@ export async function loadParts(
 - **It costs the requests of one load.** The parts never touch storage: they are bytes in your processes, so one part
   or eight make the same requests. A segment's first load is 2 PUT + 3 GET, pointer included, for a single-part
   object. A multipart load, one whose union is large enough to be uploaded in parts, makes 5 PUT-class + 3 GET. Both
-  are [measured](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d), on a 1.05 MB and a 12.6 MB segment. A
-  reload and a steady load at `keep: 12` are [measured](../benchmarks.md#the-in-region-run--run-2026-10-13-b329d) too.
+  are [measured](../benchmarks.md#the-in-region-run--run-2026-11-03-56b81), on a 1.05 MB and a 12.6 MB segment. A
+  reload and a steady load at `keep: 12` are [measured](../benchmarks.md#the-in-region-run--run-2026-11-03-56b81) too.
 - **When this is not enough.** A segment too large for one process to hold, as its union and its serialization
   together, is not served by this recipe.
 
@@ -336,7 +360,8 @@ nothing. `MemoryStorage` holds the whole object, as it holds every object.
 
 **A load is a batch job, not a request handler.** It streams the object to the bucket and is CPU-heavy in short bursts
 (serializing about 65,000 chunks for a segment spread across the id space). It yields the event loop periodically, so
-it is a well-behaved neighbour, but it still burns a core for a fraction of a second and, unless its ids are sorted,
+it is a well-behaved neighbour, but it still burns a core for a fraction of a second to a few seconds, depending on its
+size and its input, and, unless its ids are sorted,
 holds a whole generation in RAM. Run it from a job runner, a queue consumer, a scheduled task or a short-lived container, and keep the request
 path for `has`, `count` and `intersect`. See [where to run it](production.md#what-blocks-the-event-loop-and-where-to-run-it).
 
@@ -415,7 +440,8 @@ write's own collection does the cleanup. `keep` says how many old generations to
 object storage, not 40. That is the cost of a wide window, and the reason the default is `1`.
 
 **A pin is a hold, and a lease makes it a bounded one.** A pin is never re-resolved. Once its generation is collected, a
-chunk it has not already fetched fails with `NotFoundError`. So does every chunk once the pin's own store writes the
+chunk it has not already fetched fails with `NotFoundError`, and on a store with a timed refresh so does every chunk
+once the pin's next check, within `cache.genTtlMs`, finds the object gone. So does every chunk once the pin's own store writes the
 segment (a load, a `rollback` or an `*Into` write), since that drops what the store has cached. No value of `keep`
 survives an erasure that finds the id, and neither does a lease: one that rewrites the segment collects every generation below its new pointer, and one that finds the id only in a generation other than the current one deletes every generation below the pointer and each one above it that holds the id.
 [Reading in depth](reading.md#read-one-fixed-point-in-time) covers pins and
@@ -619,6 +645,9 @@ await store.rollback(ref, 7, { audit, allowUnknown: true }); // moves, and the a
   another generation, or an index or metadata that does not open is still refused, so no read of the result can fail.
 - **Two cases are decided by the pointer alone**: a target below the pointer needs no flag and no checksum check, key-less
   included, and the event carries `unknown: true`. A target above the pointer needs `allowUnknown` in both.
+  Where no checksum is checked, a cleartext segment has nothing to tell the genuine object from another: someone who can
+  write the bucket and planted an object at that number is what the rollback lands on (it still has to pass the layout
+  checks). Encrypt the segment, or restrict who can write the bucket.
   - **A row with no usable `knownGens`**: a registry of your own that drops the field, a row whose pointer you moved with
     `backend.registry.compareAndSwap` as a repair (a patch that moves the pointer without naming the record drops it), or a
     record that disagrees with its row. A rollback onto such a row writes no record, so it stays in this case until the next
@@ -705,7 +734,7 @@ re-running a rollback to the generation you want never reports a missing object 
 **What happens to the generations above the new pointer.** They stay, which is what makes a rollback reversible. They
 are then above `currentGen`, where collection never looks. They remain until one of three things happens, and until then `seg.pinAt` can reopen one of them, with its fingerprint, once a load has moved the pointer past it. Loads pass
 them: each takes the next number up while no object holds it, the first whose number one of them holds numbers above
-them all, and collection then keeps `keep` of what is below its pointer, the generation that load superseded first
+them all (those within 1,024 of what the row names, and any contiguous run touching them; a number listed further above is a stray, ignored and reported in `LoadResult.strays`), and collection then keeps `keep` of what is below its pointer, the generation that load superseded first
 ([what a load keeps after a rollback](#what-a-load-keeps-after-a-rollback)). Or `dropSegment` deletes
 them. Or an erasure deletes them: all of them when it rewrites, and, when the current generation does not hold the id,
 only those that hold it and any no read of the segment can open, whatever the id. Rollback is audited as
@@ -936,25 +965,33 @@ one registry read at the end, that it moved.
 dangerous staleness. An output subtracts an operand when it is in its `exclude`, or under any entry of an `andNot` after
 the first, at any depth, so `{ andNot: ['us', 'opt-out'] }` and `exclude: ['opt-out']` are guarded alike. Immediately
 before the publishes the call re-reads the registry row of every pinned operand any output of the group subtracts, and
-compares what it finds with what was pinned: the generation, the row's incarnation and, where both reads carry one, the fingerprint of the generation's
+compares what it finds with what was pinned: the generation, the row's incarnation and the fingerprint of the generation's
 object, not the generation number alone, since a name deleted and created again starts at generation 0 and a number can be
 taken again by other bytes once its object is gone. A write to the row that is not a replacement (a retention policy, a
 lease) is not a move. The re-check costs one registry read per subtracted operand per group, and, to read the object's
 fingerprint, a tail read of the current generation where the store does not already hold its reader. If one moved, every output that subtracts it gets `{ published: false, error:
 StaleOperandError }` and is not published, and the others publish. `StaleOperandError` carries `code: 'stale-operand'`, the
 operand's name in the call (`operand`) and why (`reason: 'moved'`). A subtracted operand that cannot be re-read is not
-assumed unchanged, and its outputs are not published.
+assumed unchanged, and its outputs are not published. A subtracted operand destroyed during the call (crypto-shredded,
+destroyed in the clear or dropped) resolves no generation, so it counts as moved and its outputs are not published, as
+such an operand is refused at the start of a call (without `allowAbsentOperands`). A subtracted operand pinned as
+absent (`allowAbsentOperands`) and still absent is not refused, whatever its row: a tombstone pinned as absent
+publishes, where an earlier release refused it as moved.
 
 **`stats.operands[name]`** (an object with no prototype, so any name is a key) gives each operand's `pinnedGeneration`,
-`startGeneration`, `endGeneration` and `moved`, for every operand of the call, those read live included: the end is one
-registry read of the operand's row when the call finishes, or the re-check's read for a subtracted one, so it is the last
-read of the call and not a snapshot of one instant. `stats.outputs[i]` gives the operands an output read, the group that
+`startGeneration`, `endGeneration` and `moved`, for every operand of the call, those read live included: the end is
+one registry read of the operand's row when the call finishes, or the re-check's read for a subtracted one, so it is the
+last read of the call and not a snapshot of one instant. An operand that held a generation when the call read it (pinned
+at one, or read live at one) and whose row resolves none at the end (destroyed, or dropped) reports
+`endGeneration: null` and `moved: true`, whatever its role in the call; one absent at the start and still absent
+reports `endGeneration: null` and `moved: false`. `stats.outputs[i]` gives the operands an output read, the group that
 computed it and when it ran.
 
 **Memory is a budget, and the call regroups to keep it.** `maxBufferedBytes` (default 256 MiB) bounds what the pass counts
-as **resident**, which is not what it serializes to: a native bitmap costs a fixed amount over its serialized bytes
-(about 440 bytes for a sparse chunk on macOS and about 360 on Linux, measured on the shipped codec on arm64 only; the model
-sits above both), so the ledger counts each buffered output chunk, each operand stream's ranges (the operand's object size
+as **resident**, which is not what it serializes to: a bitmap costs a fixed amount over its serialized bytes
+(832 bytes in the model, measured on the TypeScript codec as the live heap plus external memory after a forced collection,
+over 50,000 bitmaps of one chunk each on macOS arm64: 435 to 452 bytes for a bitmap decoded from stored bytes and 674 to
+803 for one built by adds; the model sits above both), so the ledger counts each buffered output chunk, each operand stream's ranges (the operand's object size
 where the source knows it, capped at the window the call asked for, since an index is not trusted to say how much a stream
 holds; for a source that cannot say its size, which no shipped one is, the index's own cardinalities are the estimate), each
 chunk being evaluated, and the plan itself: the root keys and expression of every output and the operand indexes (2 bytes a root key, 320 a node and 3,700 an output, so about 10 KB an output of 8 nodes over 2,000
@@ -1164,10 +1201,10 @@ each naming an operand once. This walks the sets you hold, by chunk key, and yie
 
 <!-- typecheck-skip: a fragment: the page leaves `lapsed`, `vip` to the reader -->
 ```ts
-import type { RoaringBitmap32 } from 'roaring';
+import type { RoaringBitmap } from '@cloudbitmaps/roaring';
 
 /** The chunks of one set: each key with its ids, ascending. */
-function* chunksOf(bm: RoaringBitmap32): Generator<{ key: number; ids: Uint32Array }> {
+function* chunksOf(bm: RoaringBitmap): Generator<{ key: number; ids: Uint32Array }> {
   let key = -1;
   let ids: number[] = [];
   for (const id of bm) {
@@ -1182,7 +1219,7 @@ function* chunksOf(bm: RoaringBitmap32): Generator<{ key: number; ids: Uint32Arr
 }
 
 /** A feed of the sets you hold, by operand name: one record per set and key, in ascending key order. */
-async function* feedOf(sets: Record<string, RoaringBitmap32>) {
+async function* feedOf(sets: Record<string, RoaringBitmap>) {
   const heads = Object.entries(sets).map(([name, bm]) => {
     const it = chunksOf(bm);
     return { name, it, next: it.next() };
@@ -1200,7 +1237,7 @@ async function* feedOf(sets: Record<string, RoaringBitmap32>) {
   }
 }
 
-const held = { vip, lapsed }; // RoaringBitmap32s you hold
+const held = { vip, lapsed }; // bitmaps you hold
 await store.materializeMany({
   operands: { engaged: store.segment('cond-engaged') },
   feed: {

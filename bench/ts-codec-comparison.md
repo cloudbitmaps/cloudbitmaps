@@ -1,5 +1,11 @@
 # The TypeScript codec against the native one: the comparison for the decision to switch
 
+> **A record of 2026-10-22, written before the switch shipped in 0.24.0 (2026-10-23), and not updated since.** Where a
+> row below says "cannot be judged yet", "prepared, not run" or that the facade bundle loads the native addon, it says
+> what was true that day: `roaring` has since left the dependencies, and the store runs the TypeScript codec. The row
+> still open is the in-region run on this codec, which has not been made. The kernels changed after the commits named
+> here; the in-memory table of the public class ([the codec page](../docs/guide/roaring-codec.md)) is the newer figure.
+
 Every figure carries a label: **measured** (taken by a run named here), **derived** (computed from measured figures by the
 rule stated beside it) or **expected** (what the code is expected to do, not taken). The evidence is
 `bench/ts-codec-comparison-results.json`: every round of every figure, with the medians, quartiles and verdicts computed
@@ -81,7 +87,7 @@ sees calls), so every cell ran on a warm cache.
 | gate row | verdict (the per-process one) | evidence |
 |---|---|---|
 | Correctness: zero oracle differences | measured so far: none | `tests/roaring`, `tests/bench`, `tests/docs` and the combine and engine files of `tests/core` passed on the head before this round, whose codec and kernel code this round does not touch (189 files, 14,712 tests, 4 skipped; this round adds two tests to `tests/bench`, which run in CI), the oracle, hostile-input and fast-path suites among them; the two codecs wrote the same exported bytes in all 31 write-path rounds |
-| Correctness: a week of nightly fuzz with none | **cannot be judged yet** | the week starts at merge. Wiring (read from the workflows): `full-nightly.yml` runs the whole suite, the oracle files included, at 04:00 UTC every day; `fuzz-nightly.yml` fuzzes the four untrusted-bytes targets (`deser`, `crbm`, `index`, `ext`) at 05:00 UTC, all of them on the native deserializer: no fuzz target runs the TypeScript codec yet, so the week's fuzz evidence for it is the property tests' |
+| Correctness: a week of nightly fuzz with none | **cannot be judged yet** | the week starts at merge. Wiring (read from the workflows): `full-nightly.yml` runs the whole suite, the oracle files included, at 04:00 UTC every day; `fuzz-nightly.yml` fuzzes the four untrusted-bytes targets (`deser`, `crbm`, `index`, `ext`) at 05:00 UTC: the `deser` target fuzzes the TypeScript codec's safe deserialize, and `crbm` reaches it by opening valid seed segments, while `index` and `ext` fuzz the parsers beside it, not the codec |
 | Hot path: `has` | within the 5% bar per-process in every cell, **with little power on the codec** | per-process worst ts vs native +1.1% (dense), worst control -0.8% (spread8k); in-process worst +0.1%, worst control -1.5%. A call is 512 awaited probes at about 1 us each (0.96 to 1.18 us by cell median per-process native, 0.95 to 1.10 TypeScript), of which the codec's `has` is about 26 to 39 ns native and 8 to 29 ns TypeScript on one chunk (`bench/ts-codec-results.json`, measured earlier): by that arithmetic (derived) the call reaches +5% only when the codec is about 2.2 to 3.3 times slower (the range over the probe times and codec times above) on the probe alone, so a codec up to that much slower would still land within 5% of the call. The per-operation `has` rows are the sensitive figure |
 | Hot path: `count` | within the 5% bar, **not informative: no codec call** | per-process worst +1.7% (spread8k), worst control -0.5%; in-process worst +1.0%, worst control +0.5%. The `count` cells make no codec call and still swing by about +-1.7% between the codecs per-process (controls within +-0.5%): that is the instrument's own noise on a ts-vs-native contrast, larger than its control shows. `count` is read from the generation's index; the file records zero codec calls in every cell |
 | Hot path: `iterate` | within the 5% bar per-process in every cell; in-process within it on every cell that resolves | per-process worst -0.0% (the codec is not slower in any cell), worst control +1.6%; in-process worst +3.9% (mixed) with the way's verdict inconclusive on one cell (spread8k, control -2.4%). The TypeScript codec is 9% to 12% faster on the spread sets per-process |
@@ -182,7 +188,7 @@ What the table says, in the order of the gate:
 
   Derived from the paired medians (not from a ratio across runs): **on mixed four operands the smallest-first order
   slows the native codec by +7.7% per-process (quartiles +5.2% to +10.6%) and +8.8% in-process (+5.5% to +11.4%)**, with
-  controls at -0.1% and +1.1%. Why is not measured: ordering native by size changes three things at once (the `size`
+  controls at -0.1% and +1.1%. Why it did not help is not established (as of this record's date): ordering native by size changes three things at once (the `size`
   reads, which operand is cloned, and the order of the ANDs), and nothing in the record separates them; the `size` reads
   across the addon boundary are one hypothesis. On the other cells it does not help native either: mixed two operands +1.2% and +0.1%,
   spread8k two operands -0.2% and -0.9%, spread8k four operands +2.8% and +3.8%. The spread8k four-operand in-process

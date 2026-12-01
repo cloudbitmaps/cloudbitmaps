@@ -24,14 +24,20 @@
 // uses the flavor's `CloudRoaring` facade.
 // ---------------------------------------------------------------------------------------------------
 export { SegmentEngine } from './core/engine';
-export type { EngineDeps, CombineOptions as EngineCombineOptions, IdRange } from './core/engine';
+export type {
+  EngineDeps,
+  CombineOptions as EngineCombineOptions,
+  CountOptions as EngineCountOptions,
+  IdRange,
+} from './core/engine';
 export { BoundedLru } from './core/lru';
 export { safeMetrics } from './core/metrics';
 export { runExport } from './export';
 export type { SegmentReader } from './export';
-// `splitId` only: the flavor uses it to fail fast on a non-u32 id. `joinId` is the inverse and has no
-// caller outside core, so it stays internal rather than shipping as half-documented public API.
-export { splitId } from './core/bit-route';
+// `splitId` and `refusalOfId` only: the flavor uses them to fail fast on a non-u32 id, with a message that never
+// repeats the value. `joinId` is the inverse and has no caller outside core, so it stays internal rather than
+// shipping as half-documented public API.
+export { splitId, refusalOfId } from './core/bit-route';
 export { mapWithConcurrency } from './core/concurrency';
 export { resolveBudget, resolvePerOpBudget, checkBudget, collectWithinBudget } from './core/budget';
 export { segmentExists, listSegments } from './core/discover';
@@ -101,7 +107,7 @@ export type {
   LoadRefusal,
 } from './core/load';
 export type { LoadInput, PortableBitmap } from './core/load-input';
-export { decodeSerialized } from './core/load-input';
+export { decodeSerialized, MAX_SERIALIZED_LOAD_BYTES } from './core/load-input';
 // See what a segment has been, and put it back. `rollbackSegment` is the one pointer move that goes backwards,
 // and the one no automatic path performs — forward-only is right for a writer and wrong for an operator.
 export { listGenerations, rollbackSegment } from './core/rollback';
@@ -140,8 +146,8 @@ export {
 
 // Encryption-at-rest: the `.crbm` reader's crypto pair (`core/`, crypto-free). The default in-process AES-256-GCM
 // implementation needs `node:crypto`, so `@cloudbitmaps/core/node` exports it. The keystore port (`IKeystore`,
-// `Aead`, `AeadSealed`, `WrappedDek`) is exported from `@cloudbitmaps/core/driver-kit`; KMS/Vault adapters are
-// future optional packages against it. See the encryption guide for key-management guidance.
+// `Aead`, `AeadSealed`, `WrappedDek`) is exported from `@cloudbitmaps/core/driver-kit`; a KMS or Vault adapter would
+// implement the same `IKeystore`; none ships. See the encryption guide for key-management guidance.
 export type { CrbmCrypto } from './core/crypto';
 // The AAD builder. NOT for an `Aead` implementor — they are handed the associated data. This is for the
 // other seam: `CrbmCrypto` requires an `aadFor` member, and `CrbmReader.open` takes one, so tooling that reads an
@@ -218,7 +224,7 @@ export type {
 } from './core/consistency';
 
 // Segment export / "eject" (data portability): `store.exportSegments(sink, { format })` dumps every registered
-// segment to a portable file (`roaring` = cross-language RoaringBitmap32 · `ndjson` = newline ids) via an
+// segment to a portable file (`roaring` = the portable 32-bit Roaring format · `ndjson` = newline ids) via an
 // injected sink, using only public read APIs — your data stays readable without CloudRoaring. The
 // `export-segments` CLI wraps it with a filesystem sink. These types let you write a custom sink (S3, stdout, …).
 export type {

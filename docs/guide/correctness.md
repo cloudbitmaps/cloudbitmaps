@@ -66,9 +66,9 @@ A key shift keeps the size: a join on the wrong key can replace a segment's memb
 sees. To refuse one, count how many of the current ids the new set keeps before you load it, reading the segment a chunk
 at a time:
 
-<!-- typecheck-skip: a fragment: the page leaves `RoaringBitmap32` to the reader -->
+<!-- typecheck-skip: a fragment: the page leaves `RoaringBitmap` to the reader -->
 ```ts
-declare const next: InstanceType<typeof RoaringBitmap32>; // the set you are about to load
+declare const next: RoaringBitmap; // the set you are about to load
 const before = await store.segment('active-us').count();
 let kept = 0;
 for await (const batch of store.segment('active-us').iterate().batches()) {
@@ -153,7 +153,7 @@ the registry's own read of the row, was never a write with no answer: on a regis
 it at once as that read's fault, with no read of the row and no fresh write. A registry of your own that does not report tokens is settled by
 the object instead: the load reads the footer of the object under the pointer and takes a match as its own. The footer
 carries a write identity that is random per write (12 bytes a cleartext load draws, or an encrypted load's index
-nonce, which its checksum covers), so it names one write, to the 32 bits of that checksum: another load's object of the same ids under the same number does not match, and that load is not reported as this one's. On
+nonce, which its checksum covers), so it names one write, to the 32 bits of that checksum, against honest writers only: this settle reads only the footer, so against a writer of the bucket who chooses the bytes it proves nothing about the object (on an encrypted object the nonce, the tag and more are free there, and on a cleartext object the 12-byte write identity is; [what the footer leaves free](../format.md#6-the-footer)). Nothing is served from the match: the load only decides whether the object is its own, and every read opens the object first. Against honest writers, another load's object of the same ids under the same number does not match, and that load is not reported as this one's. On
 Azure Blob the client's retry policy runs under each of those writes too, so a registry that
 never answers costs the load up to four times the client's tries before it throws: about 16 s per write at the SDK's
 default schedule (it waits 0, 4 s, then 12 s between tries), so about 64 s for the four writes, plus up to 3.5 s of the
@@ -218,7 +218,11 @@ the read-back shows it did not land; the others throw `TransientError`, and a re
 
 <a id="numbering-is-the-loads"></a>**Generation numbering is the load's.** Generations are write-once, and a load takes the next number itself: the one
 after the pointer it read, `currentGen + 1`, when one existence check finds no object holding it, and otherwise one
-above the pointer and above every object in the bucket, from a listing. A brand-new segment starts at `0`. The check is
+above the pointer and above every object the listing shows within 1,024 of the highest number the row names (its
+pointer, its ledger and its leases), and past any contiguous run of listed objects that touches those. A number listed further above
+than that is a stray: the load does not number above it, never deletes, overwrites or takes it, and reports it in
+`LoadResult.strays` (the lowest 64 and the count), so one object put at a huge number blocks no load. A brand-new
+segment starts at `0`. The check is
 there on purpose. A load that wrote its object and crashed before publishing leaves an object above `currentGen`, and a
 writer consulting only the pointer would pick that same number and conflict on every retry. A load can therefore
 number below an object above the pointer, such as one a rollback left there, but never onto one: write-once refuses a
@@ -290,7 +294,7 @@ first load's, one `setRetention` made, or a drop's tombstone. A guarded load (th
 needs the size of the current generation) also fences on the pointer it judged. An unguarded load carries no fence on
 the pointer, which is right for it: there was nothing to judge, and its ids come from upstream. An
 [`*Into`](loading.md#write-a-result-into-another-segment-the-into-verbs) is a load and publishes the same way. Forward-only would be wrong for the erasure rewrite, whose object is one generation minus a
-bit and which is numbered above everything in the bucket: a forward-only publish would out-rank a concurrent publish
+bit and which is numbered above every object near the row's own numbers: a forward-only publish would out-rank a concurrent publish
 and then delete it, so the rewrite fences on its source generation and the row's token instead.
 
 <a id="write-goes-out-on-the-row-read"></a>**The registry write goes out on the row the load read, and the store's own condition still decides.** A publish hands
@@ -322,7 +326,7 @@ and a generation another load published can sit in a window the row does not rec
 
 <a id="orphan-collected-later"></a>**An orphan is collected later, and a rollback refuses it until then.** A publish never adds an orphan to the row's
 list: what it adds is the generation it superseded, which was current. A load whose check meets it numbers above it by a
-listing and, once its own generation is current, that listing deletes the orphan, which is below the pointer, where the
+listing (within the margin of what the row names) and, once its own generation is current, that listing deletes the orphan, which is below the pointer, where the
 row's window does not name it. Where the row has no usable ledger, that listing keeps a window from what it finds, the
 generation the load superseded first and then the newest by number, and, at a `keep` up to 64, its publish wrote it as
 the ledger: the orphan can take a place in that window, and the publishes after it carry it in the row's window until the
@@ -333,7 +337,7 @@ refuses it as a target unless the caller passes `allowUnknown`: the row never re
 `ValidationError` before any request to storage, and with the override it publishes what no load published, an empty
 generation a guard refused among them. Two cases do not refuse it: the orphan is below the pointer and the row has no
 usable ledger or the orphan is numbered below a full ledger's bound, where the pointer alone decides, and the orphan is
-one a ledger seeded over a row with none recorded, which the row then knows.
+one a ledger seeded over a row with none recorded, which the row then knows. A seeded entry's checksum comes from a footer read, so it vouches for the footer only. A rollback that holds the segment's key opens the target; one without it moves the pointer and opens nothing ([roll back a segment](loading.md#roll-back-a-segment)). Either way, every read opens the object, on an encrypted segment with the index's authentication and the generation compare, before it serves a member.
 Nothing yet
 tells an orphan from a published generation under the same number: a number is taken again once its object is deleted
 (after a rollback below it, or an erasure's delete above the pointer), so a `segment.publish` audit event naming the
@@ -353,7 +357,8 @@ outcome.
 <a id="exposure-window-is-the-ttl"></a>**The exposure window is the TTL, not the length of your call.** A snapshot is re-checked every `cache.genTtlMs`, so at
 most `ceil(genTtlMs ÷ gap between publishes)` publishes can land under any snapshot a read actually uses: one, at the
 2 s default, against any realistic publish cadence. A sixty-second `intersect` does not need a sixty-second window. A
-pinned handle is the exception: it is never re-resolved, so its window is the length of the job it serves. So is a
+pinned handle is the exception: it is never re-resolved, so its window is the length of the job it serves, though it
+checks on the same interval, from the moment it was taken, that its segment is still there. So is a
 store with no timed refresh (no registry, `cache: { genTtlMs: 0 }`, or a `StorageChunkSource` of your own, which the store times no refresh on), whose
 snapshot lasts until an eviction, a read that finds its generation swept, or an invalidation moves it on, however long
 that takes. There no finite `keep` covers it, and the re-read above is the mechanism that keeps it correct. A store
@@ -533,8 +538,8 @@ What the caller sees is `NotFoundError` naming the generation, in place of the a
 |---|---|---|
 | a load's collection, after its publish landed | the load took effect at its generation, and its collection deleted the one the pointer named | `segment.publish` |
 | a refused load's delete of its own object | the load was refused, naming the refusal, and published nothing | `segment.load-refused` for a refusal the load answers (a guard's, or a publish that answered `false`); nothing for one its publish raised as a `ValidationError` or `KeyUnavailableError`, whose name and message it carries |
-| the erasure's collection, after its rewrite published | an erasure deleted the generation | `segment.rewrite` |
-| the erasure's deletes when it rewrote nothing | an erasure deleted the generation | `segment.collect` when nothing left in the bucket holds the id; nothing when a holder is left |
+| the erasure's collection, after its rewrite published | an erasure deleted the generation | `segment.rewrite`, then `segment.collect` for the generations its collection deleted |
+| the erasure's deletes when it rewrote nothing | an erasure deleted the generation | `segment.collect` for the generations the call deleted, when it finished and when it did not (a holder left, `'superseded'`, a throw); nothing when it deleted none |
 
 <a id="rollback-race-what-to-do"></a>**What to do.** Look before you act: `store.generations(ref)` lists what the bucket holds and marks the current
 generation, and `checkConsistency()` reports the segment as `missing-storage-generation` while its pointer names a
@@ -572,22 +577,27 @@ it can finish only after the rollback's move, so the call's next read of the row
   combine that is refused throws before it reads anything.
 - <a id="pin-safe-across-re-creation"></a>**A pin is safe across a re-creation.** `pin()` records the pinned object's size and footer checksum. If the segment
   is purged and loaded again, which starts the new segment at generation 0 again, the pin never reads the new
-  segment: what it has already read still answers, and anything it would have to fetch fails with `NotFoundError`, with
-  or without a registry. An object of another size counts as another object, damaged or not. A replacement it has
-  found is remembered, so later reads fail with no request, until the store forgets it. `store.invalidate(ref)` does
-  that, and so does a later `pin()` of the same version that opens the pinned object again. The store remembers at most
-  `cache.readerMax` of them. So once a restore puts the object back, invalidate its store: the pin then reads it
-  again, and a pin taken after that reads the object then stored as its generation.
+  segment. On a store with a timed refresh the pin fails with `NotFoundError` at its next check, within
+  `cache.genTtlMs`, what it had already read included, since its row is another incarnation. On a store with none, what
+  it has already read still answers, and anything it would have to fetch fails with `NotFoundError`, with or without a
+  registry. An object of another size counts as another object, damaged or not. A replacement a read
+  found when it had to fetch is remembered, so later reads fail with no request, until the store forgets it. `store.invalidate(ref)` does
+  that, and so does a later `pin()` of the same version that opens the pinned object again; a replacement the pin's own check found is forgotten only by
+  `store.invalidate(ref)`. The store remembers at most
+  `cache.readerMax` of them. So once a restore puts the object back into the same row, invalidate its store: the pin
+  then reads it again, and a pin taken after that reads the object then stored as its generation. A restore into a
+  purged and re-created row does not revive a pin on a store with a timed refresh, whose next check ends it again:
+  take a new pin.
 - <a id="pin-opens-its-reader"></a>**`pin()` opens its reader as it pins.** With a registry, pins of one generation taken while its row is unchanged
   share that reader while the store keeps it open, pins taken at the same moment included. Only the first costs a tail
   read, and a key unwrap for an encrypted segment, even if it is never read. Without a registry, every `pin()` lists the
   segment's objects and makes the tail read. `pin()` and every pinned read are retried as the store's reads are.
 - <a id="pin-of-no-generation"></a>**A segment with no current generation pins nothing and reads empty.** A pinned segment whose row is later dropped or
-  destroyed fails with `NotFoundError` once it must open its object again, rather than going empty part-way through a
-  call.
+  destroyed fails with `NotFoundError` once it must open its object again, or once its next check of the row finds it
+  so (below), rather than going empty part-way through a call.
 - <a id="pin-answers-from-what-it-holds"></a>**A pin answers from what it holds.** It keeps the key its reader unwrapped while that reader stays open, and
   answers from the chunks it decoded while they stay cached, and, for a small generation, from the chunk bytes its
-  reader kept while the reader stays open. Its own store invalidates it on a `load`, a `rollback` or an `*Into` of its segment, and on a
+  reader kept while the reader stays open, until its next check. Its own store invalidates it on a `load`, a `rollback` or an `*Into` of its segment, and on a
   `dropSegment` of its segment. It also invalidates it on a `retireExpired` whose ledger lists its segment, retired or
   not, and on an `eraseSubject` that scans its segment while it is not destroyed. A dry run of `dropSegment` or
   `retireExpired` invalidates nothing. An invalidated pin opens its
@@ -598,12 +608,20 @@ it can finish only after the rollback's move, so the call's next read of the row
   in progress has](erasure.md#who-stops-seeing-the-id-and-when). It caches nothing more of what it began reading before
   the invalidation, so the pin's next read opens the object again too.
 
-  Anything else leaves it as it is. After a `destroySegment` beside its store, or an erasure, a drop or a retirement
-  through another store, in the same process or another, it answers from what it holds. That lasts until its store's
-  reader cache evicts the pin's reader and the store's chunk cache evicts the chunks the pin decoded, or until
-  `store.invalidate(ref)` is called on its store. Where the object it reads has been deleted, a chunk it has not cached
-  fails at once, unless its reader kept the generation's chunks, which it serves until the reader is evicted. A
-  combine on another store refuses the pin.
+  Anything else leaves it as it is, until its next check. After a `destroySegment` beside its store, or an erasure, a drop
+  or a retirement through another store, in the same process or another, it answers from what it holds for at most
+  `cache.genTtlMs`: at most every `cache.genTtlMs`, by the clock on access, the pin has its segment's row read (one read
+  serves every pin of the segment in the store), and fails with `NotFoundError`, dropping its reader and the key it
+  unwrapped, when the row is gone or destroyed, is another incarnation of the name, or names the pinned generation with
+  another checksum. A generation the row's ledger does not name is not a failure by itself: the object's footer is read,
+  once per interval, and the pin fails once the object is gone or another. A transient fault of the registry, or of that footer read, keeps it
+  serving, asking again after 500 ms. Without a timed refresh (no registry, no clock, `cache.genTtlMs: 0`) nothing
+  checks it, and it answers until its store's reader cache evicts the pin's reader and the chunk cache evicts the chunks
+  the pin decoded, or until `store.invalidate(ref)` is called on its store. Where the library has deleted the object it
+  reads (an erasure or a collection takes the generation off the ledger first), the check ends the pin at its next run.
+  An object lost or replaced out of band under a row whose ledger still names the generation with the pin's checksum is
+  not found by the check: a chunk the pin has not cached fails at once, and the rest answers from the reader and the
+  chunk cache. A combine on another store refuses the pin.
 - <a id="pin-needs-a-crbm-reader"></a>**It needs a `.crbm` reader**: the store builds one over a backend, and over a bare `IStorageDriver`. A
   `StorageChunkSource` of your own throws `UnsupportedError`.
 
@@ -770,8 +788,9 @@ member of, it streams the current generation through, with every chunk decoded a
 id with that bit cleared. It verifies the new object, publishes it fenced on the generation it streamed, and then
 deletes the generation that held the bit (a collection with `keep: 0`). For every segment its ledger reports
 `erased: true`, the bit is physically gone from the bucket when the call returns; a noncurrent version, a replica or a
-backup keeps the old object until its own lifecycle removes it, and the uploaded part of a write that failed or was
-killed, which no listing shows, is not reached. It reads the generation through the reader's coalesced chunk stream, in key order: chunks that sit within 256 KiB of
+backup keeps the old object until its own lifecycle removes it, and the leftover of a write that failed or was
+killed, which no listing shows (the uploaded part of a generation on a cloud store; on `LocalFsStorage` a `.tmp` file, a part of
+the object or, once every byte was written, the whole of it), is not reached. It reads the generation through the reader's coalesced chunk stream, in key order: chunks that sit within 256 KiB of
 each other are fetched in one range request of at most 1 MiB, so a segment of 2,000 chunks of about 8 KiB takes about
 16 range requests rather than 2,000 (expected, from the test that counts them), and the ranges go out 4 at a time. Every
 chunk is checked exactly as a read of it alone is checked: its CRC32C, its AEAD on an encrypted segment, and the
@@ -796,7 +815,7 @@ holder below the pointer goes with the `keep: 0` collection, and each holder abo
 call finds a holder anywhere, above the pointer or below, its `keep: 0` collection takes every generation below the
 pointer, clean ones included. A generation above the pointer that never held the id stays as a rollback target when
 the current generation does not hold the id, unless no read of the segment can open it, and then it goes whatever the id ([the effect across a
-fleet](erasure.md#three-rules-while-you-erase)). A rewrite is numbered above everything, so its `keep: 0` collection takes every
+fleet](erasure.md#three-rules-while-you-erase)). A rewrite is numbered above every object near the row's numbers, so its `keep: 0` collection takes every
 older generation, above the pointer or below.
 
 <a id="ledger-loses-what-it-deletes"></a>**The row's ledger loses what the call will delete, before anything is deleted.** The row's ledger of known generations
@@ -894,7 +913,9 @@ not forward-only, for the reason given in [which fence a publish carries](#how-a
   what it deleted, and a row that names one of those generations with no object under it (one zero-byte read, made
   only then) makes the call throw `NotFoundError` rather than answer, never `erased: true`. When nothing left in the
   bucket holds the id, it emits its `segment.collect` event first, so the deletion is on the record; with a holder
-  left, it emits nothing. A rollback whose own check ran after the delete finds the object gone and puts the pointer
+  left, it emits that event for the generations it deleted all the same, and the `erased` of the ledger, not the event, says whether
+  the erasure finished. The one delete it never heard back from, whose read-back failed too, is in no event; the
+  error it throws is the record of it. A rollback whose own check ran after the delete finds the object gone and puts the pointer
   back, and the erasure can read the row between the two, so before it raises it reads the row again, at once and after
   waits of up to 1.75 s in all on the store's clock, and raises only if every read still names the missing object. A
   slower rollback can still be undoing itself, so check `store.generations(ref)` or `checkConsistency()` first: while
@@ -907,6 +928,19 @@ not forward-only, for the reason given in [which fence a publish carries](#how-a
   reported, and only `checkConsistency()` finds it. A load that numbers above the object in that round trip, onto a row
   with no usable ledger, can name the object in the ledger it seeds; after the delete that entry names a
   missing generation, which takes a place in the window until a later load's collection drops it, and fails no read.
+
+A refused rewrite's footer read is not an answer when it faults. A timeout, a throttle or a server error does not say
+the object is another's, so the discard repeats a transient fault under the store's read retry and, when it still fails, throws
+that error in place of the refusal (`'superseded'`), and the object stays: it may hold an id another erasure has
+reported gone, so the caller is told it may remain and can run the erasure again. `eraseIdFromSegment` rejects with the
+fault; `eraseSubject` records it as that segment's `error:` note (`erased: false`) and goes on to the next segment. A
+footer that fails its own checks is repeated under the read retry as well, since a torn read of the object can produce
+one, though that repeat is not counted as a transient retry in `onRetry` or the `retry` metric. One that fails its checks
+on every read is not proven, so the object is kept and the refusal reported, as for an object that is gone or whose
+footer is another write's; if any read faulted in another way, that fault is thrown instead. With no read retry configured the read is made once. A refused
+load's reclaim reads its own object once, without the read retry, and swallows any fault, as it does every fault of its
+cleanup: the object stays an orphan for a later load's collection. Nothing is deleted on a read that did not prove the
+object.
 
 <a id="erasure-number-taken-again"></a>**A number taken again during an erasure.** A generation number can be taken again once its object is deleted. While
 a call deletes a holder by name, above the pointer or on a segment with no generation yet, another erasure of the same
@@ -921,8 +955,9 @@ call deletes nothing more, and it reports `erased: true` when nothing left holds
 writers above) meets the same race, another erasure deleting that object as a holder and a load taking its number, and
 one more: a rewrite is deleted on the strength of a read of its footer. The footer carries the write identity the
 rewrite drew, so it names that write: a load of the ids the rewrite holds, in the clear, writes the same chunks but
-another identity, and its object does not match. So the call first reads the footer of the object under its number and
-keeps one that is gone, is another object or cannot be read. Then it renews the row it read, as it does before deleting a holder, so a
+another identity, and its object does not match. So the call first reads the footer of the object under its number (one read, repeated on a transient fault) and
+keeps one that is gone, is another object or keeps failing its footer checks. A read that faults is retried
+under the read retry and thrown when it still fails, as the paragraph above says. Then it renews the row it read, as it does before deleting a holder, so a
 load that wrote an object that read matched (only one with an all-zero identity can), which read the row before writing it, is refused at its publish. A
 renewal that loses means another write landed since: the call reads the row and decides again. One lost to a write of
 leases alone, or to another erasure's renewal, is waited out, up to the limit on lease waits, and costs nothing; after

@@ -11,7 +11,530 @@ so, and so do the module headers in the code.
 
 ## [Unreleased]
 
+### Added
+
+- **A bitmap-api bench pass records a digest of the build it measured.** `bench/bitmap-api.cjs` imports the built
+  `packages/roaring/dist` and `packages/core/dist`, which git ignores, so the `head` it recorded could differ from the
+  code it timed when it was run by hand over a stale build. A pass now records `environment.built` (a SHA-256 of each
+  folder's code), and the gate refuses a new pass without it; the six passes already committed predate the field and
+  stay valid. No library change.
+
+- **The calibration harness has a multi suite, so an `intersect` over three to ten operands can be measured on S3.**
+  `--suite multi` (or `CR_CALIBRATE_SUITE=multi`) loads thirty operands in five sets and runs 20 cold `intersect` reads
+  (streamed and drained) and 20 cold `intersectCount` reads of seven shapes on stores that have read nothing: k = 3, 5 and
+  10 at 1,000,000 ids with a 20 % common core; k = 5 at 5,000,000 ids (multipart objects); k = 5 at a 5 % and a 50 % core;
+  and a near miss, where a band of 50 chunks is held by every operand but one, so a pairwise fold would read what the
+  k-way plan must not. Each read is held to the exact ids the layout holds and to the requests the engine makes over the
+  in-memory backend on the same operands (3k requests a read at 1,000,000 ids, a pointer, a tail and one range an operand,
+  and 4k at 5,000,000 ids, where each operand's core read passes the 1 MiB read cap: per operand the requests do not grow
+  with k, so the figure that matters is
+  the bytes read against the bytes of the k objects, which each run records). The projection's upper bound is $0.011360
+  (derived from the counts; the exact expected requests cost $0.002315), and the ceiling to give is
+  `CR_CALIBRATE_MAX_USD=0.02`, 1.76 times the bound. The run will not establish a `union` or `andNot` over k operands, nor a
+  speed-up over a pairwise fold. Evidence goes under
+  `bench/calibration/multi/`, with its own gate. The suite has not run on S3, so nothing here is a measurement, and the
+  other suites' projections, stages, expected counts and evidence are unchanged. No library code, package or version
+  changes.
+- **The batch suite can run `materializeMany` at another `publishConcurrency`, and its evidence records what a comparison
+  needs.** `CR_CALIBRATE_BATCH_PUBLISH_CONCURRENCY` (an integer from 1 to the engine's maximum, 1,024, refused otherwise;
+  unset passes nothing, so the call runs at the library's default) sets the option of the measured call, and of the
+  in-memory count the run is held to, since the grouping, and so the requests, depend on it; the other suites refuse it.
+  A run's evidence now records the call's `publishConcurrency`, `concurrency` and `maxBufferedBytes` as passed (`null`
+  for not passed), and each sample's `peakInFlight`, `meanInFlight` and `noObjectReads`, its GET-class requests that
+  returned no object (a HEAD, a read that found nothing), so a sample's `get` equals its range, tail and pointer reads plus
+  that count; the evidence's gate refuses a new file without them and reads their absence in the two committed files as
+  not passed. The page's section on the latest run at the defaults stays on a run that passed nothing, a run at another
+  value gets a section of its own, and the figures gate no longer fixes the number of runs or calls. The library's default
+  is unchanged. The first run at another value is `2026-11-19-86991` (`publishConcurrency` 64), recorded in the benchmarks
+  page's section on it. For a comparison, run the defaults and the other value in one CloudShell session, since latencies
+  of runs from different sessions are not comparable. No library code, package or version changes.
+- **The calibration harness has a batch suite, so `store.materializeMany` can be measured on S3.** `--suite batch` (or
+  `CR_CALIBRATE_SUITE=batch`) loads the refresh shape of `bench/materialize-many-counts.cjs` (100 operands of 200,000 ids)
+  and runs one cold `materializeMany` of its 1,000 outputs three times, each sample onto destinations of its own that
+  nothing has written: a first materialization (4,449 GET-class and 2,000 PUT-class a sample, in 8 groups), not the guide's
+  refresh call onto destinations that already hold a generation (3,732, 1,768 and 6 groups), which the suite does not
+  measure and a run does not confirm. It records the time, outputs a second, the requests by class and by kind of read,
+  the bytes read and written and the groups the call made. Each output is held to the size plain set arithmetic over the generator's ids gives, by the call's own answer and by
+  the count the store records for each stored output, read back after the call (untimed, its requests counted; one pointer read each, the object is not read), and each stage is held to the engine's
+  exact requests in both classes (at the default plan 6,200 PUT-class and 16,647 GET-class, $0.037659 at list prices,
+  counted in memory). Its projection is an estimate, $0.097067, not a cap: the workload's client checks the spend ceiling
+  before every request, so a call that makes more than estimated is stopped at the ceiling and the run tears down; the ceiling
+  to give is $0.10. The other suites' projections are unchanged. Teardown's passes and listing pages are sized for the
+  thousand destinations a sample writes, and the leftovers hint names `--suite`. A release below 0.18.0, which has no
+  `materializeMany`, is refused before anything is created. The memory refusal reads a container's limit as well as
+  `MemAvailable` (the large suite's refusal does too, and now names `--suite large` in its leftovers hint, and
+  `CR_CALIBRATE_BATCH_*` is refused under the other suites); each sample records the process's peak resident set size. A
+  cleanup of a batch bucket needs `--suite batch`, which its messages say. No library code, package or version changes.
+- **The calibration harness has a count stage, so `intersectCount`, `unionCount` and `andNotCount` can be measured on S3.**
+  The large suite's `largeCount` runs each count verb, cold, on the operand pairs its stream stages read, and records, per
+  verb and size, the median requests by kind of read and bytes a call, the latency percentiles and the count it returned, which must be the size of the
+  combine the matching stream stage read and the size the engine counted in memory; it is held to the engine's exact
+  requests and bounded like the streams. The default suite has a `counts` stage for the `andNot`, whose count makes the
+  stream's requests and reads fewer bytes (at the default layout an intersect's count reads exactly its stream's, so it has none). A release
+  below 0.26.0, which has no count verbs, is refused by the large suite, and the default suite's stage runs no call on it. Evidence from
+  before the stage is still valid. No library code, package or version changes.
+
 ### Changed
+
+- **`store.materializeMany` is measured on S3, by the batch suite at the defaults and at `publishConcurrency` 64, in one CloudShell session.**
+  Two runs from AWS CloudShell in `us-east-1` on 2026-11-19 (UTC), the defaults first and the other value straight after,
+  against the published `0.27.0` packages (`2026-11-19-cb5aa` and `2026-11-19-86991`), of one cold call of the refresh
+  shape's 1,000 outputs over 100 stored operands of 200,000 ids, three times a run (3 calls each), onto destinations nothing
+  had written, with `keep: 12` and the request budget lifted. `2026-11-19-cb5aa`, at the defaults (`publishConcurrency` 8 and
+  `concurrency` 1), is the third run at the defaults, after `2026-11-03-78516` and `2026-11-08-b12e6`: every kept sample published 1,000 outputs
+  in 8 groups with exactly 2,000 PUT-class and 4,449 GET-class requests, then 1,000 GET-class to read them back, as before. One
+  sample was discarded after a transient S3 fault (a timed-out connection, `ECONNRESET`) and run again by the harness on a fresh store;
+  its 1,916 PUT-class and 4,294 GET-class requests are in the stage, which made 7,916 PUT-class and 20,641 GET-class, and in the
+  bill, $0.0490608. The median call took 46,971 ms (95th percentile 51,368 ms, 3 calls, 21.29 outputs a second); the discarded attempt is in no
+  latency figure, and the re-run of its sample, 51,368 ms, was the slowest kept call. The two earlier runs, `2026-11-08-b12e6` and `2026-11-03-78516`, are from other sessions, with medians of 53,192 ms and
+  64,034 ms, which are context and not a comparison: no latency is set against another across sessions. The median call averaged 4.92 requests in
+  flight (5.11 and 4.63 in the earlier runs) and peaked at 49 against the client's 128 sockets, which fits a call that publishes
+  8 outputs at a time (an inference from the defaults, which the run at 64 below weakly counts against). `peakRssMB` was 724 to
+  754 MiB across the three defaults runs. `2026-11-19-86991`, with `publishConcurrency` 64, ran in 9 groups with 2,000 PUT-class and
+  4,617 GET-class requests a call, stages of 6,000 PUT-class and 16,851 GET-class, a bill of $0.0379448 and a median call of 47,208 ms
+  (21.18 outputs a second), which peaked at 105 requests in flight and averaged 23.85 (the three calls' peaks were 105, 106 and 106,
+  against 49 in each call at the defaults): about twice the peak and about 4.8 times the mean at the same median time, one run of
+  three calls each from one session, which is weak evidence against the inference above and no more. The 9 groups and the extra
+  GET-class requests are what the engine plans for that setting, computed in memory before the run. From one session, one run of three calls each,
+  the two medians differ by less than either run's own spread of three calls, so no call at 64 is claimed faster or slower than one
+  at 8, and no default is chosen here. This is a first materialization onto new destinations: the guide's refresh figures (3,732
+  GET-class, 1,768 PUT-class, 6 groups, onto destinations that already hold a generation) are counted in memory and still not
+  measured, and neither run confirms them; other `publishConcurrency` values, `concurrency`, `maxBufferedBytes`, the `target` shape
+  and the `*Into` side are not measured either. The benchmarks page, the roadmap, the site and the calibration READMEs say so. No library code changes.
+- **The at-scale figures were re-measured on one run, after the settled heap reading and the faster LocalFs listing.** One
+  full run of the benchmark `SCALE_INJECT=1 pnpm bench:scale` runs after its build (`bench/scale.cjs`), on commit df765485,
+  re-recorded every figure from one commit and date, on Apple M3 Pro, Node v24.22.1, 2026-11-18. The packages were built
+  first and the run started once the 1-minute load had settled, so the build is not in the run's load: 2.1 at the start
+  and 2.4 at the end. Two figures moved by design. The retained heap, now read after it settles, is 13 MiB at 1,000
+  segments (13.2 before), 12.3 at 10,000 (12.5) and 12.4 at 100,000 (12.7); the reading after the first collection is
+  13.22, 12.51 and 12.73 MiB, the old figures, so the change is the reading, not the memory. The discovery scan, which no
+  longer checks the real path of each listed row on this case-insensitive filesystem, took 102.7 ms (171.1), 1,035.2 ms
+  (1,780.3) and 21,825.6 ms (30,268.2); the previous run ended at a load of 6.6, so part of the change at 100,000
+  segments may be that load rather than the listing. The other figures on the pages agree with the previous record
+  within 20%: the seed rate 63, 61 and 45 a second (60, 58 and 47), the peak RSS 83.7, 181.5 and 185.3 MiB (88.4, 188.4
+  and 180), and the intersection 27.8 ms (29.1) with the same chunks fetched (100), chunks skipped (3,800), bytes read by
+  range (403,200) and object sizes. The time to open every segment of the 100,000-segment fleet once (`readAllMs`, shown
+  on no page) fell from 77,075 to 43,097 ms, which the code does not explain: it reads no listing, and it now takes about
+  the same time per segment at every fleet size (0.38, 0.42 and 0.43 ms). That the earlier figure was slowed by the
+  machine's load is an inference, not a measurement. The demo, the home and architecture pages, the benchmarks pages and
+  the reading guide were updated from the new record. No library behaviour or version changes.
+
+- **LocalFs lists registry rows faster on a case-insensitive filesystem.** `list()` checked the exact case of every row
+  it read from a directory listing, which on macOS and Windows resolved two real paths per row, although a name that came
+  out of the listing is the name as stored and cannot differ by case. It now skips that check for listed rows. The
+  case check still applies to every name a caller supplies (`get`, `create`, `update`, `delete`, and a namespace given
+  to `list`), so a case variant reads as absent or is refused exactly as before. A case-sensitive
+  filesystem is unchanged.
+
+- **The at-scale intersection demo now shows the bytes its range requests read, from a fixture too large to read whole.** The
+  intersect fixture of `bench/scale.cjs` spread each chunk's ids across its 65,536-id range instead of laying them in a
+  contiguous run, so each chunk is an array container of about 2 KB and each of the two objects is about 4 MB, where the
+  contiguous fixture made each about 48 KB and the reader kept it whole, so the earlier run sent no range request and
+  its byte counter read 0. The same 2,000,000 ids a segment, 2,000 chunks and 100 shared chunks now read 403,200 bytes
+  by range (4,032 for each shared key across the two segments) of the 8,104,225 bytes the two objects hold, 5.0%
+  (derived). That is a floor: the counter sums range requests only and leaves out each reader's first read, the object's
+  last 262,144 bytes, so with those two reads the run read about 927,488 bytes, about 11.4% (derived). The record states
+  each object's size; the chunks fetched (100) and skipped (3,800) are unchanged. The intersection took 29.1 ms (24.1 ms
+  before, on a different load and with no bytes fetched, so the two are not like for like). The run was taken once, on
+  Apple M3 Pro, Node v24.22.1, 2026-11-14, on a loaded machine: load 2.0 at the start and 6.6 at the end. The figures the
+  pages publish from the fleet runs (the 100,000-segment seed rate 47 a second against 57, the scan of that fleet 30,268.2
+  ms against 28,530.8 ms, the retained heap and the peak RSS) agree with the previous record within 20%; the unpublished
+  `readAllMs` and `seedMs` at 100,000 segments moved more: `readAllMs` 43,816 to 77,075 ms and `seedMs` up 20.9%. The demo, the home and architecture
+  pages, the benchmarks pages and the reading guide were rewritten from the new record. No library behaviour or version
+  changes.
+
+- **An erasure that deleted a generation and did not finish now has an audit event.** A call that deleted an object holding the subject's id and then ended `superseded` (another writer won the row, or a conditional delete was refused) or threw used to emit nothing, and `eraseSubject`'s ledger entry did not carry what it had deleted, so a deletion could leave no record. It now emits `segment.collect` with the generations it deleted (or found already deleted while deleting), before a throw is raised, whenever that list is not empty when the call exits. A delete whose outcome the call could not learn (no answer, and the read-back failed too) is in no event: the thrown error is its record. The event has no `fromGeneration` and its shape is unchanged; a finished call still emits its single event, and a call that deleted nothing emits none. The event does not say the erasure finished: the ledger's `erased` does. The audit contract in `PRIVACY.md`, the erasure and observability guides and the `AuditEvent` doc comment say so.
+
+- **The TypeScript codec's per-operation figures and the at-scale benchmark are re-measured.** On an
+  Apple M3 Pro (Node v24.22.1, 2026-11-10), the per-operation record has the union of one dense pair of containers at 3.41
+  times native (900 ns against 3,066 ns), the worst `or` pair, and a run chunk's `optimize` at 3.06 times; the pages had
+  4.22 times (a skewed pair) and 3.31 times from the run of 2026-10-21. The at-scale run was taken twice
+  and the two runs agree: a first run agreed with the second, whose record is published. The retained heap
+  is 13.2, 12.5 and 12.8 MiB for 1,000, 10,000 and 100,000 segments, against 8.2, 8.3 and 7.4 MiB in the earlier record,
+  and the scan that enumerates the 100,000-segment fleet took 28,530.8 ms against 11,606.4 ms. Among what differs between the
+  earlier record and these runs (none isolated as the cause): the codec, the seeding route (each segment loaded through
+  `store.load()`, where the earlier run wrote and published each generation), the reader keeping small objects whole, the
+  registry rows (schema 4, then 5), and Node (v24.22.1, from v24.18.1). The load average rose from 1.9 to 3 in the published
+  run. The intersection of two 2,000,000-id segments fetched the same 100 of 2,000 chunks, in
+  24.1 ms (24.6 ms before). The byte counter of that intersection reads 0, where the earlier record has 3,000: it counts the
+  bytes of the range requests sent, and these segments are small enough for the reader to keep whole, so none is sent; no
+  page states the 3,000 bytes any more, and the record now says what the counter counts. The
+  at-scale footnote on both pages now prints the run's commit, day and load and the growth of the scan between fleet
+  sizes, and the panel head no longer says "native codec". Both result files now record the day of the run, and the
+  at-scale file its commit and load. No library behaviour or version changes.
+
+- **The event-loop figures are re-measured on the TypeScript codec, and a load from a bitmap has its first recorded
+  figures.** On an Apple M3 Pro (Node v24.22.1, in-memory storage, 2026-11-10), a 1M-id load takes a median 399 ms
+  with a longest stall of 31 ms (35 ms at worst), and holds the loop for 399 ms when it yields nothing; the guide had the
+  native codec's 526 ms and 24 ms. A load of the 11.5M-member dense set from `{ bitmap }` takes a median 15 ms against
+  449 ms from ids in an array; the loading guide has the table, and the sparse and runs sets. The load-input bench's
+  check of identical bytes hashed the whole object, which no two writes can match, since each carries its own write
+  identity in the footer; it now hashes every stored object with that identity (the nonce and the checksum covering it)
+  zeroed, and fails unless every input of a set wrote the same bytes. No library behaviour or version changes; two
+  source comments quote the new run.
+
+- **The docs say what a killed `LocalFsStorage` write can leave.** A `.tmp` file holds a part of the object when the process
+  was killed while the object was being written, and the whole object once every byte was written: before
+  the link it is the only name the object has (the generation was never published), after the link a second name for the object under its generation's name, which the killed write never
+  published (a later load's collection, an erasure that finds the id in it, or a drop deletes that name, and the `.tmp` link keeps the bytes). Where it holds the whole object, an erasure or a drop does not delete it, so the bytes stay
+  readable until the file is removed. The library removes a `.tmp` last written over 24 hours ago, best effort, and only
+  from a write into the same directory: a generation write sweeps the storage directory, a registry-row write (a load, an
+  erasure's rewrite or a drop's tombstone) the registry directory, so a drop's tombstone write never reaches the storage
+  directory. The privacy note, the disaster-recovery guide, the erasure sections and the API reference now say so, and how to
+  find the leftovers (`find <root> -name '*.tmp'`) and remove them, with no writer running on the root. The roadmap's format-freeze item lists, as open questions and not decisions, what the wrapped key's
+  associated data binds, an identity of the store in the authenticated data, a key per generation or a sealing
+  counter, and settling them with one format change. Two of the roadmap's deferrals now say exactly what is left: an Azure
+  Blob create replayed more than an hour late (the sweep already refuses a grace under an hour), and a tombstone
+  collection's delete by number that can remove a new load's generation (a loss of that load's data, not an exposure of
+  erased data). No library code changes.
+- **`store.materializeMany` is measured on S3, by the batch suite's first two runs.** Two runs from AWS CloudShell in
+  `us-east-1`, against the published `0.27.0` packages (`2026-11-03-78516` and `2026-11-08-b12e6`), of one cold call
+  of the refresh shape's 1,000 outputs over 100 stored operands of 200,000 ids, three times a run, onto destinations
+  nothing had written, with `keep: 12` and the request budget lifted and `publishConcurrency` 8 and `concurrency` 1 at their defaults. Every sample published 1,000 outputs in 8 groups with exactly 2,000
+  PUT-class and 4,449 GET-class requests, then 1,000 GET-class to read them back; the stages made the expected 6,000
+  PUT-class and 16,347 GET-class, and the bill was $0.0377432 in both. The median call took 53,192 ms in the second run
+  (95th percentile 61,032 ms, 3 calls, 18.80 outputs a second) and 64,034 ms in the first; latencies of runs from
+  different CloudShell sessions are not comparable, so neither is set against the other. The median call averaged about five
+  requests in flight (5.11 in the second run, 4.63 in the first) and peaked at 49 against the client's 128 sockets, which fits a call that publishes 8 outputs at a
+  time (an inference from the defaults, not something the runs varied). `peakRssMB` was 724 to 754 MiB. This is a
+  first materialization onto new destinations: the guide's refresh figures (3,732 GET-class, 1,768 PUT-class, 6 groups,
+  onto destinations that already hold a generation) are counted in memory and still not measured, and neither run
+  confirms them; the `target` shape and the `*Into` side are not measured either, and both runs were at the defaults (the entry above records a run at another value).
+  The benchmarks page, the roadmap, the site and the calibration READMEs say so. No library code changes.
+- **The count verbs are measured on S3, by the calibration runs of 2026-11-03.** Two runs from AWS CloudShell in
+  `us-east-1`, against the published `0.27.0` packages (`2026-11-03-56b81` and `2026-11-03-fbbb8`), the first run of each
+  suite with the count stage. `andNotCount` over the default suite's `andNot` operands made the stream's 33 GETs and read
+  3,455,937 bytes a call against the stream's 4,436,321, in 124.62 ms at the median against 230.61 ms (3 calls against 10, the stream drained one id at
+  a time by the harness, so that pair compares the count method with stream-and-count), and returned the
+  stream's 475,000 ids. In the large suite each count verb read only the chunks the operands share: 6, 8 and 10 GETs
+  at a million, five million and ten million ids, whichever combine it counted, where the `union` stream made 8, 24 and 26.
+  Every other stage made the requests of the previous run of its suite, and the bills are $0.0027964 and $0.0042822. Latencies of runs
+  from different CloudShell sessions are not comparable, so none is set against another's. The benchmarks page, the
+  roadmap, the site and the calibration READMEs quote them. The calibration figures gate also holds a run's recorded
+  large-segment ids to its two load rates: the two imply one load's upload, which must be a whole number of bytes
+  that one of the run's multipart loads uploaded (the median rates and the median upload can come from different loads).
+  No library code changes.
+
+### Fixed
+
+- **A calibration results file writes each id-range checksum grouped, so it never holds a standalone 12-digit run.** The
+  multi suite's results recorded the checksum of the ids a layout holds as a JSON number, and one of exactly twelve digits
+  is the run the leak scan refuses as a possible account id, so a finished run could not be committed. Every checksum (a
+  `sum` that is a whole number) is now written as a string of digits grouped by `_` every three from the right
+  (`"122_497_550_000"`, `"9_000"`, `"0"`), whatever its size, and the multi evidence gate reads it back through one
+  parser that refuses a number or a malformed string. A results file that still holds a standalone 12-digit run is
+  written all the same, since the run has been paid for, and the run prints a warning naming where. No committed results
+  file held a `sum`. No library change.
+
+- **`materializeMany` refuses the outputs that subtract a pinned operand destroyed while the call ran.** An operand that
+  was crypto-shredded, destroyed in the clear or dropped after the call read it passed the re-check before the
+  publishes, because the row it left reports the generation number it kept, and the outputs that subtracted it were
+  published having subtracted its old contents; such an operand is refused at the start of a call (without
+  `allowAbsentOperands`). The re-check now treats a row that resolves no generation as holding none, so those outputs
+  get `StaleOperandError` (`reason: 'moved'`). With `pin: false` an operand is still not re-checked. Two other
+  behaviours change with it. A subtracted operand pinned as absent (`allowAbsentOperands`) whose row is a tombstone was
+  refused as moved (the tombstone's kept number against the pin's none); it is no longer: an absent operand that stays
+  absent is not refused, whatever its row. And the end-of-call stats change for an operand whose row resolves no
+  generation at the end: one that held a generation when the call read it (pinned at one, or read live at one) reads
+  `endGeneration: null` and `moved: true`, whatever its role, where it read the kept number and `false`; one absent at
+  the start and still absent reads `endGeneration: null` and `moved: false`, where it read the kept number and `true`.
+  In core, the re-check before a publish also fails closed when it asked for a fingerprint and the row it got back is
+  numbered but carries none.
+
+- **`checkConsistency({ summaries: true })` reports every summary no read uses on a row with no keys.** A registry of
+  your own can store a sealed summary, a summary of another generation, or a clear one whose `tailBytes` no object of
+  its size can have; no read uses any of them, so the object is opened unchecked, but the check passed the row. It now
+  reports each as `summary-mismatch`, as it already did a clear summary whose fingerprint names no object. A shipped
+  registry refuses each of these shapes when it writes the row, so no row the library wrote is reported by this change,
+  and no read changes. A row edited by hand can still hold a sealed summary or one of another generation, since a read
+  checks only the summary's own shape, and such a row is now reported.
+
+- **A hardening in core, not reachable through the shipped drivers or the `CloudRoaring` facade.** A caller of core's
+  batch combine can no longer skip the check that a subtracted, pinned operand is still the generation it was pinned
+  to by leaving its `pinnedFingerprint` (or `pinnedVersion`) out or setting it to `null`: a pinned operand now names
+  all of them in the type, `compileCombineMany` and `rebindCombineMany` refuse a partial pin (a generation without
+  both, either without a generation, or a pin of no generation holding one), and the re-check fails closed for a
+  numbered pin with no fingerprint. Core's main entry is outside the stability promise.
+
+## [0.27.0] — 2026-11-02
+
+### Breaking
+
+- **The `.crbm` reader refuses an object that carries bytes no release writes.** An object's identity is its size and
+  its footer's CRC32C, and the reader used to leave an attacker free bytes (a CRC is linear, so four free bytes match
+  any value by calculation) with which to present an old object, an encrypted one included, as the one now stored at a
+  generation number taken again. It now refuses, with an `IntegrityError`: a non-zero footer `reserved2` or `keyId`; a
+  non-zero footer `indexTag` on a cleartext object (the cleartext `indexNonce` stays free: it is the write's identity);
+  a non-zero preamble byte 6 or 7 (checked when the first read covers the front of the object); bytes between the index
+  and the footer; a gap before a payload, between payloads or after the last one; and bytes after a stored chunk's
+  bitmap (that refusal surfaces when the chunk is read, not at open). No release writes any of these: the writer's
+  code in every release lays an object out without them, and the golden corpus, which holds objects of the earliest
+  layout, still reads (its real bitmaps are decoded whole by the codec test; the older golden files hold opaque
+  payloads and prove the layout checks only). A large object's preamble bytes 6 and 7 stay unread, as before: documented,
+  not checked. What a caller does: nothing for an object a release wrote; an object produced by another writer that pads
+  or leaves these bytes non-zero must be rewritten to the layout in [`docs/format.md`](docs/format.md). An erasure that
+  meets an object the reader now refuses stops, as it does for a bad footer checksum, until the operator removes that
+  object (`store.generations(ref)` lists the generation numbers, and the error names the problem); see [`docs/guide/erasure.md`](docs/guide/erasure.md). A
+  custom codec must honour the `whole` option of `safeDeserialize` for the stored-chunk refusal to hold. Overlong
+  varints, a cardinality that disagrees with its payload, `versionMinor` and unknown extension section types are still
+  accepted.
+
+### Added
+
+- **`LoadResult.strays`: the generation numbers a load ignored.** `{ count, generations }`, the lowest 64 ascending, for
+  listed numbers far above anything the row names that are still above the number the load took. It is `{ count: 0,
+  generations: [] }` when there are none and when the load did not list the bucket. Look at what it names, then delete it
+  with your bucket tools; a load never deletes it.
+
+### Fixed
+
+- **A pinned handle now stops answering once its segment is destroyed or its generation erased, within `cache.genTtlMs`.**
+  A `seg.pin()` handle in a store that did not perform the erasure or the crypto-shred kept answering from its open
+  reader and the chunk cache with no bound at all (a leased one until its lease ended, up to 14 days). On a store with a
+  registry, a clock and `cache.genTtlMs` above 0, it now has its segment's row read at most every `cache.genTtlMs`
+  (2 s by default, counted on access: no timer, and an idle pin makes no request), one read shared by every pin,
+  handle and combine of the segment in the store, and fails with `NotFoundError`, dropping its reader and the key it
+  unwrapped, when the row is gone or destroyed, is another incarnation of the name, or names the pinned generation
+  with another checksum. A generation the row's ledger does not name (or a row with no usable ledger) is not a failure
+  by itself: the object's footer is read once per interval, and the pin fails once the object is gone or another. A
+  transient fault of the registry or of that footer read keeps the pin serving and asks again after 500 ms, as a live
+  read does; any other fault of the footer read fails the read that meets it and is not remembered. A pin counts as
+  checked from when the row read it relies on was sent, so one taken and never read is checked at its first read after
+  `cache.genTtlMs`, and a row read shared from earlier never makes a pin look fresher than it is. An invalidation of
+  the segment in the store makes the next check read the row afresh, beside the one per interval. A lease no
+  longer lengthens the bound. The live read path is unchanged. **An unleased pin whose generation a load collected
+  (past `keep`) now fails within `cache.genTtlMs` even with a warm cache**, where it used to answer from it. A store
+  with `cache.genTtlMs: 0`, no registry or no clock still has no bound for its pins, as for its other readers. A pin of
+  a generation an erasure could not remove (`erased: false`) still reads it until a re-run removes it.
+
+- **An object planted at a huge generation number no longer blocks the numbering of a load or an erasure's rewrite.** Someone who can write objects to
+  the bucket but not registry rows could put `<segment>.9007199254740991.crbm` next to a segment, and every later load
+  that had to list the bucket to number its generation (and the erasure rewrite) failed with "no generation number left";
+  a smaller plant dragged every later number up to it. A load now ignores a listed number more than 1,024 past anything its
+  row names (its pointer, any `knownGens` entry and any lease), steps past any contiguous run that touches those, so
+  re-running loads after a registry restore works as before, and never deletes, overwrites or takes such a number. The
+  ledger's first window no longer takes one either. A number planted within 1,024 of what the row names is still numbered
+  past, and a store on a bare storage driver, which has no row, still reads the highest listed number as current. An erasure
+  still reads every object left in the bucket for its receipt, wherever it is numbered, and stops on one it cannot read
+  (it cannot prove that object does not hold the id) until you remove it: `store.generations(ref)` lists the bucket, and
+  you delete the object with your bucket tools.
+
+- **`export-segments` refuses an output directory that is a symlink.** `CR_EXPORT_OUT` was followed, so a link there sent
+  the dump, which holds every id in the clear, wherever it pointed, and an earlier `manifest.json` at the target was
+  removed. An existing `CR_EXPORT_OUT` that is a symlink (also written `link/` or `link/.`) or not a directory is now
+  refused with a `ValidationError`. Its mode and owner are not checked; the namespace directories the tool writes into
+  are checked as before. A path that does not exist is still made.
+
+- **A registry delete on a store that does not apply a conditional delete no longer leaves the deleted row's keys in the
+  bucket.** The tombstone it writes in place of the row (any S3-compatible host that is not AWS, or a GCS registry, by
+  default) held the whole record, so the row's wrapped data keys, sealed summary, generation ledger and leases stayed
+  for good. It now keeps only what a re-create and the row parser read: the namespace and name, the pointer's number,
+  the status, the timestamps and the advanced token. A tombstone written before this release keeps its old contents until a re-create
+  over it replaces it, or the bucket's own tools remove it.
+
+- **A connection string the Azure SDK refuses no longer puts a part of itself in the error.** The `ValidationError`
+  says only that the string is not a valid Azure Storage connection string; the SDK's reason is not included.
+
+- **LocalFs: a namespace whose name begins with two dots (`..acme`), and every segment in it, is held to the case check
+  like any other name.** On a case-insensitive filesystem (the macOS and Windows defaults) the check treated a path
+  under such a namespace as outside the root and skipped it, so `..acme` and `..Acme` shared one directory. A write under
+  the other spelling is now refused as a case variant, and a read, list or delete of it answers as absent, the same way
+  `acme` and `Acme` are. A segment name that begins with two dots was already checked. The layout on disk is unchanged.
+
+## [0.26.0] — 2026-10-30
+
+### Added
+
+- **`intersectCount`, `unionCount` and `andNotCount` on a segment: how many ids a combine of stored segments holds,
+  without streaming them.** Each returns a `Promise<number>` and takes the options of the stream it counts (the range,
+  `concurrency`, `budget`, `allowAbsentOperands`, and `exclude` on the first two; a write option is refused). An
+  intersection decodes every key all its operands hold and is exact, so `intersectCount` makes the requests `intersect`
+  makes. In a union or a difference, a chunk key only one operand holds, that no exclude holds and that the range does
+  not cut is answered from that operand's index and its chunk is not read, as `count()` answers from the index; every
+  other key is decoded and counted as the stream reads it. So `unionCount` and `andNotCount` make no more requests than
+  their streams on handles that are not pinned, and read fewer bytes where the operands share few chunks. A pinned operand
+  adds one footer read before the first key and at each look, which `budget` does not charge, and a lone-operand union or
+  difference whose figure is 0 adds one registry read. Counted over the in-memory backend (no cloud was
+  measured), two segments of 10,000,000 ids sharing 100 of 1,999 chunks, laid out with the shared chunks first, took 6
+  requests and 2,165,888 bytes to count their union where streaming it took 36 and 33,339,872, and a 31-operand union
+  of 500,000-id segments read 9,726,064 bytes against 40,102,468 with the same 93 requests; on a layout that spreads the
+  shared chunks the saving was between under 1% and 14% of the bytes. `intersectCount([])` is refused as `intersect([])`
+  is, and `unionCount([])` and `andNotCount([])`, with no `exclude` and no range, are `count()`. `unionCount` and
+  `andNotCount` trust what `count()` trusts, the index for the keys they answer without decoding; `intersectCount`
+  trusts no index. A pinned handle counts its pinned generation, a leased handle is
+  checked at the start and at each look, and a running count meets a load or an erasure as a stream does. What a caller
+  does: replace streaming a combine to add up its `batches()` with these, where the index's word for a key is enough.
+  [Reading in depth](docs/guide/reading.md#count-a-combine).
+
+### Changed
+
+- **The in-region calibration run and the large suite's run are repeated on `0.25.0`, which runs the TypeScript codec.**
+  Two runs from AWS CloudShell in `us-east-1` on 2026-10-30 (`2026-10-30-16fa6` and `2026-10-30-5a2f4`), against the
+  published `0.25.0` packages. Every stage of both made the requests of the runs before, `0.21.0`'s and the first large
+  run's, and the bills are the same: $0.0027568 for the default suite and $0.0031302 for the large one. A cold intersect
+  of the calibration shape took 107.87 ms at the median in 6 GETs, an `andNot` against ten excludes 364.53 ms in 33, and a
+  single-part load ran at 2.25 million ids a second and a multipart one at 6.11 million; on the large operands a cold
+  `intersect` took 113.1 ms, 141.8 ms and 164.4 ms at a million, five million and ten million ids. Latencies of runs
+  from different CloudShell sessions are not comparable, so none is set against another's. The benchmarks page, the
+  roadmap, the guides, the site and both calibration READMEs quote them. No library code changes.
+
+## [0.25.0] — 2026-10-29
+
+### Breaking
+
+- **`deserializePortable(bytes)` and the `ReadonlyBitmap` type are removed.** What a caller does: call
+  `RoaringBitmap.deserialize(bytes)` and import `RoaringBitmap` in place of the function. The result is a mutable
+  `RoaringBitmap`, not a read-only view, so code that shared one decoded bitmap between callers and relied on it not
+  changing hands out `has` or a `clone()` instead. A parameter typed `ReadonlyBitmap` is typed `Iterable<number>` or
+  `RoaringBitmap`. The old name fails at import (a compile error in TypeScript, a link error in ESM). Two inputs behave
+  differently: an empty buffer, which `deserializePortable` read as the empty bitmap, is now a `ValidationError`
+  (`new RoaringBitmap()` is the empty set, and a bitmap with no ids has real bytes), and the message of a refused
+  layout no longer names a container key. The same keyless message is what a stored chunk's `IntegrityError` carries.
+
+### Added
+
+- **`RoaringBitmap`'s counts and comparisons: `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`,
+  `intersects`, `isSubset` and `isEqual`.** Each takes another bitmap and changes neither: the four counts say how many ids
+  both hold, either holds, exactly one holds, or this one holds and the other lacks, without a result bitmap you can keep;
+  `intersects` says whether they share an id; `isSubset(other)` whether every id of this one is in `other` (the empty
+  bitmap is a subset of every bitmap); `isEqual(other)` whether they hold the same ids, by membership and not by
+  container kinds or serialized bytes. The other bitmap may be this one. A value that is not a `RoaringBitmap` of this copy
+  of the package is a `ValidationError`, for `isSubset` too, where the `roaring` package answers `false`. The four
+  counts use the codec's counting kernels, which count from the containers without building the combination; the count
+  bench's record (`bench/count-kernels-results.json`, taken on the build it names) has the count's median below the
+  build's on every data set, and its gate prints `RESULT kept`; in the table of the class in the API reference, the codec column
+  of `andCardinality` and `orCardinality` (the count's time over build-then-count's) is below 1.00 on every data set, 0.20
+  to 0.98 (two runs cells, 0.73 and 0.56, are marked as read outside the control band). `intersects` and `isSubset` count nothing: they answer from the containers, `intersects` as
+  soon as it finds an id the two bitmaps share, container by container. The speed of each, against the `roaring` package, is the table in
+  [the API reference](docs/guide/api-reference.md#build-and-combine-bitmaps-by-themselves--roaringbitmap).
+
+- **`RoaringBitmap.and`, `or`, `xor`, `andNot` and `orMany`, the combines that return a new bitmap, and `xorInPlace`.**
+  `RoaringBitmap.and(a, b)` and the others take two bitmaps (`orMany` takes an iterable of them) and return a new one that
+  owns its storage; no operand's ids change, and a result and its operands change apart afterwards. `and` keeps no
+  container of either operand. `or`, `xor` and `andNot` keep a container only the first operand holds by reference,
+  flagged copy-on-write, so the next write to that container, on either side, copies it once. `orMany` builds the
+  union in containers of its own and flags nothing. `xorInPlace(other)` is the symmetric difference in place, one pass over each pair of
+  containers that share a key. An operand that is not a `RoaringBitmap` of this
+  copy of the package is a `ValidationError`, as for the in-place combines. `RoaringBitmap.orMany` replaces the
+  `orMany` of the `roaring` package in the recipe for parts of one segment built separately.
+
+- **`RoaringBitmap`, a public bitmap class in `@cloudbitmaps/roaring`, exported from the main
+  entry.** A mutable set of unsigned 32-bit ids with the portable Roaring bytes, in TypeScript with no native code:
+  `new RoaringBitmap(ids?)`, `add`, `addMany`, `remove` (answers whether the id was there), `removeMany`, `clear`,
+  `clone` (copy-on-write), `andInPlace`, `orInPlace`, `andNotInPlace`, `xorInPlace`, the statics `RoaringBitmap.and`,
+  `or`, `xor`, `andNot` and `orMany` that return a new bitmap, `RoaringBitmap.deserialize`, `has`, `size`, `isEmpty`,
+  `minimum` and `maximum` (`undefined` when empty), iteration in ascending order, `toArray`, `toUint32Array`,
+  `serialize()` and `runOptimize()`. A write into a run container, a combine of two run containers, and an `or` of a run
+  container with an array keep the result a run container while the run form is the smaller one, so `serialize()` without
+  `runOptimize()` can write a run container where an earlier version wrote an array or a bitset: a valid encoding of the
+  same set, and only `runOptimize()` makes the bytes depend on the set alone. A group
+  of one to four ids of an `addMany` goes into the container it meets without a container built for the group, and the
+  union of a run container with an array is merged into the run list, or, from about a thousand runs and ids and when the
+  result cannot sensibly be a run container, written through words; the result is the same container either way. `isEqual`
+  compares eight values a step, and the values of an array or run container two at a time through a 32-bit view from 512
+  values (256 runs for a run container); `orMany` ORs four bitsets at a time into its accumulator (from four bitsets,
+  without copying the first); `deserialize` with no options skips the option checks. Every id argument is checked and
+  throws `ValidationError` with a message that never repeats the value, `add` and `remove` take exactly one id (a second argument names `addMany` or `removeMany`), and there
+  is no `toJSON`, so `JSON.stringify(bitmap)` gives `"{}"`. A load takes one as it is (`store.load(ref, bitmap)`), reads it and never changes it. [The API reference](docs/guide/api-reference.md#build-and-combine-bitmaps-by-themselves--roaringbitmap)
+  lists each method and where it differs from the `roaring` package.
+  Two calls are slower than the native `roaring` package by a ratio above 10 in the bench, and ship with their figures
+  shown: the first `deserialize` in a fresh process (about 14.6) and the union of 64 dense bitmaps with `orMany` (about 11);
+  every figure is in [the table](docs/guide/roaring-codec.md#the-public-class-against-native-in-memory).
+
+- **`RoaringBitmap.deserialize(bytes, { maxBytes? }?)`, the one door for portable bytes you did not write.** It makes the
+  check a `{ serialized }` load makes (the 537,403,396-byte cap, which `maxBytes` can lower, the structural check, exactly
+  one bitmap), refuses an empty buffer and a format argument, and returns a bitmap that owns its storage, so a large input
+  that is decoded and then reduced does not stay in memory.
+
+### Changed
+
+- **The combines of two bitset containers take four words a step.** `and`, `or`, `xor` and `andNot` of two dense containers (and
+  the in-place forms the store uses to union and subtract a chunk it has read) loop over the 2,048 words four at a time; the
+  results are unchanged.
+
+- **The structural check on stored bytes counts a bitset through a typed array.** The check a stored chunk goes through
+  before it is decoded (and that `RoaringBitmap.deserialize` makes) refuses the same bytes with the same error and message
+  in the same order, and reads nothing past the buffer. A bitset body is counted in place with the sixteen-words-a-step
+  count the containers use (a body whose offset is not a multiple of 4 is copied into a scratch first); array and run
+  bodies are read through the `DataView`, because the typed paths' extra code costs more to compile on the first call of a
+  process than they save on arrays and runs.
+
+### Fixed
+
+- **A `Proxy`, or any buffer the check cannot prove ordinary, is copied before ids or bytes are read.** The test for
+  shared memory used to read a throw as "not shared", so a `Proxy` over a `Uint32Array` on a `SharedArrayBuffer` reached
+  `addMany`, the constructor and `removeMany` uncopied. The check now asks `ArrayBuffer`'s own `byteLength` getter, which
+  returns only for a genuine `ArrayBuffer` and throws for everything else, and copies when it throws (a `SharedArrayBuffer`
+  from any context, a forged tag, a `Proxy`); it answers "not shared" only on a runtime that has no `SharedArrayBuffer`.
+  The same holds for `{ serialized }` bytes on a load.
+- **The erasure's search of the other generations range-checks the stored chunk it reads.** A chunk read there holding
+  a value outside the 16-bit remainder range (a container key above 0, which the lookup of the id cannot see) was
+  taken for "does not hold the id", so an erasure could report the id as not held. It now fails with `IntegrityError`,
+  as the rewrite does, through the one shared chunk check. No error message names a chunk key, a stored value, a
+  remainder or an id any more (a chunk key is the high 16 bits of every id in the chunk, and an erasure's key is part of
+  the id being erased): the range check says a chunk payload holds a value outside the 16-bit remainder range, and the
+  `.crbm` reader, the key checks, the chunk streams, the writer and the bulk load say which index entry or position, or
+  just what is wrong. A test scans every package's source for a message that interpolates one. A corrupt old generation now blocks the erasure of ids in its chunk
+  until its object is removed (the erasure guide says how). Reaching it needs write access to the bucket.
+
+## [0.24.0] — 2026-10-23
+
+### Breaking
+
+- **A bitmap passed where ids go is recognised by its shape, not its class: an iterable with a `serialize` method loads
+  as `{ bitmap }`.** `@cloudbitmaps/roaring` no longer imports the `roaring` package, so it cannot test for its
+  `RoaringBitmap32` class. A `RoaringBitmap32` and a bitmap `deserializePortable` returned still load as `{ bitmap }`,
+  from their containers. Two inputs behave differently from before. A bitmap from another copy of `roaring` used to
+  load as the ids it iterated, and took `sorted: true`; it now loads as `{ bitmap }`. An iterable or an array of your
+  own with a `serialize` method used to be iterated; it is now serialized, and not iterated. `sorted: true` with
+  either, as with any bitmap, throws `ValidationError` before any request. The `serialize('portable')` such an input
+  returns must be portable Roaring bytes: bytes that are not a `Uint8Array`, or not one whole well-formed bitmap, throw
+  `ValidationError` before any request, and a `serialize` that throws fails the load with that error as it is, where
+  the object used to be iterated without it being called. A `Uint8Array` or `Buffer` with a `serialize` method is still
+  refused as a byte array, and `{ serialized, serialize }` is still refused for its two keys. What a caller does: for
+  a bitmap from another copy, drop `sorted: true`; for an iterable with a `serialize` method that you meant as ids,
+  load `[...yours]` to say so.
+
+- **`@cloudbitmaps/gcs` now requires `@google-cloud/storage` 8.1.0 (was 7.0.0 or 8.0.0) and `@cloudbitmaps/azure-blob` requires `@azure/storage-blob` 12.23.0 (was 12.0.0).**
+  Each driver's own unit tests now run every night against the lowest SDK each alternative of its range admits, and the
+  old floors failed them. On Google Cloud Storage 8.1.0 is the lowest release whose unit and integration tests pass. 8.0.1 passes the unit tests
+  and fails one integration test, the tail size of a resumable upload against the emulator, with a reset connection
+  (not traced further). 8.0.0 and every 7.x release tried (7.0.0, 7.12.0, 7.17.3, 7.18.0, 7.19.0, 7.21.0 and 7.22.0)
+  fail the unit tests, in the same three tests: a read the driver cuts off at
+  `readTimeoutMs` leaves its connection open, a read whose first answer is cut off part-way never settles instead of
+  being read again, and a read the driver refuses does not release its request. Why the older SDKs behave so is not
+  traced past those tests. On Azure Blob 12.0.0 the driver's delete (`deleteIfExists`) and the container name in its
+  lifecycle message failed (the SDK lacks the member the driver calls); on 12.18.0 a read whose connection drops
+  part-way surfaced as the read's timeout, or never ended, rather than as the connection fault, a refused pointer read
+  did not release its request, and a pointer body cut off part-way never ended; 12.23.0 is the lowest release that passes
+  (no stable release lies between 12.18.0 and 12.23.0), and why 12.18.0 differs is not traced past those tests. Ten of
+  12.18.0's failures compare a scrubbed error's classification with the raw error's for a reset connection, and which
+  field differs was not traced. A fresh install already resolves far above both floors. What a caller does: nothing,
+  unless you pin an older SDK or pass your own `client` (GCS) or `containerClient` (Azure): upgrade it to the new floor.
+  `@cloudbitmaps/s3` keeps `@aws-sdk/client-s3` 3.700.0 (3.699.0 and older drop `If-Match` on `PutObject`; the registry
+  refuses such a client).
+
+### Changed
+
+- **The Lambda layer the repository builds holds JavaScript only, and the CI jobs that held the native addon now check the packages.** `pnpm build-lambda-layer` used to compile `roaring` for Amazon Linux 2023 inside a container, so
+  a layer was one architecture; it now unpacks the packed core and flavor into `nodejs/node_modules`, refuses a layer
+  that holds an addon, zips it, and loads it from `/opt` in the Lambda runtime image, so the layer is the same JavaScript on `x86_64` and
+  `arm64` (nothing is built per architecture; CI runs `x86_64` only). `pnpm lambda-smoke` no longer installs a toolchain or builds anything in the container: it checks that the packed manifests name no native package, that no addon is installed and that the packed library loads and round-trips under ESM and CJS. The layer script is not a
+  published artifact. The cross-OS CI job is named `cross-os`; it no longer claims an addon build.
+- **A batch combine's buffer budget charges more for each bitmap it holds.** The resident-bytes model behind
+  `maxBufferedBytes` was measured on the native codec and is now measured on the TypeScript codec the store uses: the
+  fixed cost of a bitmap over its serialized bytes is 832 bytes where it was 512 (435 to 803 measured), and a chunk of
+  about 3,000 ids is priced a little higher. The same `maxBufferedBytes` therefore fits slightly fewer buffered chunks
+  and a combine over a large plan may regroup into more groups; raise `maxBufferedBytes` if you need the old grouping.
+
+- **`@cloudbitmaps/roaring` has no native dependency.** The store's codec is Roaring written in TypeScript, which reads
+  and writes the same portable bytes as before: a stored object, a `{ serialized }` input and an export are byte for
+  byte what the `roaring` package wrote, so nothing is migrated, and a store can have readers and writers on either
+  codec at once. No package of this family depends on `roaring` now, so there is no install script to allow
+  (npm 12 `allowScripts`, pnpm `onlyBuiltDependencies` or `allowBuilds`), no binary to download, nothing to rebuild
+  when Node's major version changes, and the install is the same under `--ignore-scripts` (and, there being no native code to build, on Alpine, which was not measured). The guide's two
+  troubleshooting entries for `Cannot find module './build/Release/roaring.node'` and `DEP0169` are removed. `roaring` stays a pinned development dependency: the tests hold the TypeScript codec to it, as the
+  reference. A project that imports `roaring` itself (the samples that build a bitmap do) still installs and allows it.
 
 - **The TypeScript codec's four-operand intersect of mixed chunks is within 5% of the native codec's (one codec per process), and the codec seam gains an optional `intersectSmallestFirst`.**
   A codec that sets it has the store meet the operands of an intersect of three or more smallest-first, per chunk; the
@@ -20,8 +543,7 @@ so, and so do the module headers in the code.
   native codec's behaviour is unchanged (one extra opt-in check per chunk). Measured one codec per process, which is how the package runs, the TypeScript
   codec reads +2.9% against native on that cell (it read +13.7% before); in one process holding both codecs it reads
   +3.5% in the latest run and read +10.2% in an earlier run of the same code, and why is not known. A bitset against a run container of at most 4,096 values is now written straight to an array.
-  The result of an intersect is the same in every order. The TypeScript codec is not what the package runs until the
-  codec switch lands, so nothing changes for a caller.
+  The result of an intersect is the same in every order.
 
 - **The format page's chunk-payload section says what a writer of your own needs to reproduce the bytes, and both READMEs
   credit the Roaring authors.** [`docs/format.md`](docs/format.md) section 3 now defines a run (a maximal sequence of
@@ -29,10 +551,23 @@ so, and so do the module headers in the code.
   integers, the three payload lengths, and that a payload is never empty. No byte a writer produces changes. The root
   README and the `@cloudbitmaps/roaring` README gain a Credits section for the Roaring format and its authors, with the
   specification and the three papers. The test suite now holds every bitmap codec to CRoaring and to that written rule
-  on every container boundary, and the nightly fuzz matrix gains a target for the TypeScript decoder. The TypeScript codec's
+  on every container boundary, and the nightly bitmap-decoder fuzz target runs the TypeScript decoder, each input read with and without the
+  trailing-bytes refusal. The TypeScript codec's
   module README is documentation. None of this changes anything for a caller.
 
 ### Fixed
+
+- **A refused erasure whose read of its own object faults now reports the fault instead of answering `superseded` with nothing to say the object stayed.**
+  When an erasure's rewrite lost a race and the winner's pointer stopped below the rewrite's object, the erasure
+  proves the object is its own with one read of its footer before it deletes it. A timeout, a throttle or a server
+  error on that read (a `TransientError`, usually) was taken for "another object": the object, which can hold an id
+  another erasure reported gone, stayed and the call returned `superseded` with nothing to say it was there. The read
+  is now repeated under the store's read retry, a footer that fails its checks included, since a torn read of the
+  object can produce one. A fault that still fails is reported: `eraseIdFromSegment` rejects with it, and `eraseSubject`
+  records it as that segment's `error:` note with `erased: false`; the object stays either way, so run the erasure
+  again. A footer that keeps failing its checks, an object that is gone and one that is another write's are not
+  proven and are kept as before, with the refusal reported. A refused load's reclaim is best-effort and still
+  swallows the fault.
 
 - **An erasure that found the id now refuses every load that read the row before it began.**
   When the only holder was an object below the pointer that the row's ledger never named (a crashed load's

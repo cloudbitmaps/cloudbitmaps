@@ -3,13 +3,10 @@
  * Package smoke test — the built library must import cleanly under BOTH module systems, on real Node,
  * through the paths a consumer actually resolves.
  *
- * Guards the `roaring` CJS→ESM interop: `roaring` is a CommonJS native addon, and a *named* ESM import of
- * it crashes Node's ESM loader (its static lexer can't see the CJS exports). We load the package **by name**
- * — so the package.json `exports` map and its `import`/`require` conditions are exercised too, not just the
- * dist files — via dynamic `import()` (ESM) and `require()` (CJS) for every entry of every package, then run
- * the roaring-backed load/read path. The roaring interop is exercised specifically by the flavor's main `.`
- * entry (only it pulls in the SafeBitmap); the three driver packages additionally guard their own exports
- * maps and their cloud-SDK interop. The bin is a separate build with its own `roaring` import, so it's loaded
+ * We load each package **by name**, so the package.json `exports` map and its `import`/`require` conditions are
+ * exercised too, not just the dist files, via dynamic `import()` (ESM) and `require()` (CJS) for every entry of every
+ * package, then run the load/read path. The flavor's main `.` entry carries the codec; the three driver packages
+ * additionally guard their own exports maps and their cloud-SDK interop. The bin is a separate build, so it's loaded
  * too. Any regression fails the build. Run via `pnpm smoke` (builds first) or `node scripts/smoke.cjs`.
  */
 const path = require('node:path');
@@ -525,7 +522,7 @@ function entriesOf(pkgDir) {
 
 // The loaded store's whole write path in one call: `store.load()` encodes the ids into one immutable
 // `.crbm` generation and publishes it forward-only, and only then can a read see them. So this is also the
-// narrowest round-trip that actually exercises the native codec through the built bundle — the ids span two
+// narrowest round-trip that actually exercises the codec through the built bundle — the ids span two
 // 16-bit chunks, so chunk routing and the roaring encode/decode both run rather than a single-container no-op.
 async function exerciseCore(label, m) {
   for (const name of ['CloudRoaring', 'MemoryStorage']) {
@@ -850,14 +847,21 @@ function assertEntrySdkFree(pkgDir) {
 }
 
 /**
- * The built entries that must load where no Node builtin exists (a V8 isolate): core's main entry and `driver-kit`, and
- * the offline tools. `@cloudbitmaps/core/node` is the one core entry that may reach a builtin, and is not listed.
+ * The built entries that must load where no Node builtin exists (a V8 isolate): core's main entry and `driver-kit`
+ * and the offline tools. `@cloudbitmaps/core/node` and the flavor's main entry (which also loads the store's
+ * in-process backends) are the entries that may reach a builtin, and are not listed.
  */
 const RUNTIME_NEUTRAL_ENTRIES = [
   ['core', 'index.js'],
   ['core', 'driver-kit.js'],
   ['tools', 'index.js'],
 ];
+
+/**
+ * The one entry of a gated package that may reach a Node builtin, and so is not on the list: core's `./node`, and the
+ * flavor's main entry, which re-exports the in-process backends from it. A flavor subpath added later is on the list.
+ */
+const MAY_REACH_BUILTINS = { core: './node', roaring: '.' };
 
 /** The import specifier of a built entry file: `index.js` is the package, any other is a subpath of it. */
 function specifierOfEntry(pkgDir, entryFile) {
@@ -907,9 +911,12 @@ async function assertEntryBuiltinFree(pkgDir, entryFile) {
  * unnoticed.
  */
 function assertRuntimeNeutralCoversGatedPackages() {
-  for (const pkgDir of [...new Set(RUNTIME_NEUTRAL_ENTRIES.map(([pkg]) => pkg))]) {
+  for (const pkgDir of new Set([
+    ...RUNTIME_NEUTRAL_ENTRIES.map(([pkg]) => pkg),
+    ...Object.keys(MAY_REACH_BUILTINS),
+  ])) {
     const wanted = distEntryFilesOf(pkgDir)
-      .filter(({ key }) => !(pkgDir === 'core' && key === './node'))
+      .filter(({ key }) => key !== MAY_REACH_BUILTINS[pkgDir])
       .map(({ file }) => file)
       .sort();
     const listed = RUNTIME_NEUTRAL_ENTRIES.filter(([pkg]) => pkg === pkgDir)
@@ -918,7 +925,7 @@ function assertRuntimeNeutralCoversGatedPackages() {
     if (JSON.stringify(wanted) !== JSON.stringify(listed)) {
       throw new Error(
         `RUNTIME_NEUTRAL_ENTRIES lists @cloudbitmaps/${pkgDir} entries [${listed.join(', ')}] but its manifest ` +
-          `exports [${wanted.join(', ')}] (core's ./node aside). Add the new entry to the list, so it is checked to ` +
+          `exports [${wanted.join(', ')}] (${MAY_REACH_BUILTINS[pkgDir]} aside). Add the new entry to the list, so it is checked to ` +
           `load with no Node builtin.`,
       );
     }
@@ -927,7 +934,7 @@ function assertRuntimeNeutralCoversGatedPackages() {
 
 /**
  * No declaration the flavor ships imports the `roaring` package, so no public signature can name one of its types.
- * `deserializePortable` returns the library's own `ReadonlyBitmap`; a signature that named `roaring`'s class again
+ * `RoaringBitmap` is the library's own class; a signature that named `roaring`'s class again
  * would put `import ... from 'roaring'`, or a `/// <reference types="roaring" />` directive, back into the emitted
  * `.d.ts`, and a consumer without that package's types would see `any`.
  */
@@ -940,7 +947,7 @@ function assertNoRoaringTypesInDeclarations(pkgDir) {
     if (namesPackage(readFileSync(path.join(dist, file), 'utf8'), 'roaring')) {
       throw new Error(
         `@cloudbitmaps/${pkgDir}: dist/${file} imports the \`roaring\` package. No public signature may name one ` +
-          `of its types: return the library's own type (see \`ReadonlyBitmap\`).`,
+          `of its types: return the library's own type (see \`RoaringBitmap\`).`,
       );
     }
   }
@@ -1034,6 +1041,27 @@ function assertManifestResolves(pkgDir, familyNames) {
   console.log(`  manifest OK: ${manifest.name}`);
 }
 
+/**
+ * `RoaringBitmap` loads from the main entry under ESM and under `require()` as one class object, and it works: a
+ * build that bundled the class twice would split `instanceof`, and a bitmap from one load would be refused as an
+ * operand by the other.
+ */
+async function assertOneBitmapClass() {
+  const { strict: assert } = require('node:assert');
+  const esmMain = (await import(PKG)).RoaringBitmap;
+  const cjsMain = require(PKG).RoaringBitmap;
+  assert.equal(
+    cjsMain,
+    esmMain,
+    `${PKG}: RoaringBitmap from require() is not the class of the ESM entry`,
+  );
+  const a = new esmMain([1, 2, 70000]);
+  const b = new cjsMain([2, 70000, 4294967295]);
+  assert.deepEqual(a.andInPlace(b).toArray(), [2, 70000]);
+  assert.deepEqual(esmMain.deserialize(a.serialize()).toArray(), [2, 70000]);
+  console.log('  one RoaringBitmap class: ESM and require() of the main entry');
+}
+
 async function main() {
   // First, so a lost or stray declaration is reported by the compiler, not by the narrower checks below.
   assertDeclarationsMatchWhatTscLoads();
@@ -1086,6 +1114,7 @@ async function main() {
   });
   // The leg that can actually fail: two separately bundled packages, each with its own class copy.
   assertPackagesShareOneCopy(require(CORE), require(PKG), require(S3));
+  await assertOneBitmapClass();
   const familyNames = packageDirs().map(
     (d) =>
       JSON.parse(

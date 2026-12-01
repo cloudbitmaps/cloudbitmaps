@@ -7,7 +7,7 @@ import { loadSegment } from '@/core/load';
 import { clearSegmentRetention, setSegmentRetention } from '@/core/retention';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { roaringCodec } from '@/roaring-codec';
+import { storeCodec } from '../helpers/store-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { testEntropy } from '../helpers/entropy';
 import { faultyRegistry } from '../helpers/lost-answer';
@@ -104,7 +104,7 @@ async function servedIds(storage: IStorageDriver, registry: IRegistryDriver): Pr
   for (const ck of reader.chunkKeys()) {
     const b = await reader.getChunk(ck);
     if (b === null) continue;
-    for (const r of roaringCodec.safeDeserialize(b, 1 << 20).toArray()) out.push((ck << 16) + r);
+    for (const r of storeCodec.safeDeserialize(b, 1 << 20).toArray()) out.push((ck << 16) + r);
   }
   return out;
 }
@@ -168,7 +168,7 @@ async function run(seed: number): Promise<{ erased: boolean; refused: boolean }>
         storage: heldPuts(storage, mayWrite.promise),
         registry: tracked,
         entropy: testEntropy,
-        codec: roaringCodec,
+        codec: storeCodec,
       }).catch((e: unknown) => ({ threw: String(e) })),
     );
     await read.promise;
@@ -213,7 +213,7 @@ async function run(seed: number): Promise<{ erased: boolean; refused: boolean }>
     storage,
     registry: reg,
     entropy: testEntropy,
-    codec: roaringCodec,
+    codec: storeCodec,
   });
   let other: Promise<Answer> = Promise.resolve({ threw: 'none' });
   const faulty = faultyRegistry(registry);
@@ -263,23 +263,40 @@ async function run(seed: number): Promise<{ erased: boolean; refused: boolean }>
   return { erased: erasedTrue(res), refused };
 }
 
+/**
+ * Seeds of `run` that end in a refusal (no hook, no lost answer, the id found and not erased). A run is a function of
+ * its seed alone, so this is a fact about the generator, not about a random draw. These six came from running `run` over
+ * seeds 1 to 4,000, where 17 refused. If the generator changes and one stops refusing, the test below names it: pick
+ * new seeds the same way.
+ */
+const REFUSED_SEEDS: readonly number[] = [261, 285, 321, 337, 929, 960];
+
 describe('an erasure and the loads that read the row before it began, in a random interleaving', () => {
   it('never serves the erased id after erased: true', async () => {
     let runs = 0;
     let erased = 0;
-    let refused = 0;
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 2 ** 31 - 1 }), async (seed) => {
         const out = await run(seed);
         runs += 1;
         if (out.erased) erased += 1;
-        if (out.refused) refused += 1;
       }),
       { numRuns: heavy('eraseFenceFuzzRuns') },
     );
     // The run is not vacuous: most runs erase.
     expect(erased).toBeGreaterThan(runs / 10);
-    // And some runs end in the refusal assertion 2 checks.
-    if (runs >= 1000) expect(refused).toBeGreaterThan(0);
+    // Whether a random draw reaches a refused history is chance (one run in a few hundred), so this property
+    // asserts no floor on `refused`: the committed seeds below hold that floor, and this property keeps only the
+    // exploration for counterexamples.
   }, 900_000);
+
+  it('reaches a refused history: each committed seed ends in the refusal assertion 2 checks', async () => {
+    expect(REFUSED_SEEDS.length).toBeGreaterThanOrEqual(3);
+    for (const seed of REFUSED_SEEDS) {
+      const out = await run(seed);
+      expect(out.refused, `seed ${seed} no longer ends in a refusal: the generator changed`).toBe(
+        true,
+      );
+    }
+  }, 60_000);
 });

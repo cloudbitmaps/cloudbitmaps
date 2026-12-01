@@ -34,7 +34,7 @@ an application uses, as the next paragraph says. To price a store, add `@cloudbi
 reads nothing of a store and needs none to run:
 
 ```
-@cloudbitmaps/roaring         the store + memory/localfs backends + the errors, helpers and types an application uses
+@cloudbitmaps/roaring         the store + memory/localfs backends + the errors, helpers and types an application uses, and RoaringBitmap
 @cloudbitmaps/s3              S3Storage                                           (dep: @aws-sdk/client-s3)
 @cloudbitmaps/gcs             GcsStorage                                          (dep: @google-cloud/storage)
 @cloudbitmaps/azure-blob      AzureBlobStorage                                    (dep: @azure/storage-blob)
@@ -48,7 +48,7 @@ CLI (binary):                 export-segments
 Each cloud SDK is a **real dependency** of its backend package, not an optional peer: installing
 `@cloudbitmaps/s3` installs `@aws-sdk/client-s3`, and no install carries an SDK for a service you do not use.
 
-**Where the code actually lives.** The flavor package is the roaring codec (internal, not exported),
+**Where the code actually lives.** The flavor package is the roaring codec (internal; `RoaringBitmap` is its public shell),
 the `CloudRoaring` facade, and the `export-segments` CLI; its main barrel re-exports, by name, the types the
 store's signatures name, the backends, the errors and the helpers an application calls. What it leaves on core is
 the engine, whose main entry and `/node` subpath are internal: the packages here import it, and it is not part of the public API. The
@@ -68,7 +68,10 @@ package: doing so would put that SDK back into every install.
 **Every call checks its options.** An options bag that is not an object, a key the call does not take, and a switch
 (`dryRun`, `allowEmpty`, `purgeTombstones` and the like) that is not a boolean throw `ValidationError` naming what is
 wrong, before anything is read or written, so a misspelt key or a scope passed as a bare string never silently widens
-what a call does. A key whose value is `undefined` reads as absent, so a spread of options keeps working. A `null`
+what a call does. The keys checked are the bag's own: a key it inherits through a prototype (a bag made with
+`Object.create`, or a class instance whose options are getters) is not checked, so pass options as an object literal
+or a spread to have every key checked. `store.segment` is stricter: it refuses a class instance or an object built on
+another outright. A key whose value is `undefined` reads as absent, so a spread of options keeps working. A `null`
 throws where a number, a switch or a name is taken (`concurrency`, `keep`, `budget`, `now`, `dryRun`, `namespace`,
 `limit` and the like), since it would otherwise read as the default; it still reads as absent for a sink or an object:
 `audit`, `guard`, `exclude`, `metrics`, a backend's `client` or `containerClient`, and the cost model's `workload`, its
@@ -224,7 +227,7 @@ that, ahead of the generations the rollback moved away from
 ([what a load keeps after a rollback](loading.md#what-a-load-keeps-after-a-rollback)). The `*Into` verbs take
 the same `keep`, validated the same way. Returns a
 `LoadResult` — `{ generation, published, reason?, size, sha256, chunkCount, cardinality, cardinalityBefore,
-collected }`. The segment's row records the generations a load keeps (up to 127), so at any `keep` up to 64 a load that
+collected, strays }`. The segment's row records the generations a load keeps (up to 127), so at any `keep` up to 64 a load that
 found nothing above its pointer deletes by name the generations its publish pushed out of the window, and lists the
 segment only on every 16th generation; with a `keep` above 64, on a row with no usable ledger, or when its check of its
 generation number met an object or its check of the current generation's object found it gone, it lists
@@ -272,6 +275,12 @@ bucket, an orphan: a load's listing deletes it once a generation above it is cur
 and can keep it in its window where the row has none. Until it goes, `rollback` refuses it unless `allowUnknown` is
 passed, since the row never recorded it, and with the override a rollback onto it publishes what no load published ([an
 orphan is collected later](correctness.md#how-a-load-stays-correct)).
+`strays` is `{ count, generations }` ([how a load numbers](correctness.md#numbering-is-the-loads)): the generation numbers a
+listing showed more than 1,024 past anything the row names (its pointer, its ledger and its leases), which the load ignored when it
+numbered and never deleted (one a walked run put below the number it took is not listed: the pointer ends above it), so you can look at them and delete them with your bucket tools (`generations` holds the lowest 64,
+ascending). It is `{ count: 0, generations: [] }` when there are none, and when the load did not list the bucket, which a load
+that finds `currentGen + 1` free does not. A segment on a bare storage driver has no row to bound anything by, and its reads take the highest listed
+number as the current one.
 The `store.load` row lists the guards and what throws instead.
 
 **`input` is a `LoadInput`: ids, or a whole bitmap.** Ids are any sync **or async** iterable of integers in
@@ -279,14 +288,15 @@ The `store.load` row lists the guards and what throws instead.
 format, or `{ bitmap }`, any `PortableBitmap` (an object with `serialize('portable')`, such as `roaring`'s
 `RoaringBitmap32`, and optionally `getSerializationSizeInBytes('portable')`, which lets a load refuse one over the cap
 before serializing it), which is loaded as `{ serialized: bitmap.serialize('portable') }`, serialized once at the
-call. A bare `RoaringBitmap32` from the `roaring` this package uses, or a bitmap `deserializePortable` returned, passed
-as ids, is loaded as `{ bitmap }`. Bitmap bytes are capped at 537,403,396 bytes (more than any canonical 32-bit bitmap
+call. An iterable with a `serialize` method (a `RoaringBitmap32` from the `roaring` package, another copy's bitmap, or a `RoaringBitmap`) passed
+as ids is loaded as `{ bitmap }` and not iterated; a byte array is refused as ids even with a `serialize` of its own. Bitmap bytes are capped at 537,403,396 bytes (more than any canonical 32-bit bitmap
 serializes to), must hold exactly one bitmap, and
 are checked structurally and decoded by the safe deserializer before the first request; malformed or oversized
 bytes, and bytes after the bitmap's end, throw `ValidationError` with nothing read or written. The chunks are then
 cut from the bitmap's own containers, with no per-id work, and the generation holds chunk for chunk what the same ids
 write. A `Uint8Array`, `Uint8ClampedArray` or `Buffer` passed as ids throws `ValidationError` when the load runs
-(the type accepts one, since a byte array is an iterable of numbers): pass bytes as `{ serialized }`.
+(the type accepts one, since a byte array is an iterable of numbers): pass bytes as `{ serialized }`. One that carries a
+`serialize` method of its own is a bitmap instead, and loads as what its `serialize('portable')` returns.
 Anything that is none of these throws `ValidationError` too ([what a load accepts](loading.md#what-a-load-accepts)).
 
 **`sorted: true` writes ascending ids one chunk at a time.** For ids that already ascend, the load writes each chunk
@@ -296,41 +306,262 @@ whatever the segment's size, and writes the same object an unsorted load of the 
 id lower than the one before throws `ValidationError` naming its position. The row, the number and the key are settled
 before the first id is read. An error the ids raise reaches the caller as the very object raised, never seen by the
 storage driver, and a storage driver that runs its write again gets `IntegrityError`. With `{ serialized }`, `{ bitmap
-}`, a bitmap `deserializePortable` returned or a `RoaringBitmap32` of this package's `roaring` (one from another copy
-loads as its ids, and takes `sorted`), and as a value that is not a boolean, it throws `ValidationError` before any
+}`, a `RoaringBitmap` or any other iterable with a `serialize` method, and as a value that is not a boolean, it throws `ValidationError` before any
 request; the `*Into` verbs do not take it
 ([ids that already ascend](loading.md#what-a-load-accepts)).
 
-### Decode portable bytes — `deserializePortable(bytes)`
+### Build and combine bitmaps by themselves — `RoaringBitmap`
 
-`deserializePortable(bytes: Uint8Array): ReadonlyBitmap` decodes portable Roaring bytes you hold (a Node `Buffer`
-is one) through the check a `{ serialized }` load makes first: the 537,403,396-byte cap, the structural check, exactly
-one bitmap, and only then the native decoder. Bytes that are not one well-formed bitmap throw `ValidationError`, as a
-load refuses them; an empty buffer is the empty bitmap. Use it for bytes that crossed a process boundary, in place of
-`RoaringBitmap32.deserialize`, which checks nothing but its own reads.
+`RoaringBitmap` is a mutable set of integers from 0 to 4,294,967,295 (unsigned 32-bit ids), in TypeScript on typed
+arrays, with no native addon. It is the codec's own bitmap behind a checked shell, and it writes and reads the portable
+Roaring bytes a store loads and holds. Import it from `@cloudbitmaps/roaring`, with the store (the package's main entry also loads the store's in-process
+backends and their Node builtins). It is not designed for subclassing, and it is synchronous: a large `deserialize`, `toArray` or combine holds the event loop for its duration
+([where to run it](production.md#what-blocks-the-event-loop-and-where-to-run-it)).
 
-`ReadonlyBitmap` is a type of this library's own, exported as a type. It is a `PortableBitmap` and an
-`Iterable<number>` with `size` (how many ids it holds) and `has(id)`. Iterating it yields its ids ascending, which is a
-promise. The bitmap `deserializePortable` returned has only these members: its `serialize` takes exactly
-`'portable'` and throws `ValidationError` for any other argument (a `RoaringBitmap32` also satisfies the type and takes
-other formats), and a call to any other member throws `TypeError`. A load takes it as `{ bitmap }`, and the bitmap
-`deserializePortable` returned also loads bare where ids go; the library keeps no reference to it. Its class is not part
-of the contract: do not cast it and do not test it with `instanceof`. Do not pass it to a method of the `roaring` package from npm either: it is not a
-`RoaringBitmap32`, so the predicates and counts (`intersects`, `andCardinality`, `isSubset` and the like) answer wrongly
-without throwing in JavaScript (TypeScript refuses the call), the static `RoaringBitmap32.and`, `or` and `orMany` throw,
-and the constructor and the in-place operations (`orInPlace`, `addMany` and the like) read it as ids. It is not
-serialized to JSON either: `JSON.stringify(bitmap)` gives `"{}"`, so write `JSON.stringify([...bitmap])`. For the rest of a
-Roaring library's API (set algebra, `toArray`, and so on) decode its portable bytes with that library, after the
-check:
-
-<!-- typecheck-skip: a fragment: the page leaves `RoaringBitmap32`, `bytes`, `deserializePortable` to the reader -->
+<!-- typecheck-skip: a fragment: `ids` and `bytes` are the reader's -->
 ```ts
-const checked = deserializePortable(bytes); // ValidationError if malformed
-const native = RoaringBitmap32.deserialize(checked.serialize('portable'), 'portable');
+const empty = new RoaringBitmap();
+const fromList = new RoaringBitmap([1, 5, 70_000]);        // any iterable of ids
+const fromTyped = new RoaringBitmap(new Uint32Array(ids)); // never changed or kept
+const fromBytes = RoaringBitmap.deserialize(bytes);        // portable bytes: capped, checked, one whole bitmap
 ```
 
-Decode `checked`'s bytes, not the original ones: a `SharedArrayBuffer` can change between the check and a decode of
-the original. [The parts recipe](loading.md#parts-of-one-segment-built-separately) uses this.
+| Call | Does | Cost |
+|---|---|---|
+| `new RoaringBitmap(values?)` | the empty bitmap, or one of an iterable of ids, a `Uint32Array` (read in place when it already ascends, else sorted on a copy; a `SharedArrayBuffer`-backed one is copied first) or another `RoaringBitmap` (a copy-on-write `clone()`) | linear in the ids |
+| `RoaringBitmap.deserialize(bytes, { maxBytes? }?)` | decodes portable bytes you hold: [below](#decode-portable-bytes--roaringbitmapdeserializebytes) | linear in the bytes |
+| `bm.size`, `bm.isEmpty` | how many ids it holds; whether it holds none | constant |
+| `bm.has(id)` | membership | one container lookup |
+| `bm.minimum()`, `bm.maximum()` | the smallest and the largest id, or `undefined` when it is empty | constant per container |
+| `bm.add(id)` → `this` | adds one id | one container lookup, plus a copy of the container the first time it is written after a clone |
+| `bm.addMany(values)` → `this` | adds every id of an iterable, a `Uint32Array` or a `RoaringBitmap`; nothing is added if any id is refused; a run container the ids land in stays a run container while the run form is the smaller one (its run list is edited for a few ids and merged with the ids for more; a large batch into a thousand or more runs is written through words, and the result is the same container either way), and becomes an array or a bitset when it is not, as it does when more than 4,096 ids land in one chunk | linear in the ids |
+| `bm.remove(id)` → `boolean` | removes one id; whether it was there | as `add` |
+| `bm.removeMany(values)` → `this` | removes every id of an iterable, a `Uint32Array` or a `RoaringBitmap`; nothing is removed if any id is refused | linear in the ids |
+| `bm.clear()` | removes every id | constant |
+| `bm.clone()` | a copy, copy-on-write: it costs the key list and one flag per container, not the ids | O(containers) |
+| `bm.andInPlace(other)`, `bm.orInPlace(other)`, `bm.andNotInPlace(other)` → `this` | keeps the ids both hold, adds the ids `other` holds, or removes them; `other` is not changed and may be `bm` itself | linear in the containers of the two |
+| `bm.xorInPlace(other)` → `this` | keeps the ids exactly one of the two holds; `other` is not changed and may be `bm` itself (the result is then empty). One pass over each pair of containers that share a key | linear in the containers of the two |
+| `RoaringBitmap.and(a, b)`, `RoaringBitmap.or(a, b)`, `RoaringBitmap.xor(a, b)`, `RoaringBitmap.andNot(a, b)` → `RoaringBitmap` | a new bitmap of the ids both hold, either holds, exactly one holds, or `a` holds and `b` lacks. Neither operand's ids change, and the result owns its storage: a change to it never reaches an operand and the reverse. `a` and `b` may be the same bitmap | linear in the containers of the two; `or`, `xor` and `andNot` flag, copy-on-write, each container only `a` holds that the result keeps by reference (below) |
+| `RoaringBitmap.orMany(bitmaps)` → `RoaringBitmap` | a new bitmap of the union of an iterable of bitmaps (the empty set for none), built in containers of its own: nothing is flagged and no operand changes. Every element is checked before any is combined | linear in the containers of all of them; about 11 times native for 64 dense bitmaps (measured; see the table below) |
+| `bm.andCardinality(other)`, `bm.orCardinality(other)`, `bm.xorCardinality(other)`, `bm.andNotCardinality(other)` → `number` | how many ids both hold, either holds, exactly one holds, or `bm` holds and `other` lacks, answered without a result bitmap you can keep. Neither bitmap changes, and `other` may be `bm` itself | `andCardinality` and `orCardinality` are timed in the table under *Against the `roaring` package* below; the other two use the same kernel |
+| `bm.intersects(other)` → `boolean` | whether the two share an id; equal to `andCardinality(other) > 0`; it stops at the first id the two share, walking container by container, and counts nothing | timed in the table under *Against the `roaring` package* below |
+| `bm.isSubset(other)` → `boolean` | whether every id of `bm` is in `other`; an empty bitmap is a subset of every bitmap, itself included. Unlike `roaring`, a value that is not a bitmap is a `ValidationError`, not `false`; it answers from the containers | timed in the table under *Against the `roaring` package* below |
+| `bm.isEqual(other)` → `boolean` | whether the two hold exactly the same ids: by membership, not by container kinds or serialized bytes, so a bitmap with run containers equals the same ids held as arrays | compares the two containers of each key by their stored values and stops at the first differing group of eight values; only two containers of different kinds that hold the same number of ids are compared by counting the ids they share |
+| `[Symbol.iterator]()` | the ids, ascending, each once (a promise) | lazy |
+| `bm.toArray()`, `bm.toUint32Array()` | the ids as a new ascending array the caller owns (`toUint32Array` never returns a view of the bitmap's storage); a bitmap too large to allocate throws the runtime's `RangeError` | `size` times 8 bytes (array) or 4 bytes (typed) |
+| `bm.serialize(format?)` → `Uint8Array` | the portable bytes, in a new array; `'portable'` is the only format, and any other argument throws `ValidationError`. A bitmap holds run containers after a write into one that stayed the smaller form and after a combine of two run containers (or an `or` of a run with an array) whose run result is the smaller form, so without `runOptimize()` first it can write a run container where an earlier version wrote an array or a bitset: a valid encoding of the same set, and only `runOptimize()` makes the bytes depend on the set alone | linear in the containers |
+| `bm.runOptimize()` → `boolean` | re-encodes each container in its smallest form (a run container only where strictly smaller than the plain one), so `serialize()` afterwards depends on the set alone (before it, the bytes also depend on which containers earlier writes left as runs); returns whether the bitmap has at least one run container afterwards, not whether anything changed | linear in the containers |
+
+**Every id argument is checked.** `has`, `add`, `addMany`, `remove`, `removeMany` and the constructor throw
+`ValidationError` for a value that is not an integer from 0 to 4,294,967,295 (a fraction, `NaN`, a string, `null`, a
+negative, one too large), the same answer `seg.has` gives. The message names what is wrong with the value and never
+repeats it, because an id that is refused is often an identifier that was never meant to be one and applications log
+error messages. The bitmap is unchanged after a refused call: the check runs before any container is touched. `add` and
+`remove` take exactly one id, and a second argument throws `ValidationError` naming `addMany` or `removeMany`, so a call
+moved from a variadic form fails loudly rather than dropping the second id. The constructor and `addMany` read an
+iterable of ids once; a `Uint8Array`, `Uint8ClampedArray` or `Buffer` passed as ids throws `ValidationError`
+(each byte would be read as an id; call `RoaringBitmap.deserialize` for bytes), and so does anything that is not an
+iterable, a string included. An operand of `andInPlace`, `orInPlace`, `andNotInPlace`, `xorInPlace`, a static combine, `andCardinality`,
+`orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`, `isSubset` or `isEqual`, and each element of `orMany`, must be
+a `RoaringBitmap` of this copy of the package, or `ValidationError`.
+
+**Counting and comparing.** `andCardinality`, `orCardinality`, `xorCardinality` and `andNotCardinality` answer
+from the containers of the two bitmaps with the codec's counting kernels, without building the combination: the answer is
+the one `roaring` gives, neither bitmap changes and nothing is kept. The kernels ship because the count bench's record
+(`bench/count-kernels-results.json`, taken on the build it names) has the count's median below the build's on every data
+set, and its gate prints `RESULT kept`; on the build the table below was taken on, the codec column shows the same for
+`andCardinality` and `orCardinality`. `intersects` and `isSubset` count nothing at all: each answers from the containers, `intersects` as soon as it finds an id the two share, container by container.
+`isSubset` and `isEqual` compare by membership. Each is held to the `roaring` package's answer and to the identities `andCardinality(a, b) == and(a, b).size`,
+`intersects(a, b) == (andCardinality(a, b) > 0)` and `isSubset(a, b) == andNot(a, b).isEmpty`. The figures are in the table under *Against the `roaring` package* below.
+
+**Copy-on-write.** `clone()` shares every container between the copy and the original until one side writes it, and the
+first write to a shared container copies it once. The flag is never cleared, so a bitmap that was ever cloned pays that
+one copy per container it writes, even after the clone is dropped: the right trade for snapshot-and-continue, and
+`clone()` is not free to call in a loop on a bitmap you keep writing.
+
+The static combines are built to avoid that cost: they do not clone `a` and combine in place. `RoaringBitmap.and` builds
+its result from new containers and flags nothing, so `snap = RoaringBitmap.and(acc, filter); acc.addMany(batch)` in a loop
+pays no copy for the snapshot. `or`, `xor` and `andNot` keep, by reference, a container only `a` holds, and flag it, so the
+next write to that container, on `a` or on the result, copies it once; a container both operands hold is combined into a
+new one, and a container only `b` holds is copied into the result. The ids of an operand never change.
+
+**Iterating while changing is unsupported.** An iteration of an unchanged bitmap yields every id once, ascending. If the
+bitmap changes during the walk the iterator neither throws nor reads outside the bitmap's storage, and what it yields is
+unspecified: collect first with `toUint32Array()`, or iterate a `clone()`.
+
+**`JSON.stringify(bm)` gives `"{}"`.** There is no `toJSON`, so a structured logger that serializes `{ segment, bitmap }`
+does not write every id into a log. Write `JSON.stringify([...bitmap])` or `bitmap.toArray()` when you mean the ids. Do
+not pass a `RoaringBitmap` to a method of the `roaring` package from npm: it is not a `RoaringBitmap32`, so the predicates
+and counts (`intersects`, `andCardinality`, `isSubset` and the like) answer wrongly without throwing in JavaScript
+(TypeScript refuses the call), the static `RoaringBitmap32.and`, `or`, `xor`, `andNot` and `orMany` throw, and the constructor and the
+in-place operations (`orInPlace`, `addMany` and the like) read it as ids. To use one of that package's operations, decode
+the bitmap's `serialize()` bytes with it.
+
+**Where it differs from the `roaring` package from npm.** Each difference is deliberate:
+
+| | `roaring` | `RoaringBitmap` |
+|---|---|---|
+| `add`, `remove` | variadic | exactly one id; a second argument is a `ValidationError` naming `addMany` or `removeMany` |
+| a value that is not an id | `add` accepts `string`, `number`, `null` and `undefined` | every id argument throws a `ValidationError` with a value-free message |
+| `minimum()`, `maximum()` of an empty set | `0xFFFFFFFF` and `0`, which are real ids | `undefined` |
+| `deserialize` | `(buffer, format)`, a `Buffer`, the format required; it checks only its own reads | `(bytes, { maxBytes? })`, a `Uint8Array`; a format argument and an empty buffer are refused; the bytes are capped and checked |
+| `serialize` | returns a `Buffer`, the format required | returns a `Uint8Array`; `'portable'` is optional |
+| `runOptimize()` | true if a run container exists | the same meaning (it also demotes runs that are not smaller) |
+| `toJSON` | present | absent |
+| the combines that return a new bitmap | statics `and`, `or`, `xor`, `andNot`, `orMany` and `xorMany` | the same statics except `xorMany`, with the argument rules of the in-place forms (a non-bitmap is a `ValidationError`) |
+| `isSubset` of a value that is not a bitmap | documented to answer `false` | a `ValidationError`; so is every other count and comparison |
+
+**Not provided.** Ranges, `rank`, `select`, frozen views, Array-style helpers, `toSet`, `getSerializationSizeInBytes`
+and 64-bit ids are left out, and so are `xorMany` and `delete`.
+
+**Against the `roaring` package.** What each operation of the class costs next to the pinned `roaring` package (CRoaring
+through its binding, a development dependency the tests hold the codec to; the store does not run it) on the same data,
+and next to the call of the TypeScript codec that the store does run, one data set a column. A store hides these costs
+behind network reads; a loop over in-memory bitmaps does not, so the table prints every cell, losses included. The
+figures are the record in [`bench/bitmap-api-results.json`](../../bench/bitmap-api-results.json), measured by
+[`bench/bitmap-api.cjs`](../../bench/bitmap-api.cjs); this region is generated from it.
+
+<!-- BITMAP_API:TABLE:START -->
+
+**Measured** on Apple M3 Pro (11 cores), darwin arm64, Node v24.22.1, commit `e32a892e` (clean tree), `roaring` 2.7.0, 31 rounds a figure, pass 6, started 2026-10-29. Each figure is the median over the rounds of the class's time divided by the `roaring` package's in the same round, so 2.00 means twice as slow and 0.50 half the time. One subject per process, rotated orders, an A/A control per cell, wall-clock on one machine; each first-call figure is the median of 5 fresh processes, one call in each; the kept rounds ended at a load of at most 5.98 and 460 rounds were set aside at 6 or more and taken again (at most 6 of any one figure, on 131 figures). Recorded, never asserted.
+
+| Against `roaring` (class time / native time) | Group | dense | sparse | runs | mixed | spread8k |
+|---|---|---:|---:|---:|---:|---:|
+| `build array` | build | 2.14 | 1.20 | 2.38 | 2.38 | 0.40 |
+| `build Uint32Array` | build | 1.74 | 0.91 | 1.64 | 1.63 | 0.35 |
+| `build addMany` | build | 1.65 | 0.94 | 1.64 | 1.64 | 0.45 |
+| `build add per id` | build | 1.07 | 2.40 | 1.12 | 1.10 | 1.73 |
+| `has` | has | 0.32 | 0.82 | 0.92 | 0.63 | 0.70 |
+| `and returning` | combine returning | 2.46 | 0.47 | 2.37 | 2.32 | 0.87 |
+| `or returning` | combine returning | 2.04 | 1.94 | 2.19 | 1.85 * | 1.63 |
+| `xor returning` | combine returning | 2.24 | 1.64 | 1.75 | 1.53 | 2.04 |
+| `andNot returning` | combine returning | 2.05 | 0.49 | 2.54 | 1.99 | 1.85 |
+| `and in place` | combine in place | 2.14 | 0.45 | 2.22 | 2.22 * | 0.85 |
+| `or in place` | combine in place | 2.27 | 1.99 | 1.84 | 1.90 * | 1.04 |
+| `xor in place` | combine in place | 2.27 | 1.62 | 1.87 | 1.78 * | 1.21 |
+| `andNot in place` | combine in place | 2.41 | 0.50 | 0.84 * | 2.73 | 1.80 |
+| `serialize` | serialize | 0.24 | 0.24 | 0.60 * | 0.32 | 2.80 |
+| `deserialize` | serialize | 2.16 * | 5.94 * | 5.01 | 2.84 * | 4.52 |
+| `runOptimize` | serialize | 0.34 | 2.32 | 0.05 | 0.69 | 0.31 |
+| `iterate` | export | 1.15 | 1.34 * | 1.08 | 1.09 | 1.01 |
+| `toUint32Array` | export | 1.40 | 2.04 | 4.30 | 2.16 | 3.15 |
+| `toArray` | export | 0.51 * | 0.44 | 0.49 | 0.49 | 0.44 |
+| `orMany 8` | orMany | 2.68 | 1.14 | 2.98 | 1.93 | 1.29 |
+| `orMany 64` | orMany | 11.21 | 0.92 | 3.40 | 1.40 | 0.82 |
+| `clone` | clone | 0.00 | 0.01 | 0.02 | 0.00 | 0.06 |
+| `clone then write` | clone | 0.77 * | 1.35 | 1.98 | 0.88 * | 1.15 |
+| `andCardinality` | count | 8.54 | 0.41 | 1.92 * | 1.97 | 1.58 |
+| `orCardinality` | count | 7.79 | 0.41 | 1.84 * | 2.13 | 1.57 |
+| `isSubset` | compare | 3.11 | 0.39 | 3.70 | 0.07 | 1.61 |
+| `isEqual` | compare | 4.95 | 4.10 | 9.01 | 4.95 | 5.14 |
+| `intersects overlapping` | count | 0.66 | 7.73 | 0.57 | 0.65 | 2.27 |
+| `intersects disjoint` | count | 3.15 | 0.41 | 3.04 | 2.02 | 1.46 |
+| `write after or` | write after combine | 2.62 | 2.12 | 6.43 | 3.05 | 1.29 |
+| `write after xor` | write after combine | 3.10 | 2.49 | 7.66 | 3.20 | 1.29 |
+| `write after andNot` | write after combine | 3.35 * | 2.48 * | 8.42 | 3.37 | 1.31 |
+
+| The shell against the codec's own call (class time / codec time) | Group | dense | sparse | runs | mixed | spread8k |
+|---|---|---:|---:|---:|---:|---:|
+| `build array` | build | 1.00 | 0.99 | 1.00 | 1.00 | 0.99 |
+| `build Uint32Array` | build | 1.00 | 0.99 | 1.00 | 1.00 | 1.01 |
+| `build addMany` | build | 1.00 | 1.00 | 1.00 | 1.00 | 1.03 |
+| `build add per id` | build | 1.10 | 1.01 | 1.09 | 1.09 | 1.03 |
+| `has` | has | 1.12 | 1.03 | 1.09 | 1.06 | 0.87 |
+| `and returning` | combine returning | 1.11 | 1.03 | 1.06 | 1.05 | 1.02 |
+| `or returning` | combine returning | 0.99 | 1.01 | 1.02 | 1.17 * | 1.04 |
+| `xor returning` | combine returning | 1.22 | 0.99 | 1.02 | 0.99 | 1.08 |
+| `andNot returning` | combine returning | 1.03 | 1.01 | 0.96 | 0.78 | 1.03 |
+| `and in place` | combine in place | 1.20 | 1.03 | 1.01 | 1.39 * | 1.00 |
+| `or in place` | combine in place | 1.00 | 1.03 | 1.02 | 1.07 * | 1.05 |
+| `andNot in place` | combine in place | 1.00 | 1.03 | 1.01 * | 0.76 | 1.04 |
+| `serialize` | serialize | 1.02 | 1.00 | 1.04 * | 1.09 | 1.03 |
+| `deserialize` | serialize | 1.12 * | 0.84 * | 1.00 | 1.02 * | 1.01 |
+| `runOptimize` | serialize | 1.25 | 0.82 | 1.23 | 1.06 | 1.07 |
+| `iterate` | export | 0.99 | 1.11 * | 1.00 | 1.05 | 1.28 |
+| `toUint32Array` | export | 0.98 | 1.00 | 0.99 | 0.98 | 0.93 |
+| `toArray` | export | 0.99 * | 0.95 | 1.00 | 0.99 | 1.00 |
+| `clone` | clone | 1.06 | 0.99 | 1.03 | 1.03 | 1.00 |
+| `clone then write` | clone | 1.00 * | 1.07 | 0.83 | 0.95 * | 1.35 |
+| `andCardinality` | count | 0.51 | 0.93 | 0.73 * | 0.64 | 0.98 |
+| `orCardinality` | count | 0.53 | 0.20 | 0.56 * | 0.37 | 0.62 |
+| `write after or` | write after combine | 1.55 | 1.00 | 1.12 | 1.06 | 1.03 |
+| `write after xor` | write after combine | 1.56 | 1.01 | 1.13 | 1.04 | 1.02 |
+| `write after andNot` | write after combine | 1.59 * | 1.03 * | 1.12 | 1.05 | 1.03 |
+
+| The first call in a fresh process (`mixed`) | Class / native | Class / codec |
+|---|---:|---:|
+| `first deserialize` | 14.61 | 1.09 |
+| `first build` | 2.45 | 1.00 |
+| `first and` | 5.84 | 1.03 |
+
+| `store.load(ref, { bitmap })` | Load (ms) | `serialize` (ms) | `deserialize` (ms) | Round trip, share of a load |
+|---|---:|---:|---:|---:|
+| dense | 1.02 | 0.021 | 0.098 | 11.6% |
+| sparse | 2.28 | 0.043 | 0.407 | 19.7% |
+| runs | 0.765 | 0.021 | 0.116 | 18.1% |
+| mixed | 1.63 | 0.039 | 0.227 | 16.4% |
+| spread8k | 12.4 | 0.368 | 1.94 | 18.6% |
+
+\* The A/A control of this cell differed from the class by more than 2%, so the figure is not resolved.
+
+Close to native (within 3 times native on every cell of the group, every control in band): build, has.
+Not called close to native: combine returning (worst 2.54 times, runs andNot returning; 1 cell(s) with a control out of band); combine in place (worst 2.73 times, mixed andNot in place; 4 cell(s) with a control out of band); serialize (worst 5.94 times, sparse deserialize; 4 cell(s) with a control out of band); export (worst 4.30 times, runs toUint32Array; 2 cell(s) with a control out of band); orMany (worst 11.21 times, dense orMany 64); clone (worst 1.98 times, runs clone then write; 2 cell(s) with a control out of band); count (worst 8.54 times, dense andCardinality; 2 cell(s) with a control out of band); compare (worst 9.01 times, runs isEqual); write after combine (worst 8.42 times, runs write after andNot; 2 cell(s) with a control out of band); cold (worst 14.61 times, cold first deserialize).
+Shipping by the maintainer's decision of 2026-10-29 (the union of 64 dense bitmaps and the first deserialize in a fresh process ship with their figures shown, and an optional WebAssembly module for the dense word kernels is on the roadmap, to be decided on its own), more than 10 times native on some data set and its figure disclosed: `RoaringBitmap.deserialize` (14.61 times, cold first deserialize); `RoaringBitmap.orMany` (11.21 times, dense orMany 64).
+
+The class answered `andCardinality`, `orCardinality`, `xorCardinality` and `andNotCardinality` by the count kernels in this pass, and `intersects` and `isSubset` without counting; the count kernels' own bench (`bench/count-kernels.cjs`) kept them on the build its record names: `andCardinality` took less time than building and counting on every operand-pair group it judges. On the build this table was taken on, each `andCardinality` and `orCardinality` figure of the codec column is below 1.00 (0.20 to 0.98). The codec column of `andCardinality` and `orCardinality` is build-then-count, so a class figure below 1.00 there is a count that cost less than building the result and counting it on that data set.
+
+Notes on rows that are not a like-for-like call:
+
+- `deserialize` and `first deserialize`: the class caps the size and checks the layout of the bytes before it decodes them; the `roaring` package's decode is called with no validating option, so these rows compare the class with its check against native without one.
+- `clone` and `clone then write`: the class's clone shares the containers and copies one on the first write that reaches it; native's clone copies everything at once. These rows are that policy difference, not two copies of the same work.
+- `write after or`, `write after xor` and `write after andNot`: only the first operand's next write is timed, on an operand decoded fresh for each repetition, after a returning combine that flagged the containers it keeps by reference. The codec has no such flag, so its figure is the same write on an unflagged bitmap.
+- `intersects overlapping` answers `true` at the first id the two bitmaps share: the codec walks the two key lists in order, compares the two containers of each key both hold, and returns at the first pair that has a value in common (a pair with none is passed over), so it times how fast each subject finds a first hit; `intersects disjoint` answers `false` after walking every key. `isSubset` and `isEqual` answer `true`, which is the full scan.
+- `serialize` is held to identical bytes on every subject; every other answer is held to the same value.
+
+<!-- BITMAP_API:TABLE:END -->
+
+**A load reads your bitmap and never changes it.** `store.load(ref, bitmap)` and `store.load(ref, { bitmap })` serialize
+it once, check and decode those bytes as any `{ serialized }` load does, and keep no reference to it. A bitmap decoded
+from bytes another writer made keeps its run containers as they were, and one that serializes above the size cap is
+refused by a load: call `runOptimize()` first.
+
+### Decode portable bytes — `RoaringBitmap.deserialize(bytes)`
+
+`RoaringBitmap.deserialize(bytes: Uint8Array, options?: RoaringBitmapDeserializeOptions): RoaringBitmap` decodes portable
+Roaring bytes you hold (a Node `Buffer` is one) through the check a `{ serialized }` load makes first: the
+537,403,396-byte cap, the structural check, exactly one bitmap (bytes after its last container are refused), and only then
+the decoder. Use it for bytes that crossed a process boundary, in place of `RoaringBitmap32.deserialize`, which checks
+nothing but its own reads. It is the one door for bytes: `new RoaringBitmap(bytes)` refuses them.
+
+The first call in a fresh process is about 14.6 times native (the median of five fresh processes); later calls are 2.2 to 5.9 times native (measured: the first-call table and the `deserialize` row above; both ends of the range are marked as read outside the control band).
+
+`{ maxBytes }` lowers the cap for a service that knows its inputs are small: bytes over it are refused before any is read.
+A `maxBytes` above 537,403,396, or one that is not a non-negative integer, is refused, never honoured: there is no
+trusting variant. The input is copied once before it is checked, so a buffer another thread is writing cannot pass the
+check and then change, and the result keeps nothing of that copy: each container owns its storage, so a large input that
+is decoded and then reduced with `andInPlace` can be freed.
+
+It throws `ValidationError`, never `IntegrityError` (that is for a stored object that is damaged), for:
+
+| Input | Message says |
+|---|---|
+| not a `Uint8Array` | the argument must be one |
+| a zero-length or detached `Uint8Array` | an empty buffer is not a bitmap; `new RoaringBitmap()` is the empty set (a transport that lost the bytes does not become "no ids"; a bitmap with no ids has real bytes) |
+| over 537,403,396 bytes, or over `maxBytes` | the size and the limit |
+| not exactly one well-formed bitmap | the structural reason, with no container key or id in it |
+| a second argument that is not `undefined` or an object whose only key is `maxBytes` | `deserialize` takes no format argument (the format is always portable), as a migrated call such as `deserialize(bytes, 'portable')` passes |
+| a `maxBytes` that is not an integer from 0 to the cap | the rule |
+
+<!-- typecheck-skip: a fragment: `bytes` and `ids` are the reader's -->
+```ts
+const checked = RoaringBitmap.deserialize(bytes); // ValidationError if malformed
+checked.andInPlace(new RoaringBitmap(ids));       // the result is mutable
+await store.load(ref, checked);                   // read, never changed or kept
+```
+
+The result is a mutable `RoaringBitmap`: code that shared one decoded bitmap between callers and relied on it not
+changing hands out `has`, or a `clone()`, instead. [The parts recipe](loading.md#parts-of-one-segment-built-separately)
+uses this. See also [using it by itself](roaring-codec.md#using-it-by-itself).
 
 ### The segment verbs (the ~90% of daily use)
 
@@ -347,6 +578,7 @@ the original. [The parts recipe](loading.md#parts-of-one-segment-built-separatel
 | `seg.intersect([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | chunk-skipping intersection, streamed. `[other, …]` must name at least one segment: an empty list throws `ValidationError` when first read (an intersection over nothing has no meaning; to read every id of one segment, use `iterate()`). Each operand's chunks are read as coalesced ranges: chunks within 256 KiB of each other come in one request, up to 1 MiB. `concurrency` is the range requests held ahead per operand (32 by default; the window opens 4 wide and widens as ranges are taken); on a source that reads chunk by chunk it is the chunk keys in flight (opening 8 wide). `exclude` subtracts suppression segments **in the same pass**. `after` / `through` bound the result to `(after, through]` on every operand and every exclude, as on `iterate` |
 | `seg.union([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` → `IdStream` | `this ∪ others`, streamed. An empty `[other, …]` reads `this` itself. The one composite with **no chunk-skipping** — every chunk of every operand is read, or every chunk inside the range when one is given |
 | `seg.andNot([sup, …], { after?, through?, concurrency?, budget?, allowAbsentOperands? })` → `IdStream` | `this \ (sup…)`. Reads all of `this`, or all of it inside the range, but each exclude **only where it overlaps** |
+| `seg.intersectCount([other, …], { after?, through?, concurrency?, budget?, exclude?, allowAbsentOperands? })` · `seg.unionCount([other, …], opts?)` · `seg.andNotCount([sup, …], { after?, through?, concurrency?, budget?, allowAbsentOperands? })` → `Promise<number>` | **how many ids the combine holds**, the length of what `intersect`, `union` or `andNot` streams, without streaming it. Each takes its stream's options (`andNotCount` no `exclude`; a write option is refused with `ValidationError` before any request) and checks leases and operands as the stream does. `intersectCount` decodes every key all its operands hold and is exact, making the requests `intersect` makes. In `unionCount` and `andNotCount` a key only one operand holds, that no exclude holds and the range does not cut is answered from the index, as `count()` is, and not read, and every other key is decoded; they make no more requests than their streams and read fewer bytes where the operands share few chunks. A pinned operand adds one footer read before the first key and at each look, not charged to `budget`. `intersectCount([])` is refused with `ValidationError`, as `intersect([])` is; `unionCount([])` and `andNotCount([])`, with no `exclude` and no range, are `count()` (a figure of 0 adds one registry read). A pinned handle counts its pinned generation ([Count a combine](reading.md#count-a-combine), [what `count()` trusts](reading.md#what-count-trusts)) |
 | *every combine, streamed or `*Into`* | **refuses an operand that names no segment, or one dropped, retired, crypto-shredded or destroyed in the clear**, `this` and every `exclude` included, with `ValidationError`, unless you pass `allowAbsentOperands: true` ([why](reading.md#combine-segments-intersect-union-andnot)); it also refuses, with `ValidationError` before any request, an operand, an `exclude` or a destination that this store did not make: a segment of another store, of a second store object over the same backend, or of another installed copy of `@cloudbitmaps/roaring`, which always belongs to another store ([as reading explains](reading.md#combine-segments-intersect-union-andnot)); `materializeMany` applies the same rule to every operand and every `dest`. Every read and combine here takes one options type, `CombineOptions`, and each takes the fields its row lists: a field it does not take, such as a write option (`audit`, `allowEmpty`, `guard`, `metadata`, `keep`) on a streaming combine or `exclude` on `andNot` or `andNotInto`, type-checks and is refused with a `ValidationError` naming it, before any request |
 | `seg.intersectInto(dest, [other, …], opts?)` · `seg.unionInto(dest, [other, …], opts?)` · `seg.andNotInto(dest, [sup, …], opts?)` → `Promise<MaterializeResult>` | materialize the result as a **new generation of `dest`**, superseding it ([the `*Into` verbs](loading.md#write-a-result-into-another-segment-the-into-verbs)). `opts` is a `CombineOptions`: the combine's options, a range included, and `audit`, `keep`, `allowEmpty`, `guard` and `metadata`; `andNotInto` takes every one but `exclude`, since `[sup, …]` is its subtraction. A `dest` that is also `this`, an operand or an exclude, and an empty operand list for `intersectInto`, are refused with `ValidationError` before any request ([the destination cannot be a source](loading.md#write-a-result-into-another-segment-the-into-verbs): this release has no fenced in-place update, so write into a new segment and point readers at it; to copy, use `materializeMany` with one operand). An empty list for `unionInto` and `andNotInto` publishes `this`. An empty result over a non-empty `dest` is refused (`published: false`); a lost race throws `WriteConflictError`. Collects nothing unless you pass `keep`. Needs a backend |
 | `seg.pinnedAt` | on a handle from `pin()` or `pinAt()`, the `PinnedAt` it is held at; `undefined` on a live handle. A `PinnedAt` is `{ generation: number; version: string; fingerprint: string }` for a pin of a generation and `{ generation: null; version: null; fingerprint: null }` for a pin of a segment that had none, so a check of `generation` narrows all three fields. Its `version` is the generation with the row's `pointerId`, so it is the same across a lease or a policy write, and two pins of one generation, leased or not, share one open |
@@ -387,19 +619,19 @@ driver ports refuse the same way (see the driver kit below).
 | Call | Does |
 |---|---|
 | `store.subjectReport(id, { namespace \| allNamespaces: true, concurrency?, budget? })` → `Promise<SubjectReport>` | GDPR Art. 15 — which registered segments is this id in, and which destroyed segments' leftover objects still hold it (`tombstones`)? Needs an explicit `namespace` or an `allNamespaces: true` ack, and throws `ValidationError` with neither or with both (the types refuse the pair too). A segment loaded with no `namespace` is reached only by `allNamespaces: true`: `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's object keys use, for those segments, is an ordinary namespace name here, and scans a namespace of that name, not them. `concurrency` (default 8) is how many segments are scanned at once. Needs a backend |
-| `store.eraseSubject(id, { namespace \| allNamespaces: true, audit?, concurrency?, budget? })` → `Promise<EraseSubjectResult>` | GDPR Art. 17: for every registered segment the id is in, **[rewrite the current generation without it](correctness.md#erasure-is-a-rewrite)** and [delete every generation that held the bit](correctness.md#every-holder-goes), so for each segment its ledger reports `erased: true` the bit is gone from the bucket on return (noncurrent versions, replicas and backups keep the old object until their own lifecycle removes it). It does not reach the uploaded part of a write that failed or was killed, which no listing shows. Returns the erasure ledger, one entry per segment the id was found in, or one whose erasure failed with an `error: ...` note; an entry with `erased: false` carries a `note` and is re-run ([erasure](erasure.md)). `concurrency` (default 8) is how many segments are erased at once. Needs a `namespace` or `allNamespaces: true`, not both (both, or neither, throws `ValidationError`; the types refuse the pair too), and a backend. A segment loaded with no `namespace` is reached only by `allNamespaces: true`: `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's object keys use, for those segments, is an ordinary namespace name here, and scans a namespace of that name, not them. |
+| `store.eraseSubject(id, { namespace \| allNamespaces: true, audit?, concurrency?, budget? })` → `Promise<EraseSubjectResult>` | GDPR Art. 17: for every registered segment the id is in, **[rewrite the current generation without it](correctness.md#erasure-is-a-rewrite)** and [delete every generation that held the bit](correctness.md#every-holder-goes), so for each segment its ledger reports `erased: true` the bit is gone from the bucket on return (noncurrent versions, replicas and backups keep the old object until their own lifecycle removes it). It does not reach the leftover of a write that failed or was killed, which no listing shows (the uploaded part of a generation on a cloud store; on `LocalFsStorage` a `.tmp` file, a part of the object or, once every byte was written, the whole of it). Returns the erasure ledger, one entry per segment the id was found in, or one whose erasure failed with an `error: ...` note; an entry with `erased: false` carries a `note` and is re-run ([erasure](erasure.md)). `concurrency` (default 8) is how many segments are erased at once. Needs a `namespace` or `allNamespaces: true`, not both (both, or neither, throws `ValidationError`; the types refuse the pair too), and a backend. A segment loaded with no `namespace` is reached only by `allNamespaces: true`: `'_default'`, the label the export tool and the disaster-recovery samples print, and the bucket's object keys use, for those segments, is an ordinary namespace name here, and scans a namespace of that name, not them. |
 | `store.load(ref, input, { allowEmpty?, guard?, keep?, metadata?, audit?, sorted? })` → `Promise<LoadResult>` | **replace this segment's contents** with `input` (ids, `{ serialized }` or `{ bitmap }`) as one new immutable generation: next number, write, check, move the pointer, collect; `sorted: true` writes ascending ids one chunk at a time. **Branch on `published`**: a refusal is a normal outcome, not a throw ([why a load is refused](correctness.md#refusal-is-reported-not-thrown)). An `input` that is a stream of this library (`iterate`, `everyNth`, `intersect`, `union`, `andNot`, as returned) that read this same segment, in this store or one built over the same registry driver, throws `ValidationError`: a load of ids derived from the segment it writes is unfenced ([no fenced in-place update](loading.md#write-a-result-into-another-segment-the-into-verbs)); a copy from a store over another backend loads as any ids. Needs a backend |
 | `store.materializeMany({ operands, outputs, keep, feed?, mayBeEmpty?, after?, through?, pin?, maxBufferedBytes?, budget?, publishConcurrency?, concurrency?, allowAbsentOperands?, dryRun? })` → `Promise<MaterializeManyRun>`, or `Promise<MaterializeManyDryRun>` with `dryRun: true` | **many `*Into` outputs from one chunk-ordered pass**: `operands` names stored segments, each of `outputs` is `{ dest, expr, exclude?, guard?, allowEmpty?, metadata?, audit?, keep? }` with `expr` an `Expr` (`string \| { and: Expr[] } \| { or: Expr[] } \| { andNot: Expr[] }`), and `keep` is required. `pin` defaults to `true`, `concurrency` (the range requests held ahead per operand) to 1 and `publishConcurrency` to 8. `run.outputs[i]` is what output `i`'s `*Into` would have returned (`MaterializeResult`) or `{ published: false, error }`, index-aligned; `run.stats` has the groups, requests (`rangeReads`, `chunkReads`, `registryReads`, `opens`, `publishes` and `attributed: { get, put }`, a lower bound), the budget used, memory, `maxRangesInFlight` (the most range requests in flight at once), `feed` (`{ records, keys, ids }`: what a feed delivered, when the call had one) and every operand's pinned, start and end generation and whether it moved. **`dryRun: true`** computes and judges every output as its publish would and writes nothing: each result is `{ dryRun: true, published: false, cardinality, cardinalityBefore, wouldRefuse? }` or `{ published: false, error }`, reading what the publishing call reads, without the writes ([a dry run](loading.md#look-before-you-publish-a-dry-run)). `dryRun: true` is typed as a dry run and `false` or absent as a publish; a `dryRun` held in a variable, a `boolean` or an optional one, is typed as either, and the flag says which. Every stored operand is pinned for the call by default (one generation per operand, not one instant), every pinned operand an output subtracts (its `exclude`, or after the first entry of an `andNot`) is re-checked, and one that was replaced gets its outputs `StaleOperandError`, and `maxBufferedBytes` (default 256 MiB) counts resident bytes, plan included, regrouping (and reading the operands again) when outputs do not fit; process memory is more than the count ([how much](loading.md#many-outputs-from-one-pass-materializemany)). `feed: { names, records, counts }` adds operands that arrive as records in chunk-key order (`records` is an `AsyncIterable<{ key, operands: Record<string, Uint32Array> }>`, `counts` required): every record is checked before the pass sees it, a bad feed refuses every fed output and publishes none, a fed call runs as one group and **requires `maxBufferedBytes`**, `mayBeEmpty` lists the fed names allowed to be empty, and an erasure in this store refuses a fed call with `StaleOperandError` (`reason: 'erased'`); the call waits as long as the producer takes, so an iterator or `counts` that never settles hangs it, stored-only outputs too, and an iterator's slow `return()` delays it, and a feed no output names is never read ([the feed](loading.md#operands-that-arrive-as-records-a-feed)). A set you hold is fed ([a set you hold](loading.md#a-set-you-hold-feed-it)). Throws `ValidationError` for bad input before any request ([details](loading.md#many-outputs-from-one-pass-materializemany)). Needs a backend |
 | `store.exists(ref)` → `Promise<boolean>` | whether a read of this segment would find anything, as **one registry point read**. Not the same as `count() > 0` ([details](loading.md#does-this-segment-exist)). Needs a backend |
 | `store.segments({ namespace? })` → `AsyncIterable<SegmentInfo>` | every segment the registry holds, **streamed**, optionally scoped to one namespace. An admin call, not a request-path one ([details](loading.md#does-this-segment-exist)). Needs a backend |
-| `store.generations(ref)` → `Promise<GenerationEntry[]>` | every generation still in the bucket, ascending, with the current one marked (none is current on a destroyed segment): the set `store.rollback` can choose from ([details](loading.md#roll-back-a-segment)). The current entry also carries `cardinality` and `metadata` from its row, with no further request (an encrypted segment's need a keystore that opens its key); the others carry only their number. Every entry carries `known`: whether the row's record of the generations it published (`knownGens`) names it. A known generation needs no `allowUnknown`; an unknown one does, except below the pointer in the two cases the pointer alone decides (a row with no usable record, a target below a full one's bound). The row's word, with no object opened. Needs a backend |
-| `store.rollback(ref, toGeneration, { audit?, allowUnknown? })` → `Promise<RollbackResult>` | **move the pointer** to a generation still in the bucket that the row knows it published, backwards or forward onto one an earlier rollback left: the one write that is not forward-only. A generation the row does not know throws `ValidationError` before any request to storage, and one whose object is not the one the row recorded (its footer checksum differs) throws `IntegrityError`, with or without a key; `allowUnknown: true` moves onto either anyway, needs the key on an encrypted segment (outside the two cases the pointer alone decides), and is audited with `unknown: true`. Two cases are decided by the pointer alone: a row with no usable `knownGens`, and a target below a full one's bound (its least recently current entry no lease names); a target below the pointer needs no flag and no key there. A generation a publish with a smaller `keep` no longer names but that stays in the bucket needs `allowUnknown`. A swap that met a conflict or got no answer is [settled by the row](correctness.md#rollback-settles-its-swap), on a registry that reports write tokens by the row's `pointerId` being the token of a swap the call sent, and is then checked, audited and reported as one that answered; one whose row does not show it (the pointer has moved past, or is at the target over another write's token, or, on a registry that reports no tokens, any conflict) throws `WriteConflictError` (after a conflict) or `TransientError` (after no answer), audits nothing and deletes nothing. The move back after a target that went is settled the same way, by the row's `pointerId` being the token of the move back, on a registry that reports tokens: the call throws `NotFoundError` either way, saying the pointer was put back or, when the row cannot show it (the read-back failed too, another write moved the row, the move back never landed and may yet, or the registry reports no tokens), that it may still name the target ([settled](correctness.md#settle-rollback)); it is never audited. Deletes nothing ([rollback](loading.md#roll-back-a-segment)). Audited as `segment.rollback`. Needs a backend |
+| `store.generations(ref)` → `Promise<GenerationEntry[]>` | every generation still in the bucket, ascending, with the current one marked (none is current on a destroyed segment): the set `store.rollback` can choose from ([details](loading.md#roll-back-a-segment)). The current entry also carries `cardinality` and `metadata` from its row, with no further request (an encrypted segment's need a keystore that opens its key); the others carry only their number. A number far above anything the row names (more than 1,024 above the highest of its pointer, ledger and leases) is a stray: a load ignores it and reports it in `LoadResult.strays`. Every entry carries `known`: whether the row's record of the generations it published (`knownGens`) names it. A known generation needs no `allowUnknown`; an unknown one does, except below the pointer in the two cases the pointer alone decides (a row with no usable record, a target below a full one's bound). The row's word, with no object opened. Needs a backend |
+| `store.rollback(ref, toGeneration, { audit?, allowUnknown? })` → `Promise<RollbackResult>` | **move the pointer** to a generation still in the bucket that the row knows it published, backwards or forward onto one an earlier rollback left: the one write that is not forward-only. A generation the row does not know ([why](correctness.md#orphan-collected-later)) throws `ValidationError` before any request to storage, and one whose object is not the one the row recorded (its footer checksum differs) throws `IntegrityError`, with or without a key; `allowUnknown: true` moves onto either anyway, needs the key on an encrypted segment (outside the two cases the pointer alone decides), and is audited with `unknown: true`. Two cases are decided by the pointer alone: a row with no usable `knownGens`, and a target below a full one's bound (its least recently current entry no lease names); a target below the pointer needs no flag and no key there. A generation a publish with a smaller `keep` no longer names but that stays in the bucket needs `allowUnknown`. A swap that met a conflict or got no answer is [settled by the row](correctness.md#rollback-settles-its-swap), on a registry that reports write tokens by the row's `pointerId` being the token of a swap the call sent, and is then checked, audited and reported as one that answered; one whose row does not show it (the pointer has moved past, or is at the target over another write's token, or, on a registry that reports no tokens, any conflict) throws `WriteConflictError` (after a conflict) or `TransientError` (after no answer), audits nothing and deletes nothing. The move back after a target that went is settled the same way, by the row's `pointerId` being the token of the move back, on a registry that reports tokens: the call throws `NotFoundError` either way, saying the pointer was put back or, when the row cannot show it (the read-back failed too, another write moved the row, the move back never landed and may yet, or the registry reports no tokens), that it may still name the target ([settled](correctness.md#settle-rollback)); it is never audited. Deletes nothing ([rollback](loading.md#roll-back-a-segment)). Audited as `segment.rollback`. Needs a backend |
 | `store.dropSegment(ref, { confirmSegment, dryRun?, audit? })` → `Promise<DropResult>` | **retire a segment and reclaim its storage**: tombstone first, then every storage generation. Branch on `dropped`, and check `generationsRemaining` ([retire a segment by hand](retention.md#retire-a-segment-by-hand-storedropsegment)). Needs a backend |
 | `store.setRetention(ref, { expiresAt })` → `Promise<SetRetentionResult>` | **record when this segment becomes eligible for retirement**: one policy write plus a best-effort write of its due-index pointer (and removal of the old one when the expiry day moves), no data deleted, nothing scheduled. `expiresAt` is an absolute epoch-millisecond instant you compute ([details](retention.md#record-when-a-segment-expires-storesetretention)). Needs a backend |
 | `store.getRetention(ref)` → `Promise<RetentionPolicy \| null \| 'invalid'>` | the stored policy; `null` for none, `'invalid'` for a present-but-unusable `expiresAt` (a hand-edited row, a restore) so a malformed policy is visible rather than reading as "never expires". Needs a backend |
 | `store.clearRetention(ref)` → `Promise<boolean>` | cancel the expiry; returns whether this call removed one (`false` also when a write that got no answer cannot be shown to be this call's: [details](retention.md#when-clearretention-answers-false)). A separate verb from setting one on purpose — "never expire" as a magic value passed to the setter is how a typo becomes a deletion. Needs a backend |
 | `store.retireExpired({ namespace?, now?, limit?, dryRun?, scan?, lookbackBuckets?, shards?, totalShards?, maxScanSegments?, purgeTombstones?, tombstoneGraceMs?, audit? })` → `Promise<RetireExpiredResult>` | **the retention sweep**: retire every segment whose `expiresAt` has passed, each through `dropSegment`. Defaults: `limit` 100, `scan: 'fleet'`, `lookbackBuckets` 7. A `scan` other than `'fleet'` or `'index'`, a `lookbackBuckets` that is not an integer from 0 to 3,660 (on either scan), a `null` for `limit`, `tombstoneGraceMs` or `now`, a `totalShards` that is not a positive integer (even without `shards`), and `shards` that is empty or lists a number twice throw `ValidationError` before anything is listed. Further defaults: `purgeTombstones: true`, `tombstoneGraceMs` 86,400,000 (24 h; at least 3,600,000, one hour, or `ValidationError`: a shorter grace could purge a tombstone before a first load's create, sent again after it got no answer, arrived). A call you schedule, not a daemon; it returns a per-segment ledger, `purgeFaults`, the deletes the registry refused, and `firstPurgeFault`, the first one's reason; a refused purge is not charged to `limit`, and purging stops for the call after three refused in a row ([the sweep](retention.md#run-the-sweep-storeretireexpired)). Needs a backend |
-| `store.checkConsistency({ namespace?, concurrency?, maxScanSegments?, summaries?, generations? })` → `Promise<ConsistencyReport>` | DR: verify every registered segment's `currentGen` `.crbm` is present, to catch a torn cross-store restore. With `summaries: true` it also opens each current object (one tail read each, sized from the summary) and reports `summary-mismatch` where the row's summary names another object by its fingerprint, or says another count, metadata or `tailBytes` than the object holds. With `generations: true` it also holds every generation the row's ledger of known generations (`knownGens`) names, the current one included, against its object, by the footer checksum the ledger records (one 104-byte footer read each, with no key), and reports `known-generation-mismatch`, with the `generation`, where the object under that number is not the one the row recorded: another object, or bytes that are not a `.crbm`, found by the footer's checksum (damage inside an object whose footer is intact, and a metadata change that keeps the footer's bytes, are not: a read of the generation reports the first). A segment adds at most 1 plus its ledger's length entries. A footer that fails its own checks is a mismatch, a driver's size that is not a byte count is an error of the segment; a named generation that is no longer in the bucket is not reported, and a row with a pointer whose ledger cannot be used is counted in `generationsUnchecked` ([details](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic)). `concurrency` (default 8) is how many segments it checks at once. Holds at most `maxScanSegments` registry rows resident (default 250,000) and throws `BudgetExceededError` with `option: 'maxScanSegments'` past it: narrow the scan with `namespace`, or raise the limit. Needs a backend |
+| `store.checkConsistency({ namespace?, concurrency?, maxScanSegments?, summaries?, generations? })` → `Promise<ConsistencyReport>` | DR: verify every registered segment's `currentGen` `.crbm` is present, to catch a torn cross-store restore. With `summaries: true` it also opens each current object (one tail read each, sized from the summary) and reports `summary-mismatch` where the row's summary names another object by its fingerprint, or says another count, metadata or `tailBytes` than the object holds; on a row with no keys it also reports every summary no read uses (a sealed one, one of another generation than the pointer's, one whose fingerprint names no object, one whose `tailBytes` no object of that size can have). With `generations: true` it also holds every generation the row's ledger of known generations (`knownGens`) names, the current one included, against its object, by the footer checksum the ledger records (one 104-byte footer read each, with no key), and reports `known-generation-mismatch`, with the `generation`, where the object under that number is not the one the row recorded: another object, or bytes that are not a `.crbm`, found by the footer's checksum (damage inside an object whose footer is intact, and a metadata change that keeps the footer's bytes, are not: a read of the generation reports the first). A segment adds at most 1 plus its ledger's length entries. A footer that fails its own checks is a mismatch, a driver's size that is not a byte count is an error of the segment; a named generation that is no longer in the bucket is not reported, and a row with a pointer whose ledger cannot be used is counted in `generationsUnchecked` ([details](disaster-recovery.md#checkconsistency--verify-before-you-serve-traffic)). `concurrency` (default 8) is how many segments it checks at once. Holds at most `maxScanSegments` registry rows resident (default 250,000) and throws `BudgetExceededError` with `option: 'maxScanSegments'` past it: narrow the scan with `namespace`, or raise the limit. Needs a backend |
 | `store.preflight()` → `Promise<PreflightResult>` | **first-run check of the store's storage and registry**, run once before the first load: it reads the probe's registry row (which must be absent), writes one small probe object, writes the same key again (which must be refused), reads it back, lists it, deletes its own object (by version where the driver applies one) and asks the backend for its lifecycle verdict. Resolves to `{ ok, checks }`: `checks` always holds the seven checks `registry`, `write`, `write-once`, `read`, `list`, `delete`, `lifecycle` in that order, each `{ name, status: 'ok' \| 'problem' \| 'unchecked', detail }`, and `ok` is true when none is a `problem`. A finding never throws: a failed step, a transient fault included, is a `problem` whose `detail` says to run it again for a transient fault, except the lifecycle step, whose failures, its timeout included, are `unchecked`; the checks that need a failed step are `unchecked`. The lifecycle check is `unchecked` for a backend without `checkLifecycle()` (a third-party one, a `brandAsBackend` wrapper that does not forward it), for Azure Blob (it has the method and always answers `unchecked`), for an identity without the optional lifecycle permission, and when it has not answered in 30 seconds of the store's clock. Takes no options; about seven requests (eight on Azure Blob and, with a second listing that checks the bucket exists, on a first run on GCS). Not checked: a read after a delete, the registry's `If-Match`, the multipart abort permission, versioning, backups, the keystore and an S3 SDK from 3.641.0 to 3.699.0 ([the full list](production.md#what-preflight-does-not-check)). A probe left by a run that was cut off is named, never deleted. Throws `UnsupportedError` only for a store with no backend ([details](production.md#check-the-setup-with-storepreflight)) |
 | `store.invalidate(ref)` → `void` | **drop what this store derived about a segment**, so its next read resolves the current generation afresh. The store's own writes do this for themselves; call it for what they cannot see ([details](reading.md#how-soon-a-reader-sees-a-new-load)). It also drops the segment's open chunk reads: callers already waiting on one still get its answer, and a dropped read is not written to the cache. No I/O |
 | `store.exportSegments(sink, { format?, namespace?, ndjsonBatchBytes? })` → `Promise<ExportManifest>` | eject every registered segment's current generation to portable `roaring`/`ndjson` through your sink, each segment pinned for its export, so one file is one generation (one registry read per segment on a warm store). The store's own roaring codec builds the `'roaring'` bitmaps. `format` is `'roaring'` (the default) or `'ndjson'`; `ndjsonBatchBytes` (default 64 KiB, a whole number of at least 1) is how much ndjson text is gathered before each write to the sink. Needs a backend |
@@ -424,13 +656,13 @@ that holds one can run it. Every other verb is a store method.
 | `new CountingMetricsSink()` (or your own `IMetricsSink`; omit the option for the no-op) | `metrics` | observability — `storage.get` / `cache` / `retry` / `intersect` / `op` / `advisory` events |
 | `new RecordingAuditSink()` (or your own `IAuditSink`; omit the option to record nothing) | `audit`, on each call that writes: `store.load`, the `*Into` verbs, `store.rollback`, `store.eraseSubject`, `store.dropSegment`, `destroySegment`, `eraseNamespace` and `store.retireExpired` | compliance trail — `segment.publish` / `segment.load-refused` / `segment.rollback` / `segment.rewrite` / `segment.collect` / `segment.erase` / `segment.tombstone` / `segment.dispose` / `namespace.erase`; each `segment.*` event carries the row's `incarnation` |
 
-`segment.collect` is what `eraseSubject` emits when it deletes generations and rewrites none: an id held only outside the current generation, objects left under a tombstone, a first load's object on a segment with no generation yet, or only objects no read of the segment can open. `fromGeneration` is the newest generation it found holding the id and is absent when it found the id in none; `collected` lists the generations it deleted. A switch over `AuditEvent['kind']` handles it beside `segment.rewrite`.
+`segment.collect` is what `eraseSubject` emits when it deletes generations and rewrites none: an id held only outside the current generation, objects left under a tombstone, a first load's object on a segment with no generation yet, or only objects no read of the segment can open; also, after a rewrite, what the collection of a call that threw had deleted. `fromGeneration` is the newest generation it found holding the id and is absent when it found the id in none, and on the event of a call that deleted a generation and then did not finish (`erased: false`, or a throw), which says nothing about whether the erasure finished: [the ledger's `erased`](correctness.md#erasure-results) does; `collected` lists the generations it deleted. A switch over `AuditEvent['kind']` handles it beside `segment.rewrite`.
 
 ### CLIs (run as binaries, env-configured)
 
 | Binary | Does |
 |---|---|
-| `export-segments` | eject all registered segments from a local-filesystem store to a directory. `--help` (or `-h`) prints the settings and exits 0, also after a leading `--`, which `pnpm run` forwards; any other argument exits 2. Env: `CR_EXPORT_ROOT` (required; holds `storage/` + `registry/`), `CR_EXPORT_OUT` (required), `CR_EXPORT_FORMAT` (`roaring` \| `ndjson`, `roaring` when unset or empty), `CR_EXPORT_NAMESPACE` (optional). It wires no keystore, so an encrypted segment is recorded in the manifest's `failed[]`: export an encrypted store with `store.exportSegments` from a store built with its keystore |
+| `export-segments` | eject all registered segments from a local-filesystem store to a directory. `--help` (or `-h`) prints the settings and exits 0, also after a leading `--`, which `pnpm run` forwards; any other argument exits 2. Env: `CR_EXPORT_ROOT` (required; holds `storage/` + `registry/`), `CR_EXPORT_OUT` (required; a new or existing directory, never a symlink), `CR_EXPORT_FORMAT` (`roaring` \| `ndjson`, `roaring` when unset or empty), `CR_EXPORT_NAMESPACE` (optional). It wires no keystore, so an encrypted segment is recorded in the manifest's `failed[]`: export an encrypted store with `store.exportSegments` from a store built with its keystore |
 
 ---
 
@@ -529,7 +761,7 @@ type RegistryDriver = MemoryStorage['registry']; // IRegistryDriver
 type Keystore = NonNullable<EncryptionOptions['keystore']>; // IKeystore
 ```
 
-### Read and combine options (used to type `iterate`, `everyNth`, `intersect` / `union` / `andNot` and the `*Into` verbs)
+### Read and combine options (used to type `iterate`, `everyNth`, `intersect` / `union` / `andNot`, their `*Count` forms and the `*Into` verbs)
 
 `CombineOptions` (`{ after?, through?, concurrency?, budget?, allowAbsentOperands?, exclude?: Segment[], audit?, allowEmpty?, guard?, metadata?, keep? }`, every field optional) — one type for every read and combine, each taking the fields that apply to it:
 
@@ -538,6 +770,8 @@ type Keystore = NonNullable<EncryptionOptions['keystore']>; // IKeystore
 | `iterate`, `everyNth` | `after`, `through`: their parameter is `Pick<CombineOptions, 'after' \| 'through'>`, which `MaterializeManyOptions` extends too |
 | `intersect`, `union` | the range (the ids in `(after, through]`), `concurrency`, `budget`, `allowAbsentOperands`, `exclude` |
 | `andNot` | the same but `exclude`: its `[sup, …]` is the subtraction |
+| `intersectCount`, `unionCount` | as `intersect` and `union`: the range, `concurrency`, `budget`, `allowAbsentOperands`, `exclude` |
+| `andNotCount` | as `andNot`: every one but `exclude` |
 | `intersectInto`, `unionInto` | every field |
 | `andNotInto` | every field but `exclude` |
 
@@ -973,7 +1207,7 @@ rollback left. A load draws its window from the entries numbered below its new g
 current of them (up to 127; it collects the ones that fall out of it by name when `keep` is at most 64), the entries a live
 lease holds, whatever `keep` says, and, carried and never collected, the entries numbered above the new generation. A row
 whose ledger is absent makes the next load list the bucket, keep what a count by `keep` keeps (the generation it
-superseded first, then the newest by number), and write that window, with the leased generations it lists, as the ledger's
+superseded first, then the newest by number within 1,024 of what the row names), and write that window, with the leased generations it lists, as the ledger's
 entries before the new generation. A usable ledger is never written again from the bucket: over one that names more than 64
 below the pointer that no live lease holds (a run of publishes with a `keep` above 64 carries up to 127), a load with a
 `keep` of 64 or less writes the window it draws from the ledger's order, the leased entries and the entries a rollback
@@ -1138,7 +1372,7 @@ missing or invalid environment variable with a `ValidationError` naming the vari
 | `IntegrityError` | bytes from storage are corrupt, oversized, fail a checksum, or fail AEAD authentication; or a registry row is not one the library wrote — not valid JSON, an envelope or record field it does not declare, no `schemaVersion`, a `status` other than `active` or `destroyed`, a token or a `pointerId` in no form a shipped registry writes (or a `pointerId` of another incarnation than the row's token, or written after it), a summary without the fingerprint of its object or its `tailBytes`, a malformed `knownGens`, or a segment or namespace other than the one whose key or file it sits under (a row copied to another name) | **investigate** — this says "this data is corrupt", not "try again". It names the chunk, or the row's key. Re-loading the segment from source repairs a generation. A bad row fails its own `get` **and every `list()` that reaches it** — its namespace's, and every unscoped one — so it stops `segments()`, the sweeps, the subject scans and `checkConsistency` across the fleet until the object is restored to a valid row or deleted | no |
 | `NotFoundError` | an object or row the caller named does not exist. Every backend, the in-memory one included, throws it for a generation object that is not there; a registry `get` of a missing row returns `null` instead. A read also throws it for an object under the generation's number that is another object than the row's summary names: it is refused as a missing one is, and not served | usually the library handles it internally (a swept generation, or a number taken again, heals forward). Reaching you means the pointer names an object that is *permanently* absent, or one the row does not name — a torn restore. `checkConsistency({ summaries: true })` finds both. See [disaster recovery](disaster-recovery.md). A load, an erasure or a collection also raises it when another writer, a rollback as a rule, moved the pointer onto a generation the call had just deleted, and the row still named it, with no object under it, when the call read it again after a wait: the message names the generation. Check `store.generations(ref)` or `checkConsistency()` first: a rollback that found its target gone puts the pointer back itself, and only while the pointer still names a missing object is a rollback to a generation still in the bucket the fix ([a rollback that races a collection](correctness.md#a-rollback-that-races-a-collection)) | no |
 | `UnsupportedError` | (a) the bytes are well-formed but this build cannot read them — an unknown `.crbm` major version, or a registry row with a `schemaVersion` other than 5 (a row stamped 1 to 4 is refused, as one stamped above 5 is); or (b) this store's wiring cannot perform the operation, e.g. a lifecycle helper on a store built without a backend, or a registry of your own that returns rows without a `pointerId` | wire the store with what the operation needs, or upgrade the library; for a row of an earlier schema, move the bucket's segments to a new prefix as the [CHANGELOG](../../CHANGELOG.md) says | no |
-| `StaleOperandError` | an operand a `materializeMany` call relied on changed while it ran: an operand an output subtracts changed before the publishes: its row or its object is no longer the pinned one (another generation, the name deleted and created again, or the number taken again by other bytes), `reason: 'moved'`; or an erasure ran in the store after a call with a feed began, `reason: 'erased'`. Carries `code: 'stale-operand'`, `operand` (its name in the call) and `reason` | run the call again against the current operand, or, for `'erased'`, with a feed read after the erasure | no — deterministic; the outputs that excluded it, or that were fed, were not published |
+| `StaleOperandError` | an operand a `materializeMany` call relied on changed while it ran: an operand an output subtracts changed before the publishes: its row or its object is no longer the pinned one (another generation, the name deleted and created again, the number taken again by other bytes, or the operand destroyed or dropped after the call read it), `reason: 'moved'`; or an erasure ran in the store after a call with a feed began, `reason: 'erased'`. Carries `code: 'stale-operand'`, `operand` (its name in the call) and `reason` | run the call again against the current operand, or, for `'erased'`, with a feed read after the erasure | no — deterministic; the outputs that excluded it, or that were fed, were not published |
 | `CapabilityError` | the storage you passed cannot meet a capability the store requires — a storage without range reads (one of your own; the five backends all serve them), or a keystore or `encryption.required: true` on a store built on a bare `IStorageDriver` instead of a backend, which has no registry. Raised **fail-fast at construction**, never mid-operation | pass a backend, or a storage that supports range reads | no |
 | `BudgetExceededError` | the operation would pass one of its per-call limits: the request budget (`budget`, the denial-of-wallet cap on backend requests for one call), `maxBufferedBytes`, the memory ceiling of `materializeMany`, or `maxScanSegments`, the registry rows a scan may hold resident. It is refused before fanning out, except where a call grows past a limit part way: an `iterate` or a combine that plans again after a segment moved throws it at that key, and a `materializeMany` that refuses a regrouped run, or a pass that buffers more than `maxBufferedBytes`, gives it as those outputs' results, after earlier groups published. `subjectReport` can also throw it while it opens a destroyed segment's objects. `eraseSubject` throws it only from its scan: a segment that runs the budget out while its generations are opened is listed in the ledger with `erased: false` and an `error:` note, and the call carries on. It carries an option name and two numbers, and no data: `option`, the option to raise (`'budget.maxRequests'`, `'maxBufferedBytes'` or `'maxScanSegments'`); `limit`, the bound in force; and `spent`, what the call had reached, which means a different thing for each option. For `'budget.maxRequests'` it is the requests a plan needs, which raising the budget to it lets through; an enumeration stopped at the bound (`subjectReport`, `eraseSubject`'s scan), and a `subjectReport` refused while it searches a destroyed segment, report `limit + 1`, a lower bound, so raising the budget to it can be refused again. For `'maxBufferedBytes'` it is a lower bound: what the call held plus what it asked for when refused, so raising the limit to it can be refused again; only the per-output refusal, whose message says "raise maxBufferedBytes to at least N", names a figure that lets that output through. For `'maxScanSegments'` it is `limit + 1`, a lower bound: the scan stops at the first row past the bound (for the retention sweep's due-index scan, the first pointer, unread, which may be stale). Its message states the same limit, and "more than" it for an abandoned scan | narrow the operation; for a request count, raise `budget` or set `budget: false`, and for `maxBufferedBytes` or `maxScanSegments`, raise that option, which `budget: false` does not lift (`store.checkConsistency` takes `maxScanSegments`, like `retireExpired`, or narrow it with `namespace`). For an `eraseSubject` ledger entry with a budget note, run it again with a higher `budget`. If it fires on a normal call, something is wider than you think | no — refused by policy, not by luck |
 | `KeyUnavailableError` | an encrypted segment's DEK cannot be unwrapped: the keystore holds none of the KEKs its wrappings reference — never configured, rotated away without keeping the old key, or lost. A `rollback` above the pointer of an encrypted segment also throws it when it has no key to open its target (no keystore, or one that holds none of the key's KEKs or one that does not unwrap it: the message says which), and moves nothing; a key service that did not answer in time reaches you as `TransientError` instead, a timeout as its `cause`. It is also thrown, with a message that begins `requireEncryption:`, by a read of a cleartext segment on a store built with `encryption: { required: true }`: `has`, `count`, `iterate`, `stat`, `pin`, an `intersect` or an `*Into` or `materializeMany` operand, and `subjectReport`, and `eraseSubject` records it in a ledger note | restore the KEK. **Without it the data is unreadable**, which is what crypto-shred relies on. For the rollback, run it on a store whose keystore opens the segment's key. For `requireEncryption:`, there is no key to restore: encrypt the segment (load it again through a keystore into a new segment) or read it from a store built without `required` | no |
@@ -1201,7 +1435,7 @@ driver contracts, the ports the store's signatures stop at among them, are under
 
 ### `@cloudbitmaps/roaring` — values
 
-`CloudRoaring` · `Segment` · `deserializePortable` · `MemoryStorage` · `LocalFsStorage` ·
+`CloudRoaring` · `Segment` · `RoaringBitmap` · `MemoryStorage` · `LocalFsStorage` ·
 `destroySegment` · `eraseNamespace` · `InProcessKeystore` · `readRetentionPolicy` · `excludingReservedRows` ·
 `CountingMetricsSink` · `RecordingAuditSink` · `CloudRoaringError` ·
 `ValidationError` · `WriteConflictError` · `IntegrityError` · `NotFoundError` · `UnsupportedError` ·
@@ -1213,7 +1447,7 @@ driver contracts, the ports the store's signatures stop at among them, are under
 `CloudRoaringOptions` · `CacheOptions` · `EncryptionOptions` · `RetryOptions` · `SeamOptions` ·
 `SegmentOptions` · `SubjectReport` · `SubjectSegmentRef` · `SubjectErasureEntry` · `EraseSubjectResult` ·
 `MaterializeResult` · `MaterializeRefusal` · `Expr` · `MaterializeManyOptions` · `MaterializeManyDryRunOptions` · `MaterializeManyDryRun` · `MaterializeDryRunResult` · `MaterializeManyDryRunOutcome` · `MaterializeManyOutput` · `MaterializeManyFeed` · `MaterializeManyFeedRecord` · `MaterializeManyOutcome` · `MaterializeManyRun` · `MaterializeManyStats` · `MaterializeManyOperandStats` · `MaterializeManyOutputStats` · `CombineOptions`
-· `IdIterator` · `IdStream` · `LoadInput` · `PortableBitmap` · `ReadonlyBitmap` · `LoadOptions` · `LoadGuard`
+· `IdIterator` · `IdStream` · `LoadInput` · `PortableBitmap` · `RoaringBitmapDeserializeOptions` · `LoadOptions` · `LoadGuard`
 · `LoadResult` · `LoadRefusal` · `GenerationEntry` · `GenerationMetadata` · `RollbackResult` · `SegmentInfo` · `SegmentStat` · `PinAt`
 · `PinOptions` · `Lease` · `PinnedAt` · `SegmentRef` ·
 `MemoryStorageOptions` · `LocalFsStorageOptions` · `ExportFormat` · `ExportSink` · `ExportWriter` · `ExportOptions` ·
@@ -1290,8 +1524,8 @@ SDK's own retries of that request fall inside it and nothing else the client sen
 also sidesteps a confusing collision: `@google-cloud/storage` calls its client class `Storage`, which reads as
 this library's word for the durable tier, so the backend takes it as `client`.
 
-The client the backend builds sends each download once, because in `@google-cloud/storage` 7.x and 8.x (checked on
-7.22.0 and 8.1.0) a download the SDK retries after any status it retries (408, 429, 500, 502, 503 or 504) can crash the
+The client the backend builds sends each download once, because in `@google-cloud/storage` 8.x (checked on 8.1.0) and 7.x
+(checked on 7.22.0, outside the driver's range) a download the SDK retries after any status it retries (408, 429, 500, 502, 503 or 504) can crash the
 process with `ERR_STREAM_UNABLE_TO_PIPE`. The driver retries a download itself, up to three more times with backoff,
 after a connection fault (refused, reset, timed out, a DNS failure, a body cut off) or a 408, 429, 500, 502, 503 or 504,
 and after nothing else (not a missing credentials file or a TLS failure); what still fails is a `TransientError`. Its

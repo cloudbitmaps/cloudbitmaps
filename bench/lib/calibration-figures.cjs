@@ -239,23 +239,24 @@ const pct = (fraction, dp) => `${fixed(100 * fraction, dp)}%`;
  * self-consistent real run — see the header.
  */
 /**
- * The stages a run is held to. Every stage in the table, except the steady load: it is measured on the releases that
- * collect by name at every `keep` (0.17.0 on), so a run of an earlier release is not held to it, and a run that
- * recorded it is held to it whatever its release.
+ * The stages a run is held to: every stage in the table, except those a release was not measured with. The steady load is
+ * measured on the releases that collect by name at every `keep` (0.17.0 on), and the count stage on the releases that have
+ * the count verbs (0.26.0 on): a run of an earlier release is not held to either, and a run that recorded one is held to
+ * it whatever its release.
  */
-const STEADY_SINCE = [0, 17, 0];
+const STAGE_SINCE = { steadyLoad: [0, 17, 0], counts: [0, 26, 0] };
 function stagesOf(run) {
   // A version that is not a release reads as the current engine, as it does for the window, so it is held to the stage.
   const release = releaseOf(run.measured?.packageVersion);
-  const since =
+  const measured = (since) =>
     release === null ||
-    release[0] > STEADY_SINCE[0] ||
-    (release[0] === STEADY_SINCE[0] &&
-      (release[1] > STEADY_SINCE[1] ||
-        (release[1] === STEADY_SINCE[1] && release[2] >= STEADY_SINCE[2])));
-  return STAGES.filter(
-    (name) => name !== 'steadyLoad' || since || run.phases?.steadyLoad !== undefined,
-  );
+    release[0] > since[0] ||
+    (release[0] === since[0] &&
+      (release[1] > since[1] || (release[1] === since[1] && release[2] >= since[2])));
+  return STAGES.filter((name) => {
+    const since = STAGE_SINCE[name];
+    return since === undefined || measured(since) || run.phases?.[name] !== undefined;
+  });
 }
 
 function derive(run, src) {
@@ -699,10 +700,38 @@ function derive(run, src) {
   // object: paired with the object, it would refuse every file a harness recording the two apart writes.
   const idsFromRates = (uploadOf(multi) * multi.medianIdsPerSec) / multi.medianBytesPerSec;
   const multipartIds = w.largeIdsPerSegment ?? Math.round(idsFromRates);
-  if (Math.abs(idsFromRates - multipartIds) > 0.5) {
-    throw new Error(
-      `calibration evidence ${run.runId}: its multipart rates imply ${idsFromRates} ids a segment, not ${multipartIds}`,
-    );
+  if (w.largeIdsPerSegment === undefined) {
+    if (Math.abs(idsFromRates - multipartIds) > 0.5) {
+      throw new Error(
+        `calibration evidence ${run.runId}: its multipart rates imply ${idsFromRates} ids a segment, not ${multipartIds}`,
+      );
+    }
+  } else {
+    // With the ids recorded, the check needs no tolerance on ids. The median rates and the median upload can come
+    // from different loads (in `2026-11-03-56b81` the rates are of the load that uploaded 12,623,395 bytes and the
+    // median upload is 12,623,397). Every load has the same ids, so both rates order the loads by time and are of one
+    // load, and their ratio is that load's bytes per id (time cancels). The recorded ids times that ratio is then the
+    // upload of that load: a whole number of bytes. A wrong id count is a fraction of a byte off the next whole
+    // number for every id it is out (the object's bytes per id is about one). When the run records each load, the
+    // implied upload must also be one of the multipart loads' own uploads, which needs no band. Without it, the
+    // upload must lie between the object and the object with its pointer's body. The only slack is floating-point
+    // rounding: the two recorded medians, one product and one quotient are four roundings of at most one half unit
+    // in the last place each, a relative error of at most two units in the last place.
+    const impliedUpload = (w.largeIdsPerSegment * multi.medianBytesPerSec) / multi.medianIdsPerSec;
+    const rounding = 2 * Number.EPSILON * impliedUpload;
+    const loadUploads = (run.phases.load.perLoad ?? [])
+      .filter((l) => l.kind === 'multipart')
+      .map((l) => l.uploadBytes);
+    const fits =
+      loadUploads.length > 0
+        ? loadUploads.includes(Math.round(impliedUpload))
+        : impliedUpload >= multipartObject - rounding &&
+          impliedUpload <= uploadOf(multi) + rounding;
+    if (Math.abs(impliedUpload - Math.round(impliedUpload)) > rounding || !fits) {
+      throw new Error(
+        `calibration evidence ${run.runId}: its multipart rates imply an upload of ${impliedUpload} bytes for ${w.largeIdsPerSegment} ids a segment, not a whole number that one of its multipart loads uploaded (or, with no loads recorded, one between the object and its upload)`,
+      );
+    }
   }
 
   // A roaring chunk of at most 4,096 ids is one array container: a 16-byte portable header, then 2 bytes an id.
@@ -1266,12 +1295,37 @@ function stageFiguresOf(run, pricing) {
         out.millions.push(v / 1e6);
         out.ids.push(Math.round(v));
       } else if (k === 'medianBytesPerSec') out.bytes.push(Math.round(v));
+      else if (
+        k === 'chunkBytesPerCall' ||
+        k === 'tailBytesPerCall' ||
+        k === 'pointerBytesPerCall' ||
+        k === 'bytesReadPerCall'
+      )
+        out.bytes.push(v);
+      else if (k === 'count' && typeof o.runs === 'number') out.ids.push(v);
       else if (k === 'segments' || k === 'segmentsEach') out.segments.push(v);
       else if (k === 'k') out.chunks.push(v);
       else if (k === 'intersects') out.intersects.push(v);
     }
     if (typeof o.p50ms === 'number' && typeof o.medianRounds === 'number') {
       out.ms.push(o.p50ms / o.medianRounds);
+    }
+    // A count stage's bytes a call: its chunk, tail and pointer reads together.
+    if (
+      typeof o.chunkBytesPerCall === 'number' &&
+      typeof o.tailBytesPerCall === 'number' &&
+      typeof o.pointerBytesPerCall === 'number'
+    ) {
+      out.bytes.push(o.chunkBytesPerCall + o.tailBytesPerCall + o.pointerBytesPerCall);
+    }
+    // What a stage's kept calls read down, per call, when that is a whole number of bytes. This is kept for every
+    // stage, not only the count stages: a stream stage records no per-call byte fields (its `andNot` states the bytes
+    // a call of the stream the count is set against). It divides the bytes of the samples the stage kept by its kept
+    // runs: the meter's own total also holds its discarded samples' bytes, and that total over the kept runs is no
+    // call's figure. A stage whose kept bytes do not divide into whole bytes a call admits nothing.
+    if (typeof o.runs === 'number' && o.runs > 0 && typeof o.requests?.bytesDown === 'number') {
+      const perCall = keptRequests(o).bytesDown / o.runs;
+      if (Number.isInteger(perCall)) out.bytes.push(perCall);
     }
     if (typeof o.medianUploadBytes === 'number' && typeof o.medianObjectBytes === 'number') {
       out.bytes.push(o.medianUploadBytes - o.medianObjectBytes);

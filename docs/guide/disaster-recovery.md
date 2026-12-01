@@ -175,8 +175,18 @@ you can lose.
     until Azure garbage-collects uncommitted blocks, a week after the last one staged for that blob.
   - **`LocalFsStorage`**: an object is written to a temporary file beside it
     (`<segment>.<generation>.crbm.<uuid>.tmp`) and linked into place. A killed process leaves that file; a listing
-    ignores it, and a write of an object or a registry row removes the `.tmp` files of that kind beside it that were
-    last written over 24 hours ago, scanning each directory at most once an hour per process.
+    ignores it, and the sweep is below. A kill while the object is being written leaves a part of it; a kill once every byte was written, before or
+    after the link, leaves the whole object under its `.tmp` name (before the link it is the only name the object has and
+    the generation was never published; after it, a second name, the same inode, for the object under its generation's name, which the killed write never published: a later load's collection, an erasure that finds the id in it, or a drop deletes that object by its own name, and that leaves the `.tmp` link and its bytes in place). Where the `.tmp`
+    holds the whole object, an erasure or a drop does not delete it, since it is not the generation's own name, so the bytes
+    stay readable until the file is removed. The library removes a `.tmp` leftover last written more than 24 hours ago,
+    best effort, scanning a directory at most once an hour per process, and only from a write into that same directory: a
+    generation write sweeps the storage directory it writes into, and a registry-row write (a load, an erasure's rewrite or a
+    drop's tombstone) sweeps the registry directory. A drop's tombstone write never reaches the storage directory, so do not
+    count on the sweep for a generation's `.tmp`. With no writer running on the root, list the leftovers with
+    `find <root> -name '*.tmp'` and delete them yourself; a `.tmp` that a running write still holds is removed from under it,
+    and that write fails with a retryable error. A registry row's `.tmp` copy carries the row's wrapped keys, and holds the
+    whole row once every byte of it was written and before it was moved into place.
 - [ ] **Registry**: object versioning on, covering the `registry/` prefix — **required** to restore every row to
       `T`, and the store that sets your RPO. It also keeps the wrapped keys a crypto-shred removes from a row; see
       [Encryption & DR](#encryption--dr).
@@ -235,8 +245,9 @@ makes the coordinated restore point easy to hit rather than something you have t
    typed `{ segment, namespace }` built from the row's body (the registry and storage ports refuse any other key, so a
    misspelt `namespace` throws rather than deleting the default namespace's row). On a registry
    that reports `conditionalDelete` it removes the row outright, by a delete fenced on the version it read; on any
-   other it replaces the row with a tombstone that keeps the row's token counter, and the rest of the row with it,
-   wrapped keys included — the reason for dropping first. Prefer it to an object-store delete, which
+   other it replaces the row with a tombstone that keeps the row's token counter and its name, number, status and
+   times, and nothing else: no wrapped key, summary, ledger or lease. Dropping first is still what deletes the
+   segment's objects. Prefer it to an object-store delete, which
    removes whatever version is current when it lands, a row written since you looked included. A segment you delete
    the row of without dropping keeps its objects in the bucket with no row; `store.generations(ref)` lists them.
    Step 6 is what tells you the result is coherent.
@@ -367,10 +378,13 @@ reaches a generation at or above the pointer), and then restart those readers or
 each. A live read on a generation that has since been **deleted** (an `eraseSubject` collects its predecessor on
 return) re-resolves on its next read; that is the documented cost of physical deletion on return, not a fault. A
 `seg.pin()` handle is the exception on both counts: a restore does not move it, so it keeps reading its own
-generation while that object is there, and once the object is gone or replaced it answers only from what it has
-already read, and fails with `NotFoundError` for the rest rather than re-resolve. Once a restore puts its object
-back, it reads that object again once its store is invalidated (`store.invalidate(ref)`); a restart ends the pin
-with its process. Take new pins after that invalidation.
+generation while that object is there, and a store with a timed refresh ends it at its next check, within `cache.genTtlMs`, when its row records the end (the row
+is gone, destroyed or re-created, or its ledger drops the generation or names another checksum); an object lost or
+replaced out of band under a row that still names it is found only when the pin must fetch, on any store: the pin
+answers from what it has already read and fails with `NotFoundError` for the rest, rather than re-resolve ([what a pin answers from](correctness.md#pin-answers-from-what-it-holds)). Once a restore puts its object back into the same row,
+it reads that object again once its store is invalidated (`store.invalidate(ref)`); a pin whose row was purged and
+re-created is another incarnation and stays over on a store with a timed refresh. A restart ends the pin with its
+process. Take new pins after that invalidation. ([A pin across a re-creation](correctness.md#pin-safe-across-re-creation).)
 
 ## Repair: an unstamped tombstone after a hard kill
 
@@ -602,9 +616,12 @@ if (report.errored.length > 0) {
   does not find it. With the option it opens each segment's current object (one tail read each, sized from the summary so that it takes the
   index however wide it is) and holds the row's summary against it: the object its fingerprint names, the same id count, the
   same metadata and the same `tailBytes`. A segment whose summary disagrees is reported as `summary-mismatch` in `inconsistent`, and so is
-  a clear summary whose fingerprint names no object, which no read uses. A sealed summary needs the store's keystore;
-  a segment whose summary it cannot open is counted in `summariesUnchecked`, neither checked nor found wrong. A row
-  with no summary has nothing to check.
+  every summary no read uses on a row with no keys: a clear one whose fingerprint names no object or whose `tailBytes`
+  no object of that size can have, a sealed one, or one that describes another generation than the pointer's. On an
+  encrypted row, a summary is held against its object only when the store's keystore opens the row's key and the
+  summary is a sealed one of the pointer's generation that opens under it; any other (no keystore, a key the keystore
+  refuses or cannot find, a summary that does not open, one of another generation, a clear one) is counted in
+  `summariesUnchecked`, neither checked nor found wrong. A row with no summary has nothing to check.
 - **`generations: true` also checks the older generations the row knows.** A row's ledger of known generations
   (`knownGens`) records, for each generation it made current and has not decided to delete, the footer checksum of
   its object. With the option the check reads the footer of every generation the usable ledger names, the current one
@@ -733,7 +750,7 @@ only once the pointer is on the target — so keep the error with your incident 
 > the id back. If the generation the pointer names does not hold the id, the ones up there that never held it stay
 > as rollback targets (every generation below the pointer goes once the call finds a holder anywhere, [every holder goes](correctness.md#every-holder-goes)), but for any
 > object no read of the segment can open, which goes whatever the id; if it does, the
-> rewrite is numbered above everything and its `keep: 0` collection takes
+> rewrite is numbered above every object near the row's numbers and its `keep: 0` collection takes
 > every older generation, above the pointer or below. A rollback that lands *while* an
 > erasure is running is not attested over: that erasure reports `note: 'superseded'`, or an `error: …` note if
 > its rewrite had already published, and a re-run settles it. So if you roll back a segment while a subject
@@ -811,10 +828,11 @@ resolution:
   wrong answer. Spot-checking a read after restore (step 9) is what catches this class.
 - **Readers still on an old generation.** After a `rollback`, a store on a bare `IStorageDriver` answers from the
   newest generation in the bucket through an invalidation and a restart, and from the restored pointer's once the
-  generation above it is deleted. A `seg.pin()` handle whose object is replaced out of band answers from what it has
-  read and refuses the rest. Once a restore puts the object back, it still refuses it until its store is
-  invalidated, or a later `pin()` of the same version opens the object again, and then it reads the whole object
-  again.
+  generation above it is deleted. A `seg.pin()` handle whose object is replaced out of band, under a row that still names it, answers
+  from what it has read and refuses the rest, on any store: a store with a timed refresh ends it at its next check only
+  when the row records the end (see above). Once a restore puts the object back into the same row, a pin that refused
+  it still refuses it until its store is invalidated (a later `pin()` of the same version also forgets a refusal found
+  by a read, but not one found by the check), and then it reads the whole object again. A pin of a purged and re-created row stays over: take a new pin ([why](correctness.md#pin-safe-across-re-creation)).
 
 ## Encryption & DR
 
@@ -898,13 +916,16 @@ current versions.
   safe recovery is to **re-run the load from your source**. A load takes the number after the pointer while no
   object holds it, and collection usually freed the numbers just above the restored pointer, so the first re-runs can
   number *below* the strays and leave them above the pointer; the first load whose number a stray holds numbers
-  above every object in the bucket, which puts them all below the pointer. List `store.generations(ref)` and load
-  until the pointer is above the highest stray.
+  above every listed object within 1,024 of what the row names and past any run touching those, which puts them below the pointer. A run that begins within 1,024 of
+  what the row names, or touches a listed number that does, is climbed this way. Objects beyond that, not touching it,
+  stay above the pointer. `store.generations(ref)` lists them (above the pointer, `known: false`); a load that lists the
+  bucket also reports them in `LoadResult.strays` (the lowest 64 and the count), but a load that finds its number free
+  does not list and reports none. Delete them with your bucket tools.
 
   Below the pointer, collection treats the strays as any generation no load published there. A row restored from a
   backup carries the window its ledger (`knownGens`) names as of the restore, and a row repaired by hand names none: the
   first load that publishes over it writes the window a count by `keep` keeps from the bucket, the generation the row
-  named as current first and then the newest by number. From then on each load draws its window from the ledger, the
+  named as current first and then the newest by number within 1,024 of what the row names. From then on each load draws its window from the ledger, the
   `keep` most recently current generations, and the load that passes the strays lists the segment and deletes every
   generation below its pointer that the ledger does not name, the strays among them.
 

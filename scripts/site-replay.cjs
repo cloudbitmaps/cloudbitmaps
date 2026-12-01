@@ -33,6 +33,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { removeAll } = require('../bench/lib/remove-all.cjs');
+const { readTailBytes, tailsRead: tailsReadOf } = require('../bench/lib/tail-bytes.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const SOURCE = path.join(ROOT, 'bench', 'scale-results.json');
@@ -54,7 +55,7 @@ const need = [
   'resultCount',
   'fetchedChunks',
   'skippedChunks',
-  'chunkBytesRead',
+  'storageBytesRead',
 ];
 for (const k of need) {
   if (typeof m[k] !== 'number') fail(`\`intersect.${k}\` missing or not a number`);
@@ -116,10 +117,19 @@ for (const [name, measured, derived, why] of checks) {
   }
 }
 
-if (m.chunkBytesRead % shared !== 0) {
-  fail(`chunkBytesRead (${m.chunkBytesRead}) is not divisible by the ${shared} fetched chunks`);
+if (m.storageBytesRead % shared !== 0) {
+  fail(`storageBytesRead (${m.storageBytesRead}) is not divisible by the ${shared} fetched chunks`);
 }
-const bytesPerChunk = m.chunkBytesRead / shared;
+const bytesPerChunk = m.storageBytesRead / shared;
+// Each reader's first read, which the byte counter leaves out: parsed from the format source, not restated.
+let TAIL_BYTES;
+try {
+  TAIL_BYTES = readTailBytes(ROOT);
+} catch (e) {
+  fail(e.message);
+}
+// The two objects' first reads: one tail each, or the whole object where it is smaller than a tail.
+const tailsRead = tailsReadOf(TAIL_BYTES, m.objectBytes);
 
 // ── key-space geometry, entirely derived ──────────────────────────────────────────────────────────────────
 const axisKeys = 2 * chunks; // A occupies the low half, B's disjoint tail the high half
@@ -146,7 +156,7 @@ function checkPage(dir) {
     ['chunksPerSegment', grouped(chunks)],
     ['idsPerSegment', grouped(m.idsPerSegment)],
     ['skippedChunks', grouped(m.skippedChunks)],
-    ['chunkBytesRead', grouped(m.chunkBytesRead)],
+    ['storageBytesRead', grouped(m.storageBytesRead)],
     ['resultCount', grouped(m.resultCount)],
     ['intersectMs', String(m.intersectMs)],
     ['bytesPerFetchedChunk', grouped(bytesPerChunk)],
@@ -155,6 +165,45 @@ function checkPage(dir) {
   for (const [name, text] of mustAppear) {
     if (!html.includes(text)) {
       problems.push(`demo.html never states ${name} (${text})`);
+    }
+  }
+
+  // The run's provenance line: the machine, Node, commit, day and loads the record carries. Compared as the page
+  // states them, with the whitespace of the markup folded; the loads as numbers, so 2.0 on the page is 2 in the record.
+  const text = html.replace(/\s+/g, ' ');
+  const env = raw.env || {};
+  // The sentence that holds it: the text after "checked into the repository (", of which the page has exactly one.
+  const opener = 'checked into the repository (';
+  const sentences = text.split(opener).length - 1;
+  const sentence = sentences === 1 ? text.slice(text.indexOf(opener) + opener.length) : '';
+  const provenance =
+    /^([^()]+), Node (v[\d.]+), commit ([0-9a-f]{8}), (\d{4}-\d{2}-\d{2}), 1-minute load ([\d.]+) at the start and ([\d.]+) at the end\)/.exec(
+      sentence,
+    );
+  if (sentences !== 1) {
+    problems.push(
+      `demo.html has ${sentences} sentences that open with "${opener}", not exactly one`,
+    );
+  } else if (!provenance) {
+    problems.push(
+      'demo.html has no provenance line of the form "(machine, Node vX, commit, day, 1-minute load N at the start and N at the end)"',
+    );
+  } else {
+    const [, cpu, node, commit, day, loadStart, loadEnd] = provenance;
+    const held = [
+      ['machine', cpu, env.cpu],
+      ['Node version', node, env.node],
+      ['commit', commit, typeof env.commit === 'string' ? env.commit.slice(0, 8) : undefined],
+      ['day', day, raw.measuredOn],
+      ['load at the start', Number(loadStart), env.loadavgStart && env.loadavgStart[0]],
+      ['load at the end', Number(loadEnd), env.loadavgEnd && env.loadavgEnd[0]],
+    ];
+    for (const [name, onPage, recorded] of held) {
+      if (recorded === undefined) {
+        problems.push(`the record carries no ${name}, which demo.html states (${onPage})`);
+      } else if (onPage !== recorded) {
+        problems.push(`demo.html states ${name} ${onPage}, but the record has ${recorded}`);
+      }
     }
   }
 
@@ -176,9 +225,15 @@ function checkPage(dir) {
       axisKeys - 1, // B's last key
       density,
       bytesPerChunk,
-      m.chunkBytesRead,
+      m.storageBytesRead,
       m.skippedChunks,
       m.resultCount,
+      // the objects' recorded sizes, and the tail reads the byte counter leaves out (each reader's first read, the
+      // object's last DEFAULT_TAIL_BYTES, parsed from the format source) added to the counter
+      m.objectBytes.A,
+      m.objectBytes.B,
+      TAIL_BYTES,
+      m.storageBytesRead + tailsRead,
       // format constants, sourced above rather than allow-listed
       fc.chunkCount,
       fc.arrayCrossoverIds,
@@ -206,9 +261,9 @@ function checkPage(dir) {
     ['data-b-from', chunks + shared],
     ['data-shared', shared],
     ['data-skipped', m.skippedChunks],
-    ['data-bytes', m.chunkBytesRead],
+    ['data-bytes', m.storageBytesRead],
     ['data-ids', m.resultCount],
-    ['data-bytes-per-chunk', bytesPerChunk],
+    ['data-bytes-per-shared-key', bytesPerChunk],
     ['data-density', density],
   ];
   for (const [attr, want] of attrs) {
@@ -259,6 +314,6 @@ for (const dir of ['site', 'site-next']) {
 }
 console.log(
   `site-replay: demo.html agrees with the benchmark — ${shared}/${chunks} keys aligned · ` +
-    `${m.chunkBytesRead.toLocaleString()} chunk bytes read · ${m.resultCount.toLocaleString()} ids · ` +
+    `${m.storageBytesRead.toLocaleString()} chunk bytes read · ${m.resultCount.toLocaleString()} ids · ` +
     `${m.intersectMs} ms.`,
 );

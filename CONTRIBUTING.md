@@ -18,6 +18,8 @@ Every change must pass these locally, and CI runs each of them on every pull req
 
 - `pnpm lint` · `pnpm lint:arch` · `pnpm format:check` · `pnpm typecheck` · `pnpm test` · `pnpm build` ·
   `pnpm api:surface:check` · `pnpm smoke`
+- **A test's time budget.** A test that runs close to its timeout fails on a slow runner and passes on the next run, so CI fails a test that uses more than half of its budget. The `build-test` job's one `pnpm test` run carries a reporter (`scripts/test-budget-reporter.mjs`), and the step after it (`node scripts/test-budget.cjs`) lists every test over half of the timeout in force for it (its own, or vitest's 5 s default), and every suite or file whose `beforeAll` and `afterAll` hooks took more than half of the hook timeout (10 s), with the duration, the budget and the fix. It prints every test or hook at or above 35 % of its budget, on a passing run too, so the margin is in the log: read that list before the next flake does. A run with no report fails, and so does one whose report does not match vitest's own count of the tests run and skipped. Try it on a file: `pnpm exec vitest run path/to/the.test.ts --reporter=default --reporter=./scripts/test-budget-reporter.mjs && node scripts/test-budget.cjs`. The rule for a budget: an explicit timeout is the slowest time measured (on a CI runner or a developer machine) times three, rounded up, and never below vitest's default (5 s for a test, 10 s for a hook); a test whose time grows with the machine's load gets 15 s. A budget set so gives a share of a third, under the half the check allows. A test that runs until a limit set as a share of its own timeout (a time limit, a stall detector) would always sit above the half, so it sets the limit itself and keeps the default budget. A hook is judged against the configured hook timeout, because vitest does not report a hook's own (one given a longer timeout is judged too strictly, and one given a shorter timeout that runs close to it passes unseen); a `beforeAll` or `afterAll` that legitimately takes more than half of that moves its work into a test with an explicit budget, which the check does read. The check cannot see a test that is only sometimes slow: take its budget from its slowest time in CI, not from the run that passed. A local run on one worker under load reads slower than CI; a test over half only there is judged by its time in CI before its budget is raised.
+- `pnpm test:no-dist [vitest arguments]` is `pnpm test` with every `packages/*/dist` hidden, as CI's test step has it (CI runs the tests before the build). Run it, on the file if you like (`pnpm test:no-dist path/to/the.test.ts`), when a test or a script you touched resolves a package through its `dist/` (an `exports` path, a spawned `node` that resolves a package, a built entry imported by path); a stale local build hides that failure until CI. It does not cover a test that spawns a built CLI only when `CB_REQUIRE_BUILT_BIN=1` is set (`tests/bin`): CI runs that one in a step after the build. The `dist/` folders are absent for the whole run, in every terminal, so build nothing and run nothing against `dist/` meanwhile; one run at a time per checkout. A run restores them when it ends or is interrupted; after a kill, `pnpm test:no-dist --restore` (or the next run) puts them back, and until then they sit in `.no-dist-aside/`, which `git clean -x` or `-X` would delete (`pnpm build` regenerates a lost one). A build that could not go back is moved to `.no-dist-aside/kept/` and named; delete that folder when you no longer need it. Stop a run with Ctrl-C or `kill` (SIGINT, SIGTERM and SIGHUP restore); `kill -9` on the wrapper alone leaves its vitest running with `dist/` hidden, and the next run or `--restore` puts the folders back under it.
 - `pnpm lint` also runs the function-length gate (`pnpm lint:fn-length`, `scripts/function-length.cjs`): no function in
   `packages/*/src` may be over 100 code lines (blank lines and comment-only lines are not counted), and the ones that
   already were are listed with their sizes in `scripts/function-length-baseline.json`, a ratchet that can only go
@@ -35,6 +37,18 @@ Every change must pass these locally, and CI runs each of them on every pull req
   `Function` constructor, and on dynamic `import()`; and the
   detectors the build, `pnpm smoke` and the Node-floor gate rely on are fired at planted inputs in both
   directions.
+- `node scripts/consumer-install.cjs --image <image>` packs the six packages as a release does, then installs the tarballs
+  with npm into a clean project and runs code against them (both module systems, both local drivers, the `export-segments`
+  bin), and fails on a file a manifest names that the tarball lacks. The install and the run, which are third-party code,
+  happen inside a throwaway container of that Node image, so **it needs Docker**. CI uses `node:22-bookworm` and
+  `node:24-bookworm`, each pinned by digest, from a mirror with two fallback registries; `scripts/README.md` says where the
+  digests come from and how to refresh them. The script builds first, needs the registry for the cloud SDKs (a failed
+  install is retried twice) and takes under a minute on CI. `--no-container` runs the second half on your own machine
+  instead, for local use only: it runs registry install scripts with your access, and refuses to run when `CI` is set.
+  `--keep` leaves the tarballs behind. Run it after a change to a `package.json` (`files`, `exports`, `bin`,
+  dependencies) or to the build. CI runs it on every pull request and every push to `main` as `consumer install`, on
+  Node 22 and 24, with the npm each image ships. It does not compile types in the project (`pnpm smoke` does), run npm 12
+  or install with pnpm or yarn.
 - `pnpm smoke` loads **every** built package through its own `exports` map under both ESM and `require()` —
   the entry list is derived from each manifest, so a declared entry that does not load fails the build. It checks
   that `errorKind`, from the flavor and from driver-kit, classifies an error the built `@cloudbitmaps/s3` throws, and that the store takes a
@@ -109,11 +123,14 @@ Every change must pass these locally, and CI runs each of them on every pull req
 CI runs more than these. Its `build & test` job also holds the site and the benchmark pages to their sources
 (`site:replay:check`, `bench:scale:check`, `site:figures`, `site-classes.py`, `site-links.py`, `bench:sizing:check`,
 `bench:range-counts:check`, `bench:materialize-many-counts:check`, `bench:expected-figures:check`, `bench:check`,
-`bench:event-loop:check`, `bench:load-input:check`, `api:surface:check`), scans the tracked tree and the packed tarballs
+`bench:event-loop:check`, `bench:load-input:check`, `bench:ts-codec:check`, `bench:ts-codec-engine:check`,
+`bench:count-kernels:check`, `bench:ts-codec-paired:check`, `bench:bitmap-api:check`, `bench:bitmap-api:table:check`,
+`api:surface:check`), scans the tracked tree and the packed tarballs
 for leaks, runs the spawned `export-segments` tests against the built bin
 (`CB_REQUIRE_BUILT_BIN=1 pnpm exec vitest run tests/bin/export-segments-cli.test.ts`, after `pnpm build`), and checks
 the fuzz lockfile; separate jobs run the dependency audit, the smoke test on the declared Node
-floor, the Lambda deployability smoke, the hard RSS ceiling and the native addon on Linux, Windows and macOS.
+floor, the consumer install (the packed tarballs installed with npm in a throwaway container), the Lambda deployability
+smoke and the prebuilt layer, the hard RSS ceiling and the install, build and smoke on Linux, Windows and macOS.
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) says why each one is there.
 
 `pnpm test` runs a few heavy tests at a reduced size, so a push stays cheap. A scheduled run keeps the coverage:
@@ -122,6 +139,20 @@ floor, the Lambda deployability smoke, the hard RSS ceiling and the native addon
 and gates no pull request; a red run shows on the Actions tab. It also runs on a pull request that changes the workflow, the switch or a heavy test. Run it locally with `CB_TEST_STRENGTH=full pnpm test`,
 before changing one of the heavy tests or the code under it. [`tests/README.md`](tests/README.md#full-strength) lists
 them and their sizes.
+
+Every other job runs the cloud SDKs at the version `pnpm-lock.yaml` holds, the newest, while a user's install can resolve
+any version a driver's range admits. [`.github/workflows/sdk-floor.yml`](.github/workflows/sdk-floor.yml) runs each driver's
+unit tests and its integration file at the **lowest** version of each alternative of its range (a range written with `||` gets one leg per alternative, so a break at the lowest version of a later alternative cannot hide behind a pass at an earlier one; today none has one) (`@aws-sdk/client-s3` `>=3.700.0 <4`,
+`@google-cloud/storage` `^8.1.0`, `@azure/storage-blob` `^12.23.0`) every night at 03:00 UTC, on demand, and on a pull
+request that touches a driver package, `packages/core/src/drivers/` or `driver-kit.ts`, a driver's tests, the shared test
+helpers, the lockfile, the root `package.json`, the vitest configs, the emulators' start or the script or the workflow. It also
+runs the S3 driver one release below its floor (3.699.0) and requires it to fail with the registry's refusal of a client
+that does not send `If-Match`, which proves the job can see a dropped `If-Match` at all. It is not a required check; a red
+run shows on the Actions tab. It holds no secret and cannot write the cache: it installs third-party packages fresh and runs them on the runner, so the
+workflow sets `cache-mode: read`, and the cache service refuses every write from it (restores still work). Run one leg with
+`node scripts/sdk-floor.cjs --driver s3` (unit tests, no Docker) or add `--integration` with the driver's emulator up
+(`docker compose up -d minio`); `--version <v>` tests another version. `scripts/README.md` says what it does and does
+not show. A change to a driver's SDK range moves the floor: run the leg before changing it.
 
 A fresh clone must pass `install → lint → lint:arch → format:check → typecheck → test → build → smoke` with
 **no manual setup** (Node ≥22.12, the floor the packages declare — `.nvmrc` pins the major, 22, and the dev tools want a
@@ -141,10 +172,10 @@ The `@cloudbitmaps` family is six packages, so this repo is a workspace
 | Path | Package | Holds |
 |---|---|---|
 | `packages/core/src/` | **`@cloudbitmaps/core`** (zero runtime deps, no cloud SDK) | the codec-agnostic `SegmentEngine` + the `CodecInterface` seam, the driver ports, the in-memory and local-filesystem drivers (exported from `@cloudbitmaps/core/node`, the internal subpath for what needs a Node builtin), the `.crbm` format, the load/publish write path, generation GC, erasure, crypto, registry, consistency, budget, eject — plus `driver-kit`, the declared contract a driver package builds against |
-| `packages/roaring/src/` | **`@cloudbitmaps/roaring`** (depends on core) | the flavor: the roaring codec (internal, not exported), the `CloudRoaring` facade, the `export-segments` CLI, and the test-only conformance SDK |
+| `packages/roaring/src/` | **`@cloudbitmaps/roaring`** (depends on core) | the flavor: the roaring codec (internal, not exported), the public `RoaringBitmap` class, the `CloudRoaring` facade, the `export-segments` CLI, and the test-only conformance SDK |
 | `packages/{s3,gcs,azure-blob}/src/` | **`@cloudbitmaps/{s3,gcs,azure-blob}`** (depend on core + their SDK) | one package per storage **service**, each a real dependency on its own SDK. They build against `@cloudbitmaps/core/driver-kit`, and from core's main entry the S3 and GCS drivers take only the types `Clock` and `Rng`, type-only imports the build erases — never a flavor, never a sibling |
 | `packages/tools/src/` | **`@cloudbitmaps/tools`** (depends on core; no third-party dependency) | offline tools that need nothing internal from a store: the cost model (`estimateCost`, `groundedReport`, the price lists). It imports `@cloudbitmaps/core`'s main entry alone, and keeps its own copies of the few store figures it prices, which a test holds equal to core's |
-| `tests/` (repo root) | — | **all** tests, deliberately *not* per package: many drive the facade and core internals together, so the `@/…` alias is remapped onto the packages (`@/index` → the facade, `@/roaring-codec` → the codec, `@/s3/*` → the S3 driver package, `@/*` → core) in `vitest.config.ts` + the root `tsconfig.json`. [`tests/README.md`](tests/README.md) maps each directory and every documentation gate |
+| `tests/` (repo root) | — | **all** tests, deliberately *not* per package: many drive the facade and core internals together, so the `@/…` alias is remapped onto the packages (`@/index` → the facade, `@/roaring-codec` → the codec selection point, `@/native-codec` → the native reference codec in `tests/helpers`, `@/s3/*` → the S3 driver package, `@/*` → core) in `vitest.config.ts` + the root `tsconfig.json`. [`tests/README.md`](tests/README.md) maps each directory and every documentation gate |
 | `bench/` · `fuzz/` · `scripts/` · `site/` · `docs/` | — | the benchmarks ([`bench/README.md`](bench/README.md)), fuzz targets ([`fuzz/README.md`](fuzz/README.md)), the build, release and gate scripts ([`scripts/README.md`](scripts/README.md)), the static site ([`site/README.md`](site/README.md)), and the docs trees below |
 
 A user installs **two packages** — a flavor (`@cloudbitmaps/roaring`) and the storage they have
@@ -209,7 +240,7 @@ Third-party runtime dependencies are counted **per package**, and each one is de
 | package | third-party runtime deps |
 |---|---|
 | `@cloudbitmaps/core` | **none** |
-| `@cloudbitmaps/roaring` | `roaring` — the native codec, the reason a flavor is a package |
+| `@cloudbitmaps/roaring` | **none** — its one dependency is `@cloudbitmaps/core`, ours; `roaring` is a dev dependency, the oracle its tests compare the TypeScript codec against |
 | `@cloudbitmaps/s3` · `/gcs` · `/azure-blob` | its own cloud SDK, and only its own |
 | `@cloudbitmaps/tools` | **none** — its one dependency is `@cloudbitmaps/core`, ours |
 
@@ -286,8 +317,8 @@ order:
    (`typecheck:next`); `typecheck` collapses to TypeScript 7 alone once `typescript-eslint` supports it. A clean typecheck (zero errors *and* zero editor red squiggles, e.g. deprecations) is
    mandatory, never deferred or `// @ts-ignore`-d away. CI runs the same set and more; a fresh clone must pass it
    with no manual setup. Don't open/merge a PR on a red gate.
-4. **Run the adversarial review gate (every pull request).** Spawn **multiple parallel
-   adversarial subagents**, each with a distinct lens, to hunt for flaws in what was built **end to end**
+4. **Run the adversarial review gate (every pull request).** Run **multiple parallel
+   adversarial reviewers**, one per distinct lens, to hunt for flaws in what was built **end to end**
    (not just the diff). Standard lenses — use all that apply, add domain-specific ones:
    - **correctness/logic, end-to-end** — trace the whole data/control flow vs the specs + named invariants
      (races, lost writes, a torn read, a pointer that moves backwards, a live generation collected, divergence
@@ -313,6 +344,41 @@ order:
    README, CHANGELOG, roadmap), *in the same change*.
 6. **Commit and push always.** Commit logically, push the branch to `origin` (don't sit on local-only
    work). Open/update the PR.
+   - **The pull request text check.** The title, the body and the commit messages are public, and a squash merge
+     copies the commit subjects into `main`'s history, so the `pull request text` check scans all three, the head
+     branch's name, and the author and committer of each commit (the private needles included). It fails text that says who or what did the work (state what was done
+     instead) and anything `scripts/leak-scan.cjs` would refuse in a tracked file. It prints the phrase, the source and
+     the line number, never the line (for a needle in an author or committer, the commit and the field). Run it before you push (a local run applies the private needles only when a
+     `.leak-needles` file exists in the checkout, so without one it is weaker than CI):
+     `BASE_SHA=$(git merge-base origin/main HEAD) HEAD_SHA=$(git rev-parse HEAD) PR_TITLE="the title" PR_BODY="$(gh pr view N --json body -q .body)" PR_BRANCH="$(git branch --show-current)" node scripts/pr-text-scan.cjs`
+     (leave out `BASE_SHA` and `HEAD_SHA` to skip the commits, `PR_BRANCH` to skip the branch name). It cannot catch a phrase that is not on its list or a
+     leak that is reworded, so it does not replace reading the text.
+     **The pre-push hook** (`.husky/pre-push`) runs the same check in push mode over what a `git push` carries
+     and refuses the push on a finding, so a slip is caught before it is public. It reads every commit's message,
+     author and committer that the remote does not already have (the commits no remote-tracking ref of that remote
+     holds, minus each ref's old tip: a rebase onto a moved `main`, a merge of `main` or a stale `origin/main` does
+     not widen it, a commit that another branch of the same remote already holds is not read again, and it never fetches), and the name of each branch or tag pushed as the remote will show it,
+     whatever the local ref is called; an annotated tag's message and tagger are read too. A first push to a remote
+     with no tracking refs in the clone is measured from `origin/main`; with no `origin/main` the push is refused
+     until you `git fetch origin`. It runs once per push however many refs, on `git push` only, never on a commit,
+     and costs about a quarter of a second per push (measured end to end on a laptop in a throwaway clone, three
+     runs each: 0.20 to 0.28 s for one branch of five new commits, 0.22 to 0.24 s for a first push of 50 commits, and
+     0.25 to 0.26 s for a five-ref push, one run; node starts twice, for the script and for the leak scan it runs). It needs `node` on the `PATH` (a graphical git client may not have it:
+     the push is then refused with a message, exit 2). It does not see the pull request's title or body, which
+     exist only after the push, so the CI check keeps reading them. Husky installs it with the `prepare` script, so
+     it runs only in a clone where `pnpm install` has run once; a clone whose `core.hooksPath` points elsewhere does
+     not run it, and a clone without the private needles gets the generic rules only. Never bypass it with
+     `--no-verify` or `HUSKY=0`: both skip every hook. To fix a hit in a title or a body, edit the text
+     on the pull request: that triggers the check again, and a re-run from the Actions tab would scan the old text. To
+     fix one in a commit message, reword the commit (`git rebase -i origin/main`) and push with
+     `git push --force-with-lease --force-if-includes` on the pull request's own branch; a commit already pushed to a
+     branch others use is better left, with the fix made in a new branch. A branch name cannot be edited on a pull
+     request: push the work to a branch with another name and open the pull request from it (a name with
+     a twelve-digit run, such as a `yyyymmddhhmm` stamp, fails the account-id rule, and one that starts with
+     `claude/`, `codex/`, `copilot/`, `cursor/` or `devin/` is refused). A leak (a secret or private text) is handled
+     apart from a phrase: a force-push does not unpublish what was already pushed, so rotate a credential first and
+     ask the maintainer about anything else. `scripts/README.md` lists
+     what it checks and the known false positives, each with its rewording.
 7. **Never** `git commit --no-verify` / `git push --no-verify`.
 
 ## Documentation — keeping it current

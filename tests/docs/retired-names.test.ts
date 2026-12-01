@@ -1,6 +1,7 @@
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -112,6 +113,12 @@ const RETIRED: ReadonlyArray<{ name: string; instead: string; code?: true }> = [
     instead: '`store.load()`, or `loadSegment()` with your own drivers',
   },
   { name: 'BulkLoadResult', instead: '`LoadResult`' },
+  {
+    // The full specifier, and its shorthand spellings (`roaring/bitmap`, `.../dist/bitmap`); `ts-roaring/bitmap`, the
+    // codec's own file, is a different path and stays legitimate.
+    name: '(?:@cloudbitmaps/roaring|(?<!-)roaring)/(?:dist/)?bitmap',
+    instead: '`@cloudbitmaps/roaring`, the one entry `RoaringBitmap` is imported from',
+  },
   { name: 'becameCurrent', instead: "`LoadResult`'s `published`" },
   { name: 'RetryingStorageDriver', instead: RETRY_INSTEAD, code: true },
   { name: 'RetryingRegistryDriver', instead: RETRY_INSTEAD, code: true },
@@ -290,6 +297,16 @@ const LEFT_THE_FLAVOR: ReadonlyArray<{
     name: 'isTransientError',
     instead: "`errorKind(err) === 'TransientError'`",
     onlyOn: [join('bench', 'README.md')],
+  },
+  {
+    name: 'deserializePortable',
+    instead: '`RoaringBitmap.deserialize(bytes)`, which returns a mutable `RoaringBitmap`',
+    anyPage: true,
+  },
+  {
+    name: 'ReadonlyBitmap',
+    instead: 'a parameter typed `Iterable<number>` or `RoaringBitmap`',
+    anyPage: true,
   },
   { name: 'IdRange', instead: "`Pick<CombineOptions, 'after' | 'through'>`", anyPage: true },
   ...['BaseCombineOptions', 'MaterializeOptions', 'AndNotIntoOptions'].map((name) => ({
@@ -638,6 +655,27 @@ export function retiredNames(
   return found;
 }
 
+/** The `[Unreleased]` section of a changelog, its lines kept at their numbers and every other line blank. */
+export function unreleasedSection(text: string): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => /^## \[Unreleased\]/.test(l));
+  if (start < 0) return '';
+  const end = lines.findIndex((l, i) => i > start && /^## \[/.test(l));
+  // Keep the line numbers of the whole file: blank every line outside the section.
+  return lines.map((l, i) => (i > start && (end < 0 || i < end) ? l : '')).join('\n');
+}
+
+/**
+ * What the `[Unreleased]` section may not name: the subpath's full and shorthand spellings, and the bare `./bitmap` a
+ * sentence about the entry uses. The bare form is refused there only, so `../bitmap` and `./ts-roaring/bitmap` stay legitimate.
+ */
+function unreleasedSubpathNames(): Array<{ name: string }> {
+  return [
+    ...RETIRED.filter((r) => r.name.endsWith('/(?:dist/)?bitmap')),
+    { name: '(?<![\\w./$-])\\./bitmap' },
+  ];
+}
+
 /** `file:line names X; use Y` for every name from `names` that `paths` contain, with that name's `instead`. */
 function offenders(
   paths: readonly string[],
@@ -777,6 +815,49 @@ describe('a removed export is named nowhere a reader looks', () => {
     expect(offenders(pages(), RETIRED)).toEqual([]);
   });
 
+  it("the changelog's [Unreleased] section never names the subpath that never shipped", () => {
+    const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toMatch(/^## \[Unreleased\]/m);
+    const subpath = unreleasedSubpathNames();
+    expect(subpath).toHaveLength(2);
+    expect(
+      retiredNames(unreleasedSection(changelog), subpath).map(
+        (f) => `CHANGELOG.md:${f.line} names the subpath, which never shipped`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('reads only [Unreleased] of a changelog: the subpath named there fails, named in a released section passes', () => {
+    const subpath = unreleasedSubpathNames();
+    const doc = (unreleased: string, released: string): string =>
+      `# Changelog\n\n## [Unreleased]\n\n${unreleased}\n\n## [0.20.0] - 2026-01-01\n\n${released}\n`;
+    const sentence = '- `RoaringBitmap` imports from `@cloudbitmaps/roaring/bitmap`.';
+    expect(retiredNames(unreleasedSection(doc(sentence, '- a thing')), subpath)).toHaveLength(1);
+    expect(retiredNames(unreleasedSection(doc('- a thing', sentence)), subpath)).toEqual([]);
+    expect(
+      retiredNames(unreleasedSection(doc('- the `roaring/bitmap` entry', '')), subpath),
+    ).toHaveLength(1);
+    expect(
+      retiredNames(unreleasedSection(doc('- see `ts-roaring/bitmap.ts`', '')), subpath),
+    ).toEqual([]);
+    const entry = '- The `./bitmap` entry loads no store and imports no Node builtin.';
+    expect(retiredNames(unreleasedSection(doc(entry, '- a thing')), subpath)).toHaveLength(1);
+    expect(retiredNames(unreleasedSection(doc('- a thing', entry)), subpath)).toEqual([]);
+    expect(retiredNames(unreleasedSection(doc('- `from "./bitmap"`', '')), subpath)).toHaveLength(
+      1,
+    );
+    for (const quiet of [
+      '../bitmap',
+      './ts-roaring/bitmap',
+      'ts-roaring/bitmap.ts',
+      './bitmaps',
+      'x./bitmap',
+    ]) {
+      expect(retiredNames(unreleasedSection(doc(`- see \`${quiet}\``, '')), subpath)).toEqual([]);
+    }
+    expect(unreleasedSection('no heading here')).toBe('');
+  });
+
   it('reads the code, so the check below cannot pass vacuously', () => {
     const read = codeFiles();
     for (const file of [
@@ -790,7 +871,9 @@ describe('a removed export is named nowhere a reader looks', () => {
     expect(read).not.toContain(SELF);
   });
 
-  it('no code names one that has no use left in code, comments included', () => {
+  // Budget 8 s on both tests of this name (the default is 5 s): the one of them over half of its budget took 2.6 s on the CI
+  // runner in a full run. Rule: the slowest measured time times three, rounded up to the next whole second.
+  it('no code names one that has no use left in code, comments included', { timeout: 8000 }, () => {
     expect(
       offenders(
         codeFiles(),
@@ -805,6 +888,15 @@ describe('a removed export is named nowhere a reader looks', () => {
     expect(retiredNames('if (r.becameCurrent) publish();')).toHaveLength(1);
     expect(retiredNames('myBulkLoadResultShape and becameCurrentGen')).toEqual([]);
     expect(retiredNames('`store.load()` returns a `LoadResult`')).toEqual([]);
+    expect(
+      retiredNames('import { RoaringBitmap } from "@cloudbitmaps/roaring/bitmap";'),
+    ).toHaveLength(1);
+    expect(retiredNames('the `roaring/bitmap` entry loads no store')).toHaveLength(1);
+    expect(retiredNames('`@cloudbitmaps/roaring/dist/bitmap.js`')).toHaveLength(1);
+    expect(retiredNames('see `ts-roaring/bitmap.ts` and `@cloudbitmaps/roaring/bitmapx`')).toEqual(
+      [],
+    );
+    expect(retiredNames('import { RoaringBitmap } from "@cloudbitmaps/roaring";')).toEqual([]);
     expect(retiredNames('new RetryingStorageDriver(inner, opts)')).toHaveLength(1);
     expect(retiredNames('wrap it in `RetryingRegistryDriver`')).toHaveLength(1);
     expect(
@@ -835,7 +927,7 @@ describe('a name the flavor stopped exporting stays off it', () => {
       'CombineOptions',
       'SegmentRef',
       'errorKind',
-      'deserializePortable',
+      'RoaringBitmap',
     ]) {
       expect(names.has(kept), kept).toBe(true);
     }
@@ -939,7 +1031,8 @@ describe('a name the flavor stopped exporting stays off it', () => {
     ).toEqual([]);
   });
 
-  it('no code names one that has no use left in code, comments included', () => {
+  // Budget 8 s by the same rule and measurement as the test of this name above.
+  it('no code names one that has no use left in code, comments included', { timeout: 8000 }, () => {
     expect(
       offenders(
         codeFiles(),
@@ -1065,5 +1158,155 @@ describe("the flavor's and driver-kit's hover docs name only what a reader can i
         '({@link https://www.rfc-editor.org/rfc/rfc5116 | RFC 5116}, {@link http://x.test}) and {@link DEFAULT_RETRY_POLICY}',
       ),
     ).toEqual(['DEFAULT_RETRY_POLICY']);
+  });
+});
+
+/**
+ * The names of the bitmap API this release replaced (`deserializePortable`, the `ReadonlyBitmap` type, and the
+ * `@cloudbitmaps/roaring/bitmap` subpath that never shipped) are named in two places only: the changelog's Breaking
+ * entry, which announces the removal, and the released sections of the changelog, which are history. Nowhere else a
+ * reader looks: not a page of the site (`site/**` markup and the `llms*.txt` files), not the README, `docs/**` or a
+ * package README, and not a comment or line of `packages/*` source, where a doc comment reaches a reader on hover and
+ * ships in the published `.d.ts`.
+ *
+ * The page half is also held by the lists above, which read every page; this section adds the halves they leave out
+ * (the source of the packages, and the `[Unreleased]` entries other than the Breaking one) and proves the page
+ * reading reaches the site's two kinds of file, so no page falls out of it unseen.
+ */
+const REPLACED_BITMAP_API: ReadonlyArray<{ name: string }> = [
+  { name: 'deserializePortable' },
+  { name: 'ReadonlyBitmap' },
+  // The subpath's full and shorthand spellings. The bare `./bitmap` is not here: the package's own sources import
+  // a sibling file of that name.
+  ...RETIRED.filter((r) => r.name.endsWith('/(?:dist/)?bitmap')),
+];
+
+/**
+ * The `[Unreleased]` section of a changelog without its `### Breaking` subsection: its lines kept at their numbers
+ * and every other line blank. What the section announces under Breaking is allowed to name what it removed.
+ */
+export function unreleasedOutsideBreaking(text: string): string {
+  const lines = unreleasedSection(text).split('\n');
+  let inBreaking = false;
+  return lines
+    .map((l) => {
+      if (/^### /.test(l)) inBreaking = /^### Breaking\b/.test(l);
+      return inBreaking ? '' : l;
+    })
+    .join('\n');
+}
+
+/** The source files of every package: what a hover shows and a `.d.ts` carries comes from here. */
+const packageSources = (root: string = ROOT): string[] => {
+  const out: string[] = [];
+  const packagesDir = join(root, 'packages');
+  if (!existsSync(packagesDir)) return out;
+  for (const pkg of readdirSync(packagesDir)) {
+    const src = join('packages', pkg, 'src');
+    if (existsSync(join(root, src))) {
+      out.push(...files(CODE_EXTS, join(root, src)).map((f) => join(src, f)));
+    }
+  }
+  return out.sort();
+};
+
+/** `file:line names X` for each replaced name in the given files under `root`. */
+function replacedNamesIn(root: string, paths: readonly string[]): string[] {
+  return paths.flatMap((path) =>
+    retiredNames(readFileSync(join(root, path), 'utf8'), REPLACED_BITMAP_API).map(
+      (f) => `${path}:${f.line} names ${f.name.startsWith('(?:') ? 'the subpath' : f.name}`,
+    ),
+  );
+}
+
+describe('the replaced bitmap API is named only in the changelog', () => {
+  it('reads the site, the READMEs, the docs and the packages, so the checks below cannot pass vacuously', () => {
+    const read = pages();
+    for (const page of [
+      'README.md',
+      join('site', 'llms.txt'),
+      join('site', 'flavors', 'roaring.html'),
+      join('docs', 'guide', 'roaring-codec.md'),
+      join('packages', 'roaring', 'README.md'),
+    ]) {
+      expect(existsSync(join(ROOT, page)), page).toBe(true);
+      expect(read, page).toContain(page);
+    }
+    const sources = packageSources();
+    for (const file of [
+      join('packages', 'roaring', 'src', 'bitmap.ts'),
+      join('packages', 'core', 'src', 'core', 'codec.ts'),
+    ]) {
+      expect(sources, file).toContain(file);
+    }
+  });
+
+  it('no page, README or doc names one', () => {
+    expect(replacedNamesIn(ROOT, pages())).toEqual([]);
+  });
+
+  it('no comment or line of any package source names one', () => {
+    expect(replacedNamesIn(ROOT, packageSources())).toEqual([]);
+  });
+
+  it('the changelog names them only under Breaking in [Unreleased], and in released sections', () => {
+    const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toMatch(/^### Breaking/m);
+    expect(
+      retiredNames(unreleasedOutsideBreaking(changelog), REPLACED_BITMAP_API).map(
+        (f) => `CHANGELOG.md:${f.line} names ${f.name} outside the Breaking entry`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('finds a stale line in a site page, a text page, a README and a package comment, and passes the look-alikes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'replaced-names-'));
+    try {
+      const write = (rel: string, text: string): void => {
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), text);
+      };
+      write(
+        'site/flavors/roaring.html',
+        '<p>import from <code>@cloudbitmaps/roaring/bitmap</code></p>\n',
+      );
+      write('site/llms.txt', 'Use deserializePortable(bytes) to read bytes\n');
+      write('packages/x/README.md', 'a parameter typed ReadonlyBitmap\n');
+      write(
+        'packages/x/src/a.ts',
+        '/** Decodes with `deserializePortable`. */\nexport const a = 1;\n',
+      );
+      write('packages/x/src/b.ts', "import { t } from './bitmap';\n// see ts-roaring/bitmap.ts\n");
+      write(
+        'docs/ok.md',
+        'RoaringBitmap.deserialize(bytes), `ts-roaring/bitmap.ts`, deserializePortableX, MyReadonlyBitmap\n',
+      );
+      expect(replacedNamesIn(dir, files(PAGE_EXTS, dir))).toEqual([
+        'packages/x/README.md:1 names ReadonlyBitmap',
+        'site/flavors/roaring.html:1 names the subpath',
+        'site/llms.txt:1 names deserializePortable',
+      ]);
+      expect(replacedNamesIn(dir, packageSources(dir))).toEqual([
+        'packages/x/src/a.ts:1 names deserializePortable',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads [Unreleased] outside Breaking: a name there fails, under Breaking or in a released section it passes', () => {
+    const doc = (breaking: string, added: string, released: string): string =>
+      `# Changelog\n\n## [Unreleased]\n\n### Breaking\n\n${breaking}\n\n### Added\n\n${added}\n\n` +
+      `## [0.20.0] - 2026-01-01\n\n### Breaking\n\n${released}\n`;
+    const names = (text: string): number =>
+      retiredNames(unreleasedOutsideBreaking(text), REPLACED_BITMAP_API).length;
+    const stale = '- `deserializePortable(bytes)` reads a buffer.';
+    expect(names(doc('- a thing', stale, '- a thing'))).toBe(1);
+    expect(names(doc('- a thing', '- the `ReadonlyBitmap` type', '- a thing'))).toBe(1);
+    expect(names(doc('- a thing', '- from `@cloudbitmaps/roaring/bitmap`', '- a thing'))).toBe(1);
+    expect(names(doc(stale, '- a thing', '- a thing'))).toBe(0);
+    expect(names(doc('- a thing', '- a thing', stale))).toBe(0);
+    expect(names(doc('- a thing', '- `RoaringBitmap.deserialize(bytes)`', '- a thing'))).toBe(0);
+    expect(unreleasedOutsideBreaking('no heading here')).toBe('');
   });
 });

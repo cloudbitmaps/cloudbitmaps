@@ -18,6 +18,10 @@
  *   node bench/calibrate-aws.cjs --suite large [--rehearse | --run]   the large suite (operands of 10^6 to 10^7 ids)
  *                                                            in place of the default one; CR_CALIBRATE_SUITE=large
  *                                                            names it from the environment
+ *   node bench/calibrate-aws.cjs --suite batch [--rehearse | --run]   the batch suite (one refresh-shaped
+ *                                                            materializeMany call), in place of the default one
+ *   node bench/calibrate-aws.cjs --suite multi [--rehearse | --run]   the multi suite (an intersect over 3 to 10
+ *                                                            operands), in place of the default one
  *   bash bench/calibrate-cloudshell.sh                       --run from AWS CloudShell, against the PUBLISHED
  *                                                            packages — the only way latency means anything
  *
@@ -68,15 +72,15 @@ const {
   clientConfigs,
   bucketIsGone,
   uploadIsGone,
-  TEARDOWN_PASSES,
   TEARDOWN_PUTS,
   checkCleanupId,
   evidenceConflict,
   checkWorkload,
   STORE_PREFIX,
   foreignKeys,
-  MAX_LISTING_PAGES,
   leftoversHint,
+  batchBucketNote,
+  teardownLimits,
 } = require('./lib/calibrate-guards.cjs');
 const { planSpread, spreadIds } = require('./lib/calibrate-spread.cjs');
 const { CODECS, packageFor, bundledSources } = require('./lib/codec-engine.cjs');
@@ -84,6 +88,8 @@ const {
   LARGE_STAGES,
   LARGE_SIZES,
   planLargeLayout,
+  checkCountVerbs,
+  hasCountVerbs,
   projectLarge,
   expectedLarge,
   resolveLargeKnobs,
@@ -92,6 +98,7 @@ const {
   constantsIn,
   checkEngineConstants,
   refuseDefaultKnobs,
+  DEFAULT_SUITE_KNOBS,
   checkLargeWorkload,
   checkResources,
   resolveFloors,
@@ -99,10 +106,45 @@ const {
 } = require('./lib/calibrate-large-stages.cjs');
 const { countSize } = require('./lib/large-counts.cjs');
 const { runLargeSuite, projectionLines } = require('./lib/calibrate-large.cjs');
+const {
+  BATCH_STAGES,
+  BATCH_SHAPES,
+  BATCH_MAX_VERSIONS,
+  resolveBatchKnobs,
+  callSettings,
+  refuseBatchKnobs,
+  LARGE_SUITE_KNOBS,
+  refuseOtherSuiteKnobs,
+  checkBatchWorkload,
+  checkMaterializeMany,
+  BATCH_MIN_MEMORY_MB,
+  projectBatch,
+  expectedBatch,
+} = require('./lib/calibrate-batch-stages.cjs');
+const { countBatch } = require('./lib/batch-counts.cjs');
+const {
+  runBatchSuite,
+  projectionLines: batchProjectionLines,
+} = require('./lib/calibrate-batch.cjs');
+const { countMulti } = require('./lib/multi-counts.cjs');
+const {
+  MULTI_STAGES,
+  MULTI_POOLS,
+  resolveMultiKnobs,
+  refuseMultiKnobs,
+  refuseOtherKnobsUnderMulti,
+  projectMulti,
+  expectedMulti,
+} = require('./lib/calibrate-multi-stages.cjs');
+const {
+  runMultiSuite,
+  projectionLines: multiProjectionLines,
+} = require('./lib/calibrate-multi.cjs');
 const { resourcesNow, installedSources } = require('./lib/calibrate-large-resources.cjs');
 const {
   coldIntersectIds,
   coldAndNotIds,
+  coldAndNotCountIds,
   collectsByName,
   readsRowAfterCollect,
 } = require('./lib/range-counts.cjs');
@@ -119,6 +161,9 @@ const {
 } = require('./lib/calibrate-samples.cjs');
 const {
   STAGES: DEFAULT_STAGES,
+  COUNT_CALLS,
+  checkCountedAndNot,
+  checkEngineAndNotCount,
   parseSweep,
   coldIntersectGets,
   modelRounds,
@@ -132,6 +177,7 @@ const {
 } = require('./lib/calibrate-stages.cjs');
 const {
   interruptGate,
+  ceilingGate,
   failureOf,
   stopThenTearDown,
   exitCodeAfterSignal,
@@ -202,7 +248,16 @@ if (CODEC !== '' && !CODECS.includes(CODEC)) {
 /** A package's exports: the installed published one, or, with a codec named, the same package from the bundle. */
 const packageOf = (name) => packageFor(name, ROOT);
 /** The stages this suite runs: the projection, the run's end-of-run check and the harness's own refusal read this list. */
-const STAGES = SUITE === 'large' ? LARGE_STAGES : DEFAULT_STAGES;
+const STAGES =
+  SUITE === 'large'
+    ? LARGE_STAGES
+    : SUITE === 'batch'
+      ? BATCH_STAGES
+      : SUITE === 'multi'
+        ? MULTI_STAGES
+        : DEFAULT_STAGES;
+/** What teardown may do: the batch suite's destinations are far more versions than a bucket of the other suites holds. */
+const TEARDOWN = teardownLimits(SUITE === 'batch' ? BATCH_MAX_VERSIONS : 0);
 
 // ---- the workload ----------------------------------------------------------------------------------------------
 // Every size is overridable so a run can be made smaller; an explicit 0 really means 0.
@@ -302,7 +357,7 @@ function largePartsBound() {
  * What each stage loads and reads, from the layouts: the one input both the projection and the stages' own
  * expectations are computed from.
  */
-function planWorkload({ layout, spread, sweep, ranges }) {
+function planWorkload({ layout, spread, sweep, ranges, countVerbs }) {
   const sharedChunks = layout.sharedChunks;
   return {
     loads: { segments: SEGMENTS, largeSegments: LARGE, partsBound: largePartsBound() },
@@ -331,6 +386,14 @@ function planWorkload({ layout, spread, sweep, ranges }) {
       sharedChunks,
       ranges: ranges.andNot,
     },
+    // The same operands counted with `andNotCount`, at most as many calls as the stream's (3 against its 10): none on a release without the verb.
+    counts: {
+      calls: countVerbs ? Math.min(ANDNOT_CALLS, COUNT_CALLS) : 0,
+      excludes: ANDNOT_EXCLUDES,
+      includeChunks: layout.chunksPerSegment,
+      sharedChunks,
+      ranges: ranges.andNotCount,
+    },
     // One segment loaded repeatedly at a `keep` that makes the loads collect by name (the stage says why).
     steadyLoad: { loads: STEADY_LOADS, keep: STEADY_KEEP },
     retryBound: RETRY_BOUND,
@@ -348,7 +411,7 @@ function planWorkload({ layout, spread, sweep, ranges }) {
  * backend on the same ids (`bench/lib/range-counts.cjs`) before anything is created: what the exact counts the stages are
  * held to expect of a real object store. Nothing is requested of a cloud; the ids are built and read in memory.
  */
-async function rehearseRanges({ layout, spread, sweepLayouts }) {
+async function rehearseRanges({ layout, spread, sweepLayouts, countVerbs }) {
   const pairRanges = async (idsOf) => (await coldIntersectIds(idsOf(0), idsOf(1))).rangesPerOperand;
   const intersect = READS === 0 ? 0 : await pairRanges((i) => layoutIds(layout, i));
   const spreadRanges =
@@ -356,14 +419,19 @@ async function rehearseRanges({ layout, spread, sweepLayouts }) {
   const sweep = [];
   for (const L of sweepLayouts) sweep.push(await pairRanges((i) => layoutIds(L, i)));
   let andNot = 0;
+  let andNotCount = 0;
   if (ANDNOT_CALLS > 0) {
-    const counted = await coldAndNotIds(
-      layoutIds(layout, 0),
-      Array.from({ length: ANDNOT_EXCLUDES }, (_, i) => layoutIds(layout, i + 1)),
-    );
-    andNot = counted.getRange;
+    const excludes = () =>
+      Array.from({ length: ANDNOT_EXCLUDES }, (_, i) => layoutIds(layout, i + 1));
+    andNot = (await coldAndNotIds(layoutIds(layout, 0), excludes())).getRange;
+    if (countVerbs) {
+      const counted = await coldAndNotCountIds(layoutIds(layout, 0), excludes());
+      // A count must see the ids the stream does: the stage is exact on them.
+      checkEngineAndNotCount(counted.ids, layout.priv);
+      andNotCount = counted.getRange;
+    }
   }
-  return { intersect, spread: spreadRanges, sweep, andNot };
+  return { intersect, spread: spreadRanges, sweep, andNot, andNotCount };
 }
 
 /**
@@ -442,12 +510,23 @@ async function main() {
   // refusal holds on a checkout that has not been built and costs nothing to test.
   let sweep = [];
   let largeKnobs = null;
+  let batchKnobs = null;
+  let multiKnobs = null;
   try {
     // A cleanup loads nothing, so no workload setting can refuse it.
+    if (MODE !== 'cleanup' && SUITE !== 'batch') refuseBatchKnobs(process.env, SUITE);
+    if (MODE !== 'cleanup' && SUITE !== 'multi') refuseMultiKnobs(process.env, SUITE);
     if (MODE !== 'cleanup' && SUITE === 'large') {
       refuseDefaultKnobs(process.env);
       largeKnobs = resolveLargeKnobs(process.env);
       checkLargeWorkload({ sizes: LARGE_SIZES.length, intos: largeKnobs.intos });
+    } else if (MODE !== 'cleanup' && SUITE === 'multi') {
+      refuseOtherKnobsUnderMulti(process.env, [...DEFAULT_SUITE_KNOBS, ...LARGE_SUITE_KNOBS]);
+      multiKnobs = resolveMultiKnobs(process.env);
+    } else if (MODE !== 'cleanup' && SUITE === 'batch') {
+      refuseOtherSuiteKnobs(process.env, DEFAULT_SUITE_KNOBS);
+      batchKnobs = resolveBatchKnobs(process.env);
+      checkBatchWorkload(batchKnobs);
     } else if (MODE !== 'cleanup') {
       sweep = parseSweep(process.env.CR_CALIBRATE_SWEEP);
       checkWorkload({
@@ -560,29 +639,41 @@ async function main() {
   // once, and refuse to start below the floor it names, before the library is imported or anything is created. These
   // come after the refusals made from the inputs alone, which hold on a checkout that has not been built.
   let resourcesSeen = null;
-  if (SUITE === 'large' && (MODE === 'rehearse' || MODE === 'run')) {
+  if (SUITE !== 'default' && (MODE === 'rehearse' || MODE === 'run')) {
     const now = resourcesNow();
     log(`resources: ${now.line}`);
     resourcesSeen = now.have;
     try {
-      checkResources(now.have, resolveFloors(process.env));
+      checkResources(
+        now.have,
+        resolveFloors(process.env),
+        SUITE === 'batch'
+          ? { suite: 'batch', memoryMB: BATCH_MIN_MEMORY_MB }
+          : SUITE === 'multi'
+            ? { suite: 'multi' }
+            : undefined,
+      );
     } catch (err) {
       refuse(`${redact(err.message)}. Nothing was created.`);
     }
     // Its bound rests on the engine's coalescing constants and the driver's part size, copied here: the engine the
     // stores come from is asked (the installed packages, or the bundle a codec was named for), and a run against
-    // others is refused.
-    try {
-      const sources = bundledSources(ROOT) ?? installedSources(ROOT);
-      checkEngineConstants(constantsIn(sources.core, sources.s3));
-    } catch (err) {
-      refuse(`${redact(err.message)}. Nothing was created.`);
+    // others is refused. The batch suite's bound is the counted requests, which rest on no such constant. The multi suite's
+    // read bound rests on the same range cap.
+    if (SUITE === 'large' || SUITE === 'multi') {
+      try {
+        const sources = bundledSources(ROOT) ?? installedSources(ROOT);
+        checkEngineConstants(constantsIn(sources.core, sources.s3), SUITE);
+      } catch (err) {
+        refuse(`${redact(err.message)}. Nothing was created.`);
+      }
     }
   }
 
   // A cleanup needs neither the library nor a projection, so it also runs on a checkout that has not been built.
   let pricing;
   let packageVersion;
+  let countVerbs = false;
   // Whether the installed engine's load reads the row after its collection's last delete, asked in memory: it picks the
   // table the steady loads are held to, and is recorded with the evidence so the figures read it against the same one.
   let readsAfterCollect;
@@ -603,6 +694,35 @@ async function main() {
     packageVersion = measuredVersion(ROOT);
     sdk = measuredSdk(ROOT);
     pricing = AWS_US_EAST_1_ONDEMAND;
+    // The large suite's count stage calls the count verbs, which the first release to have them is 0.26.0: ask before
+    // anything is created, and before the engine is asked to count them.
+    if (SUITE === 'large') {
+      try {
+        checkCountVerbs(packageVersion);
+      } catch (err) {
+        refuse(err.message);
+      }
+    }
+    // The multi suite's count stage calls `intersectCount`, which the same release first has.
+    if (SUITE === 'multi') {
+      try {
+        checkCountVerbs(packageVersion, 'multiCount');
+      } catch (err) {
+        refuse(err.message);
+      }
+    }
+    // The batch suite measures `materializeMany`, which the first release to have is 0.18.0: ask before anything is
+    // created, and before the engine is asked to count it.
+    if (SUITE === 'batch') {
+      try {
+        checkMaterializeMany(packageVersion);
+      } catch (err) {
+        refuse(err.message);
+      }
+    }
+    // The default suite's count stage runs where the verb exists, and runs no call on an older release: the plan
+    // holds none and the stage records `runs: 0` with no requests expected, which the figures gate holds a run to.
+    countVerbs = hasCountVerbs(packageVersion);
     // The steady-load stage is held to what the engine does at `keep` 12 from 0.17.0 on, which collects by name. An
     // engine that does not would fail the run's evidence after it had spent the bill, so ask it first, in memory.
     if (
@@ -618,7 +738,65 @@ async function main() {
     if (SUITE === 'default' && MODE !== 'project') {
       readsAfterCollect = await readsRowAfterCollect(await packageOf('roaring'), STEADY_KEEP);
     }
-    if (SUITE === 'large') {
+    if (SUITE === 'multi') {
+      // The operand sets counted over the in-memory backend before anything is created: the bound needs the objects' sizes and
+      // a run is held to the counts.
+      log(
+        `counting the ${Object.keys(MULTI_POOLS).length} operand sets in memory: a few seconds on a laptop, longer on fewer CPUs`,
+      );
+      const counts = await countMulti({ engine: await packageOf('roaring') });
+      plan = {
+        suite: 'multi',
+        reads: multiKnobs.reads,
+        pools: counts.pools,
+        shapes: counts.shapes,
+        retryBound: RETRY_BOUND,
+        discards: { perRun: DISCARDS_PER_RUN, perStage: DISCARDS_PER_STAGE },
+        fixedGets: 1 + RTT_SAMPLES,
+        fixedPuts: 1 /* CreateBucket */ + TEARDOWN_PUTS,
+      };
+      const bound = projectMulti(plan);
+      ops = bound.total;
+      stageBounds = bound.stages;
+      discardBound = bound.discards;
+      costliestSample = bound.costliestSample;
+      priced = priceTally({ put: ops.put, get: ops.get }, pricing);
+    } else if (SUITE === 'batch') {
+      // The shape counted over the in-memory backend before anything is created: the bound needs the objects' sizes and
+      // the requests of a call, and a run is held to them.
+      const shape = BATCH_SHAPES[batchKnobs.shape];
+      log(
+        `counting the ${batchKnobs.shape} shape in memory (${shape.operands} operands, ${shape.outputs} outputs): tens of seconds to a few minutes`,
+      );
+      // The call's options are the run's: the in-memory count is of the same call, since the grouping depends on them.
+      const call = callSettings(batchKnobs);
+      const counts = await countBatch({
+        shape: batchKnobs.shape,
+        engine: await packageOf('roaring'),
+        call,
+      });
+      plan = {
+        suite: 'batch',
+        shape: batchKnobs.shape,
+        operands: shape.operands,
+        outputs: shape.outputs,
+        idsPerOperand: shape.idsPerOperand,
+        samples: batchKnobs.samples,
+        call,
+        counts,
+        operandBytes: counts.operandBytes,
+        retryBound: RETRY_BOUND,
+        discards: { perRun: DISCARDS_PER_RUN, perStage: DISCARDS_PER_STAGE },
+        fixedGets: 1 + RTT_SAMPLES,
+        fixedPuts: 1 /* CreateBucket */ + TEARDOWN.puts,
+      };
+      const bound = projectBatch(plan);
+      ops = bound.total;
+      stageBounds = bound.stages;
+      discardBound = bound.discards;
+      costliestSample = bound.costliestSample;
+      priced = priceTally({ put: ops.put, get: ops.get }, pricing);
+    } else if (SUITE === 'large') {
       // The layouts, and what the engine does on them, counted in memory before anything is created: the bound needs the
       // objects' sizes and a run is held to the counts.
       largeSizes = [];
@@ -679,9 +857,9 @@ async function main() {
       // The projection is an upper bound that asks for no count, so it reads the engine for none; a run's exact expectations do.
       const ranges =
         MODE === 'project'
-          ? { intersect: 0, spread: 0, sweep: sweepLayouts.map(() => 0), andNot: 0 }
-          : await rehearseRanges({ layout, spread, sweepLayouts });
-      plan = planWorkload({ layout, spread, sweep, ranges });
+          ? { intersect: 0, spread: 0, sweep: sweepLayouts.map(() => 0), andNot: 0, andNotCount: 0 }
+          : await rehearseRanges({ layout, spread, sweepLayouts, countVerbs });
+      plan = planWorkload({ layout, spread, sweep, ranges, countVerbs });
       ({
         ops,
         stages: stageBounds,
@@ -694,6 +872,42 @@ async function main() {
 
   if (MODE === 'project') {
     log('PROJECTION ONLY — nothing created, no credentials read.\n');
+    if (SUITE === 'multi') {
+      for (const line of multiProjectionLines({
+        plan,
+        bounds: stageBounds,
+        expected: expectedMulti(plan),
+        discardBound,
+        costliestSample,
+        ops,
+        price: (t) => priceTally(t, pricing).totalUSD,
+      })) {
+        console.log(line);
+      }
+      console.log(
+        '\n  --rehearse   the workload against MinIO, free — the money guards do not run',
+      );
+      console.log('  --run        the real thing (needs region + ceiling + confirmation)');
+      return 0;
+    }
+    if (SUITE === 'batch') {
+      for (const line of batchProjectionLines({
+        plan,
+        bounds: stageBounds,
+        expected: expectedBatch(plan),
+        discardBound,
+        costliestSample,
+        ops,
+        price: (t) => priceTally(t, pricing).totalUSD,
+      })) {
+        console.log(line);
+      }
+      console.log(
+        '\n  --rehearse   the workload against MinIO, free — the money guards do not run',
+      );
+      console.log('  --run        the real thing (needs region + ceiling + confirmation)');
+      return 0;
+    }
     if (SUITE === 'large') {
       for (const line of projectionLines({
         plan,
@@ -730,6 +944,9 @@ async function main() {
       warm: `${READS} repeats of the calibration pairs from memory, asserted at 0 GET`,
       pointReads: `count() cold and warm on ${POINT_SEGMENTS} segments, then has() on every shared chunk: open segment, warm, first read`,
       andNot: `${ANDNOT_CALLS} calls, one segment against ${ANDNOT_EXCLUDES}`,
+      counts: countVerbs
+        ? `${plan.counts.calls} andNotCount calls, the same segment against the same ${ANDNOT_EXCLUDES}`
+        : 'none: this release has no count verbs',
       steadyLoad: `${STEADY_LOADS} loads of one segment at keep ${STEADY_KEEP}: warm-up, by name, one listing`,
     };
     for (const name of STAGES) {
@@ -755,11 +972,13 @@ async function main() {
   }
 
   if (MODE === 'run') {
-    // The projection is an upper bound, so refusing here means the run genuinely cannot fit the ceiling.
+    // The projection is an upper bound for the default and large suites, so refusing here means the run genuinely cannot fit
+    // the ceiling. The batch suite's is an estimate (its call's grouping and a driver's resends are not bounded), so refusing
+    // here means the estimate does not fit; a run whose call makes more than estimated is stopped by the ceiling itself.
     if (breached(priced.totalUSD, ceiling)) {
       refuse(
         `projected $${priced.totalUSD.toFixed(6)} meets or exceeds the $${ceiling} ceiling — ` +
-          'nothing was created. Raise CR_CALIBRATE_MAX_USD or shrink the workload.',
+          'nothing was created. Raise CR_CALIBRATE_MAX_USD, shrink the workload or, for the batch suite, change CR_CALIBRATE_BATCH_PUBLISH_CONCURRENCY (the groups and so the requests depend on it).',
       );
     }
   }
@@ -795,6 +1014,12 @@ async function main() {
   meter(admin, tally);
 
   const bucket = `cloudbitmaps-calib-${runId}`;
+  // A cleanup told no suite cannot know a bucket is the batch suite's, whose versions pass its default limits; so what it
+  // refuses or leaves says which command reaches them.
+  const batchNote =
+    MODE === 'cleanup'
+      ? batchBucketNote({ suite: SUITE, runId, maxVersions: BATCH_MAX_VERSIONS })
+      : '';
 
   /**
    * Teardown, memoised: one promise awaited by every exit path — the `finally`, the signal handler, and the
@@ -816,14 +1041,14 @@ async function main() {
           VersionId: o.VersionId,
         }));
       // Every page of a listing, from its first. A bucket this harness made fits one page, so the rest are read only
-      // for a bucket it did not make, and no more than MAX_LISTING_PAGES of them.
+      // for a bucket it did not make, and no more than TEARDOWN.pages of them.
       const allPages = async (first, list, after) => {
         const pages = [first];
         while (pages[pages.length - 1].IsTruncated) {
-          if (pages.length === MAX_LISTING_PAGES) {
+          if (pages.length === TEARDOWN.pages) {
             throw new Error(
-              `its listing runs past ${MAX_LISTING_PAGES} pages, which no bucket this harness made does — ` +
-                'refusing to touch anything in it; inspect it by hand',
+              `its listing runs past ${TEARDOWN.pages} pages, which no bucket this harness made does — ` +
+                `refusing to touch anything in it; inspect it by hand${batchNote}`,
             );
           }
           pages.push(await list(after(pages[pages.length - 1])));
@@ -887,9 +1112,9 @@ async function main() {
           if (objects.length === 0) break;
           // Anything written since the first listing is held to the same rule.
           refuseForeign(objects.map((o) => o.Key));
-          if (pass === TEARDOWN_PASSES) {
+          if (pass === TEARDOWN.passes) {
             throw new Error(
-              `${objects.length}${listing.IsTruncated ? '+' : ''} object versions still listed after ${pass} delete passes`,
+              `${objects.length}${listing.IsTruncated ? '+' : ''} object versions still listed after ${pass} delete passes${batchNote}`,
             );
           }
           // NOT spread into a plain object: a command carries `resolveMiddleware` on its prototype.
@@ -915,7 +1140,10 @@ async function main() {
       if (leftovers.length > 0) {
         console.error('calibrate: LEFTOVERS — these still exist and may cost money:');
         for (const l of leftovers) console.error(`  ${l}`);
-        console.error(leftoversHint({ notOurs, rehearse: REHEARSE, runId }));
+        console.error(
+          leftoversHint({ notOurs, rehearse: REHEARSE, runId, suite: SUITE }) +
+            (notOurs ? '' : batchNote),
+        );
         process.exitCode = 1;
       }
       return leftovers;
@@ -955,7 +1183,7 @@ async function main() {
     if (MODE === 'run') {
       // A human check that works even without a pin. Confirm the last four digits are the account you meant.
       log(
-        `projected $${priced.totalUSD.toFixed(6)} (an upper bound) against the $${ceiling} ceiling`,
+        `projected $${priced.totalUSD.toFixed(6)} (${SUITE === 'batch' ? 'an estimate; the ceiling stops the run' : 'an upper bound'}) against the $${ceiling} ceiling`,
       );
       log('Ctrl-C within 10 s to abort — nothing has been created yet.');
       await sleep(10_000);
@@ -1015,36 +1243,59 @@ async function main() {
     },
     pricing: pricing.name,
     // The large suite says which suite it is; the default suite's evidence has no such field.
-    ...(SUITE === 'large' ? { suite: SUITE, resources: resourcesSeen } : {}),
+    ...(SUITE !== 'default' ? { suite: SUITE, resources: resourcesSeen } : {}),
     workload:
-      SUITE === 'large'
+      SUITE === 'multi'
         ? {
-            // What each size is, and the requests the engine made of it in memory, which the run is held to.
+            // What each operand set and shape is, and the requests the engine made of it in memory, which the run is held to.
             reads: plan.reads,
-            intos: plan.intos,
-            sizes: largeSizes.map((s) => ({
-              idsPerSegment: s.n,
-              stride: s.layout.stride,
-              chunksPerSegment: s.chunksPerSegment,
-              sharedChunks: s.sharedChunks,
-              operandBytes: s.operandBytes,
-              rangeCap: rangeCap(Math.max(...s.operandBytes)),
-              counts: s.counts,
-            })),
-            expected: expectedLarge(plan),
+            pools: plan.pools,
+            shapes: plan.shapes,
+            expected: expectedMulti(plan),
           }
-        : {
-            segments: SEGMENTS,
-            idsPerSegment: IDS,
-            chunksPerSegment: layout.chunksPerSegment,
-            sharedChunks: layout.sharedChunks,
-            largeSegments: LARGE,
-            largeChunks: LARGE_CHUNKS,
-            largeIdsPerSegment: LARGE_CHUNKS * LARGE_IDS_PER_CHUNK,
-            coldIntersects: READS,
-            // Everything every stage loads and reads, as the projection was computed from it.
-            plan,
-          },
+        : SUITE === 'batch'
+          ? {
+              // What the shape is, and the requests the engine made of it in memory, which the run is held to.
+              shape: plan.shape,
+              operands: plan.operands,
+              outputs: plan.outputs,
+              idsPerOperand: plan.idsPerOperand,
+              samples: plan.samples,
+              // The options the call was made with (`null`: not passed, the library's default), which the grouping, and so the
+              // requests counted below, depend on.
+              ...plan.call,
+              operandBytes: plan.operandBytes,
+              counts: plan.counts,
+              expected: expectedBatch(plan),
+            }
+          : SUITE === 'large'
+            ? {
+                // What each size is, and the requests the engine made of it in memory, which the run is held to.
+                reads: plan.reads,
+                intos: plan.intos,
+                sizes: largeSizes.map((s) => ({
+                  idsPerSegment: s.n,
+                  stride: s.layout.stride,
+                  chunksPerSegment: s.chunksPerSegment,
+                  sharedChunks: s.sharedChunks,
+                  operandBytes: s.operandBytes,
+                  rangeCap: rangeCap(Math.max(...s.operandBytes)),
+                  counts: s.counts,
+                })),
+                expected: expectedLarge(plan),
+              }
+            : {
+                segments: SEGMENTS,
+                idsPerSegment: IDS,
+                chunksPerSegment: layout.chunksPerSegment,
+                sharedChunks: layout.sharedChunks,
+                largeSegments: LARGE,
+                largeChunks: LARGE_CHUNKS,
+                largeIdsPerSegment: LARGE_CHUNKS * LARGE_IDS_PER_CHUNK,
+                coldIntersects: READS,
+                // Everything every stage loads and reads, as the projection was computed from it.
+                plan,
+              },
     projected: ops,
     projectedStages: stageBounds,
     // What the samples a run may discard can cost, beside the stages' bounds: each at the costliest sample's bound.
@@ -1127,8 +1378,9 @@ async function main() {
       ...(discards.unfinished === null ? {} : { unfinished: discards.unfinished }),
     };
     if (over.length > 0) {
-      // The projection is only a ceiling if the run cannot exceed it. It just did, so the next change is to the
-      // projection — before this harness is trusted with another pre-flight check.
+      // The projection is only a bound if the run cannot exceed it. It just did, so the next change is to the
+      // projection — before this harness is trusted with another pre-flight check. (The batch suite's is an estimate:
+      // what stops its spend is the ceiling, checked before every send.)
       results.projectionExceeded = over;
       console.error(`calibrate: PROJECTION EXCEEDED — ${over.join('; ')}`);
       process.exitCode = 1;
@@ -1153,6 +1405,7 @@ async function main() {
     wholeN: tally.reads.whole.n,
     wholeBytes: tally.reads.whole.bytes,
     requestMs: tally.requestMs,
+    noObject: tally.noObject,
     free: tally.free,
     commands: { ...tally.byCommand },
   });
@@ -1176,6 +1429,10 @@ async function main() {
     if (breached(spent, ceiling))
       throw new Error(`spend ceiling breached mid-run: $${spent.toFixed(6)} >= $${ceiling}`);
   };
+  // The batch suite's one call makes more requests than any other stage's, and what it makes depends on the grouping the
+  // engine chose and on the driver's own resends of throttled writes, which no projection bounds. So its client is held to
+  // the ceiling on every send: a run that reaches it stops inside the call, and tears down.
+  if (SUITE === 'batch') ceilingGate(client, checkCeiling);
 
   // Every timed sample runs through this ledger: one that meets a transient fault is discarded whole, its requests
   // recorded beside its stage, and run again from the start (on a fresh store, or a point read on its store put back
@@ -1301,12 +1558,15 @@ async function main() {
     // make and what the projection allows. `setup` is what a stage loads for itself, kept apart from what it times.
     // `discarded` is every sample it discarded after a transient fault: those requests are in `requests`, since they
     // were billed, and out of what the stage is held to, which is what its kept samples made (`keptRequests`).
-    const expectedByStage = SUITE === 'large' ? {} : expectedReads(plan);
+    const expectedByStage = SUITE !== 'default' ? {} : expectedReads(plan);
     // The large suite's exact requests, PUT-class as well as GET-class: each of its stages is held to both.
-    const expectedLargeByStage = SUITE === 'large' ? expectedLarge(plan) : {};
+    const expectedLargeByStage =
+      SUITE === 'large' ? expectedLarge(plan) : SUITE === 'batch' ? expectedBatch(plan) : {};
+    // The multi suite's are the same two classes, held by the same function: an empty table above, filled here.
+    if (SUITE === 'multi') Object.assign(expectedLargeByStage, expectedMulti(plan));
     const stage = async (name, { setup, run }) => {
       // The large suite runs its own stages (`runLargeSuite`); the default suite's are laid out below it, and are not run.
-      if (SUITE === 'large' && DEFAULT_STAGES.includes(name)) return undefined;
+      if (SUITE !== 'default' && DEFAULT_STAGES.includes(name)) return undefined;
       if (!STAGES.includes(name)) throw new Error(`${name} is not a stage the projection covers`);
       const s0 = snap();
       const prepared = setup === undefined ? undefined : await setup();
@@ -1322,15 +1582,15 @@ async function main() {
       results.phases[name] = record;
       const kept = keptRequests(record);
       const expected =
-        SUITE === 'large'
+        SUITE !== 'default'
           ? expectedLargeByStage[name]?.get
           : name === 'load'
             ? phase.expected?.get
             : expectedByStage[name];
       const expectedPut = expectedLargeByStage[name]?.put;
       if (expectedPut !== undefined) record.expectedPuts = expectedPut;
-      if (SUITE === 'large') {
-        // The large suite's stages are held to both classes by one function, so a mismatch in either is found the same way.
+      if (SUITE !== 'default') {
+        // The large and batch suites' stages are held to both classes by one function, so a mismatch in either is found the same way.
         if (expected !== undefined) record.expectedGets = expected;
         recordCountMisses(results, name, kept, expectedLargeByStage[name], console.error);
       } else if (expected !== undefined) {
@@ -1430,6 +1690,50 @@ async function main() {
 
     if (SUITE === 'large') {
       await runLargeSuite({
+        stage,
+        sample,
+        load,
+        perLoad,
+        summarise,
+        snap,
+        startDepth,
+        depthOf,
+        checkCeiling,
+        msSince,
+        median,
+        spreadOf,
+        timedStore,
+        log,
+        plan,
+        recordMissed: (message) => {
+          (results.expectedMissed ??= []).push(message);
+          console.error(`calibrate: EXPECTED COUNT MISSED — ${message}`);
+        },
+      });
+    }
+
+    if (SUITE === 'multi') {
+      await runMultiSuite({
+        stage,
+        sample,
+        load,
+        perLoad,
+        summarise,
+        snap,
+        startDepth,
+        depthOf,
+        checkCeiling,
+        msSince,
+        median,
+        spreadOf,
+        timedStore,
+        log,
+        plan,
+      });
+    }
+
+    if (SUITE === 'batch') {
+      await runBatchSuite({
         stage,
         sample,
         load,
@@ -2007,6 +2311,67 @@ async function main() {
           chunkReadsPerCall: median(reads.map((r) => r.chunkReads)),
           tailReadsPerCall: median(reads.map((r) => r.tailReads)),
           pointerReadsPerCall: median(reads.map((r) => r.pointerReads)),
+          medianPeakInFlight: median(reads.map((r) => r.peakInFlight)),
+          medianMeanInFlight: median(reads.map((r) => r.meanInFlight)),
+          medianRounds: median(reads.map((r) => r.rounds)),
+          timedStore: TIMED_STORE,
+        };
+      },
+    });
+    // ---- andNot, counted ----------------------------------------------------------------------------------------------
+    // The same operands as the stage above, counted with `andNotCount`: it makes the stream's requests and reads fewer bytes
+    // (the in-memory counts in `bench/lib/range-counts.cjs` give its requests and bytes). It must return the number of ids the stream did.
+    await stage('counts', {
+      run: async () => {
+        if (plan.counts.calls === 0) return { runs: 0 };
+        const include = 'seg-0';
+        const excludes = Array.from({ length: ANDNOT_EXCLUDES }, (_, i) => `seg-${i + 1}`);
+        const reads = [];
+        for (let i = 0; i < plan.counts.calls; i += 1) {
+          const read = await sample('andNotCount call', i, async () => {
+            const store = timedStore();
+            const before = snap();
+            startDepth();
+            const t0 = process.hrtime.bigint();
+            const n = await store
+              .segment(include)
+              .andNotCount(excludes.map((name) => store.segment(name)));
+            const ms = msSince(t0);
+            const after = snap();
+            checkCountedAndNot(n, layout.priv);
+            return {
+              ms,
+              gets: after.get - before.get,
+              chunkReads: after.rangeN - before.rangeN,
+              chunkBytes: after.rangeBytes - before.rangeBytes,
+              tailReads: after.suffixN - before.suffixN,
+              tailBytes: after.suffixBytes - before.suffixBytes,
+              pointerReads: after.wholeN - before.wholeN,
+              pointerBytes: after.wholeBytes - before.wholeBytes,
+              ...depthOf(before, after, ms),
+            };
+          });
+          reads.push(read);
+          checkCeiling();
+        }
+        const ms = reads.map((r) => r.ms);
+        log(
+          `  ${reads.length} andNotCount calls, all exact — p50 ${q(ms, 0.5).toFixed(1)} ms, median ${median(reads.map((r) => r.gets))} GETs`,
+        );
+        return {
+          runs: reads.length,
+          exact: true,
+          excludes: ANDNOT_EXCLUDES,
+          includeChunks: layout.chunksPerSegment,
+          count: layout.priv,
+          ...spreadOf(ms),
+          medianGets: median(reads.map((r) => r.gets)),
+          chunkReadsPerCall: median(reads.map((r) => r.chunkReads)),
+          chunkBytesPerCall: median(reads.map((r) => r.chunkBytes)),
+          tailReadsPerCall: median(reads.map((r) => r.tailReads)),
+          tailBytesPerCall: median(reads.map((r) => r.tailBytes)),
+          pointerReadsPerCall: median(reads.map((r) => r.pointerReads)),
+          pointerBytesPerCall: median(reads.map((r) => r.pointerBytes)),
           medianPeakInFlight: median(reads.map((r) => r.peakInFlight)),
           medianMeanInFlight: median(reads.map((r) => r.meanInFlight)),
           medianRounds: median(reads.map((r) => r.rounds)),

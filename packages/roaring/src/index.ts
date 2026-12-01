@@ -138,7 +138,7 @@ import type {
   MaterializeManyStats,
 } from '@cloudbitmaps/core';
 import { refuseReservedNamespace } from './reserved-namespace';
-import { bitmapAsLoadInput, deserializePortable, flagshipCodec } from './roaring-codec';
+import { bitmapAsLoadInput, flagshipCodec } from './roaring-codec';
 import { SystemClock } from './system-clock';
 import { systemEntropy } from './system-entropy';
 import { OPTION_KEYS, type OptionGroup } from './option-keys';
@@ -299,6 +299,29 @@ const CALL_KEYS = {
     'allowAbsentOperands',
     'exclude',
   ]),
+  intersectCount: keysOf<StreamOptions>()([
+    'after',
+    'through',
+    'concurrency',
+    'budget',
+    'allowAbsentOperands',
+    'exclude',
+  ]),
+  unionCount: keysOf<StreamOptions>()([
+    'after',
+    'through',
+    'concurrency',
+    'budget',
+    'allowAbsentOperands',
+    'exclude',
+  ]),
+  andNotCount: keysOf<ReadOptions>()([
+    'after',
+    'through',
+    'concurrency',
+    'budget',
+    'allowAbsentOperands',
+  ]),
   into: keysOf<CombineOptions>()([
     'after',
     'through',
@@ -386,6 +409,9 @@ const MISPLACED = {
   range: outside(CALL_KEYS.into, CALL_KEYS.range),
   andNot: outside(CALL_KEYS.into, CALL_KEYS.andNot),
   combine: outside(CALL_KEYS.into, CALL_KEYS.combine),
+  intersectCount: outside(CALL_KEYS.into, CALL_KEYS.intersectCount),
+  unionCount: outside(CALL_KEYS.into, CALL_KEYS.unionCount),
+  andNotCount: outside(CALL_KEYS.into, CALL_KEYS.andNotCount),
   andNotInto: outside(CALL_KEYS.into, CALL_KEYS.andNotInto),
   exportSegments: ['codec'],
 } as const;
@@ -506,7 +532,13 @@ export interface CacheOptions {
    * lapses, a read of it fails with the fault, as a cold read does. A refresh that fails with anything else, an access denial or a row that will not parse, is not
    * ridden out: the read that meets it throws that error, and the reader is dropped.
    *
-   * `0` turns this timed refresh off, and so does wiring a bare `IStorageDriver`, which has no registry. That is
+   * **A pinned handle is checked on the same interval.** It never moves to another generation, but at most every
+   * `genTtlMs` (counted on access) its segment's row is read, one read shared by every pin of the segment, and the
+   * pin fails with `NotFoundError` once the segment is destroyed, gone or re-created, or its generation erased or
+   * collected, or recorded by its row as another object, even when its reader and chunks are still cached. A transient
+   * fault of the registry, or of the footer read an erasure's check makes, keeps it serving.
+   *
+   * `0` turns this timed refresh off, and the pinned handles' check with it, and so does wiring a bare `IStorageDriver`, which has no registry. That is
    * all it does. The store still moves a segment on to whatever generation is current when its reader cache
    * evicts the segment, when a read has to fetch from a generation a sweep deleted, and when it is invalidated,
    * as its own `load`, `rollback`, `eraseSubject` and `*Into` writes do and {@link CloudRoaring.invalidate} does.
@@ -671,7 +703,9 @@ export interface SubjectErasureEntry {
    * listed at the end, whether or not a rewrite was published first — also re-runs, but **read what the re-run
    * says**: it usually reports `erased: true` against the generation it found the id in, it reports
    * nothing at all if a racing collector took that generation first, or this call's own delete of it landed after a
-   * fault the call could not settle (the bit is gone, but no run holds a receipt for it), and if the segment's row has since been purged it is no longer scanned at all — anything
+   * fault the call could not settle (the bit is gone, but no run holds a receipt for it; the failed call's own
+   * `segment.collect` names only what it knew it had deleted), and if the segment's row has since been purged it is
+   * no longer scanned at all — anything
    * left in its bucket is an orphan, which `store.generations(ref)` lists and `store.dropSegment(ref, {
    * confirmSegment })` deletes; `checkConsistency` and the collection a load runs read rows, so neither reaches it.
    * **Segments the id is not in
@@ -1044,6 +1078,19 @@ const NOT_A_GROUP: Readonly<Record<string, string>> = {
   Number: 'a boxed number',
   String: 'a boxed string',
 };
+
+/** The three fields a pinned batch operand carries, from what the pin holds. */
+function wholePin(at: PinnedAt): {
+  readonly pinnedGeneration: number | null;
+  readonly pinnedVersion: string | null;
+  readonly pinnedFingerprint: string | null;
+} {
+  return {
+    pinnedGeneration: at.generation,
+    pinnedVersion: at.version,
+    pinnedFingerprint: at.fingerprint,
+  };
+}
 
 /**
  * The store: Roaring bitmap segments kept as write-once `.crbm` generations in the storage you give it, read through
@@ -1515,8 +1562,8 @@ export class CloudRoaring {
    * **Every pinned operand an output subtracts is re-checked.** An output subtracts an operand when it is in its `exclude`
    * or under any entry of an `andNot` after the first, at any depth. Immediately before the publishes the call re-reads the
    * registry row of each such operand and compares its generation and incarnation, and the fingerprint of the current
-   * object where both reads carry one, with what was pinned (a name deleted and created again is a replacement though it
-   * is generation 0 again). If one was replaced, each output that subtracts it is
+   * object, with what was pinned (a name deleted and created again is a replacement though it is generation 0 again, and
+   * an operand destroyed since it was pinned is replaced). If one was replaced, each output that subtracts it is
    * not published and carries {@link StaleOperandError}; the others publish. It costs one registry read per such operand per
    * group, and `stats.operands` carries every operand's pinned, start and end generation and whether it moved.
    *
@@ -1696,20 +1743,14 @@ export class CloudRoaring {
         const handle = handles.get(name)!;
         const seg = viewOf(handle);
         const pinnedAt = pins.get(handle.key());
-        return {
+        const operand = {
           name,
           ref: seg.ref,
           ...(handle.lease === undefined ? {} : { check: () => this.assertLease(handle) }),
-          ...(pinnedAt === undefined
-            ? {}
-            : {
-                pinnedGeneration: pinnedAt.generation,
-                pinnedVersion: pinnedAt.version,
-                pinnedFingerprint: pinnedAt.fingerprint,
-              }),
           current: (read?: { readonly fingerprint?: boolean }) =>
             this.currentRowOf(seg.ref, read?.fingerprint === true),
         };
+        return pinnedAt === undefined ? operand : { ...operand, ...wholePin(pinnedAt) };
       });
     const request = (pins: ReadonlyMap<string, PinnedAt | undefined>) => ({
       operands: operandSpecs(pins),
@@ -1923,7 +1964,13 @@ export class CloudRoaring {
       }
     }
     const row = await this.withRetries(() => registry.get(ref));
-    return row === null ? null : { generation: row.currentGen, token: pointerIdOf(row) };
+    if (row === null) return null;
+    // A row that resolves no generation holds none, whatever number a tombstone keeps; a row with no current
+    // generation reports none already.
+    return {
+      generation: row.status === 'destroyed' ? null : row.currentGen,
+      token: pointerIdOf(row),
+    };
   }
 
   /** Throw what a read of, or a publish to, `handle` must throw now: its lease error, if it has one. */
@@ -2075,7 +2122,11 @@ export class CloudRoaring {
    * emitted per segment erased: `segment.rewrite` for a rewrite, `segment.collect` where only other generations held
    * the id and nothing was rewritten). A segment where the erasure deleted only objects no read of it can open (a first
    * load's sealed under a key no row holds) found the id in none, so the ledger does not list it; the audit sink gets
-   * `segment.collect` for it with no `fromGeneration`, which is the only record of that deletion.
+   * `segment.collect` for it with no `fromGeneration`, which is the only record of that deletion. A segment whose call
+   * deleted a generation and then did not finish (`erased: false`, or a throw) also gets a `segment.collect` for the
+   * generations it deleted (or found already deleted while deleting), with no `fromGeneration`; a delete whose
+   * outcome it
+   * could not learn is in no event. The ledger's `erased`, not the event, says whether it finished.
    *
    * Uses the backend's **own** two halves, so the membership check and the rewrite provably run
    * over the same generation. Requires the store built with a **backend** (throws
@@ -2088,7 +2139,7 @@ export class CloudRoaring {
    * duration, or fix the source first and load after. A writer that lands *during* the rewrite is caught: the
    * rewrite's publish is refused **by the fence** — the publish lands its compare-and-swap only
    * while the pointer is still on the generation the rewrite streamed — and the entry says `note: 'superseded'`,
-   * so re-run. Forward-only alone would NOT refuse it: the rewrite's number goes above everything in the bucket,
+   * so re-run. Forward-only alone would NOT refuse it: the rewrite's number goes above everything listed near the row's own numbers,
    * so the rewrite would out-rank the newer generation and then collect it.
    *
    * A racing **erasure** is caught before that, and reported the same way. It collects with `keep: 0`, taking
@@ -2369,7 +2420,8 @@ export class CloudRoaring {
    * It deletes nothing. The generations above the new pointer stay put — which is what makes this reversible —
    * and are then *above* `currentGen`, where collection never looks, and still known to the row, so rolling forward onto
    * one needs no flag. They remain until loads pass them (the first load whose
-   * number one of them holds numbers above them all, and collection then keeps `keep` of what is below its pointer, the
+   * number one of them holds numbers above them all, those within 1,024 of what the row names and any contiguous run
+   * touching them, and collection then keeps `keep` of what is below its pointer, the
    * generation that load superseded first), {@link CloudRoaring.dropSegment}
    * deletes them, or {@link CloudRoaring.eraseSubject} does: all of those present when it rewrites, and, when the
    * current generation does not hold the id, only those holding it and any no read of the segment can open, whatever
@@ -2416,9 +2468,10 @@ export class CloudRoaring {
    * `input` is ids (any sync or async iterable of integers in `[0, 2^32)`), or a whole bitmap: `{ bitmap }`, anything
    * with `serialize('portable')` such as `roaring`'s `RoaringBitmap32`, or `{ serialized }`, portable Roaring bytes.
    * A bitmap is checked (size cap, structure, safe deserializer) before the first request, written from its own
-   * containers with no per-id work, and gives the generation chunk for chunk what its ids would. A bare
-   * `RoaringBitmap32`, or a bitmap `deserializePortable` returned, passed as ids loads as `{ bitmap }`. A
-   * `Uint8Array` or `Buffer` passed as ids is refused with `ValidationError`, since each byte would load as an id:
+   * containers with no per-id work, and gives the generation chunk for chunk what its ids would. An
+   * iterable with a `serialize` method (a `RoaringBitmap32`, another copy's bitmap, or a `RoaringBitmap`
+   * of this package) passed as ids loads as `{ bitmap }` and is not iterated. A `Uint8Array` or `Buffer` passed as ids is
+   * refused with `ValidationError`, since each byte would load as an id, even when it has a `serialize` of its own:
    * pass bytes as `{ serialized }`.
    *
    * Ids are held whole in memory before the object is written: the generation's bitmaps and a buffer of up to about 28
@@ -2776,7 +2829,8 @@ export class CloudRoaring {
    *   the unwrapped DEK, and decrypts with them, chunks it had never fetched before the shred included, until its
    *   snapshot re-resolves: within `cache.genTtlMs` when the store has a registry and a `genTtlMs` above 0, and
    *   otherwise only when its caches let the segment go or a read has to fetch from a generation a sweep collected.
-   *   A pin answers with no timed bound, until it is told or both caches let it go.
+   *   A pin on a store with a timed refresh fails within `cache.genTtlMs` once its segment is destroyed or its
+   *   generation erased; on a store with none it answers until it is told or both caches let it go.
    * - **Another process.** Erasing on one box invalidates nothing on the others; each store bounds its own
    *   staleness by `cache.genTtlMs`, and a store with no registry (a bare `IStorageDriver`), with
    *   `cache.genTtlMs: 0`, or on a `StorageChunkSource` of your own has no bound at all: it converges only when a read happens to miss its caches. If a compliance deadline depends on every
@@ -2873,6 +2927,7 @@ export class CloudRoaring {
       at === null
         ? { generation: null, version: null, fingerprint: null }
         : { generation: at.generation, version: at.version, fingerprint: at.fingerprint };
+    if (at !== null) crbm.startPinChecks(pinnedAt, at.checkedAtMs);
     const pins = new Map([[segmentKey(ref), pinnedAt]]);
     return makeSegment({
       engine: this.engineWithPins(pins),
@@ -2999,10 +3054,14 @@ export class CloudRoaring {
    * A segment whose pointer names a missing object is the torn restore this reports; a cold `count()` of it still
    * answers the number its row records, while a read of the object throws, so the count alone never shows it. With
    * `summaries: true` it also opens each segment's current object (one tail read each) and reports a segment whose
-   * row's summary names another object by its fingerprint, or says another id count or metadata than the object holds,
-   * as `summary-mismatch`, which is what a
-   * restore of the registry from another point than the bucket leaves a count to answer. A sealed summary is held
-   * against its object when this store has the key, and counted in `summariesUnchecked` when it does not.
+   * row's summary names another object by its fingerprint, or says another id count, metadata or tail size than the
+   * object holds, as `summary-mismatch`, which is what a restore of the registry from another point than the bucket
+   * leaves a count to answer. On a row with no keys it also reports, as `summary-mismatch`, every summary no read uses:
+   * a sealed one, one of another generation than the pointer's, one whose fingerprint names no object, and one whose
+   * `tailBytes` no object of that size can have. On a row with keys, a summary is held against its object only when
+   * this store's keystore opens the row's key and the summary is a sealed one of the pointer's generation that opens
+   * under it; any other (no keystore, a key the keystore refuses or cannot find, a summary that does not open, one of
+   * another generation, a clear one) is counted in `summariesUnchecked`.
    *
    * With `generations: true` it also holds every generation a row's ledger of known generations names, the current one
    * included, against its object: one footer read each (104 bytes, no key, not retried), reporting
@@ -3093,7 +3152,7 @@ export class CloudRoaring {
   /**
    * **Export ("eject") every registered segment's current generation** through the injected `sink`, using only
    * public read APIs — so your data is readable **without CloudRoaring** (the exit path; see the README's "Your
-   * data stays yours"). `format: 'roaring'` (default) writes one **portable RoaringBitmap32** per segment
+   * data stays yours"). `format: 'roaring'` (default) writes one **portable Roaring bitmap** per segment
    * (loadable by any roaring library); `'ndjson'` writes newline-delimited ids (zero-dependency, streaming).
    * Enumerates via the store's **own** registry (needs one — throws {@link UnsupportedError} otherwise) so the
    * enumeration and the read path provably share one registry. Encrypted segments are decrypted transparently
@@ -3375,11 +3434,13 @@ function operandsLabel(verb: CombineVerb): string {
  * their `*Into` forms read an empty list as the receiver itself. `verb` begins the message; the `*Into` form points a
  * caller who wanted a copy at the batch call, which reads a segment once at one instant.
  */
-function refuseNoOperands(verb: 'intersect' | 'intersectInto'): never {
+function refuseNoOperands(verb: 'intersect' | 'intersectInto' | 'intersectCount'): never {
   throw new ValidationError(
     verb === 'intersect'
       ? 'intersect requires at least one segment to intersect with; to read every id of one segment, use iterate()'
-      : 'intersectInto requires at least one segment to intersect with; to copy this segment into dest, call ' +
+      : verb === 'intersectCount'
+        ? 'intersectCount requires at least one segment to intersect with; to count one segment, use count()'
+        : 'intersectInto requires at least one segment to intersect with; to copy this segment into dest, call ' +
           "materializeMany({ operands: { src: thisSegment }, outputs: [{ dest, expr: { or: ['src'] } }], keep })",
   );
 }
@@ -3664,7 +3725,9 @@ export class Segment {
    * `*Into` of one throws before it reads anything. Materialise one side first, with `materializeMany({ operands: { src: seg }, outputs: [{ dest, expr: { or: ['src'] } }], keep })`.
    *
    * **A pin knows its object, not only its number.** A name purged and loaded again starts again at generation
-   * 0, so a pin of the old segment never reads the new one: what it has already read still answers, as the
+   * 0, so a pin of the old segment never reads the new one. On a store with a timed refresh the pin fails with
+   * `NotFoundError` at its next check, within `cache.genTtlMs`, what it had already read included, and `invalidate`
+   * does not bring it back: take a new pin. On a store with none, what it has already read still answers, as the
    * instant it pinned, and anything it would have to fetch fails with `NotFoundError`, as a swept pin's does.
    *
    * **It is a hold, and `pin({ leaseUntil })` makes it a bounded one.** Without a lease nothing stops a collection
@@ -3686,7 +3749,11 @@ export class Segment {
    * segment whose row is later dropped or destroyed fails once it must open its object again, rather than go empty
    * part-way through a call. **A pin
    * keeps the key its reader unwrapped for as long as that reader stays open, and answers from the chunks it
-   * decoded for as long as they stay cached.** This store invalidates a pin:
+   * decoded for as long as they stay cached, until its next check.** On a store with a timed refresh a pin checks its
+   * segment's row every `cache.genTtlMs` (from the moment it was taken, whether or not it was read) and fails with
+   * `NotFoundError` once the segment is destroyed, is another incarnation, or its generation is collected or recorded by its row as another object (an object lost or replaced out of band
+   * under a row that still names it is found only when the pin must fetch). This
+   * store invalidates a pin:
    *
    * - a `load`, a `rollback` or an `*Into` invalidates a pin of the segment it writes;
    * - `dropSegment` invalidates a pin of the segment it drops, and `retireExpired` a pin of each segment its ledger
@@ -3699,16 +3766,18 @@ export class Segment {
    * where the object is still there, and fails with `NotFoundError` where it is gone. It caches nothing more of what it
    * began reading before the invalidation, so the pin's next read opens the object again too.
    * Anything else leaves the pin as it is: after a `destroySegment` beside this store, or an erasure, a drop or a
-   * retirement through another store, in this process or another, the pin answers from what it holds until this
+   * retirement through another store, in this process or another, the pin answers from what it holds for at most
+   * `cache.genTtlMs` on a store with a timed refresh, and then fails. On a store with none it answers until this
    * store's reader cache evicts the pin's reader and its chunk cache evicts the chunks the pin decoded, or
    * {@link CloudRoaring.invalidate} is called on this store. A combine on another store refuses the pin. Where the
    * object the pin reads has been deleted, by an erasure, a drop or a sweep, a chunk the pin has not cached fails at
-   * once. No timed refresh bounds any of that, as none bounds anything else a pin holds.
+   * once. With no timed refresh nothing bounds any of that, as nothing bounds anything else a pin holds.
    *
-   * A replacement a pin has found is remembered, so its later chunk reads fail with no request, until the store
+   * A replacement a read of the pin found is remembered, so its later chunk reads fail with no request, until the store
    * forgets it: an invalidation of the segment does, as does a later `pin()` of the same version that opens the object
-   * again, and the store remembers at most `cache.readerMax` of them. So once a restore puts the pinned object back,
-   * call {@link CloudRoaring.invalidate} on this store: the pin then reads the object again.
+   * again; a replacement the pin's own check found is forgotten only by an invalidation. The store remembers at most `cache.readerMax` of them. So once a restore puts the pinned object back
+   * into the same row, call {@link CloudRoaring.invalidate} on this store: the pin then reads the object again. A
+   * restore into a purged and re-created row does not revive a pin on a store with a timed refresh: take a new pin.
    *
    * `pin()` reads the registry row and opens the generation at once, so the pin knows its object before its first
    * read. With a registry, pins of one generation taken while its row is unchanged share one reader while the store
@@ -4341,6 +4410,121 @@ export class Segment {
     );
     return this.combineInto('andNotInto', dest, excludes, options);
   }
+
+  /**
+   * How many ids `this ∩ others…` holds (minus `exclude`): the length of what {@link intersect} streams, without
+   * streaming it. Every key all the operands hold is decoded and counted as the stream reads it, and a key only some
+   * operands hold is not read, so the call makes the requests {@link intersect} makes and returns a number instead of
+   * the ids. It is exact: it never answers a key from an index, so it trusts nothing {@link count} trusts.
+   *
+   * The range, `concurrency`, `budget`, `allowAbsentOperands` and `exclude` are {@link intersect}'s; a write option fails
+   * the call with {@link ValidationError} before any request, and so does an empty `others` (to count one segment, use
+   * {@link count}).
+   *
+   * Like a stream, a count that runs while a segment is erased or reloaded can describe two instants, within the bound
+   * the streams state. A union or a difference, and an intersection with an `exclude`, looks at its operands'
+   * generations every `concurrency` keys; an intersection with no `exclude` makes no such look, since it decodes every
+   * key and so shows a move in the chunks it decodes, as its stream does. Either way it plans again above the last key
+   * it took when one moved. A pinned handle counts the generation it pinned, and each pinned operand's object is
+   * looked up once before the first key (one footer read each, which `budget` does not charge, and which the stream
+   * does not make), and again at each look where there is one, so an erasure of what it pinned fails the count with
+   * {@link NotFoundError}; a
+   * fault the look meets other than a transient one, which is retried, is raised as it is. A call that involves a
+   * handle whose lease has ended, or has ended by the next look, throws {@link LeaseExpiredError}.
+   */
+  async intersectCount(others: Segment[], options?: CombineOptions): Promise<number> {
+    checkOptions(
+      options,
+      'intersectCount',
+      CALL_KEYS.intersectCount,
+      ['allowAbsentOperands'],
+      MISPLACED.intersectCount,
+    );
+    return this.countCombine('intersect', others, options ?? undefined);
+  }
+
+  /**
+   * How many ids `this ∪ others…` holds (minus `exclude`): the length of what {@link union} streams, without streaming
+   * it. A chunk key only one operand holds, that no `exclude` holds and the range does not cut, is answered from that
+   * operand's index, so a union of segments that mostly do not overlap reads little of them; every other key is
+   * decoded and counted. On handles that are not pinned it makes no more requests than {@link union} does, and reads
+   * fewer bytes when the shared keys are few. An empty `others`, with no `exclude` and no range, is {@link count} of
+   * `this`, answered from the registry row when it can be; when that figure is 0 it adds one registry read, to refuse
+   * a segment that does not exist as the stream does.
+   *
+   * What it trusts: the index, for each key it answers without decoding, as {@link count} does, so a party who can write
+   * an object's index can make that key's figure wrong; a decoded key is exact. A source with no per-chunk counts
+   * decodes every key. It takes the options {@link intersectCount} takes; the erasure bound, the lease checks and the
+   * pinned handles are as for {@link intersectCount}, a pinned operand adding a footer read before the first key and at
+   * each look. An empty `others` on a pinned handle is {@link count} of the pin, with no look.
+   */
+  async unionCount(others: Segment[], options?: CombineOptions): Promise<number> {
+    checkOptions(
+      options,
+      'unionCount',
+      CALL_KEYS.unionCount,
+      ['allowAbsentOperands'],
+      MISPLACED.unionCount,
+    );
+    return this.countCombine('union', others, options ?? undefined);
+  }
+
+  /**
+   * How many ids `this \ (excludes…)` holds: the length of what {@link andNot} streams, without streaming it. A chunk
+   * key of `this` that no exclude holds and the range does not cut is answered from its index and not read; a key an
+   * exclude shares is decoded and counted. On handles that are not pinned it makes no more requests than {@link andNot}
+   * does, and reads fewer bytes when the excludes overlap little of `this`. An empty `excludes`, with no range, is
+   * {@link count} of `this` (the stream of it is the whole of `this`), answered from the registry row when it can be,
+   * with one registry read added when that figure is 0.
+   *
+   * It takes the options {@link andNot} takes (every one of {@link intersectCount}'s but `exclude`, which a count of a
+   * difference has no use for, since `excludes` is its subtraction) and trusts what {@link unionCount} trusts. The
+   * erasure bound, the lease checks and the pinned handles are as for {@link intersectCount}.
+   */
+  async andNotCount(excludes: Segment[], options?: CombineOptions): Promise<number> {
+    checkOptions(
+      options,
+      'andNotCount',
+      CALL_KEYS.andNotCount,
+      ['allowAbsentOperands'],
+      MISPLACED.andNotCount,
+    );
+    return this.countCombine('andNot', excludes, options ?? undefined);
+  }
+
+  /** The one body of the three count methods, after each has checked its own options. */
+  private async countCombine(
+    verb: CombineVerb,
+    operands: Segment[],
+    options?: CombineOptions,
+  ): Promise<number> {
+    const name = `${verb}Count`;
+    const exclude = verb === 'andNot' ? NO_SEGMENTS : this.excludesOf(options);
+    const others = segmentList(
+      operands,
+      verb === 'andNot' ? `${name}: \`excludes\`` : `${name}: \`others\``,
+    );
+    if (verb === 'intersect' && others.length === 0) refuseNoOperands('intersectCount');
+    const handles = [this, ...others, ...exclude];
+    this.assertSegments(name, verb === 'andNot' ? 'an exclude' : 'an operand', others);
+    this.assertSegments(name, 'an exclude', exclude);
+    this.assertLeases(handles);
+    const engine = this.combineEngine(handles) ?? this.engine;
+    const read = options == null ? undefined : readOptions(options);
+    const guard = handles.some((h) => h.leaseHold !== undefined)
+      ? () => this.assertLeases(handles)
+      : undefined;
+    const opts = guard === undefined ? read : { ...read, guard };
+    const refs = others.map((o) => o.ref);
+    if (verb === 'andNot') return engine.combineCount([this.ref], refs, 'all', verb, opts);
+    return engine.combineCount(
+      [this.ref, ...refs],
+      exclude.map((o) => o.ref),
+      verb === 'union' ? 'any' : 'all',
+      verb,
+      opts,
+    );
+  }
   /**
    * The one body of the three combines, read as ids or as chunks. `operands` is `others` for `intersect` and
    * `union`, and `excludes` for `andNot`, which takes no `exclude` option.
@@ -4440,9 +4624,9 @@ export type {
   LocalFsStorageOptions,
   MemoryStorageOptions,
 } from '@cloudbitmaps/core/node';
-// Decode portable bytes you hold, through the check a `{ serialized }` load makes.
-export { deserializePortable };
-export type { ReadonlyBitmap } from './roaring-codec';
+// The public bitmap class, also the one door that decodes portable bytes you hold. It is defined in `./bitmap`.
+export { RoaringBitmap } from './bitmap';
+export type { RoaringBitmapDeserializeOptions } from './bitmap';
 export {
   // The retention policy helpers
   excludingReservedRows,

@@ -16,9 +16,9 @@
  * different codecs, or a cached bitmap from codec A could reach codec B's in-place op. The `CloudRoaring` facade
  * mints the cache per store, so this cannot arise in normal use.)
  *
- * **Interface surface = exactly what the engine needs**, kept general enough for the known fast-follow codecs
- * (positional/rank-select access + raw-bitset interop that `@cloudbitmaps/bitset` will add live on that
- * package's own extended value type, not here — the engine never calls them). The one codec-linked concern
+ * **Interface surface = exactly what the engine needs**, and nothing a codec might one day offer: an operation the
+ * engine never calls (positional or rank/select access, say) is not on {@link CodecBitmap}, and a second codec that
+ * has such operations would carry them on its own value type. The one codec-linked concern
  * this seam intentionally leaves in the format layer is the `.crbm` **payload codec id**
  * (`PAYLOAD_CODEC_ROARING_PORTABLE` / `KNOWN_PAYLOAD_CODEC_IDS` in `crbm/format.ts`): it is stamped in the footer
  * and validated on read, as membership of a registry rather than equality with one constant, so a codec-specific
@@ -57,7 +57,7 @@ export interface CodecBitmap {
   toArray(): number[];
   /**
    * The set's values as one ascending `Uint32Array` the caller owns: what a batch read converts a chunk with, in one
-   * native step instead of one iterator step per value.
+   * step instead of one iterator step per value.
    *
    * **Optional.** A codec without it is read through its iterator, which is correct and slower.
    *
@@ -130,7 +130,7 @@ export interface EncodedChunk {
 
 /**
  * A pluggable bitmap codec — the factory the codec-agnostic engine constructs {@link CodecBitmap}s through.
- * Implementations **must** size-cap before handing untrusted bytes to any native decoder and use a safe
+ * Implementations **must** size-cap before handing untrusted bytes to a decoder and use a safe
  * (never a trusting/frozen) deserializer — hard invariant 5.
  */
 export interface CodecInterface {
@@ -140,7 +140,7 @@ export interface CodecInterface {
   fromValues(values: Iterable<number>): CodecBitmap;
   /**
    * Size-cap (`bytes.length <= maxBytes`) then portable-deserialize. Throws `IntegrityError` when the input
-   * exceeds the cap or fails to decode — the native decoder is never handed unbounded or unsafe-format input.
+   * exceeds the cap or fails to decode — the decoder is never handed unbounded or unsafe-format input.
    *
    * "Fails to decode" includes bytes that are the right length and the wrong shape. A bitmap this returns must
    * satisfy every invariant its own operations assume (for roaring: containers and values in order, runs
@@ -149,8 +149,8 @@ export interface CodecInterface {
    * them.
    *
    * `whole: true` means the bytes must be exactly one bitmap: anything after its end is refused too. A load passes
-   * it for a caller's bytes, so two serializations back to back are refused rather than loaded as the first. A
-   * stored chunk is read without it. A codec must honour it: core cannot read the format, so it relies on the codec
+   * it for a caller's bytes, so two serializations back to back are refused rather than loaded as the first, and
+   * so does every read of a stored chunk. A codec must honour it: core cannot read the format, so it relies on the codec
    * for this refusal, and a codec that ignores the option loads two concatenated bitmaps as the first of them.
    */
   safeDeserialize(
@@ -174,7 +174,7 @@ export interface CodecInterface {
    * **Optional, and off by default.** A codec whose combine cost depends on the order, because an early operand that is
    * large and of one container kind makes the running result expensive, sets it; the engine then pays one `size` read per
    * operand per chunk to put the sparsest first. A codec whose combines cost about the same in any order, or whose
-   * `size` is a call across a native boundary, leaves it out and keeps the operand order it was given. The answer is the
+   * `size` is expensive to read, leaves it out and keeps the operand order it was given. The answer is the
    * same either way.
    */
   readonly intersectSmallestFirst?: boolean;

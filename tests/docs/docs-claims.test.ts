@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Install, cache, `ReadonlyBitmap`, retention-grace and seal-bound claims, held where a rewrite cannot quietly undo
- * them: the install line for the `roaring` package from npm names the version the flavor pins, the seal bound does
- * not call itself unreachable, a `ReadonlyBitmap` is not offered to a method of that package or to `JSON.stringify`
+ * Install, cache, `RoaringBitmap`, retention-grace and seal-bound claims, held where a rewrite cannot quietly undo
+ * them: the install line for the `roaring` package from npm names the version the repo pins, the seal bound does
+ * not call itself unreachable, a `RoaringBitmap` is not offered to a method of that package or to `JSON.stringify`
  * as it is, and the retention grace names the window it must outlast.
  *
  * Each reads its file whole with line breaks, a comment's leading `*` and runs of spaces folded to one space, so a sentence the formatter
@@ -20,16 +20,32 @@ const read = (file: string): string => {
 };
 
 const roaringPin = (
-  JSON.parse(readFileSync(join(ROOT, 'packages/roaring/package.json'), 'utf8')) as {
-    dependencies: Record<string, string>;
+  JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+    devDependencies: Record<string, string>;
   }
-).dependencies['roaring'];
+).devDependencies['roaring'];
 
-describe('install, cache, ReadonlyBitmap and grace claims', () => {
-  it('tells a reader of the samples that import roaring to install the version the flavor pins', () => {
+describe('install, cache, RoaringBitmap and grace claims', () => {
+  it('tells a reader of the samples that import roaring the version the samples are tested against, and that any version works', () => {
     expect(roaringPin).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(read('docs/guide/loading.md')).toContain(`pnpm add roaring@${roaringPin}`);
+    const loading = read('docs/guide/loading.md');
+    expect(loading).toContain(
+      `\`pnpm add roaring@${roaringPin}\` is the version the samples are tested against, and any version whose bitmaps have \`serialize('portable')\` works`,
+    );
+    // `@cloudbitmaps/roaring` has no `roaring` dependency: no shared copy, no fast path that depends on a version.
+    expect(loading).not.toMatch(
+      /share one copy|takes the fast path|version\s+`@cloudbitmaps\/roaring` uses/,
+    );
+    expect(loading).not.toMatch(/another copy loads as the ids/);
     expect(read('docs/guide/export.md')).toContain('add it to your own `package.json`');
+  });
+
+  it('does not tell an installer of @cloudbitmaps/roaring to allow or rebuild a native install script', () => {
+    expect(read('README.md')).not.toMatch(/rebuild roaring/);
+    expect(read('site/llms.txt')).not.toMatch(/allow `roaring`'s install script/);
+    expect(read('docs/guide/production.md')).not.toMatch(
+      /native \(C\+\+\) addon|install for the target/,
+    );
   });
 
   it('says the TS2550 report starts when the code imports roaring itself', () => {
@@ -44,13 +60,13 @@ describe('install, cache, ReadonlyBitmap and grace claims', () => {
     );
   });
 
-  it('warns that a ReadonlyBitmap is not a roaring bitmap and does not serialize to JSON', () => {
+  it('warns that a RoaringBitmap is not a roaring bitmap and does not serialize to JSON', () => {
     for (const file of ['docs/guide/api-reference.md', 'docs/guide/loading.md']) {
       const text = read(file);
       expect(text, file).toContain('`JSON.stringify([...bitmap])`');
       expect(text, file).toMatch(/to a method of the `roaring` package from npm/);
     }
-    expect(read('packages/roaring/src/roaring-codec.ts')).toContain(
+    expect(read('packages/roaring/src/bitmap.ts')).toContain(
       'Passed to a method of the `roaring` package from npm in place of a `RoaringBitmap32`, it answers wrongly',
     );
   });

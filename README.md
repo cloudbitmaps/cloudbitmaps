@@ -23,19 +23,7 @@ Three words appear everywhere:
 
 ## Install & entry points
 
-`roaring` needs its one install script to fetch its native binary, and newer clients run a dependency's script only if
-you allow it. Allow it first (create a `package.json` with `pnpm init` or `npm init -y` if you have none):
-
-- **npm 12:** add `{ "allowScripts": { "roaring": true } }` to your `package.json`. Without it the install exits 0 and
-  the package throws at `import`. npm 11 runs the script but warns until you allow it the same way.
-- **pnpm 11 and later:** put `allowBuilds: { roaring: true }` in a `pnpm-workspace.yaml` beside your `package.json`.
-  Those versions no longer read the `package.json` `pnpm` key. Without it the install exits 1 with
-  `ERR_PNPM_IGNORED_BUILDS`.
-- **pnpm 10:** add `{ "pnpm": { "onlyBuiltDependencies": ["roaring"] } }` to your `package.json`. Without it the
-  install exits 0 and the package throws at `import`.
-- **pnpm 9:** nothing extra.
-
-Then install:
+Install:
 
 ```bash
 pnpm add @cloudbitmaps/roaring    # the store, with in-memory and local-disk backends
@@ -43,10 +31,6 @@ pnpm add @cloudbitmaps/s3         # the storage you have: or @cloudbitmaps/gcs, 
 ```
 
 Install the same version of every `@cloudbitmaps/*` package. The six release together at one version, and each one pins the exact version of `@cloudbitmaps/core` it was built with, so a flavor and a driver of different versions are two copies of `core`. A mix, such as a later `pnpm add @cloudbitmaps/s3` run beside an older `roaring`, installs with no warning and puts two copies of `core` in your tree. `new CloudRoaring({ storage: new S3Storage(...) })` then fails to compile with `TS2322 ... Property '[STORAGE_BACKEND_BRAND]' is missing`, and `instanceof` does not hold across the copies (`errorKind(err)` still classifies an error). `npm ls @cloudbitmaps/core` shows the copies; `pnpm up --latest '@cloudbitmaps/*'`, or `npm install @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z` with the same `X.Y.Z`, aligns them. Mixed minor versions always did this; mixed patch versions now do too.
-
-Installed before allowing it? The package throws at `import` (the install exited 0, or 1 on pnpm 11 and later). Add the
-setting, then run `pnpm rebuild roaring` (or `npm rebuild roaring`) to run the script that was skipped (see
-[Troubleshooting](docs/guide/getting-started.md#cannot-find-module-buildreleaseroaringnode-after-a-successful-install)).
 
 **ESM-only, Node ≥ 22.12.** For CommonJS, Jest and TypeScript details, see
 [CommonJS, Jest and TypeScript](docs/guide/getting-started.md#commonjs-jest-and-typescript).
@@ -57,6 +41,7 @@ arrives on its own, and you install it only to name a driver port's type, such a
 `@cloudbitmaps/core/driver-kit` exports ([the storage interfaces](docs/guide/api-reference.md#the-storage-interfaces-used-to-type-storage--registry) say how, or how to
 derive the type instead). Install one copy of `@cloudbitmaps/roaring` in a process; a combine
 refuses a segment of another store, and a segment of another copy always belongs to another store.
+The store's Roaring is written in TypeScript, with no native code: [what that means](docs/guide/roaring-codec.md).
 The family is six packages, released together at one version:
 
 | Package | What it is | Install it |
@@ -184,9 +169,9 @@ explains these, S3's request rate and overlap, with the charts; [what it costs a
 
 ## What it costs on real AWS
 
-A cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks made 6 GETs and took 104.88 ms at the median,
-**$2.40 per million** at list prices. The requests are measured: run [`2026-10-13-b329d`](bench/calibration/2026-10-13-b329d.md),
-made on 2026-10-13 from AWS CloudShell in `us-east-1` on the published packages, with the pointer in the same
+A cold `intersect` of two 500,000-id segments sharing 100 of 1,999 chunks made 6 GETs and took 103.85 ms at the median,
+**$2.40 per million** at list prices. The requests are measured: run [`2026-11-03-56b81`](bench/calibration/2026-11-03-56b81.md),
+made on 2026-11-03 from AWS CloudShell in `us-east-1` on the published packages, with the pointer in the same
 bucket as the data.
 
 | Operation | Cost | Kind |
@@ -196,7 +181,7 @@ bucket as the data.
 | A steady single-part `store.load()` at `keep: 12`, deleting a generation by name: 2 PUT + 5 GET and a free delete | **$12.00 / million** | measured requests at list prices |
 
 Run from inside the region with a client of 128 sockets, a cold `count()` is one request at
-26.98 ms, a single-part load ran at 5,729,675 bytes a second, and an `andNot` against ten excludes made 33 GETs in 297.13 ms. The
+25.43 ms, a single-part load ran at 6,382,544 bytes a second, and an `andNot` against ten excludes made 33 GETs in 230.61 ms. The
 [benchmarks page](docs/benchmarks.md#real-cloud-calibration--aws) says exactly what it did and did not measure.
 
 ## Your data stays yours
@@ -242,10 +227,10 @@ How this compares with pure Roaring libraries and bitmap databases on lock-in is
   │  segment(name, opts)               intersect()  union()   andNot()    │
   │  materializeMany() ← many *Into    intersectInto() unionInto()        │
   │  exists()  segments()              andNotInto()                       │
-  │  generations() rollback()                                             │
+  │  generations() rollback()          intersectCount() unionCount()      │
   │  dropSegment() retireExpired()     pin()        ← one fixed instant   │
   │  setRetention() getRetention()     stat()       ← number, count, size │
-  │  clearRetention()                                                     │
+  │  clearRetention()                  andNotCount()  ← sizes, no ids     │
   │  eraseSubject() subjectReport()    ← GDPR Art. 17 / Art. 15           │
   │  checkConsistency() exportSegments()                                  │
   │  invalidate()        ← forget what this store cached for a segment    │
@@ -260,7 +245,7 @@ import { S3Storage } from '@cloudbitmaps/s3';
 const store = new CloudRoaring({ storage: new S3Storage({ bucket: 'bitmaps', prefix: 'prod' }) });
 
 // Yours: idsFromWarehouse() and engagedFromWarehouse() each yield ids (an array, a generator, a cursor), and
-// `retained` is a RoaringBitmap32 you computed.
+// `retained` is a `RoaringBitmap` you computed.
 const r = await store.load({ segment: 'vips' }, idsFromWarehouse());
 if (!r.published) console.warn({ reason: r.reason, had: r.cardinalityBefore });
 await store.load({ segment: 'engaged' }, engagedFromWarehouse()); // an operand has to exist: load it first
@@ -276,6 +261,36 @@ for await (const id of store.segment('vips').intersect([store.segment('engaged')
 [coming from Redis bitmaps](docs/guide/getting-started.md#coming-from-redis-bitmaps) ·
 [API reference](docs/guide/api-reference.md) ·
 [errors and what to do](docs/guide/api-reference.md#errors-typed--you-catch-these)
+
+### A bitmap on its own
+
+`RoaringBitmap` is the codec's bitmap as a public class: a mutable set of unsigned 32-bit ids with the portable Roaring
+bytes, in TypeScript with no native code. Import it from `@cloudbitmaps/roaring`, the same line as the store:
+`import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@cloudbitmaps/roaring'`. A store loads one as it is, and
+`RoaringBitmap.deserialize(bytes)` is the one door for bytes you did not write.
+
+Two calls are slower than the native `roaring` package by a ratio above 10 in the bench, and ship with their figures shown. The first `deserialize` in a fresh process has a measured ratio of about 14.6 (median 2.20 ms against 0.151 ms); it is a one-time cost of the first call (the expected reason is code not yet optimized plus compile time), and later decodes have measured ratios of 2.2 to 5.9 across the five data sets. The union of 64 dense bitmaps with `orMany` has a measured ratio of about 11. Every figure is in [the table](docs/guide/roaring-codec.md#the-public-class-against-native-in-memory).
+
+<!-- typecheck -->
+```ts
+import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@cloudbitmaps/roaring';
+
+const store = new CloudRoaring({ storage: new MemoryStorage() });
+
+const vip = new RoaringBitmap([5, 99_999, 1_234_567_890]); // any iterable of ids
+vip.add(7);
+vip.removeMany([99_999]);
+vip.addMany(new RoaringBitmap([8, 9])); // another bitmap, or a Uint32Array, works too
+
+await store.load({ segment: 'vip' }, vip); // read, never changed or kept
+
+// Bytes from another process go through the one safe door: capped, checked, one whole bitmap.
+const received = RoaringBitmap.deserialize(vip.serialize());
+console.log(received.size, received.minimum(), received.maximum()); // 5 5 1234567890
+```
+
+[The API reference](docs/guide/api-reference.md#build-and-combine-bitmaps-by-themselves--roaringbitmap) has every method
+and where it differs from the `roaring` package.
 
 ## How it works
 
@@ -321,6 +336,7 @@ and `1.0`.
 - **[Getting started](docs/guide/getting-started.md)**: the 10-minute path.
 - **[The guide index](docs/guide/README.md)**: production, loading, reading, retention, encryption, erasure, observability, export and disaster recovery.
 - **[API reference](docs/guide/api-reference.md)**: every export, kept in sync with the code by CI.
+- **[Playbooks](docs/playbooks/README.md)**: one runnable walkthrough per job (audience segments, feature flags, dedup, permissions, counting a combine, a Redis migration, Lambda and ten more), each run by the tests.
 - **[Usage walkthrough](https://cloudbitmaps.pages.dev/usage.html)**: the flows end to end.
 - **[Benchmarks](docs/benchmarks.md)**, **[Privacy and shared responsibility](PRIVACY.md)**, **[Roadmap](docs/ROADMAP.md)**, **[Changelog](CHANGELOG.md)**.
 
@@ -344,8 +360,8 @@ it).
 
 The Roaring Bitmap format and its algorithms are the work of Daniel Lemire and colleagues. See
 [roaringbitmap.org](https://roaringbitmap.org/) and the [Roaring format specification](https://github.com/RoaringBitmap/RoaringFormatSpec),
-which defines the portable bytes every chunk of a `.crbm` object holds. CRoaring, through the `roaring` binding, does
-today's bit math here. The papers:
+which defines the portable bytes every chunk of a `.crbm` object holds. The store's codec implements that format and those
+algorithms in TypeScript ([how it is held to CRoaring](docs/guide/roaring-codec.md#the-guarantee-the-same-bytes)); CRoaring, through the `roaring` binding, is the reference its tests compare it against. The papers:
 
 - S. Chambi, D. Lemire, O. Kaser, R. Godin, "Better bitmap performance with Roaring bitmaps", *Software: Practice and
   Experience* 46(5), 2016. [arXiv:1402.6407](https://arxiv.org/abs/1402.6407)

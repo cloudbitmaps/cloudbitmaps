@@ -16,16 +16,7 @@ pnpm add @cloudbitmaps/roaring @cloudbitmaps/s3
 
 Install the same version of every `@cloudbitmaps/*` package: they release together, and each pins the exact version of `core` it was built with.
 
-`roaring` needs its one install script to fetch its native binary, and newer clients run a dependency's script only if you allow it. Allow it before you install:
-
-- **npm 12:** add `{ "allowScripts": { "roaring": true } }` to your `package.json`. Without it the install exits 0 and the package throws at `import`. npm 11 runs the script but warns until you allow it the same way.
-- **pnpm 11 and later:** put `allowBuilds: { roaring: true }` in a `pnpm-workspace.yaml` beside your `package.json`. Those versions no longer read the `package.json` `pnpm` key. Without it the install exits 1 with `ERR_PNPM_IGNORED_BUILDS`.
-- **pnpm 10:** add `{ "pnpm": { "onlyBuiltDependencies": ["roaring"] } }` to your `package.json`. Without it the install exits 0 and the package throws at `import`.
-- **pnpm 9:** nothing extra.
-
-[Details](https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/getting-started.md#cannot-find-module-buildreleaseroaringnode-after-a-successful-install).
-
-`@aws-sdk/client-s3` (`>=3.700.0 <4`) is a real dependency of this package, so installing it is the whole step.
+`@aws-sdk/client-s3` (`>=3.700.0 <4`) is a real dependency of this package, so installing it is the whole step. A fresh install can resolve to the newest 3.x release, unless a lockfile pins it: install from a lockfile, run `npm audit signatures`, and review an SDK bump before you take it.
 `@cloudbitmaps/core`, the engine underneath, arrives with it and you never name it.
 
 ## Use
@@ -75,7 +66,9 @@ It builds its own client from your usual AWS credentials. Any other key is refus
   omits it, so a fenced row write goes out unconditionally and can land over a concurrent writer's. This package's
   own range never resolves below 3.700.0. The registry also checks, before its first request, that the client it is given sends `If-None-Match` and
   `If-Match` on `PutObject`, and refuses a registry write it would send without its precondition; a client that does
-  not send `If-Match` on `DeleteObject` turns `conditionalDelete` off.
+  not send `If-Match` on `DeleteObject` turns `conditionalDelete` off. From 3.723.0 the SDK sends a part of 2 MiB or more
+  (`Expect: 100-continue`) on its own connection outside `maxSockets`; before it those uploads share the pool, so the
+  cap also limits them (expected, not measured: a lower upload rate at a low cap, nothing worse).
 - **Grant `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` and `s3:ListBucket`.** Without
   `s3:ListBucket`, S3 answers a missing key with `403` instead of `404`.
 - **Add a lifecycle rule that aborts incomplete multipart uploads**, and never one that expires current objects or the

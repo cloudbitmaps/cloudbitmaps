@@ -40,6 +40,11 @@ keystore, or a cleartext one on a store built with `encryption: { required: true
 whatever id you erase, because the call cannot tell whether the id is there. A segment where the erasure found the id in nothing it could search, and
 deleted only objects no read of the segment can open ([below](#three-rules-while-you-erase)), is not listed either: the
 audit sink gets `segment.collect` for it with no `fromGeneration`, and that event is the only record of the deletion.
+A call that deleted a generation and then did not finish (its entry says `erased: false`, or it threw) emits `segment.collect`
+for the generations it deleted (or found already deleted while deleting), with no `fromGeneration`, so every delete the call
+confirmed is recorded; the ledger's `erased`, not the event, says whether the erasure finished, and that event says only that those generations are gone, not that no holder is left. A delete whose outcome the
+call could not learn (no answer, and the read of the object that followed failed too) is in no event: keep the thrown error with
+your ledger, since a re-run finds the object gone and lists nothing for the segment.
 The two calls look in different places: `subjectReport` reads what a reader reads, each segment's current generation,
 and searches each destroyed segment's leftover objects as the erasure does, listing one that holds the id under
 `tombstones`. A cleartext `destroySegment` (`allowCleartext`), or a `dropSegment` whose sweep missed an object a load was
@@ -130,13 +135,13 @@ there", and `note` says why:
 | `note` | Means | What to do |
 |---|---|---|
 | `'superseded'` | Another writer moved the pointer off the generation the rewrite was derived from, replaced an object the call meant to delete, or beat the call's write to the segment's row five times in a row before it deleted anything (nothing was deleted). Usually a load; it can also be another erasure or an operator's `rollback`. Two erasures of different ids on one segment race each other: both can number the same next generation, the second put is refused as the write-once rule says, and that one reports `'superseded'` with nothing written or deleted. On a segment with no generation yet, any other write of its row before the erasure renewed it reports it too: a first load's publish, a `setRetention`, another erasure's renewal. A row that loses its pointer after the call found one (purged and created again, or written by hand without a pointer) and a row purged and created again as another incarnation of the name report it as well: the call found a holder there and stopped before deleting it, so the bucket can still hold an object that holds the id. On a registry that reports write tokens, a rewrite counts as published only when the row's pointer is over its own write: another load of the same ids can take the rewrite's number once an erasure has freed it, and the rewrite is then `'superseded'`, with no `segment.rewrite` event and none of the generations the row names deleted. The same can happen to a rewrite whose own write landed and was then followed, ahead of the rewrite's next read of the row, by a write that renews the row's `pointerId` over it (an erasure's renewal, or a rollback back onto the generation after a publish or another rollback moved the pointer off it): it cannot tell that from another load's write, so it reports `erased: false` and deletes nothing, and a re-run erases. On a registry that does not report write tokens, a rewrite whose write got no answer counts as published when the footer of the object under its number is the rewrite's own, the write identity it drew included: another load's object there, of the same ids or others, is `'superseded'` and deletes nothing. An object whose identity field is all zero (one written with zero entropy) can carry the rewrite's footer, and then the rewrite stands, with a `segment.rewrite` event for a generation another writer may have published. | Re-run. It erases the id if it is still present, and lists nothing for the segment if a racing erasure of the same id already removed it. |
-| `error: <class>: <message>`, a transient storage or registry fault | A request failed under it, and reading back could not show that it took effect: a registry write that got no answer that [reading the row](correctness.md#row-write-settled) could settle (the generations that write was to guard were not deleted), or a storage delete whose object was still there when the call read it back, or whose read failed too. Generations deleted before it stay deleted. | Re-run. A re-run that lists nothing for the segment found the id gone: a delete whose read failed, or that landed after it, took it. Keep this entry's error with your ledger as the record of that deletion. |
+| `error: <class>: <message>`, a transient storage or registry fault | A request failed under it, past the call's retries: a registry write that got no answer that [reading the row](correctness.md#row-write-settled) could settle (the generations that write was to guard were not deleted), or a refused rewrite's read of its own object, to prove it its own before it deletes it, that still failed after the read retry (the object stays, and may hold an id another erasure reported gone), or a storage delete whose object was still there when the call read it back, or whose read failed too. Generations deleted before it stay deleted. | Re-run. A re-run that lists nothing for the segment found the id gone: a delete whose read failed, or that landed after it, took it. Keep this entry's error with your ledger as the record of that deletion. |
 | `error: BudgetExceededError: <message>`, the budget ran out | The call's `budget` ended before all the segment's generations were searched. | Re-run with a higher `budget`. |
 | `error: KeyUnavailableError: <message>` saying the segment "is encrypted, and the erasure has no keystore" (a missing keystore) | The segment is encrypted and the store has no keystore, so the call cannot open its key. It is listed whatever id you erase. | Wire the keystore (`encryption.keystore`). |
 | `error: KeyUnavailableError: requireEncryption: segment … is cleartext but encryption is required` (the same class as the missing keystore: tell the two apart by the message) | The store was built with `encryption: { required: true }` and the segment is cleartext, so the erasure did not read its current generation, as `required` refuses a cleartext read. It is listed whatever id you erase. A cleartext object left under a tombstone, or a first load's object on a segment with no generation yet, is still searched and deleted. | Erase it from a store built without `required`, or drop the segment. |
 | `error: NotFoundError: <message>`, saying the generation is another object than its registry row names | The object under the row's current generation is not the one the row's summary names by its fingerprint: put back from outside the library, or restored from another point than the registry. The erasure read none of its ids and wrote nothing. That object stays in the bucket and may hold the id, and every read that opens it refuses it. | Re-running will not help. Run `checkConsistency({ summaries: true })`, which reports the segment as `summary-mismatch`, restore the registry and the bucket to one coherent point ([disaster recovery](disaster-recovery.md)), then re-run the erasure. |
-| `error: NotFoundError: <message>`, saying an erasure deleted a generation and another writer moved the pointer onto it | A rollback landed between the erasure's read of the row and one of its deletes, onto the generation it was deleting (or, on a storage driver that ignores a delete's condition, a load took that number again and published, [below](#reading-the-ledger)), and the row still named it, with no object under it, when the call read the row again after a wait. The pointer may then name a missing object, and while it does every read of the segment fails; a rollback that found its target gone puts the pointer back itself, and the segment is then whole. Nothing restores a deleted object. On the rewrite path the call had published and sent `segment.rewrite`, and its collection stopped at that generation. With nothing rewritten, when nothing left in the bucket held the id, the deletion was recorded first, as a `segment.collect` event; with a holder left, nothing was recorded. | Check first: `store.generations(ref)` marks the current generation and lists the bucket, and `checkConsistency()` reports the segment as `missing-storage-generation` while the pointer names a missing object. Roll back to a generation still in the bucket only if it does. Then re-run. A re-run that lists nothing for the segment found the id gone: keep this entry's error and the `segment.collect` event with your ledger. |
-| `error: IntegrityError: <message>`, naming a chunk, or saying authentication failed | That segment is corrupt: a chunk holds a value no chunk can, or a generation sealed under the segment's own key has a chunk that does not open under it, or the current generation does not open under it at all. The rewrite refused to copy the corruption into a new generation, the erasure deletes nothing on account of that error, and no erasure happened on it. | Investigate; re-running will not help. |
+| `error: NotFoundError: <message>`, saying an erasure deleted a generation and another writer moved the pointer onto it | A rollback landed between the erasure's read of the row and one of its deletes, onto the generation it was deleting (or, on a storage driver that ignores a delete's condition, a load took that number again and published, [below](#reading-the-ledger)), and the row still named it, with no object under it, when the call read the row again after a wait. The pointer may then name a missing object, and while it does every read of the segment fails; a rollback that found its target gone puts the pointer back itself, and the segment is then whole. Nothing restores a deleted object. On the rewrite path the call had published and sent `segment.rewrite`, then sent a `segment.collect` for what its collection had deleted before it stopped at that generation. With nothing rewritten, the deletion was recorded first, as a `segment.collect` event; when a holder is left, that event names what the call deleted and says nothing about the holder. | Check first: `store.generations(ref)` marks the current generation and lists the bucket, and `checkConsistency()` reports the segment as `missing-storage-generation` while the pointer names a missing object. Roll back to a generation still in the bucket only if it does. Then re-run. A re-run that lists nothing for the segment found the id gone: keep this entry's error and the `segment.collect` event with your ledger. |
+| `error: IntegrityError: <message>`, saying a chunk is corrupt, or that authentication failed | That segment is corrupt: a chunk holds a value no chunk can, or a generation sealed under the segment's own key has a chunk that does not open under it, or the current generation does not open under it at all. The rewrite refused to copy the corruption into a new generation, or the search of the other generations for a holder of the id refused a chunk it read there (a chunk is range-checked wherever the erasure reads it, so it is never taken for "does not hold the id"), the erasure deletes nothing on account of that error, and no erasure happened on it. The message says what is wrong, never the value or the chunk key (part of the id being erased). | Re-running will not help. When the corrupt chunk is in an old generation (below the pointer, or above it and never published), that object blocks every erasure of an id in the same chunk: inspect it, and once it is confirmed unwanted, delete that generation's object from the bucket (`segment.<gen>.crbm`) and run the erasure again; a corrupt current generation is restored from a good copy or reloaded. |
 | `error: WriteConflictError: <message>` | The erasure could not remove a generation holding the id and refused to claim it had. Often a rewrite had already published, so part of the work landed (a rollback onto a generation that still holds the id, landing while the rewrite collects, is one way). It also fires on the collect-only path, where nothing is published at all, and on a segment with no generation yet, when the erasure found a first load's object to delete and a first load wrote another, holding the id or sealed under its own key, after the erasure listed the bucket; when that load published before the erasure's last read of the row, the entry is `'superseded'` instead. A load of the id that took the number of a generation the erasure had found clean ends the same way, or as `'superseded'` when the erasure saw the row change before its deletes ([above](#reading-the-ledger)). | See what a re-run reports instead of assuming the job finished. |
 
 A fault can also land after a rewrite published. Examples are a storage `delete` fault, a collect that could not prove
@@ -146,8 +151,8 @@ searches every generation in the bucket. It usually reports `erased: true` again
 all if a racing collector took that generation first, or if this call's own delete of it landed after a fault the call could not settle (its read failed too, or the delete landed after the read): gone, but unreceipted. A storage delete that gets no answer and whose object is gone when the call reads it back is not this case: it counts as deleted, and the call answers `erased: true`.
 
 Re-running is safe and idempotent: a segment the id is no longer in is simply not listed. But "not listed" is not by
-itself proof the id is gone. A segment whose registry row was purged is not scanned either, and its objects outlive it
-as orphans. `store.generations(ref)` lists those, since it reads the bucket whether or not a row exists, and
+itself proof the id is gone. A segment whose registry row was purged (including one deleted by hand outside the library, so drop the segment first)
+is not scanned either, and its objects outlive it as orphans. `store.generations(ref)` lists those, since it reads the bucket whether or not a row exists, and
 `store.dropSegment(ref, { confirmSegment })` deletes them, writing a `destroyed` row first, which
 then fences the name. `store.checkConsistency()` and the collection a load runs start from the rows, so neither
 reaches them.
@@ -221,7 +226,10 @@ whose footer and checksums pass and whose index then fails authentication under 
 generation. So an index someone altered and gave new checksums counts as one too, and goes the same way. One whose
 index the segment's key opens is the segment's own, and when a chunk of it then does not open, that is corruption,
 which the erasure reports with `IntegrityError`, deleting nothing on account of that error; so is a footer or a
-checksum that does not match, and an object cut short.
+checksum that does not match, and an object cut short. So is an object the reader refuses for carrying bytes no release
+writes (a non-zero reserved or key field, padding, a gap between payloads, bytes after a bitmap): the erasure stops, as
+it does for a bad footer checksum, until the operator removes that object. The error names the problem, and
+`store.generations(ref)` lists the generations of the segment to find the object (`segment.<gen>.crbm`).
 
 **While encrypted first loads run, such a segment can keep an erasure asking for a re-run.** Once an erasure has found
 an
@@ -248,7 +256,7 @@ The erasure is immediate in storage, and immediate in the store that performed i
 returns: that store drops what it had cached about the segment before returning, so it cannot keep answering from
 memory. A read of that store already in progress moves to the rewritten generation, but what it had already taken is the old
 generation's, so it can still yield the id from it: up to 32 chunks for `iterate` and `count`, and up to `concurrency` + 1
-keys (33 by default) for a combine. That is the bound: the chunk or key a read is handing out and what it had already
+keys (33 by default) for a combine or a count of a combine. That is the bound: the chunk or key a read is handing out and what it had already
 requested, which a `count` that reads chunks (on a source of your own with no index) reaches. A running `iterate` or
 combine stops sooner: the erasure invalidates the segment, so before the next key it takes the read looks at its
 segments, finds the rewritten generation, lists its chunk keys again from it and drops what it had requested, and so
@@ -261,7 +269,7 @@ does, so the ranges it had already
 requested are dropped when the erasure has landed, not served ([a long call can describe two
 instants](reading.md#how-soon-a-reader-sees-a-new-load)). A pinned read in progress does not move to the rewritten
 generation: before its next chunk it opens its object again, and fails with `NotFoundError` once the erasure has
-deleted it, so it yields no more than that bound either. A pin of a generation the erasure could not remove (its
+deleted it, so it yields no more than that bound either. In another store a pinned read in progress stops at its next chunk once `cache.genTtlMs` has passed since the pin last looked at its segment's row and the segment has been destroyed or its generation erased. A pin of a generation the erasure could not remove (its
 ledger entry has `erased: false`) finds the object still there, and reads it, the id included, until a re-run of the
 erasure removes it. Every other store is a different
 question, in this process or another. This library ships nothing that could answer it for you: there is no daemon,
@@ -274,12 +282,28 @@ no bus, and no connection between two stores that happen to point at the same bu
 | another store, with a registry and a `cache.genTtlMs` above 0 | within `cache.genTtlMs` (default 2 s), while the registry can be read, for a small generation's chunks too, which its reader holds and serves until the refresh moves it on; an outage of the registry stretches it ([how soon a reader sees a new load](reading.md#how-soon-a-reader-sees-a-new-load)) |
 | `seg.pinAt` of a generation the erasure rewrote, in any store | on return it fails with `NotFoundError`, since the object is deleted (and, with a registry, the row has moved on); during the erasure, between the rewrite's publish and its delete of the old generation, it can still open that generation, and a handle opened then is a pin, covered by the rows for the store that performed the erasure and for a pinned handle in another store |
 | a `materializeMany` call with a feed, and an erasure by any path but this store's `eraseSubject` | **no bound**: the call is refused only by this store's `eraseSubject` |
-| a pinned handle (`seg.pin()`) in another store | **no bound**: until that store's reader cache evicts the pin's reader (in a store with a timed pointer refresh, a small generation's reader holds all of its chunks, decoded or not) and its chunk cache evicts the chunks the pin decoded, or `store.invalidate(ref)` is called there |
-| a leased pinned handle (`seg.pin({ leaseUntil })`) in another store | until its lease ends, at most 14 days after it was taken: its reads then throw `LeaseExpiredError`, whether or not its reader still holds the chunks. Until then, as for any pinned handle in the row above |
+| a pinned handle (`seg.pin()`) in another store, leased or not | within `cache.genTtlMs` (default 2 s), while the registry can be read and storage answers the read of the pinned object's footer, whether or not its reader still holds the chunks; an outage of the registry, or a transient storage fault on that read, stretches it. A lease does not lengthen it: once a lease has lapsed, reads throw `LeaseExpiredError` first. A pin of a generation the erasure could not remove (its ledger entry has `erased: false`) reads it, the id included, until a re-run of the erasure removes it |
 | another store with **no registry** (built on a bare `IStorageDriver` instead of a backend), with `cache: { genTtlMs: 0 }`, or on a `StorageChunkSource` of your own, which the store times no refresh on | **no bound**: only when its caches happen to let the segment go, or something tells it |
 
 A refresh that fails with anything but a transient fault (an access denial, a row that will not parse) does not keep
 serving: the read that meets it throws, and the reader is dropped with the key it unwrapped.
+
+**A pinned handle checks its segment on the same interval.** A pin never moves to another generation, but it asks, at
+most every `cache.genTtlMs` and by the clock on access (no timer; an idle pin makes no request), whether its segment is
+still there. One row read per interval per pinned segment, and one more after each invalidation of the segment in the store,
+serves every pin, handle and combine of that segment in the store. The pin fails with `NotFoundError`, and drops its reader and the key it unwrapped, when the row is gone or
+`destroyed` (a crypto-shred, a destroy, a drop, a retirement), when the row is another incarnation of the name, or when
+the row's ledger names the pinned generation with another checksum. A generation the ledger does not name, or a row
+with no usable ledger, is not a verdict by itself: the pin reads the object's footer once per interval instead, and
+fails once the object is gone or another. A pin of an old generation a load moved past, still in the ledger, costs the
+row read and nothing else. A read that starts between checks answers from the pin's reader and the chunk cache, which
+is the bound the table states. A transient fault of the registry, or of the footer read (an erasure takes the pinned generation off the
+ledger, so its check reads the footer), keeps the pin serving and asks again after 500 ms, as a live read does; any other fault fails the read that meets it and is not remembered. A pin that has failed keeps failing
+until `store.invalidate(ref)` is called (the hook after a restore); [how a pin stays
+correct](correctness.md#pin-answers-from-what-it-holds) has the same in the correctness terms. A pin whose generation a load collected (an
+unleased pin past `keep`) fails within `cache.genTtlMs` even when its reader and chunks are still cached. An object
+lost or replaced out of band under a row whose ledger still names it is not found by this check: the pin answers from
+what it holds and fails when it must fetch.
 
 A store with a timed refresh keeps each segment's resolution, the row's wrapped keys among it (never an unwrapped
 key), for `cache.genTtlMs` from the registry read that made it, whether or not the segment's reader is still open.
@@ -289,7 +313,7 @@ within `cache.genTtlMs`, as the table says. A lapsed resolution is never read fr
 replace it fails with a transient fault, the read fails too, unless the store still holds the segment in its reader
 cache, which rides out the outage as above until the reader cache lets it go: what it rides out on is not kept.
 
-`cache: { genTtlMs: 0 }` turns the timed refresh off. It is a reasonable setting for a read-only replica of immutable
+`cache: { genTtlMs: 0 }` turns the timed refresh off, and the pinned handles' check with it. It is a reasonable setting for a read-only replica of immutable
 data, but a store set that way has no bound on when it observes an erasure or a crypto-shred. `store.invalidate(ref)`
 is the hook, and fanning the reference out to your fleet is yours, because the transport is yours. The same applies to
 `destroySegment` and `eraseNamespace`, which are free functions over a backend's `registry` and invalidate no store: every store
@@ -323,8 +347,9 @@ against the row it finds, without streaming the object again, and so does the re
 ([how a load stays correct](correctness.md#how-a-load-stays-correct) states the rule). A change of anything else refuses, and
 `eraseSubject` reports `superseded`: run it again.
 
-What a lease does not change is when a reader stops seeing the id. A leased handle in another store answers as any
-pinned handle does until its lease ends, and then every read of it throws `LeaseExpiredError`.
+What a lease does not change is when a reader stops seeing the id. A leased handle in another store is checked on the
+same interval as any pinned handle and fails within `cache.genTtlMs` of the erasure; once its lease has lapsed every read
+of it throws `LeaseExpiredError`, ahead of that check.
 
 ## What an erasure does not reach
 
@@ -339,11 +364,11 @@ and the summary is.
 A **deleted row**, where the registry cannot remove one. A registry that reports `conditionalDelete` (S3 when its
 client sends to an AWS S3 host, Azure Blob, the local filesystem and memory, by default) removes a row it deletes,
 whether by `registry.delete` or the retention sweep's purge of a tombstone. One that does not (an S3 client that sends to
-an S3-compatible store or an emulator, or a GCS client, by default, or `conditionalDelete: false`) keeps the row's record
-in a deleted marker, so the token counter survives a re-create. A tombstone from `dropSegment` or `destroySegment` holds
-no key and no summary, since both clear them, so what such a purge keeps is the name, the pointer, the retention policy
-and the timestamps. A live row deleted directly with `registry.delete` keeps its summary too, in a marker where one is
-written.
+an S3-compatible store or an emulator, or a GCS client, by default, or `conditionalDelete: false`) leaves a deleted
+marker, so the token counter survives a re-create. The marker holds only the name, the pointer's number,
+the status, the creation and update times and the token, whatever the row held: its keys, sealed summary, generation
+ledger, leases and retention and residency policies are not kept, whether the row was live, or came from `dropSegment`
+or `destroySegment`.
 
 Backups, replicas and noncurrent object versions hold the old object until their own lifecycle removes it. For an
 at-rest guarantee that reaches those, encrypt and crypto-shred (`destroySegment` and `eraseNamespace`, see
@@ -366,7 +391,7 @@ above the winner's pointer: [a rollback onto that object between the call's rene
 delete](correctness.md#rollback-during-erasure), and, on a storage driver that does not report `conditionalDelete`, [a
 delete that removes a load's generation published under that object's
 number](correctness.md#erasure-number-taken-again). Each leaves the pointer on a missing object with nothing reported,
-and only `checkConsistency()` finds it. A call that could not collect [throws rather than report `erased: true` over
+and only `checkConsistency()` finds it. A refused rewrite whose read of its own object faults, past the read retry, is reported too: `eraseIdFromSegment` rejects with the fault and `eraseSubject` records an `error:` note for the segment, and the object stays ([why](correctness.md#erasure-number-taken-again)). A call that could not collect [throws rather than report `erased: true` over
 bytes still there](correctness.md#erasure-results). The mechanism, its memory and request bounds, each race, which
 drivers apply a conditional delete, and what each result means are in [How an erasure stays
 correct](correctness.md#how-an-erasure-stays-correct).

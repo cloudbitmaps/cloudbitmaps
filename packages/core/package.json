@@ -1,13 +1,12 @@
 {
   "name": "@cloudbitmaps/core",
-  "version": "0.23.0",
+  "version": "0.27.0",
   "description": "Internal engine of CloudBitmaps, which the other @cloudbitmaps packages are built on. Its main entry is outside the stability promise; the public contract for writing a driver is @cloudbitmaps/core/driver-kit. No cloud SDK.",
   "keywords": [
     "roaring",
     "bitmap",
     "roaring-bitmap",
     "roaring-bitmaps",
-    "croaring",
     "bitset",
     "compressed-bitmap",
     "lambda",

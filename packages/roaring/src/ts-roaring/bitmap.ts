@@ -1,7 +1,7 @@
 /**
  * A Roaring bitmap of unsigned 32-bit ids in TypeScript, behind the codec seam: {@link tsRoaringCodec} is a
- * `CodecInterface` that stores the same portable Roaring bytes as the native codec (CRoaring through `roaring`), with no
- * native addon.
+ * `CodecInterface` that stores the same portable Roaring bytes as CRoaring (through `roaring`, the reference the tests compare it
+ * against), with no native addon.
  *
  * It implements the data structure of Chambi, Lemire, Kaser and Godin, "Better bitmap performance with Roaring bitmaps"
  * (2016), with the run containers of Lemire, Ssi-Yan-Kai and Kaser, "Consistently faster and smaller compressed bitmaps
@@ -22,11 +22,16 @@
  *   - `optimize()` re-encodes each container canonically (a run only when strictly smaller than the plain body), so
  *     `serialize()` afterwards depends on the set alone;
  *   - `safeDeserialize` runs the layout check first (`portable/layout.ts`), so the structure every operation assumes is
- *     proven before a container is built, and refuses what the native path refuses, with `IntegrityError`;
+ *     proven before a container is built, and refuses what CRoaring's validator refuses, with `IntegrityError`;
  *   - a combine never changes its operand. A key only this bitmap holds keeps its container by reference (it can be a
- *     run), an unshared bitset's words are reused in place, and a key only the operand holds is copied in for a union;
- *     a pair of containers combines into an array or a bitset, never a run.
+ *     run), an unshared bitset's words are reused in place, and a key only the operand holds is copied in for a union or
+ *     an exclusive-or; a pair of containers combines into an array or a bitset, except that two run containers (for
+ *     and, or, andNot and xor) and a run with an array (for or alone) keep a run result while it is the smaller form
+ *     (the written rule is in `containers.ts`).
  *   - `clone` shares every container with the original and flags it, so the first write on either side copies it.
+ *
+ * `andCardinality` (and the or, xor and andNot counts derived from it), `intersects`, `isSubset` and `isEqual` answer from
+ * the containers without building a result: they change neither bitmap and allocate nothing per call.
  *
  * Writing an id that is not an integer from 0 to 4,294,967,295 throws `ValidationError`; reading one (`has`) says no
  * and removing one does nothing. A combine works on each pair of containers by their kinds (`containers.ts` has the
@@ -41,21 +46,32 @@
  * @see https://github.com/RoaringBitmap/RoaringFormatSpec
  */
 import type { CodecBitmap, CodecInterface, EncodedChunk } from '@cloudbitmaps/core';
-import { IntegrityError, ValidationError } from '@cloudbitmaps/core';
+import { IntegrityError, ValidationError, refusalOfId } from '@cloudbitmaps/core';
 import {
   Container,
   appendIds,
   arrayContainer,
   cloneContainer,
   containerAdd,
+  containerAddSorted,
   containerAnd,
+  containerAndCard,
   containerAndNot,
   containerHas,
   containerMax,
+  containerMin,
   containerOr,
   containerRemove,
+  containerXor,
+  containersEqual,
+  containersIntersect,
+  containersSubset,
   fromSortedIds,
   optimize,
+  orManyContainers,
+  orRunIdsWalk,
+  RUN,
+  walksRunIds,
 } from './containers';
 import { BitmapIterator } from './iterator';
 import { decodeContainers, serializeContainers, trailingBytes } from './wire';
@@ -66,12 +82,8 @@ function isId(value: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= MAX_ID;
 }
 
-function badId(value: unknown): ValidationError {
-  return new ValidationError(`${String(value)} is not an integer from 0 to ${MAX_ID}`);
-}
-
 function checkedId(value: number): number {
-  if (!isId(value)) throw badId(value);
+  if (!isId(value)) throw refusalOfId(value);
   return value;
 }
 
@@ -80,16 +92,27 @@ function checkedId(value: number): number {
  * a new one the caller may sort. An array is read once; another iterable is read once into a buffer that doubles, so no
  * intermediate array of the ids is built.
  */
-function collect(values: Iterable<number>): Uint32Array {
+export function collect(values: Iterable<number>): Uint32Array {
   if (values instanceof Uint32Array) return values;
   if (Array.isArray(values)) {
     const list = values as number[];
     const out = new Uint32Array(list.length);
-    for (let i = 0; i < list.length; i++) {
-      const v = list[i] as number;
-      // `v >>> 0 === v` is an integer from 0 to 2^32 - 1 and nothing else (NaN, fractions, strings and null fail it).
-      if (v >>> 0 !== v) throw badId(v);
-      out[i] = v;
+    let i = 0;
+    try {
+      for (; i < list.length; i++) {
+        const v = list[i] as number;
+        // `v >>> 0 === v` is an integer from 0 to 2^32 - 1 and nothing else (NaN, fractions, strings and null fail it).
+        if (v >>> 0 !== v) throw refusalOfId(v);
+        out[i] = v;
+      }
+    } catch (error) {
+      // `>>>` coerces a value that is not a number, and the coercion can throw (a BigInt, a Symbol, an object with no
+      // primitive form, a `valueOf` that throws): whatever fails on a value that is not a number is that value's
+      // refusal, and a check per value to tell it apart in the loop would cost every build. A failure on a number
+      // (its own refusal, or a getter that throws) is rethrown as it is.
+      const v: unknown = list[i];
+      if (typeof v !== 'number') throw refusalOfId(v);
+      throw error;
     }
     return out;
   }
@@ -108,6 +131,7 @@ function collect(values: Iterable<number>): Uint32Array {
 
 /** The ids of `values` that are ids, in a new `Uint32Array`: what a removal acts on, which ignores the rest. */
 function collectLenient(values: Iterable<number>): Uint32Array {
+  if (values instanceof Uint32Array) return values.slice();
   const list = Array.isArray(values) ? (values as number[]) : Array.from(values);
   const out = new Uint32Array(list.length);
   let n = 0;
@@ -116,6 +140,19 @@ function collectLenient(values: Iterable<number>): Uint32Array {
     if (v >>> 0 === v) out[n++] = v;
   }
   return out.subarray(0, n);
+}
+
+/** The most ids one key's group of an `addMany` can hold and still go into its container one id at a time. */
+const FEW_IDS = 4;
+
+/**
+ * How `addMany` writes a group of `count` ids into the container `before` that its key already holds: `few` (each id put
+ * into it), `walk` (a run container merged with the ids where they are) or `merge` (a container built for the group,
+ * then merged).
+ */
+export function groupPath(before: Container, count: number): 'few' | 'walk' | 'merge' {
+  if (count <= FEW_IDS) return 'few';
+  return walksRunIds(before, count) ? 'walk' : 'merge';
 }
 
 /**
@@ -168,15 +205,17 @@ function lowerBoundIn(keys: readonly number[], key: number, from: number, to: nu
 const OR = 0;
 const AND = 1;
 const AND_NOT = 2;
-type Combine = typeof OR | typeof AND | typeof AND_NOT;
+const XOR = 3;
+type Combine = typeof OR | typeof AND | typeof AND_NOT | typeof XOR;
 
 function combineContainers(op: Combine, a: Container, b: Container): Container | null {
-  if (op === OR) return containerOr(a, b, !a.shared);
+  if (op === OR) return containerOr(a, b, !a.shared || a.kind === RUN);
   if (op === AND) return containerAnd(a, b, !a.shared);
+  if (op === XOR) return containerXor(a, b, !a.shared);
   return containerAndNot(a, b, !a.shared);
 }
 
-class TsBitmap implements CodecBitmap {
+export class TsBitmap implements CodecBitmap {
   #keys: number[];
   #conts: Container[];
   #size: number;
@@ -199,7 +238,9 @@ class TsBitmap implements CodecBitmap {
 
   /**
    * Cap the size, check the structure, then build the containers. With `whole`, bytes after the last container are
-   * refused too; without it they are ignored.
+   * refused too; without it they are ignored. With `detached`, every container gets storage of its own, copied out of
+   * the input, so nothing the result holds is a view of one shared buffer: a bitmap that is kept and then reduced
+   * does not keep the whole input alive.
    *
    * @throws {IntegrityError} if the input exceeds `maxBytes`, is not a well-formed portable bitmap, or (with `whole`)
    * has bytes after it.
@@ -207,12 +248,12 @@ class TsBitmap implements CodecBitmap {
   static safeDeserialize(
     bytes: Uint8Array,
     maxBytes: number,
-    options: { readonly whole?: boolean } = {},
+    options: { readonly whole?: boolean; readonly detached?: boolean } = {},
   ): TsBitmap {
     if (bytes.length > maxBytes) {
       throw new IntegrityError(`serialized bitmap is ${bytes.length}B, exceeds cap ${maxBytes}B`);
     }
-    const { keys, conts, end } = decodeContainers(bytes);
+    const { keys, conts, end } = decodeContainers(bytes, options.detached === true);
     if (options.whole === true && end !== bytes.byteLength) {
       throw trailingBytes(bytes.byteLength, end);
     }
@@ -229,6 +270,13 @@ class TsBitmap implements CodecBitmap {
   optimize(): void {
     const conts = this.#conts;
     for (let i = 0; i < conts.length; i++) conts[i] = optimize(conts[i] as Container);
+  }
+
+  /** Whether at least one container is held as runs. */
+  hasRunContainer(): boolean {
+    for (let i = 0; i < this.#conts.length; i++)
+      if ((this.#conts[i] as Container).kind === RUN) return true;
+    return false;
   }
 
   /**
@@ -254,6 +302,12 @@ class TsBitmap implements CodecBitmap {
         }
       },
     };
+  }
+
+  /** The smallest id, or `undefined` when the bitmap is empty. */
+  minimum(): number | undefined {
+    if (this.#conts.length === 0) return undefined;
+    return (this.#keys[0] as number) * 65_536 + containerMin(this.#conts[0] as Container);
   }
 
   maximum(): number | undefined {
@@ -291,15 +345,29 @@ class TsBitmap implements CodecBitmap {
       const key = (ids[i] as number) >>> 16;
       let end = i + 1;
       while (end < ids.length && (ids[end] as number) >>> 16 === key) end++;
-      const group = fromSortedIds(ids, i, end);
+      const first = i;
       i = end;
       at = gallopKeys(this.#keys, key, at);
       if (this.#keys[at] === key) {
         const before = this.#conts[at] as Container;
-        const after = containerOr(before, group, !before.shared);
+        // A group of a few goes into the container it meets without a container of its own. A run container is never
+        // written in place, so the result may be it when the ids add nothing.
+        // A larger group into a run container is walked from the ids, again with no container for the group.
+        const path = groupPath(before, end - first);
+        const after =
+          path === 'few'
+            ? containerAddSorted(before, ids, first, end)
+            : path === 'walk'
+              ? orRunIdsWalk(before, ids, first, end)
+              : containerOr(
+                  before,
+                  fromSortedIds(ids, first, end),
+                  !before.shared || before.kind === RUN,
+                );
         this.#conts[at] = after;
         this.#size += after.card - before.card;
       } else {
+        const group = fromSortedIds(ids, first, end);
         fresh.push({ key, group });
         this.#size += group.card;
       }
@@ -307,21 +375,30 @@ class TsBitmap implements CodecBitmap {
     if (fresh.length > 0) this.#insertAll(fresh);
   }
 
-  remove(value: number): void {
-    if (!isId(value)) return;
+  /** Remove the id (anything that is not an id is ignored); whether it was there. */
+  remove(value: number): boolean {
+    if (!isId(value)) return false;
     const key = value >>> 16;
     const at = lowerBound(this.#keys, key);
-    if (this.#keys[at] !== key) return;
+    if (this.#keys[at] !== key) return false;
     const before = this.#conts[at] as Container;
     const after = containerRemove(before, value & 0xffff);
     if (after === null) {
       this.#keys.splice(at, 1);
       this.#conts.splice(at, 1);
       this.#size -= before.card;
-      return;
+      return true;
     }
     this.#conts[at] = after;
     this.#size += after.card - before.card;
+    return after.card !== before.card;
+  }
+
+  /** Remove every id. Containers a clone shares are left to it. */
+  clear(): void {
+    this.#keys = [];
+    this.#conts = [];
+    this.#size = 0;
   }
 
   /** Remove the ids (anything that is not an id is ignored), grouped by key; the keys left empty go in one pass. */
@@ -390,6 +467,98 @@ class TsBitmap implements CodecBitmap {
 
   andNotInPlace(other: CodecBitmap): void {
     this.#combine(TsBitmap.#of(other), AND_NOT);
+  }
+
+  /** Flip the ids `other` holds, in one pass over the pair of each key. */
+  xorInPlace(other: CodecBitmap): void {
+    this.#combine(TsBitmap.#of(other), XOR);
+  }
+
+  /** How many ids both bitmaps hold, counted without building the intersection. */
+  andCardinality(other: CodecBitmap): number {
+    const that = TsBitmap.#of(other);
+    const a = this.#keys;
+    const b = that.#keys;
+    let n = 0;
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+      const ka = a[i] as number;
+      const kb = b[j] as number;
+      if (ka === kb) {
+        n += containerAndCard(this.#conts[i++] as Container, that.#conts[j++] as Container);
+      } else if (ka < kb) {
+        i = gallopKeys(a, kb, i + 1);
+      } else {
+        j = gallopKeys(b, ka, j + 1);
+      }
+    }
+    return n;
+  }
+
+  /** How many ids either bitmap holds. */
+  orCardinality(other: CodecBitmap): number {
+    return this.#size + TsBitmap.#of(other).#size - this.andCardinality(other);
+  }
+
+  /** How many ids exactly one of the bitmaps holds. */
+  xorCardinality(other: CodecBitmap): number {
+    return this.#size + TsBitmap.#of(other).#size - 2 * this.andCardinality(other);
+  }
+
+  /** How many ids this bitmap holds that `other` lacks. */
+  andNotCardinality(other: CodecBitmap): number {
+    return this.#size - this.andCardinality(other);
+  }
+
+  /** Whether the bitmaps share an id; stops at the first one found. */
+  intersects(other: CodecBitmap): boolean {
+    const that = TsBitmap.#of(other);
+    const a = this.#keys;
+    const b = that.#keys;
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+      const ka = a[i] as number;
+      const kb = b[j] as number;
+      if (ka === kb) {
+        if (containersIntersect(this.#conts[i++] as Container, that.#conts[j++] as Container)) {
+          return true;
+        }
+      } else if (ka < kb) {
+        i = gallopKeys(a, kb, i + 1);
+      } else {
+        j = gallopKeys(b, ka, j + 1);
+      }
+    }
+    return false;
+  }
+
+  /** Whether every id of this bitmap is in `other`; stops at the first container that is not inside its partner. */
+  isSubset(other: CodecBitmap): boolean {
+    const that = TsBitmap.#of(other);
+    if (this.#size > that.#size) return false;
+    const a = this.#keys;
+    const b = that.#keys;
+    let j = 0;
+    for (let i = 0; i < a.length; i++) {
+      j = gallopKeys(b, a[i] as number, j);
+      if (j === b.length || b[j] !== a[i]) return false;
+      const c = this.#conts[i] as Container;
+      if (!containersSubset(c, that.#conts[j++] as Container)) return false;
+    }
+    return true;
+  }
+
+  /** Whether both hold the same ids, whatever the kinds of their containers. */
+  isEqual(other: CodecBitmap): boolean {
+    const that = TsBitmap.#of(other);
+    if (this.#size !== that.#size || this.#keys.length !== that.#keys.length) return false;
+    for (let i = 0; i < this.#keys.length; i++) {
+      if (this.#keys[i] !== that.#keys[i]) return false;
+      if (!containersEqual(this.#conts[i] as Container, that.#conts[i] as Container)) return false;
+    }
+    return true;
   }
 
   [Symbol.iterator](): IterableIterator<number> {
@@ -511,7 +680,7 @@ class TsBitmap implements CodecBitmap {
       } else if (op === AND) {
         j = gallopKeys(b, ka, j + 1);
       } else {
-        if (op === OR) {
+        if (op === OR || op === XOR) {
           keys.push(kb);
           conts.push(cloneContainer(cb[j] as Container));
           size += (cb[j] as Container).card;
@@ -526,7 +695,7 @@ class TsBitmap implements CodecBitmap {
         size += (ca[i] as Container).card;
       }
     }
-    if (op === OR) {
+    if (op === OR || op === XOR) {
       for (; j < b.length; j++) {
         keys.push(b[j] as number);
         conts.push(cloneContainer(cb[j] as Container));
@@ -537,12 +706,135 @@ class TsBitmap implements CodecBitmap {
     this.#conts = conts;
     this.#size = size;
   }
+
+  /** The ids both bitmaps hold, as a new bitmap; neither operand changes and no container of either is kept. */
+  static and(a: CodecBitmap, b: CodecBitmap): TsBitmap {
+    return TsBitmap.#fresh(TsBitmap.#of(a), TsBitmap.#of(b), AND);
+  }
+
+  /** The ids either holds, as a new bitmap; neither operand changes. */
+  static or(a: CodecBitmap, b: CodecBitmap): TsBitmap {
+    return TsBitmap.#fresh(TsBitmap.#of(a), TsBitmap.#of(b), OR);
+  }
+
+  /**
+   * The ids any of `bitmaps` holds, as a new bitmap that owns all its storage; no operand changes and none is flagged.
+   * The containers of each key are gathered across the inputs and united in one pass (see {@link orManyContainers}),
+   * counted once. A key only one input holds is copied as it is, a run included.
+   */
+  static orMany(bitmaps: readonly CodecBitmap[]): TsBitmap {
+    const byKey = new Map<number, Container[]>();
+    for (const input of bitmaps) {
+      const that = TsBitmap.#of(input);
+      for (let i = 0; i < that.#keys.length; i++) {
+        const key = that.#keys[i] as number;
+        const held = byKey.get(key);
+        if (held === undefined) byKey.set(key, [that.#conts[i] as Container]);
+        else held.push(that.#conts[i] as Container);
+      }
+    }
+    const keys = Array.from(byKey.keys()).sort((x, y) => x - y);
+    const conts: Container[] = [];
+    let size = 0;
+    for (const key of keys) {
+      const held = byKey.get(key) as Container[];
+      const c = held.length === 1 ? cloneContainer(held[0] as Container) : orManyContainers(held);
+      conts.push(c);
+      size += c.card;
+    }
+    return new TsBitmap(keys, conts, size);
+  }
+
+  /** The ids exactly one holds, as a new bitmap; neither operand changes. */
+  static xor(a: CodecBitmap, b: CodecBitmap): TsBitmap {
+    return TsBitmap.#fresh(TsBitmap.#of(a), TsBitmap.#of(b), XOR);
+  }
+
+  /** The ids of `a` that `b` lacks, as a new bitmap; neither operand changes. */
+  static andNot(a: CodecBitmap, b: CodecBitmap): TsBitmap {
+    return TsBitmap.#fresh(TsBitmap.#of(a), TsBitmap.#of(b), AND_NOT);
+  }
+
+  /**
+   * The same walk as {@link TsBitmap.#combine}, building a new bitmap and leaving both operands whole. Where both hold
+   * a key, the pair combines into a fresh container (the in-place form is never taken, so no storage of either operand
+   * is written). A container only `x` holds is kept by reference and flagged shared, so a later write to `x` or to the
+   * result copies it once; for an intersection nothing of `x` is kept, so nothing is flagged. A container only `y`
+   * holds is copied in for a union or a symmetric difference.
+   */
+  static #fresh(x: TsBitmap, y: TsBitmap, op: Combine): TsBitmap {
+    const a = x.#keys;
+    const b = y.#keys;
+    const ca = x.#conts;
+    const cb = y.#conts;
+    const keys: number[] = [];
+    const conts: Container[] = [];
+    let size = 0;
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+      const ka = a[i] as number;
+      const kb = b[j] as number;
+      if (ka === kb) {
+        const c = freshPair(op, ca[i++] as Container, cb[j++] as Container);
+        if (c !== null) {
+          keys.push(ka);
+          conts.push(c);
+          size += c.card;
+        }
+      } else if (ka < kb) {
+        if (op === AND) {
+          i = gallopKeys(a, kb, i + 1);
+        } else {
+          const c = ca[i++] as Container;
+          c.shared = true;
+          keys.push(ka);
+          conts.push(c);
+          size += c.card;
+        }
+      } else if (op === AND) {
+        j = gallopKeys(b, ka, j + 1);
+      } else {
+        if (op === OR || op === XOR) {
+          keys.push(kb);
+          conts.push(cloneContainer(cb[j] as Container));
+          size += (cb[j] as Container).card;
+        }
+        j++;
+      }
+    }
+    if (op !== AND) {
+      for (; i < a.length; i++) {
+        const c = ca[i] as Container;
+        c.shared = true;
+        keys.push(a[i] as number);
+        conts.push(c);
+        size += c.card;
+      }
+    }
+    if (op === OR || op === XOR) {
+      for (; j < b.length; j++) {
+        keys.push(b[j] as number);
+        conts.push(cloneContainer(cb[j] as Container));
+        size += (cb[j] as Container).card;
+      }
+    }
+    return new TsBitmap(keys, conts, size);
+  }
+}
+
+/** A pair of containers combined into a container of its own (`null` when nothing is left); neither is written. */
+function freshPair(op: Combine, a: Container, b: Container): Container | null {
+  if (op === OR) return containerOr(a, b, false);
+  if (op === AND) return containerAnd(a, b, false);
+  if (op === AND_NOT) return containerAndNot(a, b, false);
+  return containerXor(a, b, false);
 }
 
 /** Stands for a container {@link TsBitmap.removeMany} emptied, until the keys left empty are dropped. */
 const EMPTIED = arrayContainer(new Uint16Array(0), 0);
 
-/** The TypeScript Roaring codec: the same portable bytes as the native codec, with no native addon. */
+/** The TypeScript Roaring codec: the same portable bytes as CRoaring, with no native addon. */
 export const tsRoaringCodec: CodecInterface = {
   empty: () => TsBitmap.empty(),
   fromValues: (values) => TsBitmap.fromValues(values),

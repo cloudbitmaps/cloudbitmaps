@@ -36,26 +36,28 @@ registry row per segment, no background process. Every roaring-based engine that
 into immutable segments rather than mutating a stored bitmap per call; that is the shape this library builds.
 Per-call freshness, if there is demand, would be immutable delta generations on the same bucket.
 
-Where each piece sits today. A bare **shipped** is in `0.23.0` or earlier; anything on `main` after it is
+Where each piece sits today. A bare **shipped** is in `0.27.0` or earlier; anything on `main` after it is
 marked with the release it is to ship in, and sits under `[Unreleased]` in the [changelog](../CHANGELOG.md#unreleased):
 
 | | Status |
 | --- | --- |
 | Loads, reads, chunk-skipping combines, `*Into` materialization, subject erasure as a rewrite, crypto-shred, disposal, retention, the DR check, export | **shipped** — [below](#shipped-today) |
-| Wider read windows (`concurrency` 32), concurrent cold reads of one chunk sharing one request (point reads and chunk-by-chunk sources only), erasure read-ahead, `andNot` excludes read in the same round trip, and an oversized index entry refused at open | **shipped** — measured on S3 in-region by run `2026-10-13-b329d`: the `andNot` against ten excludes took 297.13 ms and the cold intersect 104.88 ms ([the run, on the benchmarks page](benchmarks.md#the-in-region-run--run-2026-10-13-b329d)) |
-| Coalesced chunk reads — combines and `iterate` read each operand's chunks as ranges through the optional `getChunks` port method | **shipped, measured on S3 in-region** by run `2026-10-13-b329d` — chunks within 256 KiB of each other are one range request, up to 1 MiB, and each is checked as before; a cold intersect of two segments sharing 100 chunks that lie together took 104.88 ms at the median and made 6 GETs, $2.40 per million, and an `andNot` against ten excludes took 297.13 ms and made 33, as [`bench/range-counts.cjs`](../bench/range-counts.cjs) counts from the engine and CI holds it to; `concurrency` counts range requests held ahead per operand; spread layouts read most of an object (a range of 1,022,196 bytes, against 51,600 when the chunks lie together), which matters outside the bucket's region. `iterate`'s 3 GETs are [expected, not measured](benchmarks.md#expected-not-measured): the run did not time it |
+| `intersectCount`, `unionCount` and `andNotCount`: the size of a combine of stored segments without streaming its ids | **shipped** — an intersection decodes every key its operands share and is exact, making its stream's requests; in a union or a difference a key only one operand holds is answered from its index and not read and every other key is decoded as the stream reads it, so they make no more requests and read fewer bytes where the operands share few chunks (counted over the in-memory backend: 2,165,888 bytes and 6 requests against 33,339,872 and 36 for a packed union of two 10,000,000-id segments); a union or a difference trusts the index for keys it does not decode, as `count()` does, and an intersection trusts none. [Measured on S3](benchmarks.md#counting-a-combine--counted-in-memory-and-measured-on-s3) by two in-region runs: `andNotCount` alone in the first, all three verbs in the second, on operands of a million to ten million ids. [Guide](guide/reading.md#count-a-combine) |
+| Wider read windows (`concurrency` 32), concurrent cold reads of one chunk sharing one request (point reads and chunk-by-chunk sources only), erasure read-ahead, `andNot` excludes read in the same round trip, and an oversized index entry refused at open | **shipped** — measured on S3 in-region by run `2026-11-03-56b81`: the `andNot` against ten excludes took 230.61 ms and the cold intersect 103.85 ms ([the run, on the benchmarks page](benchmarks.md#the-in-region-run--run-2026-11-03-56b81)) |
+| Coalesced chunk reads — combines and `iterate` read each operand's chunks as ranges through the optional `getChunks` port method | **shipped, measured on S3 in-region** by run `2026-11-03-56b81` — chunks within 256 KiB of each other are one range request, up to 1 MiB, and each is checked as before; a cold intersect of two segments sharing 100 chunks that lie together took 103.85 ms at the median and made 6 GETs, $2.40 per million, and an `andNot` against ten excludes took 230.61 ms and made 33, as [`bench/range-counts.cjs`](../bench/range-counts.cjs) counts from the engine and CI holds it to; `concurrency` counts range requests held ahead per operand; spread layouts read most of an object (a range of 1,022,196 bytes, against 51,600 when the chunks lie together), which matters outside the bucket's region. `iterate`'s 3 GETs are [expected, not measured](benchmarks.md#expected-not-measured): the run did not time it |
 | `*Into` written from the combine's chunks, through `loadSegmentChunks` | **shipped** — `intersectInto`, `unionInto` and `andNotInto` hand each chunk's result to the encoder as the bitmap it is, so no id is built for a value; the generation holds chunk for chunk what the ids would write (its footer carries its own write identity), and the load writes only bitmaps the store's codec made |
-| `materializeMany`: many `*Into` outputs, each operand read once per group | **shipped** — a batch of expression outputs (`and`, `or`, `andNot`, nested) over named stored operands, each published as an `*Into` would publish it, with every operand chunk read once per group, stored operands pinned for the call, every pinned operand an output subtracts re-checked before the publishes, and a resident-bytes memory budget that regroups. Its request counts are the engine's, counted in memory, not measured on S3, and it is outside the [validated envelope](#the-validated-envelope--whats-proven-and-what-isnt) like the `*Into` verbs. [Guide](guide/loading.md#many-outputs-from-one-pass-materializemany) |
+| `materializeMany`: many `*Into` outputs, each operand read once per group | **shipped** — a batch of expression outputs (`and`, `or`, `andNot`, nested) over named stored operands, each published as an `*Into` would publish it, with every operand chunk read once per group, stored operands pinned for the call, every pinned operand an output subtracts re-checked before the publishes, and a resident-bytes memory budget that regroups. A first materialization onto new destinations is measured on S3 in-region (the [batch suite](../bench/README.md#the-batch-suite), run `2026-11-19-cb5aa`: 4,449 GET-class and 2,000 PUT-class a call, in 8 groups; the same session's run at `publishConcurrency` 64, `2026-11-19-86991`, made 4,617 GET-class and 2,000 PUT-class a call in 9 groups, with medians the runs' own spreads do not separate); the refresh call onto destinations that already hold a generation is counted in memory, not measured on S3. It is outside the [validated envelope](#the-validated-envelope--whats-proven-and-what-isnt) like the `*Into` verbs. [Guide](guide/loading.md#many-outputs-from-one-pass-materializemany) |
 | `materializeMany` with a feed: operands that arrive as records in chunk-key order | **shipped** — conditions too many to hold or store are fed to the batch as records, one chunk key resident at a time, beside stored operands; every record is checked before the pass sees it, a bad feed (or an early-ended one, caught by `counts`) refuses every fed output and publishes none, a declared name that never appears is refused unless it may be empty, the call runs as one group under a required budget enforced while the feed is read, and an erasure in the store refuses a fed call. Counted in memory, not measured on S3. [Guide](guide/loading.md#operands-that-arrive-as-records-a-feed) |
 | A set the caller holds, as an operand of `materializeMany` | **shipped: through the feed only** — a set you hold is fed as a one-name feed, the guide's recipe ([a set you hold](guide/loading.md#a-set-you-hold-feed-it)) |
 | `materializeMany({ dryRun: true })`: a refresh looked at before any of it is live | **shipped** — every output computed and judged against its `dest` as its publish would be, with nothing written; each result says how many ids it would hold, what its `dest` holds now, and the bound its publish would be refused for. The guide shows how to publish what was reviewed, with the erasure caveat of a replayed feed ([a dry run](guide/loading.md#look-before-you-publish-a-dry-run)) |
 | `materializeMany` reported to the metrics sink | **shipped** — one `op` event named `materializeMany` per call, and a `storage.get` event per range request it sends, as the `*Into` verbs report; no `cache` event, since the call never looks the cache up ([observability](guide/observability.md)) |
 | A deadline on a set — `setRetention` with `retireExpired`, or a check where you read | **shipped** — `store.segment(name, options)` takes `{ namespace }` only, a plain object, and refuses any other key, `expiresAt` included, with `ValidationError`, so a deadline is never dropped in silence ([a deadline on a set](guide/retention.md#a-deadline-on-a-set)) |
-| A registry write sent on the row the load read | **shipped** — [a publish passes the row it read](guide/correctness.md#write-goes-out-on-the-row-read), so the S3, GCS and Azure Blob registries send their conditional write with no read of the row first; the store's own condition still refuses a row another writer changed; measured on S3 in-region by run `2026-10-13-b329d`: a segment's first single-part load made 2 PUT + 3 GET, and a multipart one 5 PUT-class + 3 GET ([the run](benchmarks.md#the-in-region-run--run-2026-10-13-b329d)) |
-| Loaded-store benchmarks — load throughput, intersect latency | **partly owed**: the rest is below. What is measured, on S3 in-region by run `2026-10-13-b329d` from AWS CloudShell in `us-east-1`: a single-part load ran at 2.72 million ids a second, a segment's first single-part `store.load()` made 2 PUT + 3 GET, $11.20 per million at the default prices, and each kind of steady `store.load()` at `keep: 12` had its requests measured, on the release the run installed — the [benchmarks page](benchmarks.md#the-in-region-run--run-2026-10-13-b329d) publishes it, and the [report](../bench/calibration/2026-10-13-b329d.md) explains every figure. Run `2026-10-07-88cd3` measured cold combines and the `*Into` verbs on the large suite's operands ([benchmarks](benchmarks.md#large-operands--run-2026-10-07-88cd3)). Still owed: a steady `store.load()` at a `keep` other than 12 on S3, Lambda cold start, `materializeMany` on S3, other combine shapes, and in-region GCS and Azure runs. The **RSS ceiling** is measured and published — it needs no cloud account, because a cgroup limit is enforceable locally |
-| `load()` with the empty guard and `guard: { minCardinality, minRetained, maxGrowth }` | **shipped** — `store.load(ref, ids)` is the write path in one call: next generation → write → guard → publish → collect. A refusal is reported (`published: false` + `reason`), not thrown, unless a rollback moved the pointer onto the object the refusal deleted, which throws `NotFoundError` ([a rollback that races a collection](guide/correctness.md#a-rollback-that-races-a-collection)); and it deletes the object it wrote while the segment's row is unchanged, changed only in its leases, or `destroyed`, and, once one read of its footer matches, while the row is gone or holds key material over a cleartext object; once another write has changed the row, it leaves the object for collection, and until it goes a rollback onto it needs `allowUnknown` ([an orphan is collected later](guide/correctness.md#how-a-load-stays-correct)). It reads the segment's row once, checks that its next number is free instead of listing for it, and at any `keep` up to 64 collects by name, deleting the generations its publish pushed out of the window that its row records and listing the segment only every 16th generation: a steady single-part load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests, held by a test and measured on S3 at `keep: 12` only, by run `2026-10-13-b329d` |
+| A registry write sent on the row the load read | **shipped** — [a publish passes the row it read](guide/correctness.md#write-goes-out-on-the-row-read), so the S3, GCS and Azure Blob registries send their conditional write with no read of the row first; the store's own condition still refuses a row another writer changed; measured on S3 in-region by run `2026-11-03-56b81`: a segment's first single-part load made 2 PUT + 3 GET, and a multipart one 5 PUT-class + 3 GET ([the run](benchmarks.md#the-in-region-run--run-2026-11-03-56b81)) |
+| Loaded-store benchmarks — load throughput, intersect latency | **partly owed**: the rest is below. What is measured, on S3 in-region by run `2026-11-03-56b81` from AWS CloudShell in `us-east-1`: a single-part load ran at 3.03 million ids a second, a segment's first single-part `store.load()` made 2 PUT + 3 GET, $11.20 per million at the default prices, and each kind of steady `store.load()` at `keep: 12` had its requests measured, on the release the run installed (on the TypeScript codec) — the [benchmarks page](benchmarks.md#the-in-region-run--run-2026-11-03-56b81) publishes it, and the [report](../bench/calibration/2026-11-03-56b81.md) explains every figure. Run `2026-11-03-fbbb8` measured cold combines, the count verbs and the `*Into` verbs on the large suite's operands ([benchmarks](benchmarks.md#large-operands--run-2026-11-03-fbbb8)). Still owed: a steady `store.load()` at a `keep` other than 12 on S3, Lambda cold start, the refresh call of `materializeMany` onto destinations that already hold a generation and a `publishConcurrency` other than 8 and 64 on S3 (the batch suite can set it, `CR_CALIBRATE_BATCH_PUBLISH_CONCURRENCY`; one run at 64, `2026-11-19-86991`, was made in the same session as the defaults run `2026-11-19-cb5aa`, and a first materialization onto new destinations is measured at both), other combine shapes (the harness's multi suite, an `intersect` over three to ten operands, exists and has not run on S3), the count verbs on other layouts and operand counts (the medians of each of their two runs come from one session), and in-region GCS and Azure runs. The **RSS ceiling** is measured and published — it needs no cloud account, because a cgroup limit is enforceable locally |
+| `load()` with the empty guard and `guard: { minCardinality, minRetained, maxGrowth }` | **shipped** — `store.load(ref, ids)` is the write path in one call: next generation → write → guard → publish → collect. A refusal is reported (`published: false` + `reason`), not thrown, unless a rollback moved the pointer onto the object the refusal deleted, which throws `NotFoundError` ([a rollback that races a collection](guide/correctness.md#a-rollback-that-races-a-collection)); and it deletes the object it wrote while the segment's row is unchanged, changed only in its leases, or `destroyed`, and, once one read of its footer matches, while the row is gone or holds key material over a cleartext object; once another write has changed the row, it leaves the object for collection, and until it goes a rollback onto it needs `allowUnknown` ([an orphan is collected later](guide/correctness.md#how-a-load-stays-correct)). It reads the segment's row once, checks that its next number is free instead of listing for it, and at any `keep` up to 64 collects by name, deleting the generations its publish pushed out of the window that its row records and listing the segment only every 16th generation: a steady single-part load on S3 makes 2 PUT-class requests, 5 GET-class and a delete, 8 requests, held by a test and measured on S3 at `keep: 12` only, by run `2026-10-30-16fa6` |
 | `guard.maxGrowth`: a ceiling on how much a load may grow a segment | **shipped** — the ceiling to `minRetained`'s floor, for a source that lands duplicated or joined on the wrong key: a generation larger than `maxGrowth` times the current one is refused with `reason: 'max-growth'`, on `load`, the `*Into` verbs and each `materializeMany` output. It does not judge a first load or a load onto an empty segment, and setting it reads the current size and fences the publish on it, `allowEmpty: true` or not ([when a load is refused](guide/correctness.md#when-a-load-is-refused)) |
-| A load from a bitmap — `{ bitmap }`, `{ serialized }` | **shipped** — a caller holding the result as an in-memory Roaring bitmap loads it as one: the bytes are checked before anything is written, the chunks are cut from the bitmap's own containers with no per-id work, and the generation holds chunk for chunk what its ids write (its footer carries its own write identity). `deserializePortable(bytes)` decodes portable bytes through the same check, for bytes that crossed a process boundary, into a `ReadonlyBitmap` of the library's own (`size`, `has`, ascending iteration, `serialize('portable')`). Its time against the id path is measured by `pnpm bench:load-input`, whose figures are not recorded yet |
+| A public bitmap class — `RoaringBitmap`, from `@cloudbitmaps/roaring` | **shipped** — a mutable set of unsigned 32-bit ids with the portable Roaring bytes, in TypeScript with no native code: build, `add`, `addMany`, `remove`, `removeMany`, `clear`, `clone`, `andInPlace`, `orInPlace`, `xorInPlace`, `andNotInPlace`, the statics `and`, `or`, `xor`, `andNot` and `orMany` that return a new bitmap, the counts and comparisons `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`, `isSubset` and `isEqual`, `has`, `size`, `minimum`, `maximum`, iteration, `toArray`, `toUint32Array`, `serialize`, `runOptimize`. A write into a run container keeps it a run container while that is the smaller form: a group of one to four ids of an `addMany` goes into the container it meets without a container built for the group, a union of a run container with an array merges into the run list, and one whose result cannot sensibly be a run container (about a thousand runs and ids or more, and runs too many for the size rule) is written through words instead, the same container either way. `isEqual` compares eight values a step (two at a time through a 32-bit view from 512 values), `orMany` ORs four bitsets at a time into its accumulator, and `deserialize` with no options skips the option checks. Every id argument is checked and a refusal never repeats the value. `RoaringBitmap.deserialize(bytes)` is the one door for bytes: capped, structurally checked, one whole bitmap, an empty buffer refused, the result owning its storage. The earlier read-only decode function and its type are removed ([CHANGELOG](../CHANGELOG.md)). It loads with the package's main entry, and so runs where the package runs ([the codec page](guide/roaring-codec.md#using-it-by-itself)). What is left is under "What is next" below |
+| A load from a bitmap — `{ bitmap }`, `{ serialized }` | **shipped** — a caller holding the result as an in-memory Roaring bitmap loads it as one: the bytes are checked before anything is written, the chunks are cut from the bitmap's own containers with no per-id work, and the generation holds chunk for chunk what its ids write (its footer carries its own write identity). `RoaringBitmap.deserialize(bytes)` decodes portable bytes through the same check, for bytes that crossed a process boundary, into a mutable `RoaringBitmap` that owns its storage. Its time against the id path is measured by `pnpm bench:load-input`, whose figures are in the loading guide |
 | Registry rows at schema 5: a ledger of the generations a row made current (`knownGens`), a random token for every write, and the row's `pointerId` | **shipped** — a row carries an optional summary of its current generation that names the generation's object by its fingerprint (its size and checksum) and records `tailBytes` (a cold open of a cleartext generation sizes its tail read from it, so a wide segment's index comes in one request), the ledger of the generations it made current with each object's footer checksum (the window its loads keep, drawn from the order they were made current, the generations a live lease holds, and what a rollback left), its live leases (`leases`), a token with a random incarnation id and a random part for every write, and `pointerId`, the token of the last write that named a field a read resolves through (the pointer, the status, the keys or the summary), at any value. A reader keys what it caches on the generation with the row's `pointerId`, so a lease or a retention write leaves its caches warm, and every open of a row with a summary holds the object to its fingerprint. A store reads rows stamped 5 only: a row stamped 1 to 4 is refused with `UnsupportedError`, and moving a store means loading its segments into a new prefix ([export your data](guide/export.md)) |
 | A generation's metadata, and a row that describes its current generation — `metadata` on `load` and the `*Into` verbs | **shipped** — [below](#the-loaded-store) |
 | A cold `count()` in one request, and `seg.stat()` | **shipped** — [below](#the-loaded-store) |
@@ -67,18 +69,20 @@ marked with the release it is to ship in, and sits under `[Unreleased]` in the [
 | No character rules on names | **shipped** — a name is any non-empty string; each storage layer escapes what it cannot take literally rather than the library rejecting it, Windows device names like `con` and names ending in a dot included on the local filesystem. Three limits remain: 256 characters once encoded for storage, where escaping makes a name longer than it looks (anything outside `[A-Za-z0-9._-]`, and on the local filesystem the device names and trailing dots above); well-formed UTF-16, since an unpaired surrogate has no UTF-8 encoding; and a namespace starting with `cbm.due.`, which the retention index keeps its own rows in and every fleet-wide scan skips |
 | `exists()` + `segments()` | **shipped** — `exists()` is one point read of the registry, and `segments()` streams the registry's own enumeration, namespace-scoped, admin-path. Neither is inferred from `count()`, which cannot tell *never loaded* from *loaded and empty*, and neither needs a list of names kept beside the store |
 | Extending the load guard to the `*Into` verbs | **shipped** — a materialization routes through the same guarded write path as `load()`, so an empty or implausible combine is refused (`published: false` + `reason`) instead of replacing `dest`. `allowEmpty: true` publishes an empty result where emptying the destination is the intent; `guard: { minCardinality, minRetained, maxGrowth }` adds the plausibility bounds, judged against what `dest` held |
-| A lease on a pin — `pin({ leaseUntil })` keeps the pinned generation out of a load's collection until the lease ends, and a read after it throws `LeaseExpiredError` at every site, never empty | **shipped** — recorded in the registry row's `leases` field (beside `knownGens`); erasure, shred, drop and retention ignore it; see [Hold a generation for a job](guide/reading.md#hold-a-generation-for-a-job-a-lease) |
-| A snapshot handle, so a long job reads one instant | **shipped** — `segment.pin()` resolves the generation once and holds it, so an export or a reconciliation describes a single instant. Only that segment is pinned; an ordinary handle still re-resolves on `cache.genTtlMs`. `segment.pinAt({ generation, fingerprint })` reopens a generation an earlier pin recorded (`NotFoundError` if it is gone or another object, never empty), and `pin({ leaseUntil })` and `pinAt(at, { leaseUntil })` hold the generation out of every load's collection for up to 14 days, besides sizing `keep` |
+| A lease on a pin — `pin({ leaseUntil })` keeps the pinned generation out of a load's collection until the lease ends, and a read after it throws `LeaseExpiredError` at every site, never empty | **shipped** — recorded in the registry row's `leases` field (beside `knownGens`); erasure, shred, drop and retention ignore it, and a leased pin fails within `cache.genTtlMs` of one like any other; see [Hold a generation for a job](guide/reading.md#hold-a-generation-for-a-job-a-lease) |
+| A snapshot handle, so a long job reads one instant | **shipped** — `segment.pin()` resolves the generation once and holds it, so an export or a reconciliation describes a single instant. A pin re-reads its segment's row every `cache.genTtlMs` and fails once the segment is destroyed or its generation erased, so another store's erasure or shred reaches it within that interval. Only that segment is pinned; an ordinary handle still re-resolves on `cache.genTtlMs`. `segment.pinAt({ generation, fingerprint })` reopens a generation an earlier pin recorded (`NotFoundError` if it is gone or another object, never empty), and `pin({ leaseUntil })` and `pinAt(at, { leaseUntil })` hold the generation out of every load's collection for up to 14 days, besides sizing `keep` |
 | Id-range reads for keyset paging — `iterate({ after, through })` and the same bounds on every combine | **shipped**. Yields only the ids in `(after, through]` and fetches only the chunks the range overlaps |
 | A public docs + site pass leading with the loaded store's strengths | **shipped** |
+| Playbooks: one runnable, end-to-end page per job, each run by the tests, in [`playbooks/`](playbooks/README.md) | **partly written** — the standalone `RoaringBitmap`, audience segments, feature flags, dedup, permissions, getting ids into dense integers, suppression at send time, a membership check in a service, privacy requests, reproducible audiences, "is this the right tool", a set per user, counting a combine with and without streaming it, active users and retention by cohort, moving a Redis workload, faceted filters, serverless intersection on Lambda (with no figure, because none is measured) and funnels as a page of limits (a set carries no order or time) are in; still to come are exact counts, overlap reports now that a direct count of a combine has shipped, handing bitmaps to other engines once their byte layout is checked, vector-search pre-filters and dataset splits |
 | Reading a chunk at a time — `.batches()` on `iterate`, `intersect`, `union` and `andNot` | **shipped** — the same ids in the same order as one `Uint32Array` per chunk, reading the same chunks; see [Read a chunk at a time](guide/reading.md#read-a-chunk-at-a-time-batches) |
 | The ids at ranks `n`, `2n`, `3n` … of a pin — `pin.everyNth(n, range?)` | **shipped** — places each boundary from the index's per-chunk counts and reads only the chunks that hold one, each once, through `iterate`'s stream, window and budget; a live handle is refused, and a chunk that is read must match its count ([reading guide](guide/reading.md#every-nth-id-of-a-pin-everynth)) |
+| Each driver's tests run every night at the lowest SDK version of each alternative of its range | **shipped** — S3 `3.700.0`, GCS `8.1.0` and Azure Blob `12.23.0`, each the lowest version its tests were measured to pass on (GCS: 8.0.1 fails an integration test, and 8.0.0 and every 7.x release tried fail the unit tests); a range written with `||` gets one run per alternative. A negative control runs the S3 driver one release below its floor and requires the registry's refusal of an unfenced write. The integration half runs against the emulators in the same job. [CONTRIBUTING](../CONTRIBUTING.md) |
 | The built S3 client allows 128 sockets, and `maxSockets` sets it | **shipped** — twice the SDK's 50, so one two-operand `intersect` at the default `concurrency` does not queue behind its own socket pool. A store with a `metrics` sink gets one `advisory` event when the client's pool is under 64 sockets, as a client you pass with the SDK's 50 is ([observability](guide/observability.md)). The in-region run's client had 128 sockets |
 | Deferred | **not built** — `generations({ describe: true })`, an `op` metric for `store.load`, an unscoped listing that skips the due index's pointers, one generation from parts built in several processes, the reconcile for `setRetention` and shred writes, and the resend of a `rollback` swap the row shows did not land: [On the way to 1.0](#on-the-way-to-10), item 9, says what each is |
-| WASM CRoaring research | **after** the loaded store |
-| A large suite of the calibration harness, for combines on operands of a million to ten million ids and the `*Into` verbs; one module for the engine's checks on untrusted tier data; a CI gate that holds the public signatures | **shipped** — no library behaviour changes: the large suite has run against real S3, run `2026-10-07-88cd3`, whose figures are on the [benchmarks page](benchmarks.md#large-operands--run-2026-10-07-88cd3) |
+| WASM CRoaring research | **not planned** — the store's codec is Roaring in TypeScript, so there is no native addon for a WebAssembly build to replace (a WebAssembly module for this codec's own dense word kernels is a separate item, under Planned / exploring) |
+| A large suite of the calibration harness, for combines on operands of a million to ten million ids and the `*Into` verbs; one module for the engine's checks on untrusted tier data; a CI gate that holds the public signatures | **shipped** — no library behaviour changes: the large suite has run against real S3, runs `2026-10-07-88cd3`, `2026-10-30-5a2f4` and `2026-11-03-fbbb8`, whose latest figures are on the [benchmarks page](benchmarks.md#large-operands--run-2026-11-03-fbbb8) |
 
-**What is next:** the batch stage (a refresh-shaped `materializeMany` measured on S3), a Lambda run, other combine shapes, and in-region GCS and Azure runs. [On the way to 1.0](#on-the-way-to-10) lists everything that stands before `1.0`.
+**What is next:** the table of the public bitmap API against the native binding is built and published ([the codec page](guide/roaring-codec.md#the-public-class-against-native-in-memory)); what stays is its re-measure on each release build. A method more than 10 times slower than native on some data set ships only on the maintainer's decision; the two there are the union of 64 dense bitmaps with `orMany` and the first `deserialize` in a fresh process, and both ship with their figures shown. Ranges, `rank` and `select` are not planned yet, because each needs container-level fast paths or a running count per container that taxes every write, and are built when a user asks; the refresh call of `materializeMany` onto destinations that already hold a generation (the batch suite measured a first materialization onto new destinations on S3, in two runs, and does not measure the guide's refresh call), another `publishConcurrency`, a Lambda run, other combine shapes (the count methods are measured on S3 now), and in-region GCS and Azure runs. [On the way to 1.0](#on-the-way-to-10) lists everything that stands before `1.0`.
 
 Current install and publish status lives in the [README](../README.md) — this page deliberately doesn't
 restate it, so the two can't drift. You install **one codec flavor plus the one storage package you need**,
@@ -88,9 +92,6 @@ and each storage package brings its own SDK — so no install carries an SDK for
 pnpm add @cloudbitmaps/roaring @cloudbitmaps/s3   # roaring on AWS: one bucket, storage + registry
 # npm i @cloudbitmaps/roaring @cloudbitmaps/s3     # the same, with npm
 ```
-
-On npm 12 and pnpm 10 and later, allow `roaring`'s install script first; see the
-[Install section of the getting-started guide](guide/getting-started.md#install).
 
 `@cloudbitmaps/core` — the codec-agnostic engine, with **zero runtime dependencies and no cloud SDK** —
 is a dependency of both, installed directly only to name a driver port's type from `@cloudbitmaps/core/driver-kit`
@@ -107,7 +108,7 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   length), writes it as one write-once object, judges it against the guard, and publishes it with a
   compare-and-swap on the registry row. A load that finds a row fences on the row's token, and one that finds none
   on that absence, guarded or not; a default load also fences on the pointer it judged; and a duplicate publish is an
-  idempotent no-op. Ids that already ascend load with `sorted: true` (shipped in 0.23.0), which writes them one chunk at a time while the
+  idempotent no-op. Ids that already ascend load with `sorted: true`, which writes them one chunk at a time while the
   object uploads, so the load holds one chunk and the writer's index (up to about 7 MiB, about 8 MiB for an encrypted
   segment, derived) whatever the segment's size, and writes the same object, byte for byte under the same write
   identity; an error the ids raise reaches the caller as the very object raised. Unsorted ids for a segment larger than
@@ -189,21 +190,21 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   (`subjectReport`, `eraseSubject`) refuse past the request budget, `budget.maxRequests`, which `eraseSubject` also charges for each superseded generation it opens, and both for each object they open under a destroyed segment. `budget: false`, on the
   call or on the store, lifts that ceiling, and a subject scan then holds every row it lists.
 - **Immutable, generation-keyed objects.** `segment.<gen>.crbm` + one registry pointer, never overwritten in
-  place. A load takes the next number past both the pointer and whatever is in the bucket, so a crashed
-  load's orphan cannot block a retry, and collects superseded generations behind a grace window (`keep`)
+  place. A load takes the next number past both the pointer and whatever is in the bucket near the numbers its row names, so a crashed
+  load's orphan cannot block a retry and an object planted at a huge number does not block numbering (a load reports it in `LoadResult.strays` and never deletes it; an erasure still stops on an object it cannot read, wherever it is numbered, until you delete it), and collects superseded generations behind a grace window (`keep`)
   for in-flight readers.
 - **A co-operative bulk-load.** Node has one thread, and building a generation is the one operation here that
   genuinely occupies it for a while. It hands the event loop back periodically, so a co-resident server keeps
   answering while a load runs; a test holds a load to yielding. On by default. The guide's
   [what blocks the event loop](guide/production.md#what-blocks-the-event-loop-and-where-to-run-it) has the
-  timings it reports for one machine, measured by `bench/event-loop.cjs` and checked against its committed results in CI.
+  timings it reports for one machine, measured by `bench/event-loop.cjs` on the TypeScript codec and checked against its committed results in CI.
 
 ### Security & data protection
 
 - **All stored bytes are untrusted.** The safe Roaring deserializer behind a hard size cap and a structural check
   of every payload (containers and values in order, runs disjoint, cardinalities matching the bits), per-chunk /
   per-index / per-footer CRC32C, and field validation on every `.crbm` header — a corrupt or hostile object
-  fails closed with a typed error instead of reaching the native addon trustingly.
+  fails closed with a typed error instead of reaching the decoder trustingly.
 - **Optional encryption at rest** — AES-256-GCM over the payload *and* the index (so metadata is hidden),
   envelope-wrapped per-segment DEKs under operator-held KEKs, AAD binding each ciphertext to its
   `(namespace, segment, generation, chunk)`, KEK rotation, and an offline recovery KEK. Keys stay in your
@@ -301,17 +302,17 @@ envelope**:
 | | Inside the envelope | Outside it (use with your own testing) |
 | --- | --- | --- |
 | **Workload** | read-mostly over loaded generations; loads as a batch job (a cron, a pipeline step, a Lambda on a schedule) | anything that needs per-call mutation — there is no write verb; micro-batch into a load |
-| **Scale** | up to ~100K segments; reads and combines of operands up to 10,000,000 ids on S3 (run `2026-10-07-88cd3`), the largest with published evidence, and loads up to the 12,582,912-id segments the calibration run wrote and did not read | larger segments: an unsorted load holds them in RAM as their distinct ids (an external-merge bulk load is planned), and a sorted one (`sorted: true`, shipped in 0.23.0) holds one chunk and the writer's index, measured in a unit test up to 10,000,000 ids and not yet run on a cloud; and ids past 2³²−1, which want the reserved 64-bit format |
-| **Backends** | S3 storage — the validated tier | the GCS and Azure Blob registries and storage: conformance-passing and correctness-clean, but not envelope-validated. The S3 registry has a published in-region run, for cost and latency: the 2026-10-13 calibration run kept its pointer in the same bucket as the data |
+| **Scale** | up to ~100K segments; reads and combines of operands up to 10,000,000 ids on S3 (run `2026-11-03-fbbb8`), the largest with published evidence, and loads up to the 12,582,912-id segments the calibration run wrote and did not read | larger segments: an unsorted load holds them in RAM as their distinct ids (an external-merge bulk load is planned), and a sorted one (`sorted: true`) holds one chunk and the writer's index, measured in a unit test up to 10,000,000 ids and not yet run on a cloud; and ids past 2³²−1, which want the reserved 64-bit format |
+| **Backends** | S3 storage — the validated tier | the GCS and Azure Blob registries and storage: conformance-passing and correctness-clean, but not envelope-validated. The S3 registry has a published in-region run, for cost and latency: the 2026-11-03 calibration run kept its pointer in the same bucket as the data |
 | **Tenancy / region** | single-tenant, single-region | multi-tenant isolation; multi-region active/active |
-| **Cost figures** | the **in-region run `2026-10-13-b329d`** (`us-east-1`, from CloudShell: a cold intersect and a load, pointer included, and their latency) and the **large run `2026-10-07-88cd3`** (combines and the `*Into` verbs on the large suite's operands, their requests and latency) — published prices applied to wire-metered requests — plus the estimator, all with published methodology | the invoice itself; Lambda cold start; `materializeMany` on S3; other combine shapes; and GCS and Azure on a real account |
+| **Cost figures** | the **in-region run `2026-11-03-56b81`** (`us-east-1`, from CloudShell: a cold intersect and a load, pointer included, and their latency) and the **large run `2026-11-03-fbbb8`** (combines, the count verbs and the `*Into` verbs on the large suite's operands, their requests and latency) and the **batch runs `2026-11-19-cb5aa`** (the newest at the defaults) **and `2026-11-19-86991`** (`publishConcurrency` 64), run in one session (one `materializeMany` call publishing onto new destinations, its requests and latency) — published prices applied to wire-metered requests — plus the estimator, all with published methodology | the invoice itself; Lambda cold start; the refresh call of `materializeMany` onto loaded destinations; other combine shapes; and GCS and Azure on a real account |
 
 **Measured, not asserted — and measured on what.** The cloud figures on the [benchmarks page](benchmarks.md) are
-the requests the engine actually issued and the time they took, from the 2026-10-13 run in `us-east-1`, driven from
+the requests the engine actually issued and the time they took, from the 2026-11-03 run in `us-east-1`, driven from
 inside the region. It measured the topology that ships, with the pointer in the same bucket as the data: what a cold
-intersect and a load cost, pointer included, how long they take, and how fast a load runs. The 2026-10-07 large run,
-from the same place, measured combines and the `*Into` verbs on operands of about 1, 5 and 10 million ids. What is **not** yet
-measured is [what is still owed](benchmarks.md#what-is-still-owed): a Lambda's cold start, `materializeMany` on S3, other
+intersect and a load cost, pointer included, how long they take, and how fast a load runs. The 2026-11-03 large run,
+from the same place, measured combines, the count verbs and the `*Into` verbs on operands of about 1, 5 and 10 million ids, and the 2026-11-19 batch runs, from the same place, measured one `materializeMany` call of 1,000 outputs over 100 operands onto new destinations, at the defaults and at `publishConcurrency` 64: 4,449 GET-class and 2,000 PUT-class requests a call, a median of 46,971 ms, at the defaults. What is **not** yet
+measured is [what is still owed](benchmarks.md#what-is-still-owed): a Lambda's cold start, the refresh call of `materializeMany` onto destinations that already hold a generation (the batch runs neither measure nor confirm its counted figures), other
 combine shapes, and GCS and Azure on a real account. RSS under a soak is measured and published
 as a ceiling. There is no stress, tail-latency or chaos harness for the loaded store. Benchmark numbers come with their methodology: the benchmarks page and each run's report say,
 section by section, whether a figure is measured, derived, modelled or expected, and laptop and emulator numbers
@@ -323,10 +324,10 @@ are labelled as such.
 between here and there:
 
 1. **Real-cloud calibration — measured on S3, in-region.**
-   The [in-region run](benchmarks.md#the-in-region-run--run-2026-10-13-b329d) of 2026-10-13 is published:
+   The [in-region run](benchmarks.md#the-in-region-run--run-2026-11-03-56b81) of 2026-11-03 is published:
    40 of 40 cold intersects exact, with every request counted;
-   single-part loads at 2.72 million ids a second, a segment's first single-part load in 2 PUT + 3 GET, and a steady load at `keep: 12`, each kind of it in the requests the benchmarks page lists. Its
-   [report](../bench/calibration/2026-10-13-b329d.md) explains every figure, and a gate holds each one to the
+   single-part loads at 3.03 million ids a second, a segment's first single-part load in 2 PUT + 3 GET, and a steady load at `keep: 12`, each kind of it in the requests the benchmarks page lists. Its
+   [report](../bench/calibration/2026-11-03-56b81.md) explains every figure, and a gate holds each one to the
    run's committed results file. Its rounds sit above the engine's rounds model, which assumes no socket limit; the run did not vary its client's 128 sockets, and no stage held more than 11 requests in flight, so it does not say why. What remains: a
    **Lambda** run for the serverless figure with cold-start and init included, which needs a run from inside a
    function; in-region **GCS** and **Azure** runs; and a **real-GCS run of the conditional-delete probe**
@@ -339,8 +340,8 @@ between here and there:
 2. **Loaded-store benchmarks — partly owed.** Load throughput and `intersect` latency are measured in-region (the
    run above, with a sweep to 2,000 shared chunks). `*Into` latency and combines on operands of a million to ten million ids
    are measured on S3 by the harness's [large suite](../bench/README.md#the-large-suite) (`node bench/calibrate-aws.cjs --suite large`),
-   run `2026-10-07-88cd3`; `materializeMany` on S3, `intersect` over more than two
-   operands and other overlaps are not measured.
+   run `2026-11-03-fbbb8`, which also measures the count verbs; the refresh call of `materializeMany` (the [batch suite](../bench/README.md#the-batch-suite) measured a first materialization onto new destinations in runs `2026-11-19-cb5aa` and `2026-11-19-86991`, not the guide's refresh call onto destinations that already hold a generation, and neither measures nor confirms its figures), a `publishConcurrency` other than 8 and 64,
+   `intersect` over more than two operands and other overlaps are not measured on S3: the harness's [multi suite](../bench/README.md#the-multi-operand-suite) is built to measure an `intersect` over three to ten operands, and has not run on S3.
    `iterate`'s request count is expected from the engine, not measured: the harness does not time it.
    **The RSS soak is measured:** `pnpm rss-gate` records its run, and
    the measured ceiling — a sustained read + combine + re-load workload over 400 segments inside a hard
@@ -392,6 +393,25 @@ between here and there:
    Every generation's footer also carries a random write identity: the `indexNonce` field holds the index's AEAD
    nonce on an encrypted generation and 12 bytes its writer drew on a cleartext one, covered by the footer checksum, so
    two loads of the same ids are two objects with two fingerprints.
+
+   Open questions the freeze review also has to answer about how encrypted data is sealed. None is decided, and none is
+   built:
+   - *The wrapped key's binding.* The associated data of a wrapped data key in the in-process keystore is its `keyId` alone today. Should it also
+     bind the namespace and the segment, so a registry writer cannot move one segment's wrapping onto another segment's
+     row? A keystore adapter such as a KMS chooses its own bytes inside the wrapping, so the binding would reach it only
+     if the keystore port passed it the namespace and segment, which is a public port change.
+   - *An identity of the store in the authenticated data.* Here "an identity of the store" means a value that names one
+     store (one bucket or folder and its registry), kept with the data and bound into the associated data of
+     every object and row, so a copy of an object or row placed in another store under the same data key does not
+     open. Who mints that value, where it is kept, and what a restore or a deliberate copy of a store does to it are
+     part of the question.
+   - *A key per generation, or a sealing counter.* Either a key derived for each generation (see "A data key per
+     generation" below) or a count of the seals under one key that the writer keeps and refuses past a
+     limit. The first changes how a generation is sealed and the keystore port; the second keeps the sealing and adds a
+     stored counter and a refusal. A per-write value in the associated data, which [the format reference](format.md#11-versioning-and-compatibility)
+     also asks about, belongs to the same weighing.
+   - *Decided together?* Should these be settled with one format change, so that encrypted segments are reloaded once
+     rather than once per change?
 8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.
 9. **Closing the named deferrals.** None of these is built:
    - self-healing disaster recovery;
@@ -419,20 +439,21 @@ between here and there:
      `checkConsistency` does not flag. Every other target is held to the row's recorded footer checksum, or needs
      `allowUnknown` and the key;
    - the parts stretch, under [Planned](#planned--exploring);
-   - the lifecycle check's gaps (the check shipped in 0.23.0). An abort-incomplete-upload rule on one namespace's keys silences that advice for every
+   - the lifecycle check's gaps. An abort-incomplete-upload rule on one namespace's keys silences that advice for every
      namespace of the store. On GCS a `403` that is a billing or network-perimeter refusal gets the permission advice,
      which would not fix it. With no `prefix` it judges every rule it can read as if it covered the store, with no match
      against the key layout. S3's separate Intelligent-Tiering archive configuration is not read;
-   - `preflight()`'s accepted limits (`preflight()` shipped in 0.23.0). Its cleanup delete after a failed write is unconditional, and a conflict whose
+   - `preflight()`'s accepted limits. Its cleanup delete after a failed write is unconditional, and a conflict whose
      error cannot be read counts as a failure rather than another run's object, so a probe left at the same 48-bit
      number by another run can be removed. A
      listing pages through every leftover probe and names the first few. A `LocalFsStorage` host path can appear in an
      `EACCES` detail. The steps that follow a failed write read `no object was written`, which a write that lost its response
      could contradict;
-   - the one round trip between a tombstone collection's last re-proof of the row and its delete by number: a name
-     purged and created again inside it can lose a generation under that number, and the pass does not see it, since
+   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete by number: a name
+     purged and created again inside it can lose a generation under that number (the delete removes the new load's
+     generation, a loss of that load's data and not an exposure of erased data), and the pass does not see it, since
      no read of the row follows its last delete. Only a conditional delete from the listing's object
-     versions closes it. A read of the row after the last delete, held to the row's incarnation, would report the loss
+     versions would close it; that is a possible later change, not a promise. A read of the row after the last delete, held to the row's incarnation, would report the loss
      rather than prevent it: today a loss after an earlier delete shows at the next re-proof as a changed row, a lost
      race; after the last it is unseen, and if the re-created name still has objects the sweep counts a purge fault
      (the tombstone's objects were still there after its collection), while with none left its row delete loses its
@@ -448,10 +469,13 @@ between here and there:
      a compare-and-swap only: a create starts a new incarnation, so it has no counter to compare. The SDK exposes no
      request counter to read instead;
    - on Azure Blob a create's only condition is `ifNoneMatch: '*'`, its client's retry sends it again, and a success has
-     no read-back. Inside the retry window after a `setRetention`, a retirement and its purge, the replay finds the row
-     absent and creates it again with the token it was first written with and, on a first load that minted a key, the
-     wrapped key a shred removed, and the load reports itself published. Rare, since only the retention sweep deletes a
-     segment row. To fix;
+     no read-back. A retention sweep refuses a `tombstoneGraceMs` under one hour, so a replay of a first load's create
+     cannot land through the library's own timing. What remains is a create replayed more than an hour late, or a clock
+     skewed by more than that between the call that retired the segment and the sweep that purged it: with the row
+     purged, the replay finds it absent and creates it again with the token it was first written with and, on a first
+     load that minted a key, the wrapped key a shred removed, and the load reports itself published. That is the old
+     incarnation back under its old token. S3 and GCS send a create once, so they have no replay to land. Rare, since
+     only the retention sweep deletes a segment row. To fix;
    - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
      and the collection spares what the row names): they should decline quietly when the row changed;
    - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass
@@ -500,14 +524,15 @@ move it up.
   measures what actually matters (cardinality, compressed size, and above all **chunk density**), then tells you
   the object size, the read cost and the monthly figure that follow — **offline, with no cloud account and
   nothing created**. Today's cost tooling can only answer that once you're already a user, which is backwards. It
-  would also answer what the native Roaring addon is buying you on your particular ids &mdash; which is a real
+  would also answer what Roaring is buying you on your particular ids &mdash; which is a real
   question, since the answer ranges from 543x to nothing.
 - **A data key per generation.** A segment seals every generation under one data key for its whole life, so the count
   of seals under that key grows with every load and erasure rewrite, and a full-width segment reloaded every few minutes
   passes the 2³² seals below which a repeated random nonce is negligibly unlikely
   ([how many seals one key takes](guide/correctness.md#seal-count)). Deriving a key per generation from the segment's
   key bounds each key to one generation's seals. It changes how a generation is sealed and the keystore port, so it is
-  decided at the `1.0` format freeze, not before.
+  decided at the `1.0` format freeze, not before. A counter of the seals under one key, kept by the writer and refused
+  past a limit, is the alternative the freeze weighs against it.
 - **A scope of its own for un-namespaced segments.** A segment loaded with no `namespace` is reached by
   `subjectReport`, `eraseSubject` and `retireExpired` only when the call covers every namespace (`allNamespaces: true`,
   or no `namespace` on a sweep), because the registry port cannot list the absent namespace alone, and `'_default'`
@@ -524,11 +549,10 @@ move it up.
   space, publishing one generation together without re-encoding. The format already allows it (a chunk's checksum
   and its encryption are bound to the chunk, not its position); what it needs is a server-side compose on every
   storage driver, a protocol for reserving the generation and sharing its key, and collection of the parts. In one
-  process it needs nothing: `RoaringBitmap32.orMany` over the parts, then one load, as the
+  process it needs nothing: `orInPlace` over the parts one at a time (or `RoaringBitmap.orMany` when every part fits in memory at once), then one load, as the
   [loading guide](guide/loading.md#what-a-load-accepts) shows.
 - **The billions-of-IDs axis** — 64-bit IDs (space is already reserved in the format) plus an external-merge
-  bulk load that never buffers the distinct set of unsorted ids (ids that already ascend need none: `sorted: true`,
-  shipped in 0.23.0).
+  bulk load that never buffers the distinct set of unsorted ids (ids that already ascend need none: `sorted: true`).
 - **Language ports** — Go, Python, Rust reading and writing the same `.crbm` objects. Strictly *after* the
   format freeze; a port before then would be a compatibility trap. One concrete requirement a port must meet:
   storage generations contain **run containers**. Runs are part of the standard portable Roaring format, but a
@@ -548,33 +572,33 @@ move it up.
     refresh kept as a longer backstop, and an `expire(ref)` that costs one lookup where `invalidate` scans the cache.
   - **Retrying at one layer.** The SDKs retry throttling and the library retries it again, so one slow request can
     become a dozen; throttling belongs to the SDK's retry alone.
-- **WASM CRoaring — research, after the loaded store.** A WebAssembly build of CRoaring as a second codec would
-  remove the native addon from the install story (prebuilt binaries, musl, from-source builds on Alpine) and is
-  the prerequisite for the edge-runtime item below. It is deliberately queued *behind* the loaded store's own
-  work — the benchmarks, `load()`, the docs pass — and it ships only if the measured decode throughput is
-  acceptable against the native addon on the shapes the benchmarks cover. Research, not a commitment.
-- **Route a load's bitmap input by shape, with the codec switch.** A bare bitmap passed where ids go is recognised by
-  class today (`roaring`'s `RoaringBitmap32`, or what `deserializePortable` returned), so it loads from its containers
-  and not id by id. When the codec behind `deserializePortable` can change, recognise it by shape (an object with
-  `serialize('portable')`) instead, or a bare `RoaringBitmap32` passed as ids loses that fast path.
 - **Membership from an edge runtime — explicitly *not* supported today, and being explored.** A Cloudflare
   Worker answering "is id N in segment S?" against a storage generation in R2 is two ranged reads and a decode,
   which is the access pattern this format was designed for. What stops it is not the engine: core's main entry,
   with every module it reaches, imports no `node:*` builtin and has zero runtime dependencies, and `pnpm smoke` loads
   the built entry, bundled for a platform with no builtin, in a `node:vm` context holding only web-platform globals,
   with string code generation off and random values, timers and `fetch` refused at global scope (two rules Workers
-  documents), on every CI run. That is as close to an isolate as CI gets today, and it is a load, not a run. It is the
-  **codec** — `roaring` is a native C++ addon, and no isolate can load one under any compatibility flag. So the
-  first piece is a dependency-free JavaScript **reader** for the standard portable Roaring format, which is in
+  documents), on every CI run. That is as close to an isolate as CI gets today, and it is a load, not a run. It is not
+  the codec either: the store's codec is TypeScript, with no native addon. The flavor's entry imports Node builtins
+  (`node:crypto`, `node:fs`) for its in-memory and local-disk backends and its entropy, and no runtime but Node is
+  tested. So the first piece is a dependency-free JavaScript **reader** for the standard portable Roaring format, which is in
   the tree, is checked against the native library on 200 randomly-shaped bitmaps plus every container
-  encoding, refuses the same malformed bytes the native path does because the two share one structural check, and
+  encoding, refuses the same malformed bytes the codec's decoder does because the two share one structural check, and
   is **not exported, not wired into anything, and not something you can use yet**. Read-only by
-  design: loads stay in Node, where the native codec is the right tool. **We will not claim this works on any
+  design: loads stay in Node. **We will not claim this works on any
   runtime until CI runs the conformance suite inside that runtime**: what a runtime can load is easy to get
   wrong, and a claim is not a test. Running the conformance suite inside an isolate also needs an in-memory backend that
   loads there. `MemoryStorage` hashes with `node:crypto`, so it is exported by `@cloudbitmaps/core/node` and not the
   main entry. Porting that hash to Web Crypto and returning the backend to the main entry means re-measuring the two
   benches that time loads onto it, since the hash would then settle on the thread pool.
+- **An optional WebAssembly module for the dense word kernels.** The union of many dense bitmaps and the counts over dense
+  containers are among the cells that stay far from the native binding in plain JavaScript, because they are loops over
+  2,048 words that WebAssembly can run several words at a time. In the published table the union of 64 dense bitmaps
+  reads about 11 times native and the dense counts about 8 (7.8 and 8.5); the cold first `deserialize` is further (about 14.6 times)
+  and is a cost of the first call in a fresh process. The union and the first `deserialize` are the two methods above 10 times native, and both ship with their
+  figures shown. An optional module, loaded only by a caller that asks for
+  it, would leave the default install with nothing to compile. Whether it is worth its size and its second code path is
+  decided from the published table.
 - **Incremental writes, if there is demand** — immutable delta generations on the same bucket, read as base ∪ deltas at
   chunk granularity; never a mutable row store. Nothing is queued; an issue describing a workload that genuinely
   cannot micro-batch into a load is what would move it.
@@ -583,6 +607,9 @@ move it up.
 
 Saying no is part of the design:
 
+- **A WebAssembly build of CRoaring.** The store's codec is Roaring in TypeScript: no install script, no prebuilt
+  binary and nothing to compile, so a WebAssembly build of CRoaring as a second codec would replace no native addon.
+  (Alpine is not measured; the [codec page](guide/roaring-codec.md) says what is and is not.)
 - **Combining segments of two stores.** Not supported: a combine resolves each operand by name in its own store, so a
   handle of another store would be read as the receiver's segment of that name. It is refused, never bridged. Load
   both segments into one store, or read each store and combine the ids upstream; for two store objects over one
@@ -622,8 +649,9 @@ Saying no is part of the design:
   one, where a bitset would be larger still. What a flat bitset keeps is faster random access, one shift-and-mask against a
   container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays;
   nothing is queued to fill it.
-- **Reimplementing the bit math.** CloudBitmaps wraps `roaring-node`/CRoaring. The object-store layout and the
-  chunk-skipping reads are the contribution; the container algorithms are not ours to re-invent.
+- **New container algorithms.** The store's codec implements the Roaring format and the algorithms of Lemire et al., with
+  CRoaring as the reference its tests compare it against. The object-store layout and the chunk-skipping reads are the
+  contribution; the container algorithms are not ours to re-invent.
 - **Any feature that taxes the hot path** (`has` / `count` / `intersect` / `union` / `andNot`) to speed up a
   rare operation. If it can't be pushed to wiring time, load time, a scheduled pass, an admin call, or the docs,
   it doesn't ship.

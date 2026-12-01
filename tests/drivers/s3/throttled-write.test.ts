@@ -8,7 +8,7 @@ import { TransientError, WriteConflictError } from '@/core/errors';
 import type { GenKey } from '@/core/ports';
 import { S3Storage } from '@/s3/backend';
 import { CloudRoaring, errorKind } from '@/index';
-import { roaringCodec } from '@/roaring-codec';
+import { storeCodec } from '../../helpers/store-codec';
 import { STUB_BUCKET, StubS3Bucket, type FaultKind } from '../../helpers/s3-bucket-stub';
 import { testEntropy } from '../../helpers/entropy';
 
@@ -431,7 +431,7 @@ describe('S3: a load whose writes are throttled, through the real SDK', () => {
       storage: new S3StorageDriver({ client, bucket: STUB_BUCKET, clock }),
       registry: new S3RegistryDriver({ client, bucket: STUB_BUCKET }),
       entropy: testEntropy,
-      codec: roaringCodec,
+      codec: storeCodec,
       // What a store wires: the publish waits on it before a fresh write, as the driver does before a re-send.
       clock: { now: () => 0, sleep: clock.sleep, yieldNow: async (): Promise<void> => {} },
     };
@@ -570,7 +570,9 @@ describe('S3: reads answered with a bare 429, through the real SDK', () => {
     expect(errorKind(err)).toBe('TransientError');
     // The store's read retry ran it again past the SDK's own three attempts.
     expect(bucket.count('GetObject', isRow) - before).toBeGreaterThan(3);
-  });
+    // The real SDK backs off between its own attempts on real timers, at its throttling base, for each store attempt:
+    // a few seconds on an idle machine, so the default 5 s limit fails it on a loaded runner.
+  }, 30_000);
 
   it('a pointer refresh answered 429 rides out on the generation already read', async () => {
     const bucket = new StubS3Bucket();

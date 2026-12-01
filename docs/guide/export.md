@@ -80,7 +80,7 @@ those, call `store.exportSegments(sink)` in code, as above.
 CR_EXPORT_ROOT=./.cloudbitmaps CR_EXPORT_OUT=./dump pnpm exec export-segments
 # → dump/manifest.json + dump/<namespace|_default>/<segment>.roaring   (CR_EXPORT_FORMAT=ndjson for .ndjson)
 # CR_EXPORT_ROOT (required) holds the local-filesystem store: <root>/storage and <root>/registry
-# CR_EXPORT_OUT  (required) is the directory the dump goes to
+# CR_EXPORT_OUT  (required) is the directory the dump goes to: new or existing (never a symlink)
 # CR_EXPORT_NAMESPACE=eu    (optional) scope the dump to one namespace
 ```
 
@@ -99,20 +99,20 @@ The manifest of a command run also carries a `generatedAt` timestamp.
 
 ## Read an export back
 
-A `.roaring` file needs no CloudBitmaps: any Roaring library deserializes the portable format. This sample imports
-the `roaring` package from npm (the native bitmap library, not `@cloudbitmaps/roaring`), so add it to your own
-`package.json` first ([which version](loading.md#what-a-load-accepts)).
+A `.roaring` file needs no CloudBitmaps: any Roaring library deserializes the portable format. With
+`@cloudbitmaps/roaring` installed, `RoaringBitmap.deserialize` reads it: the bytes are capped and
+checked, and an empty file is refused.
 
 <!-- typecheck -->
 ```ts
 import { readFileSync } from 'node:fs';
-import roaring from 'roaring';
-const { RoaringBitmap32, DeserializationFormat } = roaring;
-const ids = RoaringBitmap32.deserialize(
-  readFileSync('dump/_default/vips.roaring'),
-  DeserializationFormat.portable,
-).toArray();
+import { RoaringBitmap } from '@cloudbitmaps/roaring';
+const ids = RoaringBitmap.deserialize(readFileSync('dump/_default/vips.roaring')).toArray();
 ```
+
+Another Roaring library reads the same file. With the `roaring` package from npm (a native library of your own), first
+add it to your own `package.json` and allow its install script ([which version](loading.md#what-a-load-accepts)), then
+call `RoaringBitmap32.deserialize(bytes, DeserializationFormat.portable)`.
 
 And a store loads one straight back, with no per-id work:
 `await store.load({ segment: 'vips' }, { serialized: readFileSync('dump/_default/vips.roaring') })`
@@ -170,11 +170,15 @@ And a store loads one straight back, with no per-id work:
   steps.
 - **A re-run of the command overwrites the segments it re-exports but does not prune files for segments that have
   since disappeared.** Export to a fresh directory for a clean dump; the sample sink above needs one every time.
-- **It checks the namespace directories it writes into, not the output directory itself.** A namespace directory it finds
-  already there passes when an earlier run left it (yours and owner-only). A symlink, a path that is not a directory, a
-  directory of another user, or one open to group or others in its place is refused with a `ValidationError`. The check
-  reads the directory and then creates the file by path, so it is not proof against a process that changes the directory
-  between the two, and `CR_EXPORT_OUT` itself is used as given. Point it at a directory only you can write to.
+- **It refuses an output directory that is a symlink or not a directory, and checks the namespace directories it writes
+  into.** `CR_EXPORT_OUT` that exists as a symlink (also written `link/` or `link/.`) or as anything but a directory is
+  refused with a `ValidationError`, so the dump cannot be sent elsewhere by a link. Its mode and owner are not checked:
+  a directory made with the default umask, or another user's mount, works, and since the files in it are `0o600` and the
+  namespace directories `0o700`, others can see only the names of the namespace directories. A namespace directory it
+  finds already there passes when an earlier run left it (yours and owner-only); a symlink, a path that is not a
+  directory, a directory of another user, or one open to group or others in its place is refused. The checks read the
+  directory and then create the file by path, so they are not proof against a process that changes the directory between
+  the two, and the directories above `CR_EXPORT_OUT` are used as given. Point it at a directory only you can write to.
 - **Each segment is exported as one instant.** The export pins a segment when it begins it: the generation is read from
   the registry then, on a warm store as on a cold one, and only that generation's object is read for the whole segment,
   so a load that publishes meanwhile cannot put chunks of two generations in one file. A cold store makes one registry

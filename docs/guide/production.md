@@ -18,7 +18,7 @@ checklist: work down the table, and follow each link for the detail.
 | The keystore is backed up, if you encrypt | Losing the key makes the data permanently unreadable | [Encryption](encryption.md#before-you-encrypt) |
 | Metrics and audit sinks are wired to your stack | Both are off by default | [Observability](observability.md) |
 | Loads and the retention sweep are scheduled | Nothing in the library runs on a timer | [Schedule the work](#schedule-the-work) |
-| Loads run off the request path, on a runtime with the native addon | A load uses a core and, unless its ids come sorted (`sorted: true`), holds a whole segment in memory | [Where to run it](#what-blocks-the-event-loop-and-where-to-run-it) |
+| Loads run off the request path, on a Node runtime | A load uses a core and, unless its ids come sorted (`sorted: true`), holds a whole segment in memory | [Where to run it](#what-blocks-the-event-loop-and-where-to-run-it) |
 
 ## Check the setup with `store.preflight()`
 
@@ -98,7 +98,7 @@ its backup, which a first load fails early and typed on; and an S3 SDK from 3.64
 older drops `If-None-Match`, which shows as a `write-once` problem. One from 3.641.0 to 3.699.0 keeps `If-None-Match` but drops `If-Match` on
 `PutObject`, which the registry's compare-and-swap needs; preflight cannot see that, because its registry check
 only reads and only a registry write refuses such an SDK. An SDK from 3.641.0 to 3.697.0 also drops `If-Match` on `DeleteObject`,
-which turns the conditional delete off without a word. So the 3.700.0 floor stays yours to check.
+which turns the conditional delete off without a word. So the 3.700.0 floor stays yours to check for a client you pass in; CI runs each of the three drivers every night at the lowest SDK version of each alternative of its declared range (a range written with `||` is run once for each side).
 [Permissions](#permissions), [Conditional writes and the S3 SDK](#conditional-writes-and-the-s3-sdk) and [Versioning and
 backups](#versioning-and-backups) cover the rest.
 
@@ -347,8 +347,8 @@ const store = new CloudRoaring({
 });
 ```
 
-**On GCS the driver retries downloads, and the SDK does not.** In `@google-cloud/storage` 7.x and 8.x (checked on 7.22.0
-and 8.1.0), a download the SDK retries after any status it retries (408, 429, 500, 502, 503 or 504) can crash the
+**On GCS the driver retries downloads, and the SDK does not.** In `@google-cloud/storage` 8.x (checked on 8.1.0) and 7.x
+(checked on 7.22.0, a release outside the driver's range), a download the SDK retries after any status it retries (408, 429, 500, 502, 503 or 504) can crash the
 process with `ERR_STREAM_UNABLE_TO_PIPE`, thrown outside any promise, even though the retried request succeeded. The
 client `GcsStorage` builds sends each download once, and the driver runs it again itself, up to three more times with
 backoff, after a connection fault (refused, reset, timed out, a DNS failure, a body cut off) or a 408, 429, 500, 502,
@@ -405,8 +405,8 @@ closes it, and until then it keeps a Node process from exiting. That is one requ
 per call through the store's read retry: measured against a local server that never answers, one `has()` left 4
 requests open, 20 at once left 80, and a process whose read had timed out at 200 ms exited only when the server closed
 its connection, 6 s later. A sustained outage at N reads a second therefore adds about 4N held connections each
-second, until the server closes them. On `@google-cloud/storage` 8.x a read cut off after its response began closes
-its own connection; on 7.x (checked on 7.22.0) it stays open as well, and without a timeout a body the server cuts off
+second, until the server closes them. On every `@google-cloud/storage` version the driver's range admits (8.1.0 and later) a read cut off after its
+response began closes its own connection; on 8.0.0 and 7.x (checked on 7.22.0), both outside the range, it stays open as well, and without a timeout a body the server cuts off
 part-way never settles. A 404 whose error body arrives after the deadline is reported as the timeout, a
 `TransientError`, rather than as `NotFoundError`.
 
@@ -451,7 +451,10 @@ const backend = new AzureBlobStorage({ containerClient, readTimeoutMs: 2_000 });
 ```
 
 Only transient faults (they surface as `TransientError`) are retried. Errors that retrying cannot fix are never
-retried: `ValidationError`, `IntegrityError`, `NotFoundError` and `WriteConflictError`.
+retried: `ValidationError`, `IntegrityError`, `NotFoundError` and `WriteConflictError`. One read is the exception: an
+erasure whose rewrite was refused reads its own object to prove it its own before it deletes it, and repeats an
+`IntegrityError` there within the read retry, since a torn read of that object can fail its checks; the repeat is not
+reported to `onRetry` or counted in the `retry` metric.
 
 **S3 reads can be timed.** `@cloudbitmaps/s3` takes `readTimeoutMs`, which is off (`0`) unless you set it. Set, it
 gives each read the backend sends, every `GetObject` and `HeadObject` of a generation or a pointer, that many ms to
@@ -753,25 +756,28 @@ billion members. `maxScanSegments`, an option of `store.retireExpired` and `stor
 Node is single-threaded, so CPU-heavy work stalls **every** other request on that instance. Most of this library
 is network-bound and irrelevant here — a `has()` spends a negligible fraction of its time on bit math — but a
 **load** and an **erasure rewrite** are genuinely CPU-heavy, because each one touches a whole generation.
-Measured on an Apple M3 Pro on 2026-09-30, the median of 20 runs, each in a fresh process:
+Measured on an Apple M3 Pro on 2026-11-10, the median of 20 runs, each in a fresh process, **on the TypeScript codec the
+store runs**:
 
 | path | cost | longest single stall | where it belongs |
 | --- | --- | --- | --- |
-| a load, `store.load()` (1M ids spread across the id space, in-memory storage) | ~526 ms | **~24 ms** (47 ms at worst) | a batch job or worker; survivable off the request path |
+| a load, `store.load()` (1M ids spread across the id space, in-memory storage) | ~399 ms | **~31 ms** (35 ms at worst) | a batch job or worker; survivable off the request path |
 | `eraseSubject` | decodes and re-encodes every chunk of the segment — same order of work as a load | yields on the same cadence | an admin job, never a request handler |
 | `store.materializeMany` | decodes each operand chunk once per group and encodes every output, as an `*Into` does | not measured | a batch job or worker, as for a load |
+| a `RoaringBitmap`: a large `deserialize`, `toArray` or combine | synchronous, on the calling thread, for the whole call; its time is the in-memory table in [the codec page](roaring-codec.md#the-public-class-against-native-in-memory), and no event-loop figure exists for it | not measured | a worker or a batch job for large inputs; anywhere for small ones |
 | `has` / `count` / `intersect` / `union` / `andNot` | microseconds of CPU; dominated by network | — | anywhere |
 
 The **stall** column is the number that decides whether co-resident work survives, and it is not the same as
-cost. A load yields the event loop periodically, so its ~526 ms is spent in slices — the longest ~24 ms in the
-median run and 47 ms in the worst — with the loop free in between: other requests interleave rather than
+cost. A load yields the event loop periodically, so its ~399 ms is spent in slices — the longest ~31 ms in the
+median run and 35 ms in the worst — with the loop free in between: other requests interleave rather than
 queueing behind the whole load. Without a clock to yield through, the two columns are the same number: the same
-1M-id load holds the loop for **~519 ms straight** (median), long enough for a health check to time out and the
-instance to be pulled from its load balancer.
+1M-id load holds the loop for **~399 ms straight** (median), long enough to delay every request on the instance by
+that much, and a larger load can outlast a health check's timeout and have the instance pulled from its load
+balancer.
 
-**Read these as a loaded machine's figures.** The machine was not idle: its one-minute load average was about 5
-at the start and the end of the run, so the cost column in particular is likely higher than an idle machine would
-give, and the worst stall is the figure a busy neighbour moves most. The two columns' proportions are the finding.
+**Read these as one machine's figures.** The machine was close to idle: its one-minute load average was about 2
+at the start and the end of the run, on Node v24.22.1 at commit `21463cc2`. Another machine's cost and stall will
+differ, and the worst stall is the figure a busy neighbour moves most. The two columns' proportions are the finding.
 The harness, the per-run samples, the Node version and the load averages are in
 [`bench/event-loop-results.json`](../../bench/event-loop-results.json), written by
 [`bench/event-loop.cjs`](../../bench/event-loop.cjs); `pnpm bench:event-loop:check` fails in CI if this section's
@@ -787,31 +793,26 @@ and keep `has`, `count` and `intersect` where the requests are.
 
 ## Deploying to AWS Lambda
 
-Serverless chunk-skipping intersection is what CloudBitmaps is for, so Lambda is a first-class target, with
-one thing to know. The bitmap math runs on **`roaring`, a native (C++) addon**, whose install fetches a binary for
-the platform the install runs on. So a `node_modules` installed on a laptop and zipped up does not load on
-Lambda: **install for the target** — Amazon Linux, your function's architecture, its Node version — as any native
-addon needs. `roaring` publishes no prebuilt binary for Linux on arm64, so on a Graviton function the addon
-compiles from source during that install, which needs a C/C++ toolchain. This is a one-time build step, not a
-per-invocation cost. Every CloudBitmaps package needs Node 22.12 or later, so the function runs on `nodejs22.x`
-or a later runtime.
+Serverless chunk-skipping intersection is what CloudBitmaps is for, so Lambda is a first-class target, and it
+needs nothing special. `@cloudbitmaps/roaring` has no native addon and no install script: the bitmap math is
+TypeScript, so nothing is built per architecture, no toolchain is needed, and a `node_modules` installed on a laptop
+and zipped up loads on Lambda the same as one installed anywhere else. Match only the **Node version**: every
+CloudBitmaps package needs Node 22.12 or later, so the function runs on `nodejs22.x` or a later runtime. The library is the same JavaScript on `arm64`
+(Graviton) and `x86_64`, with nothing per architecture; CI exercises `x86_64` only.
 
-Pick whichever you already use:
+Package it however you already do: a zip of your bundle and `node_modules`, a container image
+(`FROM public.ecr.aws/lambda/nodejs:22`, `npm ci`), or a Lambda layer holding `node_modules`, reused across
+functions.
 
-- **`sam build --use-container`** (or `--use-container` on your framework) — builds deps inside an Amazon
-  Linux image matching the runtime, so `roaring` is installed for the target. The simplest path.
-- **Container image Lambda** — `FROM public.ecr.aws/lambda/nodejs:22`, add a build toolchain
-  (`dnf install -y gcc-c++ make python3`), `npm ci`, deploy the image.
-- **A Lambda layer** — build `node_modules` once in an Amazon Linux 2023 container and ship it as a layer,
-  reused across functions.
-
-Match the **arch** (`arm64` Graviton vs `x86_64`) and **Node version** of your function when you build. Our
-CI proves this path end-to-end with a `pnpm lambda-smoke` gate (builds `roaring` from source in an AL2023
-container and loads the package under both ESM and CJS). The repository can also build a layer for you: from a
-clone, `pnpm build-lambda-layer` produces `dist-lambda/cloudbitmaps-lambda-layer.zip`, holding core and the roaring
-flavor with the addon compiled in an AL2023 container of the machine's own architecture. It is a script in the
-repository, not a published artifact: nothing on npm or on a GitHub release carries it, though a manually
-dispatched CI run can build one and attach it to that run.
+The repository's CI checks this path on every push: the `pnpm lambda-smoke` gate packs core and the flavor, unpacks
+them into a `node_modules`, mounts it into the Amazon Linux 2023 Lambda runtime image (nothing is installed or built
+inside it), checks that no native addon is present, and loads and round-trips the library under both ESM and CJS. It
+runs on `x86_64`; the packages are the same JavaScript on `arm64`, which no job runs. `pnpm build-lambda-layer` from a
+clone produces `dist-lambda/cloudbitmaps-lambda-layer.zip`, holding core and the roaring flavor and nothing compiled,
+and loads the unzipped layer from `/opt/nodejs/node_modules` in the same image through `NODE_PATH`, which Lambda sets
+for a layer and which resolves `require()` and not an ESM `import`. The layer script is in the repository, not a
+published artifact: nothing on npm or on a GitHub release carries it, though a manually dispatched CI run can build one
+and attach it to that run.
 
 ## How it stays correct
 

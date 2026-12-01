@@ -122,7 +122,7 @@
                  publishing a whole new generation, so there is no `add` or `remove` to count. The
                  write model is the one thing that does not carry over from a Redis bitmap, which is why
                  the second meta line below says so in the hero rather than three sections down. -->
-            <p class="eyebrow">Distributed, cloud-native bitmaps · roaring shipped · v0.23.0</p>
+            <p class="eyebrow">Distributed, cloud-native bitmaps · roaring shipped · v0.27.0</p>
             <h1>Big sets, the same six calls, and no node to pay for while idle.</h1>
             <p class="hero-lede">
               CloudBitmaps keeps large id-sets as immutable objects in storage you already own, and
@@ -149,7 +149,7 @@
               <a class="btn" href="flavors.html">Choose a flavor</a>
             </p>
             <!-- `zero-dependency core` is the SCOPED form, matching the spec strip further down. No single
-                 dependency count describes the project: the codec adds `roaring` and each storage package its
+                 dependency count describes the project: the codec adds nothing and each storage package its
                  own cloud SDK. The install line two rows up asks for TWO packages, which is exactly why the
                  count has to say whose it is.
                  Both places are gated by scripts/site-figures.cjs — the counts appear twice on purpose, once
@@ -547,10 +547,10 @@
               A ∩ B without downloading A or B
             </h2>
             <p class="lede">
-              Intersecting two 2,000,000-id segments does not download two segments. Chunk keys are
+              Intersecting two 2,000,000-id segments never requests by key, or decodes, the 1,900 chunks per segment outside the shared 100. Chunk keys are
               compared first, and only chunks whose keys appear in <strong>both</strong> are ever
-              fetched — 100 of 2,000, in 24.6 ms on the in-memory drivers. The other 1,900 are never
-              fetched, and never billed.
+              requested by key — 100 of 2,000, in 27.8 ms on the in-memory drivers. The other 1,900 are never
+              requested by key: each object&rsquo;s one opening read takes its last 256&nbsp;KiB (the default), where its index of keys sits.
             </p>
             <figure class="keys">
               <div class="label">Chunk keys · shared only</div>
@@ -560,14 +560,14 @@
                 ><i></i><i></i><i></i><i></i>
               </div>
               <figcaption class="keys-foot">
-                <span>1,900 never requested</span><span class="is-live">100 / 2,000 · 24.6 ms in memory</span>
+                <span>1,900 never requested</span><span class="is-live">100 / 2,000 · 27.8 ms in memory</span>
               </figcaption>
               <a class="keys-link" href="architecture.html">See the full walk-through →</a>
             </figure>
             <!-- It reads as a spec strip, but it is also load-bearing for the composition: without it the left
                  column ends well short of the code panel beside it. The dependency count is
                  `@cloudbitmaps/core`'s, deliberately: it is the one package every install pulls in, and the
-                 only one with nothing behind it. The codec and each storage package add one dependency each,
+                 only one with nothing behind it. Each storage package adds a cloud SDK,
                  so a project-wide number would be false however it was totalled. The package is NAMED here
                  because this strip is the only place on Home a reader can learn what "core" refers to.
                  The final section's meta line does not repeat them, so each is stated once. -->
@@ -753,12 +753,11 @@
             <!-- The driver and dependency counts live in the `keys-stats` strip, so each is stated once.
                  `Apache-2.0` and the version stay together on one line, as on every page's closing meta line;
                  `tests/docs/version-claims.test.ts` holds every version on the site to the release. -->
-            <p class="meta">Apache-2.0 · v0.23.0</p>
+            <p class="meta">Apache-2.0 · v0.27.0</p>
           </div>
           <div class="install">
             <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
             <pre><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
-<span class="c"># npm 12 and pnpm 10+: allow roaring's install script first (see the install guide)</span>
 
 <span class="c"># the codec you want, and the storage you have</span>
 <span class="c"># also: @cloudbitmaps/gcs, @cloudbitmaps/azure-blob</span>
@@ -771,7 +770,7 @@
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.27.0 · Apache-2.0</span>
         <a href="flavors.html">Flavors</a>
         <a href="architecture.html">Architecture</a>
         <a href="usage.html">Usage</a>

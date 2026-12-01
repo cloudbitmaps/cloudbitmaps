@@ -6,7 +6,7 @@ import type { CodecBitmap, CodecInterface } from '@/core/codec';
 import { ValidationError } from '@/core/errors';
 import type { SegmentRef } from '@/index';
 import type { IRegistryDriver, IStorageDriver } from '@cloudbitmaps/core/driver-kit';
-import { roaringCodec } from '@/roaring-codec';
+import { storeCodec } from '../helpers/store-codec';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { craftPortable } from '../helpers/portable-bytes';
 import { counterEntropy } from '../helpers/entropy';
@@ -37,7 +37,7 @@ function counted<T extends object>(target: T): { driver: T; calls: string[] } {
   return { driver, calls };
 }
 
-function world(codec: CodecInterface = roaringCodec) {
+function world(codec: CodecInterface = storeCodec) {
   const storage = counted<IStorageDriver>(new MemoryStorageDriver());
   const registry = counted<IRegistryDriver>(new MemoryRegistryDriver());
   return {
@@ -217,14 +217,14 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   } {
     const calls: Array<{ length: number; max: number; shared: boolean }> = [];
     const codec: CodecInterface = {
-      ...roaringCodec,
+      ...storeCodec,
       safeDeserialize: (bytes, max) => {
         calls.push({
           length: bytes.byteLength,
           max,
           shared: isShared(bytes.buffer),
         });
-        return roaringCodec.empty();
+        return storeCodec.empty();
       },
     };
     return { codec, calls };
@@ -263,7 +263,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
       const w = world();
       const err = await loadSegment(SEG, { serialized }, w.deps).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ValidationError);
-      expect((err as Error).message).toContain('orMany');
+      expect((err as Error).message).toContain('combine them first');
       expect(w.calls()).toEqual([]);
     }
     const w = world();
@@ -311,6 +311,113 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
     const { codec, calls } = recordingCodec();
     await loadSegment(SEG, { serialized: view }, world(codec).deps);
     expect(calls.map((c) => c.shared)).toEqual([false]);
+  });
+
+  /** Constructors that take a `maxByteLength`, which the compiled library's types do not yet declare. */
+  const GrowableCtor = ArrayBuffer as unknown as new (
+    n: number,
+    o: { maxByteLength: number },
+  ) => ArrayBuffer;
+  const GrowableShared = SharedArrayBuffer as unknown as new (
+    n: number,
+    o: { maxByteLength: number },
+  ) => SharedArrayBuffer;
+
+  describe('which buffers are copied before the decode', () => {
+    /** A buffer with the portable bytes in it, made the way its kind is made. */
+    type Kind = {
+      name: string;
+      make: (length: number) => ArrayBufferLike;
+      copied: boolean;
+    };
+    const kinds: Kind[] = [
+      { name: 'an ArrayBuffer', make: (n) => new ArrayBuffer(n), copied: false },
+      {
+        name: 'a resizable ArrayBuffer',
+        make: (n) => new GrowableCtor(n, { maxByteLength: n + 16 }),
+        copied: false,
+      },
+      {
+        name: 'an ArrayBuffer whose tag is forged to SharedArrayBuffer',
+        make: (n) => {
+          const b = new ArrayBuffer(n);
+          Object.defineProperty(b, Symbol.toStringTag, { value: 'SharedArrayBuffer' });
+          return b;
+        },
+        copied: false,
+      },
+      { name: 'a SharedArrayBuffer', make: (n) => new SharedArrayBuffer(n), copied: true },
+      {
+        name: 'a growable SharedArrayBuffer',
+        make: (n) => new GrowableShared(n, { maxByteLength: n + 16 }),
+        copied: true,
+      },
+      {
+        name: 'a SharedArrayBuffer whose tag is forged to ArrayBuffer',
+        make: (n) => {
+          const b = new SharedArrayBuffer(n);
+          Object.defineProperty(b, Symbol.toStringTag, { value: 'ArrayBuffer' });
+          return b;
+        },
+        copied: true,
+      },
+      {
+        name: 'a SharedArrayBuffer whose prototype is ArrayBuffer.prototype',
+        make: (n) => {
+          const b = new SharedArrayBuffer(n);
+          Object.setPrototypeOf(b, ArrayBuffer.prototype);
+          return b;
+        },
+        copied: true,
+      },
+      {
+        name: 'a SharedArrayBuffer made in another context',
+        make: (n) => runInNewContext(`new SharedArrayBuffer(${n})`) as SharedArrayBuffer,
+        copied: true,
+      },
+      {
+        name: 'an ArrayBuffer made in another context',
+        make: (n) => runInNewContext(`new ArrayBuffer(${n})`) as ArrayBuffer,
+        copied: false,
+      },
+    ];
+
+    it.each(kinds)('$name: copied is $copied, seen by a write after the load', async (kind) => {
+      const portable = new RoaringBitmap32(IDS).serialize('portable');
+      const view = new Uint8Array(kind.make(portable.length));
+      view.set(portable);
+      const seen: Uint8Array[] = [];
+      const codec: CodecInterface = {
+        ...storeCodec,
+        safeDeserialize: (bytes) => {
+          seen.push(bytes);
+          return storeCodec.empty();
+        },
+      };
+      await loadSegment(SEG, { serialized: view }, world(codec).deps);
+      expect(seen).toHaveLength(1);
+      view.fill(0xff);
+      // A copy still holds the bytes; a view of the caller's memory reads the write.
+      expect([...seen[0]!]).toEqual(kind.copied ? [...portable] : Array.from(portable, () => 0xff));
+    });
+
+    it('a detached buffer holds no bytes and is read as none, not as a copy', async () => {
+      const view = new Uint8Array(new ArrayBuffer(8));
+      structuredClone(view.buffer, { transfer: [view.buffer] });
+      const w = world();
+      expect(await loadSegment(SEG, { serialized: view }, w.deps)).toBeDefined();
+    });
+
+    it('a Proxy over a Uint8Array is refused, never read as ordinary memory', async () => {
+      const portable = new RoaringBitmap32(IDS).serialize('portable');
+      const proxy = new Proxy(new Uint8Array(portable), {});
+      const { codec, calls } = recordingCodec();
+      const err = await loadSegment(SEG, { serialized: proxy }, world(codec).deps).catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(ValidationError);
+      expect(calls).toEqual([]);
+    });
   });
 
   it('a Uint8Array whose byteLength lies is checked over the bytes it really holds', async () => {
@@ -428,11 +535,17 @@ describe('an input that is none of the three is refused', () => {
 describe('a codec without encodeChunks loads a bitmap input through its ids', () => {
   it('and writes the same object as the ids would', async () => {
     const withoutEncode: CodecInterface = {
-      ...roaringCodec,
+      ...storeCodec,
       safeDeserialize: (bytes, max) => {
-        const bitmap = roaringCodec.safeDeserialize(bytes, max);
+        const bitmap = storeCodec.safeDeserialize(bytes, max);
         return new Proxy(bitmap, {
-          get: (t, prop) => (prop === 'encodeChunks' ? undefined : Reflect.get(t, prop, t)),
+          get: (t, prop) => {
+            if (prop === 'encodeChunks') return undefined;
+            // Methods run on the target: the TypeScript codec's bitmap keeps its state in private fields, which a
+            // proxy as `this` cannot reach.
+            const value = Reflect.get(t, prop, t);
+            return typeof value === 'function' ? value.bind(t) : value;
+          },
         }) as CodecBitmap;
       },
     };

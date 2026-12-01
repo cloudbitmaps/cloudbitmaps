@@ -265,8 +265,8 @@ export interface LoadOptions {
    * `ValidationError`, naming its position and never the id. The object is the same, byte for byte, as an unsorted load
    * of the same ids writes under the same write identity.
    *
-   * For ids only (an iterable or an async iterable): with `{ serialized }`, `{ bitmap }` or a `RoaringBitmap32` of the
-   * flavor's own `roaring` (one from another copy loads as its ids, and takes `sorted`), and on core's
+   * For ids only (an iterable or an async iterable): with `{ serialized }`, `{ bitmap }` or a bitmap itself (an
+   * iterable with a `serialize` method, which a flavor loads as `{ bitmap }`), and on core's
    * `loadSegmentChunks`, it throws `ValidationError`, as does a value that is not a boolean, before any request.
    *
    * The ids are read after the segment's row is read and judged, and after its number and key are settled, so a load
@@ -466,7 +466,24 @@ export interface LoadResult {
    * first.
    */
   readonly collected: readonly number[];
+  /**
+   * Generations listed in the bucket far above anything the row names (more than 1,024 above the highest of its
+   * pointer, its ledger and its leases) that this load ignored when it numbered, and never deleted; one the numbering walked past, which ends below the new pointer, is not listed. `count` is how many;
+   * `generations` the lowest 64, ascending. `{ count: 0, generations: [] }` when there are none, and when the load did
+   * not list the bucket (a load that finds the next number free does not). The row does not name it: a planted object, or one a
+   * registry restore left. Look at it, then delete it with your bucket tools.
+   */
+  readonly strays: { readonly count: number; readonly generations: readonly number[] };
 }
+
+/** The fields of a result for a load that wrote nothing: another load took its number. */
+const WROTE_NOTHING = Object.freeze({
+  size: 0,
+  sha256: '',
+  chunkCount: 0,
+  cardinality: 0,
+  collected: Object.freeze([]) as readonly number[],
+});
 
 /**
  * Whether a write that threw `err` lost its number to another load: a write-once conflict the write raised. One the
@@ -729,7 +746,7 @@ async function runLoad(
     // told to expect. Nothing was written, so there is nothing to clean up; the refusal is still audited, as every
     // other one is, since a downstream reconciliation needs to know the replacement it asked for did not happen.
     if (!lostNumberRace(err)) throw err;
-    const { generation } = await numbering;
+    const { generation, strays } = await numbering;
     audit.onEvent({
       kind: 'segment.load-refused',
       segment: ref.segment,
@@ -743,17 +760,14 @@ async function runLoad(
       generation,
       published: false,
       reason: 'superseded',
-      size: 0,
-      sha256: '',
-      chunkCount: 0,
-      cardinality: 0,
+      ...WROTE_NOTHING,
       cardinalityBefore: before,
-      collected: [],
+      strays,
     };
   }
 
   // The write joined the number, so it has settled.
-  const { generation, checked, listed } = await numbering;
+  const { generation, checked, listed, strays } = await numbering;
   const key = { namespace: ref.namespace, segment: ref.segment, generation };
 
   /**
@@ -820,8 +834,9 @@ async function runLoad(
   let unanswered = false;
 
   // Best-effort, where it is called: the refusal or the publish's own error is the answer, and a fault in the cleanup
-  // must not replace it. An object left behind is an orphan, which a later load's collection takes once a generation
-  // above it is current. The one answer it gives is the generation the pointer names after the reclaim deleted it,
+  // must not replace it. That holds for a fault of the read that proves the object its own too: it keeps the object,
+  // and a fault is never taken for a delete. An object left behind is an orphan, which a later load's collection takes
+  // once a generation above it is current. The one answer it gives is the generation the pointer names after the reclaim deleted it,
   // which a refusal turns into an error: the segment no longer reads.
   const tidy = (): Promise<number | undefined> => reclaim().catch(() => undefined);
 
@@ -856,6 +871,7 @@ async function runLoad(
       cardinality: written.cardinality,
       cardinalityBefore: before,
       collected: [],
+      strays,
     };
   };
 
@@ -1004,5 +1020,6 @@ async function runLoad(
     cardinality: written.cardinality,
     cardinalityBefore: before,
     collected,
+    strays,
   };
 }

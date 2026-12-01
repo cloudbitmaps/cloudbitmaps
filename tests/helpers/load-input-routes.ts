@@ -30,6 +30,7 @@ export const ROUTED: readonly string[] = [
   'tests/bench/calibrate-stages.test.ts',
   'tests/core/audit-incarnation.test.ts',
   'tests/core/cold-count-one-request.test.ts',
+  'tests/core/load-strays.test.ts',
   'tests/core/row-summary-trust.test.ts',
   'tests/core/read-path-review.test.ts',
   'tests/core/read-path-sequences.property.test.ts',
@@ -39,6 +40,9 @@ export const ROUTED: readonly string[] = [
   'tests/core/admin-path-counts.test.ts',
   'tests/tools/cost.test.ts',
   'tests/core/exclude-batching.test.ts',
+  'tests/core/combine-count.test.ts',
+  'tests/core/combine-count-pinned-look.test.ts',
+  'tests/roaring/combine-counts.test.ts',
   'tests/core/destroyed-wording.test.ts',
   'tests/core/drop-segment.test.ts',
   'tests/core/erase-fences-inflight-load.test.ts',
@@ -52,6 +56,7 @@ export const ROUTED: readonly string[] = [
   'tests/core/erase-discard-retaken-number.test.ts',
   'tests/core/erase-discard-identical-bytes.test.ts',
   'tests/core/erase-discard-fault.test.ts',
+  'tests/core/proven-object-read-fault.test.ts',
   'tests/core/storage-delete-lost-answer.test.ts',
   'tests/core/undo-lost-answer.test.ts',
   'tests/core/erase-fence-licence.test.ts',
@@ -269,6 +274,9 @@ export const IDS_ONLY: Readonly<Record<string, string>> = {
   'tests/bench/calibrate-large.test.ts':
     'its loads seed the in-memory backend whose requests it counts for the large suite, from layouts of up to 20 million ids; ' +
     'a second run under the serialized input would repeat those counts and exercise no part of the load path',
+  'tests/bench/calibrate-multi.test.ts':
+    'its loads seed the in-memory backend whose requests it counts for the multi suite, from layouts of up to 5 million ids ' +
+    'an operand; a second run under the serialized input would repeat those counts and exercise no part of the load path',
   'tests/bench/calibration-figures-store-load.test.ts':
     'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
   'tests/docs/calibration-reports.test.ts':
@@ -308,9 +316,12 @@ export const IDS_ONLY: Readonly<Record<string, string>> = {
     'which would make its control count nothing',
   'tests/roaring/load-bitmap.property.test.ts':
     'compares the id load of each set with its bitmap loads; routing would compare the bitmap path with itself',
-  'tests/roaring/deserialize-portable.test.ts':
+  'tests/roaring/roaring-bitmap-deserialize.test.ts':
     'tests the decoder against what a load of the same bytes refuses, with `{ serialized }` given on purpose; ' +
     'routing would convert nothing it loads',
+  'tests/roaring/roaring-bitmap.property.test.ts':
+    'compares the id load of each set with the loads of a RoaringBitmap of the same ids; routing would compare the ' +
+    'bitmap path with itself',
   'tests/roaring/load-parts.property.test.ts':
     'compares the id load of each set with the loads of its parts as bitmaps, and counts their requests against a ' +
     'single id load; routing would compare the bitmap path with itself',
@@ -322,9 +333,10 @@ export const IDS_ONLY: Readonly<Record<string, string>> = {
 
 /**
  * Routed files the `sorted` project does not run, each with the reason. None depends on the order the caller gave the
- * ids in. These are the seven heaviest routed files, whose loads only build what another behaviour is tested over:
- * measured locally at `--maxWorkers=2`, they took about three quarters of the project's summed file time, and leaving
- * them out cut its wall time from 61 s to 22 s, about 8% of the suite's. What a sorted load changes, its write and the
+ * ids in. These are routed files whose loads only build what another behaviour is tested over. The first seven were
+ * measured locally at `--maxWorkers=2`: they took about three quarters of the project's summed file time, and leaving
+ * them out cut its wall time from 61 s to 22 s, about 8% of the suite's; the combine count's file joined them as a
+ * property test over segments it only builds. What a sorted load changes, its write and the
  * order it reads the row in, is held by `tests/core/load-sorted.test.ts` and the property test of its bytes, and every
  * other routed file still runs.
  */
@@ -346,6 +358,14 @@ export const SORTED_EXCLUDED: Readonly<Record<string, string>> = {
   'tests/bench/calibrate-guards.test.ts':
     "its time is the calibration harness's child processes, which no setup file reaches, and its own loads only seed the " +
     'figures those children are compared with, so a third run would exercise no part of the load path',
+  'tests/core/combine-count.test.ts':
+    "holds a combine's count to a set oracle, to its stream and to its request counts over segments its loads only " +
+    'build, and the count reads the stored generation whatever order its ids were loaded in; a third run would repeat ' +
+    'the property cases and exercise no part of the load path',
+  'tests/core/combine-count-pinned-look.test.ts':
+    'looks up a pinned object under planted faults over segments its loads only build, and the look reads the stored ' +
+    'generation whatever order its ids were loaded in; a third run would repeat the cases and exercise no part of the ' +
+    'load path',
   'tests/core/exclude-batching.test.ts':
     "counts the storage requests of an intersect's exclude over segments of a thousand chunks its loads only build; a " +
     'third run would repeat those counts and exercise no part of the load path',

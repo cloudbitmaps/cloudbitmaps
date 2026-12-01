@@ -28,8 +28,18 @@ const LARGE_STAGES = Object.freeze([
   'largeIntersect',
   'largeUnion',
   'largeAndNot',
+  'largeCount',
   'largeInto',
 ]);
+
+/** The count verbs `largeCount` runs, by the combine each one counts. */
+const COUNT_VERBS = Object.freeze({
+  intersect: 'intersectCount',
+  union: 'unionCount',
+  andNot: 'andNotCount',
+});
+/** The first release that has the count verbs: an installed release below it cannot run `largeCount`. */
+const COUNT_VERBS_SINCE = '0.26.0';
 
 /** The ids an operand segment holds, from the shapes the suite measures. */
 const LARGE_SIZES = Object.freeze([1_000_000, 5_000_000, 10_000_000]);
@@ -201,6 +211,12 @@ function projectLarge(w) {
         costliest = Math.max(costliest, gets);
       }
     }
+    // A count reads no more of an operand than the stream of the same combine does, so it is bounded by the same figures:
+    // a test holds the engine's count to them.
+    if (w.reads > 0) {
+      const gets = reads.intersect + reads.union + reads.andNot;
+      stages.largeCount = add(stages.largeCount, { put: 0, get: w.reads * gets });
+    }
     if (w.intos > 0) {
       const out = outputBounds(size);
       for (const [verb, read] of Object.entries(INTO_READS)) {
@@ -248,6 +264,9 @@ function expectedLarge(w) {
     stages.largeIntersect.get += w.reads * c.reads.intersect.gets;
     stages.largeUnion.get += w.reads * c.reads.union.gets;
     stages.largeAndNot.get += w.reads * c.reads.andNot.gets;
+    for (const verb of Object.keys(COUNT_VERBS)) {
+      stages.largeCount.get += w.reads * c.counted[verb].gets;
+    }
     for (const calls of Object.values(c.into)) {
       for (const call of calls.slice(0, w.intos)) {
         stages.largeInto.put += call.put;
@@ -256,6 +275,42 @@ function expectedLarge(w) {
     }
   }
   return stages;
+}
+
+/**
+ * Whether an installed release has the count verbs. `version` is the installed `@cloudbitmaps/roaring`'s; one that is not
+ * a plain `major.minor.patch` (a pre-release counts as its core) has none shown, since a version that cannot be read
+ * cannot be shown to have them.
+ */
+function hasCountVerbs(version) {
+  const have = releaseCore(version);
+  const need = releaseCore(COUNT_VERBS_SINCE);
+  if (have === null) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== need[i]) return have[i] > need[i];
+  }
+  return true;
+}
+
+/** The numbers of a plain `major.minor.patch` version (a pre-release or build suffix is dropped), or `null`. */
+function releaseCore(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(version));
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+/**
+ * Refuse an installed release that has no count verbs, naming the release that has them and the stage that measures them
+ * (`stage`: the large suite's `largeCount` unless another suite names its own).
+ */
+function checkCountVerbs(version, stage = 'largeCount') {
+  if (!hasCountVerbs(version)) {
+    throw new Error(
+      `the installed @cloudbitmaps/roaring is ${releaseCore(version) === null ? `"${version}", which is not a version` : version}, ` +
+        `and a release below ${COUNT_VERBS_SINCE} has no intersectCount, unionCount or andNotCount, which the ${stage} stage ` +
+        `measures; ${COUNT_VERBS_SINCE} is the first release that does. Nothing was created. Install it, or run from the ` +
+        `${COUNT_VERBS_SINCE} release.`,
+    );
+  }
 }
 
 /**
@@ -278,7 +333,7 @@ function resolveLargeKnobs(env) {
 }
 
 /**
- * Which suite a run is: `--suite large` or `CR_CALIBRATE_SUITE=large`, and the default suite otherwise. Both naming
+ * Which suite a run is: `--suite large|batch|multi` or `CR_CALIBRATE_SUITE=large|batch|multi`, and the default suite otherwise. Both naming
  * different suites, or a suite that does not exist, is refused, since a run that measured another suite than the one
  * asked for would write evidence under the wrong name.
  */
@@ -288,7 +343,7 @@ function resolveSuite(argv, env) {
 
 /** Which suite a run is and where it was named: `{ suite, source }`, the source `--suite`, `CR_CALIBRATE_SUITE` or `default`. */
 function suiteFrom(argv, env) {
-  const SUITES = ['default', 'large'];
+  const SUITES = ['default', 'large', 'batch', 'multi'];
   const at = argv.indexOf('--suite');
   let fromArg;
   if (at !== -1) {
@@ -436,8 +491,9 @@ function constantsIn(coreText, s3Text) {
  * Refuse to run the large suite against an engine whose constants are not the ones this suite's bound was derived with.
  * A run from CloudShell measures the published packages, which may be another release than this clone's source, and
  * a different gap, read cap or part size would make the pre-flight bound wrong; one that cannot be read is refused too.
+ * `suite` names the suite whose bound is at stake in the message (the large suite's unless another says).
  */
-function checkEngineConstants(found) {
+function checkEngineConstants(found, suite = 'large') {
   const copies = {
     MAX_COALESCE_GAP_BYTES,
     MAX_COALESCED_READ_BYTES,
@@ -451,7 +507,7 @@ function checkEngineConstants(found) {
           ([name]) =>
             `${name} is ${found[name] === null || found[name] === undefined ? 'unreadable' : found[name]}`,
         )
-        .join(', ')}, where the large suite's bound was derived with ${wrong
+        .join(', ')}, where the ${suite} suite's bound was derived with ${wrong
         .map(([, value]) => value)
         .join(
           ', ',
@@ -474,20 +530,24 @@ const LARGE_MIN_DISK_MB = 256;
  * Refuse to start below the floors. `have` is `{ memoryMB, diskMB }`, each a number or `null` when the machine could not
  * say, which is refused too: a floor that cannot be read cannot be met. `floors` may only raise them.
  */
-function checkResources(have, floors = {}) {
-  const memory = Math.max(floors.memoryMB ?? 0, LARGE_MIN_MEMORY_MB);
+function checkResources(
+  have,
+  floors = {},
+  { suite = 'large', memoryMB: base = LARGE_MIN_MEMORY_MB } = {},
+) {
+  const memory = Math.max(floors.memoryMB ?? 0, base);
   const disk = Math.max(floors.diskMB ?? 0, LARGE_MIN_DISK_MB);
   const problems = [];
   if (typeof have.memoryMB !== 'number' || !(have.memoryMB >= memory)) {
     problems.push(
-      `${have.memoryMB === null ? 'unknown' : `${Math.floor(have.memoryMB)} MiB`} of memory available, the large suite ` +
+      `${have.memoryMB === null ? 'unknown' : `${Math.floor(have.memoryMB)} MiB`} of memory available, the ${suite} suite ` +
         `needs ${memory} MiB`,
     );
   }
   if (typeof have.diskMB !== 'number' || !(have.diskMB >= disk)) {
     problems.push(
       `${have.diskMB === null ? 'unknown' : `${Math.floor(have.diskMB)} MiB`} of disk free in the home directory, the ` +
-        `large suite needs ${disk} MiB`,
+        `${suite} suite needs ${disk} MiB`,
     );
   }
   if (problems.length > 0) throw new Error(`${problems.join('; ')} — refusing to start`);
@@ -520,6 +580,11 @@ function resolveFloors(env) {
 
 module.exports = {
   LARGE_STAGES,
+  COUNT_VERBS,
+  COUNT_VERBS_SINCE,
+  checkCountVerbs,
+  hasCountVerbs,
+  releaseCore,
   LARGE_SIZES,
   LARGE_CHUNKS,
   LARGE_OVERLAP,
@@ -534,6 +599,7 @@ module.exports = {
   MAX_CHUNK_BYTES,
   partsOf,
   rangeCap,
+  operandBound,
   INTO_READS,
   readBounds,
   outputBounds,

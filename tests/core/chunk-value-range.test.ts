@@ -4,7 +4,7 @@ import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
 import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { CloudRoaring, IntegrityError } from '@/index';
 import { eraseIdFromSegment } from '@/core/erase-id';
-import { SafeBitmap, roaringCodec } from '@/roaring-codec';
+import { SafeBitmap, roaringCodec } from '@/native-codec';
 import { joinId, MAX_REMAINDER } from '@/core/bit-route';
 import { collect } from '../helpers/loaded';
 import { craftPortable, type CraftedContainer } from '../helpers/portable-bytes';
@@ -12,7 +12,7 @@ import type { CodecBitmap } from '@/core/codec';
 import { brandAsBackend } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { testEntropy } from '../helpers/entropy';
-import { codecLeg } from '../helpers/codec-leg';
+import { withNativeCodec } from '../helpers/codec-leg';
 
 // A chunk payload holds REMAINDERS — 16-bit offsets within one chunk. Nothing upstream enforces that: the
 // byte/length caps bound size, and CRC/AEAD only prove the bytes are the bytes that were written, which anyone
@@ -25,8 +25,15 @@ import { codecLeg } from '../helpers/codec-leg';
 // entry point, also used for full-segment exports where u32 values are entirely legitimate. The 16-bit rule
 // belongs where a payload is interpreted AS A CHUNK: `SegmentEngine`'s storage-chunk decode
 // (`assertChunkPayloadInRange`), and the erasure rewrite's decode of each chunk it carries into a new generation
-// (`assertRemaindersInRange` in `erase-id.ts`).
+// (`decodeChunkBytes` in `chunk-checks.ts`, which `erase-id.ts` calls).
 const CAP = 1 << 20;
+
+/** The message a rejected promise carries ('' when it resolves). */
+const messageOf = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => '',
+    (e: unknown) => (e as Error).message,
+  );
 
 /** A chunk payload carrying an illegal (>16-bit) value, bypassing every writer guard the way corrupt bytes do. */
 function forgeChunk(values: number[]): Uint8Array {
@@ -46,7 +53,7 @@ describe('chunk payload value range', () => {
     // Every verb that decodes a chunk must refuse it — a read that answered from one path and threw from
     // another would let a fabricated id reach a caller intermittently.
     await expect(seg.has(joinId(3, 1))).rejects.toBeInstanceOf(IntegrityError);
-    await expect(seg.has(joinId(3, 1))).rejects.toThrow(/70000/);
+    expect(await messageOf(seg.has(joinId(3, 1)))).not.toMatch(/70000/);
     await expect(seg.count()).rejects.toBeInstanceOf(IntegrityError);
     await expect(collect(seg.iterate())).rejects.toBeInstanceOf(IntegrityError);
   });
@@ -103,14 +110,14 @@ describe('chunk payload value range', () => {
     ]);
     await publishGeneration(registry, { ...SEG, generation: 0 });
 
-    await expect(
-      eraseIdFromSegment(SEG, joinId(0, 1), {
-        storage,
-        registry,
-        entropy: testEntropy,
-        codec: roaringCodec,
-      }),
-    ).rejects.toThrow(/70000/);
+    const refused = eraseIdFromSegment(SEG, joinId(0, 1), {
+      storage,
+      registry,
+      entropy: testEntropy,
+      codec: roaringCodec,
+    });
+    await expect(refused).rejects.toBeInstanceOf(IntegrityError);
+    expect(await messageOf(refused)).not.toMatch(/70000/);
     expect((await registry.get(SEG))!.currentGen).toBe(0);
   });
 
@@ -247,10 +254,10 @@ describe('chunk payload structure', () => {
     }
   });
 
-  // Spies on the native codec's decoder, which the TypeScript leg does not call.
-  it.skipIf(codecLeg() === 'ts')(
+  // Spies on the native codec's decoder, which the TypeScript codec does not call: the native codec goes behind the store.
+  it(
     'checks a chunk once per fetch: not per id, and not again on a cache hit',
-    async () => {
+    withNativeCodec(async () => {
       const storage = new MemoryStorageChunkSource();
       storage.seed({ segment: 's', chunkKey: 0 }, forgeChunk([1, 2, 3, 4]));
       const store = new CloudRoaring({ storage });
@@ -264,6 +271,6 @@ describe('chunk payload structure', () => {
       } finally {
         spy.mockRestore();
       }
-    },
+    }),
   );
 });

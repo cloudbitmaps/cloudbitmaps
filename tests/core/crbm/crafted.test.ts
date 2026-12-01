@@ -463,12 +463,12 @@ describe('index consistency — refused at open, before any payload is read', ()
     [
       'a chunk key that repeats',
       () => valid({ rawEntries: [first, { ...second, keyDelta: 0 }] }),
-      /duplicate chunkKey/,
+      /repeats a chunk key/,
     ],
     [
       'a chunk key past 0xffff',
       () => valid({ rawEntries: [{ ...first, keyDelta: 0x1_0000 }, second] }),
-      /chunkKey .* out of range/,
+      /has a chunk key out of range/,
     ],
     [
       'a cardinality of 0',
@@ -499,7 +499,7 @@ describe('index consistency — refused at open, before any payload is read', ()
     [
       'a payload that starts past the payload region',
       () => valid({ rawEntries: [first, { ...second, offDelta: 1 }] }),
-      /payload out of bounds/,
+      /gap before its payload/,
     ],
     [
       'a footer chunk_count above the entries',
@@ -536,8 +536,12 @@ describe('index consistency — refused at open, before any payload is read', ()
   );
 
   it('refuses an index whose last record is cut short, with its own CRC and the footer CRC re-forged to match', async () => {
-    const [offset, length] = indexRead(valid());
-    const cut = Uint8Array.from(valid());
+    const whole = valid();
+    const [offset, length] = indexRead(whole);
+    // The index, two bytes shorter, still ends where the footer begins.
+    const cut = new Uint8Array(offset + length - 2 + FOOTER_BYTES);
+    cut.set(whole.subarray(0, offset + length - 2));
+    cut.set(whole.subarray(whole.length - FOOTER_BYTES), offset + length - 2);
     const view = new DataView(cut.buffer, cut.length - FOOTER_BYTES);
     view.setBigUint64(FOOTER.indexLength, BigInt(length - 2), true);
     view.setUint32(FOOTER.indexCrc32c, crc32c(cut.subarray(offset, offset + length - 2)), true);
@@ -629,7 +633,7 @@ describe('payload cap matches the decode cap', () => {
     ['cleartext', false, DEFAULT_MAX_BITMAP_BYTES],
     ['encrypted', true, DEFAULT_MAX_BITMAP_BYTES + FRAME],
   ] as const)(
-    '%s: an entry at the cap opens, one byte over is refused naming the chunk',
+    '%s: an entry at the cap opens, one byte over is refused naming the index entry',
     async (_n, enc, cap) => {
       const ok = await openCounted(object(cap, enc), enc);
       expect(ok.error).toBeUndefined();
@@ -637,7 +641,7 @@ describe('payload cap matches the decode cap', () => {
       const over = await openCounted(object(cap + 1, enc), enc);
       expect(over.error).toBeInstanceOf(IntegrityError);
       expect((over.error as Error).message).toMatch(
-        new RegExp(`chunk 7 length ${cap + 1} invalid \\(most is ${cap}\\)`),
+        new RegExp(`has a payload length ${cap + 1} invalid \\(most is ${cap}\\)`),
       );
       // The first payload starts at PAYLOAD_START: nothing read it (only the index, at most, was requested).
       expect(over.reader.rangeReads.some(([offset]) => offset === PAYLOAD_START)).toBe(false);
@@ -654,6 +658,6 @@ describe('payload cap matches the decode cap', () => {
     // One byte short of the entry still refuses it.
     await expect(
       CrbmReader.open(new BufferReader(bytes), { maxPayloadBytes: length - 1 }),
-    ).rejects.toThrow(/chunk 7 length 1048577 invalid/);
+    ).rejects.toThrow(/has a payload length 1048577 invalid/);
   });
 });

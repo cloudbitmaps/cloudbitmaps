@@ -81,8 +81,35 @@ const BUDGET_HEADROOM_FLOOR = 1_000;
 /** The most operands read at once: their indexes, whether one exists, and their registry rows. */
 const INDEX_PARALLELISM = 16;
 
+/**
+ * What an operand pinned to a generation carries, always all three, so a caller cannot skip the identity re-check of a
+ * subtracted operand by leaving one out.
+ */
+interface PinnedOperand {
+  /** The generation the operand is pinned to: `null` when pinned to a segment with none. */
+  readonly pinnedGeneration: number | null;
+  /**
+   * The pin's version: the generation and the registry row's `pointerId` it was taken under (`<generation>:<pointerId>`),
+   * or just the generation where there is no row. It is what tells a name deleted and created again, which restarts at
+   * generation 0, from the one that was pinned.
+   */
+  readonly pinnedVersion: string | null;
+  /**
+   * The fingerprint of the object the pin holds: the identity of the generation's bytes, where a number can be taken
+   * again. `null` only where `pinnedGeneration` is `null`: a pin of a generation always holds its object's fingerprint.
+   */
+  readonly pinnedFingerprint: string | null;
+}
+
+/** An operand that is not pinned: none of the pin's fields is present. */
+interface UnpinnedOperand {
+  readonly pinnedGeneration?: undefined;
+  readonly pinnedVersion?: undefined;
+  readonly pinnedFingerprint?: undefined;
+}
+
 /** One named stored operand, as the pass reads it. */
-export interface CombineManyOperand {
+interface CombineManyOperandBase {
   readonly name: string;
   readonly ref: SegmentRef;
   /**
@@ -91,22 +118,14 @@ export interface CombineManyOperand {
    * empty.
    */
   readonly check?: () => void;
-  /** The generation the operand is pinned to: `null` when pinned to a segment with none, `undefined` when not pinned. */
-  readonly pinnedGeneration?: number | null;
-  /**
-   * The pin's version: the generation and the registry row's `pointerId` it was taken under (`<generation>:<pointerId>`),
-   * or just the generation where there is no row. It is what tells a name deleted and created again, which restarts at
-   * generation 0, from the one that was pinned.
-   */
-  readonly pinnedVersion?: string | null;
-  /** The fingerprint of the object the pin holds: the identity of the generation's bytes, where a number can be taken again. */
-  readonly pinnedFingerprint?: string | null;
   /**
    * A fresh read of the segment's registry row: its current generation and, as `token`, its `pointerId` (the token of the
    * last write that named a field a read resolves through, so a lease or a policy write does not change it), or `null`
    * when it
    * has no row. Read for every subtracted pinned operand just before the publishes, and once more at the end of the call
-   * for the rest.
+   * for the rest. A row that resolves no generation (destroyed, or with no current generation) must report `generation:
+   * null`, whatever number it keeps: it is then refused where a number was pinned. A read made with `fingerprint: true`
+   * must carry the fingerprint of the current object for every numbered row; one that does not is refused, not passed.
    */
   readonly current?: (options?: { readonly fingerprint?: boolean }) => Promise<{
     readonly generation: number | null;
@@ -114,6 +133,9 @@ export interface CombineManyOperand {
     readonly fingerprint?: string | null;
   } | null>;
 }
+
+/** One stored operand of a batch combine: pinned (all of the pin's fields) or not (none). */
+export type CombineManyOperand = CombineManyOperandBase & (PinnedOperand | UnpinnedOperand);
 
 /** What one output asks for. */
 export interface CombineManyOutput<R> {
@@ -210,8 +232,9 @@ export interface MaterializeManyOperandStats {
   readonly endGeneration: number | null | undefined;
   /**
    * Whether the operand was replaced while the call ran: for a pinned operand, its pin no longer names what the
-   * registry holds (another generation, the name deleted and created again, or the generation's number taken again by
-   * other bytes, which an operand an output subtracts is compared for by the object's fingerprint); for one read live, its
+   * registry holds (another generation, a row that now resolves none, the name deleted and created again, or the
+   * generation's number taken again by other bytes, which an operand an output subtracts is compared for by the object's
+   * fingerprint); for one read live, its
    * generation or its incarnation changed from where the call began. `undefined` where `endGeneration` is, and for a live
    * operand the call never opened, whose start is unknown.
    */
@@ -367,6 +390,7 @@ export function compileCombineMany<R>(request: CombineManyRequest<R>): CompiledC
   if (!Array.isArray(outputs) || outputs.length === 0) {
     throw new ValidationError('outputs must be a non-empty array');
   }
+  checkPins(operands);
   requireInteger(request.keep, { min: 0, what: 'keep', note: 'required' });
   requirePositiveInteger(request.maxBufferedBytes, 'maxBufferedBytes');
   requireInteger(request.publishConcurrency, {
@@ -465,9 +489,40 @@ export function rebindCombineMany<R>(
       'rebindCombineMany takes the operands compileCombineMany was given, by name and order',
     );
   }
+  checkPins(operands);
   const result: CompiledCombineMany<R> = { request: { ...compiled.request, operands } };
   COMPILED.set(result, checked);
   return result;
+}
+
+/**
+ * Refuses an operand that carries a partial pin, which the type already forbids: the three fields are all present or all
+ * absent, and a pin of a generation carries a version and a fingerprint (only a pin of no generation holds `null` in all
+ * three). A caller that left one out, or set it to `null` under a numbered generation, would skip the identity re-check
+ * of a subtracted operand, or be taken as unpinned.
+ */
+function checkPins(operands: readonly CombineManyOperand[]): void {
+  for (const op of operands as readonly CombineManyOperandBase[] &
+    readonly Partial<PinnedOperand>[]) {
+    const { pinnedGeneration: gen, pinnedVersion: version, pinnedFingerprint: fingerprint } = op;
+    if (gen === undefined) {
+      if (version !== undefined || fingerprint !== undefined) {
+        throw new ValidationError(
+          `operand "${op.name}" has a pinnedVersion or pinnedFingerprint without a pinnedGeneration`,
+        );
+      }
+      continue;
+    }
+    const whole =
+      gen === null
+        ? version === null && fingerprint === null
+        : typeof version === 'string' && typeof fingerprint === 'string';
+    if (!whole) {
+      throw new ValidationError(
+        `operand "${op.name}" is pinned to ${gen === null ? 'no generation' : 'a generation'} with a pinnedVersion and pinnedFingerprint that do not match it (a generation needs both as strings, no generation needs both null)`,
+      );
+    }
+  }
 }
 
 function subtractedList(node: ExprNode): number[] {
@@ -1499,7 +1554,7 @@ class Run<R> {
                 failOperand(
                   c,
                   new IntegrityError(
-                    `operand "${c.op.spec.name}" lists chunk ${key} but its generation holds no bytes for it`,
+                    `operand "${c.op.spec.name}" lists a chunk its generation holds no bytes for`,
                   ),
                   victims ?? wanting(c),
                 );
@@ -1508,13 +1563,10 @@ class Run<R> {
               try {
                 const resident = residentBytes(bytes.length);
                 if (!this.ledger.reserve(resident, makeRoom)) {
-                  throw this.refuse(resident, `operand "${c.op.spec.name}" at chunk ${key}`);
+                  throw this.refuse(resident, `operand "${c.op.spec.name}" at one of its chunks`);
                 }
                 held += resident;
-                decoded.set(
-                  c.op.index,
-                  decodeChunkBytes(this.codec, bytes, key, this.maxBitmapBytes),
-                );
+                decoded.set(c.op.index, decodeChunkBytes(this.codec, bytes, this.maxBitmapBytes));
               } catch (error) {
                 failOperand(c, error, victims ?? wanting(c));
               }
@@ -1648,13 +1700,13 @@ class Run<R> {
       const op = this.operands[i]!;
       try {
         const now = await this.readRow(op, true);
-        if (!pinnedStillCurrent(op.spec, now)) {
+        if (!pinnedStillCurrent(op.spec, now, true)) {
           verdict.set(
             i,
             new StaleOperandError(
               `materializeMany: operand "${op.spec.name}", subtracted by an output, was replaced while the call ran ` +
                 `(pinned at generation ${String(op.spec.pinnedGeneration)}; the registry now holds ` +
-                `${now === null ? 'no row' : `generation ${String(now.generation)}, and its row or its object is not the pinned one`}), ` +
+                `${now === null ? 'no row' : now.generation === null ? 'a row that resolves no generation (destroyed, dropped or never loaded)' : `generation ${String(now.generation)}, and its row or its object is not the pinned one`}), ` +
                 'so its outputs were not published. Run the call again to subtract the current one.',
               op.spec.name,
               'moved',
@@ -1876,16 +1928,29 @@ function sameRow(a: string, b: string): boolean {
  * Whether what `spec` was pinned to is still what the registry holds, given the row read now (`null`: no row). The
  * generation number alone is not an identity: a name deleted and created again starts at generation 0, and a number can be
  * taken again once its object is gone. So the incarnation of the row is compared (two `pointerId`s of one incarnation are
- * writes of one row), and, where the row read carries the current object's fingerprint, the object's too.
+ * writes of one row), and the current object's fingerprint where the read carries one (`fingerprintAsked`: it must).
  */
-function pinnedStillCurrent(spec: CombineManyOperand, now: EndRow | null): boolean {
+function pinnedStillCurrent(
+  spec: CombineManyOperand,
+  now: EndRow | null,
+  fingerprintAsked = false,
+): boolean {
   const pinned = spec.pinnedGeneration ?? null;
   if (pinned !== (now?.generation ?? null)) return false;
   if (pinned === null || now === null) return true;
   const was = tokenOfVersion(spec.pinnedVersion);
   if (was !== undefined && !sameRow(was, now.token)) return false;
   const held = spec.pinnedFingerprint;
-  return held == null || now.fingerprint == null || held === now.fingerprint;
+  // A numbered pin always holds its object's fingerprint (a caller that has none is refused up front), so none fails closed.
+  if (held == null) return false;
+  // Where the read asked for the fingerprint (the re-check before a publish), a numbered row that carries none fails
+  // closed: its object cannot be compared, so it is not shown to be the pinned one. The facade reports a row that
+  // resolves no generation (destroyed, or no current generation) as generation null, so it fails the number check
+  // above. Where the read asked for none (the end of the call, for the stats), the number and the incarnation are what
+  // is compared, and a fingerprint, if one came back, is compared too. A pinned operand with no `current` is not
+  // re-checked at all.
+  if (now.fingerprint == null) return !fingerprintAsked;
+  return held === now.fingerprint;
 }
 
 /** Whether an operand read live has changed row or generation since its index was read. */

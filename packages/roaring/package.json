@@ -1,13 +1,12 @@
 {
   "name": "@cloudbitmaps/roaring",
-  "version": "0.23.0",
+  "version": "0.27.0",
   "description": "Distributed, cloud-native Roaring Bitmaps — query and intersect billion-scale integer sets straight out of object storage, from a bounded RAM cache over immutable objects in your own bucket, at a fraction of an always-on cache.",
   "keywords": [
     "roaring",
     "bitmap",
     "roaring-bitmap",
     "roaring-bitmaps",
-    "croaring",
     "bitset",
     "compressed-bitmap",
     "lambda",
@@ -69,8 +68,7 @@
     "build": "node ../../scripts/build.mjs"
   },
   "dependencies": {
-    "@cloudbitmaps/core": "workspace:*",
-    "roaring": "2.7.0"
+    "@cloudbitmaps/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

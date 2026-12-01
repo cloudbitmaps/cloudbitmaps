@@ -119,6 +119,8 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { engineWith, evaluate, bundleText } = require('./lib/codec-engine.cjs');
 const { idsOf } = require('./lib/codec-data.cjs');
+const workFolder = require('./lib/work-folder.cjs');
+const { treeState } = require('./lib/tree-state.cjs');
 const {
   BAR,
   CONTROL_BAND,
@@ -860,10 +862,14 @@ function moduleBundle(dir, name, exportLine) {
 
 function startupMeasure() {
   waitForQuietMachine();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-codec-engine-'));
+  const dir = workFolder.make(os.tmpdir(), 'ts-codec-engine-');
   try {
     const files = [
-      moduleBundle(dir, 'native', `export { roaringCodec } from './src/roaring-codec';`),
+      moduleBundle(
+        dir,
+        'native',
+        `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
+      ),
       moduleBundle(dir, 'typescript', `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`),
     ];
     const loadStart = load1();
@@ -970,8 +976,8 @@ function environment() {
   };
   return {
     commit: git('rev-parse', 'HEAD') ?? 'unknown',
-    // Whether a tracked file differed from that commit when the figures were taken.
-    treeClean: git('status', '--porcelain', '--untracked-files=no') === '',
+    // Whether the tree was the commit's own when the figures were taken (the shared rule: this file's results alone are not a change).
+    treeClean: treeState({ root: ROOT, record: RESULTS }).tree === 'clean',
     node: process.version,
     cpu: os.cpus()[0].model,
     cores: os.cpus().length,

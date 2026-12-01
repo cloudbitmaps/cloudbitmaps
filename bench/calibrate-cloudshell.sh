@@ -27,7 +27,12 @@
 #           copied or installed.
 #           CR_CALIBRATE_SUITE=large runs the large suite (combines on operands of 10^6 to 10^7 ids) in place of the
 #           default one, and CR_CALIBRATE_LARGE_READS and CR_CALIBRATE_LARGE_INTOS size it; its evidence is written
-#           under bench/calibration/large/. Any other suite name is refused by the harness, before anything is created.
+#           under bench/calibration/large/. CR_CALIBRATE_SUITE=batch runs the batch suite (one refresh-shaped
+#           materializeMany of 1,000 outputs over 100 operands), sized by CR_CALIBRATE_BATCH_SHAPE and
+#           CR_CALIBRATE_BATCH_SAMPLES, with CR_CALIBRATE_BATCH_PUBLISH_CONCURRENCY (1 to 1024) setting the call's
+#           publishConcurrency, its evidence under bench/calibration/batch/. CR_CALIBRATE_SUITE=multi runs the multi
+#           suite (an intersect over 3 to 10 operands), sized by CR_CALIBRATE_MULTI_READS, its evidence under
+#           bench/calibration/multi/. Any other suite name is refused by the harness, before anything is created.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -44,13 +49,14 @@ refuse_bad_rehearse() {
 }
 refuse_bad_rehearse
 
-# Only unset, empty, `default` or `large` name a suite. The harness refuses any other, but only once the packages are
+# Only unset, empty, `default`, `large`, `batch` or `multi` name a suite. The harness refuses any other, but only once the packages are
 # installed, so it is refused here first, and a name it would take is left to it.
 refuse_bad_suite() {
   case "${CR_CALIBRATE_SUITE:-}" in
-    '' | default | large) ;;
+    '' | default | large | batch) ;;
+    multi) ;;
     *)
-      echo "cloudshell: CR_CALIBRATE_SUITE must be default or large, not \"${CR_CALIBRATE_SUITE}\"" >&2
+      echo "cloudshell: CR_CALIBRATE_SUITE must be default, large, batch or multi, not \"${CR_CALIBRATE_SUITE}\"" >&2
       exit 2
       ;;
   esac
@@ -137,7 +143,8 @@ harness_ref() {
   ref="$(git rev-parse --short HEAD 2>/dev/null)" || { echo unknown; return; }
   if [ -n "$(git status --porcelain -- bench/calibrate-aws.cjs bench/calibrate-cloudshell.sh bench/lib/aws-meter.cjs \
     bench/lib/calibrate-guards.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs \
-    bench/lib/calibrate-large.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs \
+    bench/lib/calibrate-large.cjs bench/lib/batch-counts.cjs bench/lib/calibrate-batch-stages.cjs bench/lib/calibrate-batch.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs \
+    bench/lib/calibrate-multi-stages.cjs bench/lib/calibrate-multi.cjs bench/lib/calibrate-reads.cjs bench/lib/multi-counts.cjs \
     bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs \
     bench/lib/range-counts.cjs 2>/dev/null)" ]; then
     ref="${ref}-dirty"
@@ -153,6 +160,8 @@ export CR_CALIBRATE_HARNESS_REF
 refuse_committed_run_id() {
   local dir="bench/calibration"
   if [ "${CR_CALIBRATE_SUITE:-}" = "large" ]; then dir="bench/calibration/large"; fi
+  if [ "${CR_CALIBRATE_SUITE:-}" = "batch" ]; then dir="bench/calibration/batch"; fi
+  if [ "${CR_CALIBRATE_SUITE:-}" = "multi" ]; then dir="bench/calibration/multi"; fi
   if [ -n "${CR_CALIBRATE_RUN_ID:-}" ] && [ -f "${dir}/${CR_CALIBRATE_RUN_ID}.json" ]; then
     echo "cloudshell: ${dir}/${CR_CALIBRATE_RUN_ID}.json is committed evidence — choose another CR_CALIBRATE_RUN_ID, or leave it unset" >&2
     exit 2
@@ -217,13 +226,17 @@ finish() {
   local kept=0
   local tilde='~'
   for f in "$WORK"/bench/calibration/*.json "$WORK"/bench/calibration/large/*.json \
-    "$WORK/bench/calibrate-aws-rehearsal.json" "$WORK/bench/calibrate-aws-rehearsal-large.json"; do
+    "$WORK"/bench/calibration/batch/*.json "$WORK"/bench/calibration/multi/*.json \
+    "$WORK/bench/calibrate-aws-rehearsal.json" "$WORK/bench/calibrate-aws-rehearsal-large.json" \
+    "$WORK/bench/calibrate-aws-rehearsal-batch.json" "$WORK/bench/calibrate-aws-rehearsal-multi.json"; do
     [ -f "$f" ] || continue
     local name dest out
     name="$(basename "$f")"
     out="$HOME"
     case "$f" in
       "$WORK"/bench/calibration/large/*) out="$HOME/bench/calibration/large" ;;
+      "$WORK"/bench/calibration/batch/*) out="$HOME/bench/calibration/batch" ;;
+      "$WORK"/bench/calibration/multi/*) out="$HOME/bench/calibration/multi" ;;
     esac
     dest="$out/$name"
     if [ -e "$dest" ]; then
@@ -237,7 +250,12 @@ finish() {
       echo "cloudshell: ${out/#$HOME/$tilde}/$name already exists and was left alone" >&2
     fi
     if [ ! -e "$dest" ] && mkdir -p "$out" && cp "$f" "$dest"; then
-      echo "cloudshell: results at ${dest/#$HOME/$tilde} (Actions → Download file, or cat it)"
+      if [ "$out" = "$HOME" ]; then
+        echo "cloudshell: results at ${dest/#$HOME/$tilde} (Actions → Download file, or cat it)"
+      else
+        # Download file refused a file under a nested directory: copy it to the home directory first.
+        echo "cloudshell: results at ${dest/#$HOME/$tilde} (copy it to the home directory first: cp ${dest/#$HOME/$tilde} ${tilde}/${out##*/}-${dest##*/}, then Actions → Download file on that, or cat it)"
+      fi
     else
       echo "cloudshell: could not copy the results — they are at $f" >&2
       kept=1
@@ -282,7 +300,7 @@ run_harness() {
 
 mkdir -p "$WORK/bench/lib"
 cp bench/calibrate-aws.cjs "$WORK/bench/"
-cp bench/lib/aws-meter.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-guards.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs bench/lib/calibrate-large.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs bench/lib/range-counts.cjs "$WORK/bench/lib/"
+cp bench/lib/aws-meter.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-guards.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs bench/lib/calibrate-large.cjs bench/lib/batch-counts.cjs bench/lib/calibrate-batch-stages.cjs bench/lib/calibrate-batch.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs bench/lib/range-counts.cjs bench/lib/calibrate-multi-stages.cjs bench/lib/calibrate-multi.cjs bench/lib/calibrate-reads.cjs bench/lib/multi-counts.cjs "$WORK/bench/lib/"
 # With a codec named, the stores come from a bundle of this clone's sources (bench/lib/codec-engine.cjs): copy the
 # sources the bundle reads, and install the bundler beside them, at the version this clone's lockfile pins.
 if [ -n "${CR_CALIBRATE_CODEC:-}" ]; then
@@ -292,19 +310,25 @@ if [ -n "${CR_CALIBRATE_CODEC:-}" ]; then
     cp -R "packages/$pkg/src" "packages/$pkg/package.json" "packages/$pkg/tsconfig.json" "$WORK/packages/$pkg/"
   done
   cp tsconfig.base.json "$WORK/"
+  if [ "$CR_CALIBRATE_CODEC" = native ]; then
+    ROARING_VERSION="$(sed -n 's/^[[:space:]]*"roaring":[[:space:]]*"[^0-9]*\([0-9][^"]*\)".*/\1/p' package.json | head -n 1)"
+  fi
   ESBUILD_VERSION="$(sed -n 's/^[[:space:]]*"esbuild":[[:space:]]*"[^0-9]*\([0-9][^"]*\)".*/\1/p' package.json | head -n 1)"
 fi
 echo "cloudshell: installing the published packages at ${PKG_VERSION}"
 (
   cd "$WORK"
   npm init -y >/dev/null
-  # npm 12 runs a dependency's install script only where the project allows it, and roaring's is the one that fetches
-  # its native binary; without this the install exits 0 and the first import throws. npm 10 and 11 run it anyway.
-  node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.allowScripts={roaring:true};fs.writeFileSync("package.json",JSON.stringify(p,null,2))'
+  # The published packages carry no native code. Only the native comparison needs the oracle's `roaring` addon, at the
+  # version this clone's oracle uses, and npm 12 runs its install script (it fetches the binary) only where the project
+  # allows it; npm 10 and 11 run it anyway.
+  if [ "${CR_CALIBRATE_CODEC:-}" = native ]; then
+    node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.allowScripts={roaring:true};fs.writeFileSync("package.json",JSON.stringify(p,null,2))'
+  fi
   npm i --no-audit --no-fund --loglevel=error \
     "@cloudbitmaps/roaring@${PKG_VERSION}" "@cloudbitmaps/s3@${PKG_VERSION}" "@cloudbitmaps/tools@${PKG_VERSION}" \
-    @aws-sdk/client-s3 @aws-sdk/client-sts ${CR_CALIBRATE_CODEC:+"esbuild@${ESBUILD_VERSION}"}
-  # Fail here, before anything is created or spent, if the native binary did not arrive.
+    @aws-sdk/client-s3 @aws-sdk/client-sts ${CR_CALIBRATE_CODEC:+"esbuild@${ESBUILD_VERSION}"} ${ROARING_VERSION:+"roaring@${ROARING_VERSION}"}
+  # Fail here, before anything is created or spent, if the packages did not arrive.
   node -e 'import("@cloudbitmaps/roaring").catch((e)=>{console.error("cloudshell: @cloudbitmaps/roaring does not load: "+e.message.split("\n")[0]);process.exit(2)})'
 )
 

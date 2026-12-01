@@ -2,8 +2,11 @@
 
 `packages/roaring/src/ts-roaring/` is a Roaring bitmap written in TypeScript on typed arrays, with no native addon. It
 sits behind core's codec seam (`packages/core/src/core/codec.ts`) and reads and writes the
-same portable Roaring bytes as the native codec (CRoaring through the `roaring` package), byte for byte: a `.crbm`
-generation written through one codec is read by the other, and the same set written twice is the same object.
+same portable Roaring bytes as CRoaring (through the `roaring` package, which only the tests and benches load, as the
+reference), byte for byte: a `.crbm` generation written through one is read by the other, and the same set written
+twice is the same object.
+
+Users of the package: [docs/guide/roaring-codec.md](../../../../docs/guide/roaring-codec.md) says what this codec guarantees, what it costs and how to use its bitmap on its own. The public class over this module's bitmap is [section 13](#13-the-public-class-roaringbitmap).
 
 Where a statement below is about a test, a bench or a workflow rather than the module, it says so.
 
@@ -21,7 +24,8 @@ Where a statement below is about a test, a bench or a workflow rather than the m
 10. [Every error it raises, and what a caller sees](#10-errors)
 11. [What watches it](#11-what-watches-it)
 12. [Behaviours worth knowing](#12-behaviours-worth-knowing)
-13. [Credits](#13-credits)
+13. [The public class, `RoaringBitmap`](#13-the-public-class-roaringbitmap)
+14. [Credits](#14-credits)
 
 ## 1. Where it sits
 
@@ -34,9 +38,9 @@ Where a statement below is about a test, a bench or a workflow rather than the m
                                    v
                            the codec seam                        (core/codec.ts)
                               |                       |
-              native codec ---+                       +--- THIS MODULE: tsRoaringCodec
-              a bitmap class over CRoaring                  TsBitmap -> Container (array | bitset | run)
-              (roaring-codec.ts)
+   native codec (tests only) ---+                       +--- THIS MODULE: tsRoaringCodec, the store's codec
+   a bitmap class over CRoaring                         TsBitmap -> Container (array | bitset | run)
+   (tests/helpers/native-codec.ts)
 
   An id splits in two 16-bit halves:
 
@@ -56,28 +60,29 @@ The `.crbm` chunk index is the upper half of the id. Inside one chunk's payload 
 The same class also serves as a general 32-bit bitmap: it holds any number of containers under ascending 16-bit keys,
 which is what `fromValues`, `add`, `addMany`, the combines and a whole-bitmap `serialize()` use. The engine decodes a
 stored chunk into a one-container `TsBitmap`, combines such bitmaps with `orInPlace` / `andInPlace` / `andNotInPlace`,
-and writes a load through `encodeChunks()`.
+and writes a load through `encodeChunks()`. `TsBitmap` and `tsRoaringCodec` are exported from their file so the tests and the
+benches can build one; no package entry re-exports either.
 
-**Which codec runs.** The shipped store uses the native codec. `flagshipCodec()` in `roaring-codec.ts` returns it unless
-a harness has called `setFlagshipCodec(tsRoaringCodec)`, which is internal: no public entry exports it and a store cannot
-be configured with a codec. The tests (a `ts-codec` project that re-runs the store's suites with the switch flipped) and
-the benches flip it; nothing else does. This module is therefore the TypeScript implementation held ready behind the
-seam and measured against the native one, not the default.
+**Which codec runs.** The shipped store uses this codec. `flagshipCodec()` in `roaring-codec.ts` returns it unless a
+harness has called `setFlagshipCodec(...)`, which is internal: no public entry exports it and a store cannot be
+configured with a codec. The native codec (`tests/helpers/native-codec.ts`) exists only in the tests and benches, as the
+reference the oracle and the comparisons hold this codec to, and the tests that compare the two flip the switch to it
+for the length of one test. Nothing in `packages/` loads CRoaring.
 
 ## 2. The four files
 
 | File | What it holds |
 |---|---|
-| `containers.ts` | The `Container` class (array, bitset, run), the scratch buffers, `optimize`, every single-container operation (`containerHas`, `containerAdd`, `containerRemove`, `containerMax`, `appendIds`) and every pair kernel (`containerAnd`, `containerOr`, `containerAndNot`). |
+| `containers.ts` | The `Container` class (array, bitset, run), the scratch buffers, `optimize`, every single-container operation (`containerHas`, `containerAdd`, `containerRemove`, `containerMax`, `appendIds`) and every pair kernel (`containerAnd`, `containerOr`, `containerAndNot`, `containerXor`), the count and compare kernels (`containerAndCard`, `containersIntersect`, `containersSubset`, `containersEqual`) and `orManyContainers`; the word counts live in `portable/popcount.ts`. |
 | `bitmap.ts` | `TsBitmap` (the sorted key list and the container list), id checking, `addMany` / `removeMany` grouping, key-level combines, `clone`, `encodeChunks`, and the exported `tsRoaringCodec`. |
 | `wire.ts` | `serializeContainers` (containers to portable bytes) and `decodeContainers` (portable bytes to containers, after the layout check), and the trailing-bytes refusal. |
 | `iterator.ts` | `BitmapIterator`, the ascending iterator: a class with its own state, not a generator. |
 
 ```
-  tsRoaringCodec.safeDeserialize(bytes, maxBytes, { whole? })
+  tsRoaringCodec.safeDeserialize(bytes, maxBytes, { whole?, detached? })
        |  size cap
        v
-  wire.decodeContainers --> portable/layout.parsePortableLayout   (the one structural check, shared with the native path)
+  wire.decodeContainers --> portable/layout.parsePortableLayout   (the one structural check, which the tests' native codec runs too)
        |  copies bytes the layout vouched for
        v
   TsBitmap { keys[], conts[], size }  <---- bitmap.ts ---->  containers.ts kernels
@@ -129,13 +134,34 @@ Where a container's kind comes from:
 
 - Built from ids (`fromSortedIds`): an array when the group has at most 4,096 distinct low values, else a bitset.
 - Decoded from bytes: whatever kind the bytes say, run containers included (the layout check has already proved the
-  structure). A decoded run container stays a run until it is changed.
-- A write (`containerAdd`, `containerRemove`) first `demote`s a run container, so no mutating path edits runs. An array
+  structure). A decoded run container stays as it was decoded until a write changes it; a write that adds ids keeps it a
+  run only while the run form is still the smaller one (below).
+- A write that adds ids (`containerAdd`, `containerAddSorted` for a group of a few, and `containerOr` of a run container with an array) merges them into the run list (a large batch into a thousand or more runs is written through words, below); a group of a few into an array keeps `add`'s capacity rule, so a shared array, or one with no spare room, is copied to up to twice its length on the first id
+  and keeps the result a run container while the rule above says run (`runsOrPlain`), otherwise an array or a bitset; a
+  removal (`containerRemove`) first `demote`s a run container. An array
   at 4,096 values that gains one more becomes a bitset; a bitset that drops to 4,096 or fewer becomes an array
   (`fromWordsCard`).
-- The result of combining one pair of containers is an array up to 4,096 values or a bitset above, never a run, whatever
-  the pair was. A bitmap-level combine can still hold a run: a key held by one side only keeps that side's container as
-  it is (section 7).
+- The result of combining one pair of containers is an array up to 4,096 values or a bitset above, except for two runs
+  (for every combine: and, or, andNot, xor) and for an `or` of a run with an array. An `and`, `andNot` or `xor` of a run
+  with an array gives an array or a bitset. A run container `or`ed with an array stays a run while the run form is the
+  smaller one. Two run containers keep a run result while its body, `2 + 4 * runs` bytes, is strictly smaller than the array or
+  bitset body (`runsOrPlain`, the same test a write into a run uses), because a run list of a few long intervals is much
+  smaller than the 8 KiB bitset it would otherwise be expanded to, and every later `and`, `isSubset` or `intersects` on
+  it then walks intervals instead of words. Every run a combine writes is maximal: `andRuns` pieces are separated because
+  both inputs' runs are maximal (two values that are next to each other in the result are next to each other in both
+  inputs, hence in one run of each, hence in one piece); `andNotRuns` pieces are separated by a run of `b` or by a gap of
+  `a`; `orRuns` joins pieces that touch (`s <= end + 1`); `xorRuns` cancels a shared boundary, so touching pieces join.
+  The decoder refuses runs that touch or overlap, so this is what lets a combine's result be serialized as it is. A
+  bitmap-level combine can also hold a run for a key held by one side only, which keeps that side's container as it is
+  (section 7).
+- **Who writes a run container, and the rule each keeps.** The decoder (which refuses runs that touch or overlap, so a
+  decoded list is maximal), `toRun` (from an array or a bitset, through `optimize`, which `orRunArrayExpand` takes its result from), `runsOrPlain` (the exit of every
+  kernel that builds a run list: the run results of `and`, `or`, `andNot` and `xor` of two runs and `orRunArrayWalk` and `orRunIdsWalk`, which build it in `pairScratch`, and `addToRuns`, which `containerAdd` uses on a run, and `addFewToRuns`, which `containerAddSorted` uses, which each allocate their own), and nothing else. Every one of them leaves the runs
+  maximal (ascending, no two touching or overlapping, inside 0..65,535) and the container in its smallest kind by the
+  rule above. That is what the same-kind run compare in `isEqual` depends on (one set has one list of pairs), and what
+  the decoder requires of the bytes a bitmap writes. A new writer of a run container has to keep both, and the property
+  test in `tests/roaring/run-writers-canonical.test.ts` drives every writer from arrays, bitsets and runs at the edges 0
+  and 65,535 and fails on a result that is not canonical.
 - `optimize()` (the bitmap method) re-encodes every container by the rule. `encodeChunks()` optimizes each container
   when it is asked for, on a snapshot, without changing the bitmap's own containers.
 
@@ -160,6 +186,8 @@ What flags a container as shared:
 - `encodeChunks()` takes a snapshot of the key and container lists and flags every container, so a change made to the
   bitmap while the chunks are being read copies a container instead of altering what the chunks will say.
 - A decode that puts several small containers in one slab flags those that share it (see section 8).
+- The returning combines (`TsBitmap.or`, `xor` and `andNot`, section 7) flag each container only their first operand holds
+  that the result keeps by reference; `TsBitmap.and` and the union `orMany` builds flag nothing.
 
 A write that may go in place returns a new `Container` object over the same storage with `shared` clear. That is safe
 because a clone or snapshot flagged the object its bitmap held at that moment, so a flagged object never sits beside an
@@ -177,9 +205,9 @@ section 7.)
 
 | Buffer | Size | Used by | Rule |
 |---|---|---|---|
-| `valueScratch` (`Uint16Array`) | starts at 8,192 entries | array results whose size is known only after they are built (`andArrays`, `filterByBits`, `filterByRuns`, `andNotArrays`, `orArrays`) | a kernel writes into it and copies out exactly `n` values (`arrayOfScratch`) |
-| `pairScratch` (`Uint16Array`) | starts at 8,192 entries | run-pair results (`andRuns`, `orRuns`, `andNotRuns`) | same |
-| `probeWords` (`Uint32Array`) | 2,048 words (one bitset) | the scratch-bitset probe in `andArrays` and `andNotArrays` | all zero between calls: each call clears the bits it set |
+| `valueScratch` (`Uint16Array`) | starts at 8,192 entries | array results whose size is known only after they are built (`andArrays`, `filterByBits`, `filterByRuns`, `andNotArrays`, `orArrays`, `xorArrays`, and `orManyContainers`, which gathers the values of an all-array key before sorting them) | a kernel writes into it and copies out exactly `n` values (`arrayOfScratch`) |
+| `pairScratch` (`Uint16Array`) | starts at 8,192 entries | run-pair results (`andRuns`, `orRuns`, `andNotRuns`, `xorRuns`, `orRunArrayWalk`, which merges an array's values into a run list, and `orRunIdsWalk`, which merges a group of ids into one) | same |
+| `probeWords` (`Uint32Array`) | 2,048 words (one bitset) | the scratch-bitset probe in `andArrays`, `andNotArrays`, `andCountArrays` and `intersectsArrays` | all zero between calls: each call clears the bits it set, on every exit (`intersectsArrays` clears them after a hit as well as after a full scan) |
 
 Growth: a request larger than the buffer allocates `max(n, min(2 * length, 65,536))`; the buffer kept for the life of the
 process never exceeds 65,536 entries (one container's worth of 16-bit values); a request above that gets a fresh array
@@ -192,9 +220,6 @@ across a call that could run other code: each kernel fills it and copies out bef
 another while it holds one. Each worker thread loads its own module instance and so has its own buffers. The probe bitset
 is cleared by walking the values that set it (not by zeroing 2,048 words), so its cost follows the arrays, not the
 bitset's size.
-
-`iota()` is a lazily built table of 0..65,535 as `u16`s (128 KiB), used by `appendIds` to expand a long run with one
-widening copy; it is built on the first long run and kept.
 
 ## 6. The kernels
 
@@ -212,7 +237,27 @@ first (array, bitset, run).
   R  R     interval intersection        interval union (touching joins)  interval difference
 ```
 
-Every result is an array up to 4,096 values, a bitset above, or nothing (`null`, and the key is dropped).
+Every result is an array up to 4,096 values, a bitset above, a run container (for two run containers, and for an `or` of
+a run with an array, while that is the smaller form), or nothing (`null`, and the key is dropped).
+
+### Exclusive-or: `containerXor`
+
+One kernel per pair, one pass, one count; the result kind follows the same rule as the others.
+
+```
+  A  A     one merge that writes each value once and skips a value both hold; a result over 4,096 values is set into words
+  B  B     one word loop `x ^ y` (into the first operand's own words when it may be written), one Harley-Seal count
+  B  A     the bitset's words (a copy, or its own) with each array value's bit flipped; the count is adjusted per flip
+  B  R     the bitset's words with each run's range flipped, then one count
+  A  R     the run expanded to words (it owns them), then the array's bits flipped, the count adjusted per flip
+  R  R     one walk over the run boundaries of both lists (`xorRuns`); a run result while smaller
+```
+
+`xorRuns` treats a run `(start, length - 1)` as a boundary at `start` and one at `start + length`. The boundaries of one
+canonical list ascend strictly, so a merge of the two lists sees each position at most twice, and a position both lists
+have cancels. What is left alternates open, close, and two pieces that touch (the end of one run is the start of the
+other) have already joined because the shared boundary cancelled. The pairs go to `pairScratch` and `runsOrPlain` keeps a run
+container while that is the smaller form, else builds the array or bitset.
 
 ### Array against array: `andArrays`
 
@@ -256,16 +301,62 @@ branch-free; else a merge. The 32 here is a floor on the second operand, where `
 
 ### Bitsets
 
-`B` against `B` is a 2,048-word loop. The result's cardinality is counted by `popcountWords`, a Harley-Seal
+`B` against `B` is a 2,048-word loop, four words a step for `and`, `or`, `xor` and `andNot` (the loads of a group are taken before its stores, so the result may be either operand, as an in-place combine and a combine of a bitset with itself need). A stand-alone probe of the four loops over 128 container pairs timed each 21 percent faster than one word a step (indicative, probe). The result's cardinality is counted by `popcountWords`, a Harley-Seal
 carry-save-adder tree over sixteen words at a time in plain 32-bit integer arithmetic (no `BigInt`), so one word in
 sixteen takes a bit count. A bitset that ends at 4,096 or fewer values is converted to an array (`fromWordsCard`).
 `orIntoBitset` counts as it sets when the other side is an array (a per-bit test of the old word), and recounts with
 `popcountWords` when it ORs words or runs.
 
+`popcountWords` (and the one-word `popcount32`) live in `portable/popcount.ts`, not in `containers.ts`, because the layout
+check counts a stored bitset with the same function before any container exists, and `portable/` imports nothing from
+`ts-roaring/`.
+
+### How the layout check reads a body
+
+`portable/layout.ts` reads every stored body once and proves its structure (see its header for the rules). The bytes
+are not trusted, so the reads are bounds-checked against the buffer's length before a typed array is made over them.
+
+```
+  body          where it sits                         how it is checked
+  bitset        4-byte aligned in the buffer          Uint32Array over the body, counted in place by popcountWords
+                any other offset                      the 8 KiB are copied into a module scratch Uint32Array, then counted
+  array         any                                   two values per u32 through the DataView
+  run container any                                   one u32 per run through the DataView
+```
+
+"Aligned" is the buffer's own `byteOffset` plus the body's offset in it, because a typed array needs a multiple of its
+element size. The bit count does not depend on byte order, so a bitset takes the view path on any machine. Arrays and
+runs go through the `DataView` because the typed paths' extra code costs more to compile on the first call of a process
+than they save on arrays and runs. The check refuses the same bytes, with the same message, in the same order, at every
+alignment, and never reads past the buffer it was given.
+
+### The many-way union: `orManyContainers`
+
+`orMany` does not fold `orInPlace`, which would recount all 2,048 words of the accumulator after every input. For each key,
+`TsBitmap.orMany` gathers the containers of every input into a list (a `Map` from key to containers, then the keys sorted)
+and `orManyContainers` unites the list in one pass:
+
+```
+  one container for the key         copied as it is (a run stays a run)
+  all arrays, at most 4,096 values  values concatenated into valueScratch, sorted, de-duplicated, copied out
+  anything else                     words = the bitsets OR-ed four at a time (the first group of four writes the
+                                    accumulator, so no bitset is copied; one to three bitsets copy the first, and
+                                    fewer than four left over are OR-ed one at a time), or zeros when there is none;
+                                    for each array: set one bit per value
+                                    for each run:   setRange per run
+                                    popcountWords(words) once; at most 4,096 -> array, else the words are the bitset
+```
+
+The count happens once, after the last input. The result is an array or a bitset, never a run (a pair of a run and
+an array, or of two runs, can give a run; the many-way union does not try), in storage of its own: a copied container, a fresh array, or a fresh word array. No input container is written,
+kept or flagged, so a later write to an input or to the result never reaches the other, and the same bitmap may appear any
+number of times in the list.
+
 ### Runs
 
-- `andRuns`, `orRuns` (merges touching runs: `s <= end + 1`), `andNotRuns`: one walk over both run lists into
-  `pairScratch`, then `fromRunPairs` builds an array (up to 4,096 values) or a bitset from the pairs.
+- `andRuns`, `orRuns` (merges touching runs: `s <= end + 1`), `andNotRuns`, `xorRuns`: one walk over both run lists into
+  `pairScratch`, then `runsOrPlain` copies the pairs out as a run container when `2 + 4 * runs` is strictly smaller than the
+  array or bitset body, else `fromRunPairs` builds an array (up to 4,096 values) or a bitset from them.
 - `bitsetInRuns`: reads only the bitset words each run covers, each masked to the run's ends. A run container of at
   most 4,096 values cannot yield more than an array holds, so its result is written straight to a scratch array of
   positions and copied out: no 8 KiB bitset, no popcount. A larger run container copies the covered words into a fresh
@@ -273,28 +364,112 @@ sixteen takes a bit count. A bitset that ends at 4,096 or fewer values is conver
   same on a chunk whose runs cover about half the words, so the single count stays). The trade: the small branch pays one
   bit-extraction step per result value, which is cheaper than the allocation and the 2,048-word count it replaces
   whenever the result is at most 4,096 values, the only case it is taken for.
-- Run against array for `or`, and a run as the first operand of `andNot` with a non-run second operand: the run is
-  expanded to words (`toWords`, which it owns), then the other operand's bits are set or cleared.
+- Run against array for `or` (`orRunArray`): by one of two ways chosen from the two containers' lengths and
+  cardinalities alone (`expandsRunArray`). `orRunArrayWalk` (and `orRunIdsWalk`, its copy over a group of ids for `addMany`, which a test holds to the same container) merges the two into one run list in `pairScratch` without
+  expanding to words, which suits a result that stays a run container. `orRunArrayExpand` sets the runs in a new bitset,
+  then each value, and takes the canonical container of the result (`optimize`), which suits one that does not; it is
+  chosen from 1,024 steps (the runs plus the values) up, when the most runs the result can have (runs plus values) already
+  fail the size rule against the plain body of the largest result (`2 * cardMax` bytes up to 4,096 values, else 8,192).
+  The choice is a guess about the result, never about its correctness: both ways return the same container, so a wrong
+  guess costs time only (the expansion of a union that fills every gap still returns the one run it is).
+  One walk takes whichever of the next run and the next value starts first, and joins it to the pair being built when they
+  touch or overlap, so the cost is the runs plus the values, with no search or view per value (a per-value search with a
+  block copy of the runs between values was tried and was slower for batches of a few hundred ids or more). A value
+  already inside what is written adds nothing, and the cardinality is the run container's plus the values that were new,
+  so nothing is counted. `runsOrPlain` then keeps a run container (a copy of the pairs) when `2 + 4 * runs` is strictly
+  under the plain body, else `fromRunPairs` builds an array or a bitset. A very large batch into many runs, whose result
+  is a bitset, pays the merge before it learns that; the expansion to words would have been cheaper there, and gives no
+  canonical kind. When the array adds nothing and the caller owns the first operand (`inPlace`, which the bitmap-level
+  writers also pass for any run container, since runs are never written in place), the result is the run container itself.
+  `containerAdd` on a run container is the same edit for one value (`addToRuns`: extend, join two neighbours, or insert),
+  copying only the pairs.
+- A run as the first operand of `andNot` with a non-run second operand: the run is expanded to words (`toWords`, which it
+  owns), then the other operand's bits are set or cleared.
 
 ### Single-container operations
 
 - `containerHas`: array by binary search, bitset by bit test, run by finding the last run starting at or before the value.
-- `appendIds(c, out, at, base)`: writes ids plus `base`. An array with `base === 0` is one widening `out.set`; a run
-  longer than 48 values (`LONG_RUN`) is one `out.set` from the `iota()` table, then `base` added if nonzero; shorter runs
-  are counted out.
+- `appendIds(c, out, at, base)`: writes ids plus `base`. An array of 32 values or more with `base === 0` is one
+  widening `out.set`, a shorter one is counted out (`SMALL_IDS`: a view over a few values costs more than they do); a run
+  container is written run by run: a run of fewer than `LONG_RUN` (48) values is counted out, each id written once with
+  `base` added as it goes, and a longer one is one widening copy out of a table of 0 to 65,535 (`iota`, built on the
+  first long run and kept), with `base` added over the copied ids where it is not 0.
 - `runCount`: for arrays, counts breaks in consecutive values; for bitsets, counts set bits whose lower neighbour is clear
   (a word-parallel `w & ~((w << 1) | carry)`), skipping words of all ones or none.
 - `toRun` for a bitset reads starts and ends word by word and alternates them across words; a run of one value is both at
   once.
+
+### Counting without building: `containerAndCard` and `containersIntersect`
+
+Every counting question the bitmap answers (how many ids two bitmaps share, how many either holds, whether they share any,
+whether one is inside the other, whether they are equal) comes from one kernel family, the AND count. It writes no result
+container, allocates nothing per call and changes neither operand. The family is chosen by the kinds of the pair, as the
+building kernels are (`containerAndCard` is commutative and puts the lower kind first):
+
+```
+              and count                                       does it intersect (stops at the first shared value)
+  A  A     probe | gallop | merge, counting hits           probe | gallop | merge, each stopping at the first hit
+  A  B     one bit test per array value                    first set bit found
+  A  R     walk runs | binary-search runs per value        walk the runs against the values
+  B  B     fused AND and Harley-Seal count                first word whose AND is not zero
+  B  R     popcount of the words inside each run           first run whose covered words hold a set bit
+  R  R     sum of the overlap of each pair of runs         first pair of runs that overlap
+```
+
+- `andCountArrays` is `andArrays` with the output removed: the same probe (the shorter array as bits in `probeWords`,
+  the span of the longer between the shorter's ends tested against them, the bits cleared again) when the shorter has at
+  least `PROBE_MIN` values and the lengths are within `GALLOP_SKEW`, the same gallop when one is much longer, else the same
+  branch-free merge with `n += x === y`. Below `PROBE_MIN` the merge is shorter than the probe's set-and-clear.
+- `andCountArrayBitset` is a sum of bit tests; `andCountArrayRuns` walks both lists when the runs number fewer than 16
+  times the values, and finds each value's run by binary search when they number 16 times or more; `andCountBitsetRuns` is `bitsInRange` per
+  run (the masked popcount of the covered words); `andCountRuns` adds `hi - lo + 1` for each overlapping pair of runs.
+- Two bitsets are counted by `popcountAnd`, the Harley-Seal tree of `popcountWords` with each word read as the AND of the
+  two operands' words, so nothing is written to a scratch and read back: one pass over 4,096 words, no module state.
+  `isEqual` of two bitsets compares their words and does not count; `isSubset` does not count either (section 7). Only
+  `isEqual` of two containers of different kinds counts, through the kernel for that pair.
+- `containersIntersect` is the early-exit form: each pair kind returns at the first shared value instead of counting
+  all of them. Disjoint ranges of two arrays answer after reading only the four end values. `intersectsArrays` chooses as `andCountArrays`
+  does (probe from `PROBE_MIN` values when the lengths are within `GALLOP_SKEW`, gallop when one is much longer, else a
+  merge), because a pair of similar size that shares nothing is a full scan, so it uses the same exit-free probe as the count.
+  The probe pays its set-and-clear even when the first value is shared, so a pair that reaches it first takes up to
+  `MERGE_FIRST` (64) merge steps, which answer a pair that shares a value early without setting a bit; only a pair that
+  shares nothing that soon goes on to the probe, from where the merge stopped. Two random sets of a thousand values in a
+  chunk share about 15 values (derived), so most such pairs share none in 64 steps and do reach the probe: 64 is a chosen
+  value, not a measured optimum. Two bitsets test eight words at a time and stop at the first group with a shared bit; a
+  bitset against runs asks `anyBitInRange` per run (stops at the first nonzero masked word, no popcount).
+
+### Subset without counting: `containersSubset`
+
+`isSubset` does not count. `containersSubset(a, b)` answers "is every value of `a` in `b`" by the kinds of the pair and stops
+at the first value `b` lacks; no scratch is written and nothing is popcounted. It returns false at once when `a` holds more
+values than `b`.
+
+```
+  A in A     merge (a value of `a` below the current value of `b` is missing) | gallop when `b` is 16x longer
+  A in B     one bit test per value, stop at the first clear bit
+  A in R     one walk of the runs against the values
+  B in B     OR of the eight words' (x AND NOT y), stop at the first group that is not zero
+  B in R     no set bit in the gaps before, between and after the runs (`anyBitInRange` per gap)
+  R in A     a run of n values is n consecutive entries of the array (both ascend without repeats), so two compares per run
+  R in B     every bit of each run set (`allBitsInRange`, stop at the first word that lacks one)
+  R in R     each run inside one run of `b` (maximal runs, so a run of `a` cannot straddle two)
+  B in A     the count (`containerAndCard`), taken only for a bitset of 4,096 values or fewer, which no codec result is
+```
+
+The bitmap-level operations in section 7 call these. A count is exact: `|A and B|` is the sum over shared keys of
+`containerAndCard`, and the other counts are arithmetic on it and the two sizes.
 
 ### The thresholds and what each trades
 
 | Constant | Value | Where | Trades |
 |---|---|---|---|
 | `ARRAY_MAX_CARDINALITY` | 4,096 | everywhere a kind is chosen | the format's own array/bitset boundary: array body `2*card` reaches the bitset's 8,192 bytes at 4,096 |
-| `GALLOP_SKEW` | 16 | `andArrays`, `andNotArrays` | a larger value gallops less often: better for similar sizes, worse for skewed ones |
-| `PROBE_MIN` | 32 | `andArrays` (shorter side), `andNotArrays` (second operand) | a lower value pays the bitset's set-and-clear on pairs a merge finishes sooner; a higher value leaves mid-sized pairs on the slower merge |
-| `LONG_RUN` | 48 | `appendIds` | a run shorter than this is counted out; longer is copied from the `iota` table |
+| `GALLOP_SKEW` | 16 | `andArrays`, `andNotArrays`, `andCountArrays`, `intersectsArrays`, `andCountArrayRuns` | a larger value gallops less often: better for similar sizes, worse for skewed ones |
+| `PROBE_MIN` | 32 | `andArrays` and `andCountArrays` (shorter side), `andNotArrays` (second operand) | a lower value pays the bitset's set-and-clear on pairs a merge finishes sooner; a higher value leaves mid-sized pairs on the slower merge |
+| `MERGE_FIRST` | 64 | `intersectsArrays` | the merge steps a pair takes before the scratch-bitset probe: a higher value answers a pair that shares a value early without setting a bit, and a lower one reaches the probe sooner on a pair that shares nothing. Chosen, not measured to be the best: probes of 320 steps made the overlapping pair about four times faster and the disjoint pair about 30 percent slower (indicative), and that trade is not kept |
+| `SMALL_IDS` | 32 | `appendIds` | an array shorter than this is counted out; from here `base === 0` is one widening copy |
+| `LONG_RUN` | 48 | `appendIds` (runs) | a run of fewer values (counted from its start) is counted out; from here it is one widening copy out of the `iota` table |
+| `SMALL_BODY` | 64 | `putU16s` in `wire.ts` | a body of fewer `u16`s is written by a byte loop (little-endian on any machine); from here it is one view and `set` |
 | `SCRATCH_KEEP` | 65,536 | `values16`, `pairs16` | the most a scratch keeps for the life of the process |
 | `filterByRuns` rule | `a.len >= b.len` | array against runs | runs-first walk wins when values are at least as many as runs; the value walk skips runs a short array does not need |
 
@@ -305,16 +480,35 @@ whose output files, not this README, hold the figures.
 
 All of these are in `bitmap.ts`.
 
-- **Id checking.** A write of anything that is not an integer from 0 to 4,294,967,295 throws `ValidationError`. A read
-  (`has`) answers false; `remove` and `removeMany` ignore it. `collect` checks an array with `v >>> 0 !== v` (which is
+- **Id checking.** A write of anything that is not an integer from 0 to 4,294,967,295 throws `ValidationError`, whose
+  message is core's `refusalOfId` wording and never repeats the value. In this module a read (`has`) answers false and
+  `remove` and `removeMany` ignore a bad id; the public class checks every id first and throws instead (section 13). `collect` checks an array with `v >>> 0 !== v` (which is
   exactly an integer in range: NaN, fractions, strings and `null` fail it); a `Uint32Array` needs no check; another
   iterable is read once into a doubling buffer, checked as it goes. Checking happens before any container is touched, so a
   bad id leaves the bitmap unchanged.
+- **The combines that return a new bitmap (`TsBitmap.and`, `or`, `xor`, `andNot`).** One static walk of the two key lists
+  (the same shape as the in-place combine, which rewrites its own lists) that builds a new bitmap and never writes an
+  operand: a key both hold combines into a fresh container (the in-place form of the container kernel is never taken, so no
+  operand storage is written), a container only the first operand holds is kept by reference and flagged shared (never for
+  `and`, which keeps none), and a container only the second holds is deep-copied in for a union or an exclusive-or. `xor`
+  of a pair of containers is `containerXor` (section 6), one pass over the pair; a pair with nothing left drops its key. Building the result as `clone()` followed by an in-place combine
+  would flag every container of the first operand for good and make each later write to it copy a container, which is why
+  these are separate walks.
 - **`add` / `remove`.** Binary search of the key list, then `containerAdd` / `containerRemove`. A new key splices in a
   one-value array. Removing a key's last value splices the key out.
 - **`addMany`.** Sorts the ids (in place if the array is the call's own; on a copy if it is the caller's `Uint32Array`),
-  groups them by key, builds one container per group with `fromSortedIds`, and for a key already held does
-  `containerOr(before, group, !before.shared)`. The key list is searched by `gallopKeys`, resuming from where the last
+  groups them by key and, for a key already held, writes a group of one to four ids with `containerAddSorted` (each id
+  put into the container it meets, with no container built for the group: a run container is edited by one gallop
+  search per id into a single working copy of its run list, a bitset has its bits set, in place unless it is shared, an
+  array has each id inserted). A larger group into a run container goes through `groupPath` (which `addMany` asks) to
+  `orRunIdsWalk` when the size rule of `orRunArray` sends it to the merge walk (`walksRunIds`): the same merge as
+  `orRunArrayWalk`, reading the ids where they are (low 16 bits, duplicates skipped) with no container built for the
+  group, and returning the run container itself when the ids add nothing. The rule refuses from 2,048 steps (the runs
+  plus the ids) up, because `2 + 4 * steps >= 8192` first holds there (2,047 steps still walk), so the band is about 5 to
+  2,046 ids for a key of one run, fewer for more runs, and fewer again when the result is small enough for the plain body
+  to be an array (then the rule refuses from 1,024 steps). Every other larger group (a run container the rule
+  sends through words, any other kind of container) is built into a container with `fromSortedIds` and merged with
+  `containerOr(before, group, !before.shared || before.kind === RUN)`; a key not held always gets its container from `fromSortedIds`. The key list is searched by `gallopKeys`, resuming from where the last
   group ended. New keys are collected and put in with one pass: pushed after the last key when they all follow it, else
   one merge pass over the key list.
 - **`removeMany`.** Same grouping; a container emptied by it is replaced by a sentinel and all emptied keys are dropped in
@@ -331,9 +525,34 @@ All of these are in `bitmap.ts`.
   built from runs. A pair of operands keeps its order. The cost is one `size` read per operand per chunk. The native
   codec does not set it: sorting by it made the native four-operand mixed intersect about 8% slower (measured, paired
   against native as shipped over 31 rounds: +7.7% with one codec per process, +8.8% in one process, A/A control in
-  band), and it did not make native faster on the other intersect cells measured. Why is not measured: the order
+  band), and it did not make native faster on the other intersect cells measured. Why it did not help is not established: the order
   changes the `size` reads (across the addon boundary for native), which operand is cloned and the order of the ANDs
   together.
+- **Counting without building (`andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`,
+  `isSubset`, `isEqual`).** Each takes another `TsBitmap` (anything else is a `ValidationError`) and changes neither
+  bitmap. `andCardinality` walks both key lists like `#combine`'s intersection, galloping over a stretch of keys the
+  other side lacks, and sums `containerAndCard` over the keys both hold. The others are arithmetic on it and the two
+  sizes:
+
+  ```
+    |A or B|     = |A| + |B| - |A and B|
+    |A xor B|    = |A| + |B| - 2 |A and B|
+    |A andNot B| = |A| - |A and B|
+  ```
+
+  `intersects` returns at the first container pair that shares a value (`containersIntersect`). `isSubset` returns false
+  at once when `this` is larger than `other`, when a key of `this` is absent from `other`, or when `containersSubset`
+  finds a container with a value its partner lacks (no count). `isEqual` compares the sizes and the key lists, then
+  each container pair (`containersEqual`): two containers of one kind compare their words, values or run pairs, eight elements a step with the differences OR-ed and one test per group (arrays and runs
+  of 512 values or more (a run container counts two values a run, so 256 runs) go through a 32-bit view over the same bytes when both starts fall on a four-byte boundary, two values a step), and stop at the
+  first differing group (exact for runs because every run container is canonical: the decoder refuses runs that touch or overlap and
+  every writer of a run keeps its runs maximal, so one set has one list of pairs), and only a pair of different kinds falls back to
+  `containerAndCard`; it compares membership, not kinds or bytes, so a bitmap
+  decoded from run bytes equals the same ids built from an array. A list under 512 values in each of two containers that both
+  start at index 0 (every container of a detached decode) calls the same compare with start offsets of 0 and skips the view test. In an
+  alternating-process probe of the public class, `isEqual` on 128 run containers took 28.8 us against 36.9 us before the change
+  (indicative, probe). A separate function for such lists timed the same there and made `isEqual` on a mixed bitmap about 24 percent
+  slower, so it is not used. The public class exposes all seven (section 13).
 - **`clone`.** Section 4.
 - **`maximum()`.** The last key times 65,536 plus the last container's largest value (O(1) from the key list, and for a
   bitset a scan from the top word).
@@ -394,8 +613,8 @@ Portable Roaring, little-endian throughout (`wire.ts` header; `portable/layout.t
 ```
 
 `serializeContainers` writes the run cookie when any container is a run, otherwise the no-run cookie. The empty bitmap is
-the 8-byte header (`3a 30 00 00 00 00 00 00`); the run cookie cannot state a count of zero. An empty buffer also decodes
-as the empty bitmap. A container's kind on the wire is: run if its flag is set, else bitset if `card > 4096`, else array.
+the 8-byte header (`3a 30 00 00 00 00 00 00`); the run cookie cannot state a count of zero. At the codec level an empty buffer also decodes
+as the empty bitmap (the public `RoaringBitmap.deserialize` refuses one, section 13). A container's kind on the wire is: run if its flag is set, else bitset if `card > 4096`, else array.
 
 A stored chunk payload is the one-container case of this: 16 bytes of header then the body (no run), or an 11-byte header
 for the run cookie (cookie, one flag byte, key, `card-1`, then the run count) with no offset field, because under four
@@ -447,6 +666,21 @@ so no run. The payload is the 16-byte header plus 8,192 = 8,208 bytes. (5,000 co
   05 00        00 00                  bodies: {5}, {0}  (65536 = key 1, remainder 0)
 ```
 
+**Counting two bitmaps without building one.** `A = {5, 7, 65536, 4294967295}` and `B = {7, 65536, 65537, 4294967295}`.
+Both hold keys 0, 1 and 65535, so `andCardinality` meets three container pairs and builds none:
+
+```
+  key 0      A: {5, 7}    B: {7}        array / array   -> 1 shared (7)
+  key 1      A: {0}       B: {0, 1}     array / array   -> 1 shared (65536)
+  key 65535  A: {65535}   B: {65535}    array / array   -> 1 shared (4294967295)
+  |A and B| = 3,  |A| = 4,  |B| = 4
+  |A or B|     = 4 + 4 - 3     = 5     (5, 7, 65536, 65537, 4294967295)
+  |A xor B|    = 4 + 4 - 2 * 3 = 2     (5 and 65537)
+  |A andNot B| = 4 - 3         = 1     (5)
+  intersects: true at key 0, the first pair, so keys 1 and 65535 are never read
+  isSubset(A, B): false  (A is not larger than B, but key 0's container in A holds a value B's lacks)
+```
+
 **Splitting an id.** `1234567890`: `1234567890 >>> 16 = 18838` (18838 * 65536 = 1,234,567,168), remainder
 `1234567890 & 0xffff = 722`. Chunk key 18838, value 722. `99999`: chunk key 1, value `99999 - 65536 = 34463`.
 
@@ -465,7 +699,7 @@ Thrown only by decoding. `safeDeserialize` (bitmap.ts) throws it directly for th
 | `safeDeserialize` with `{ whole: true }` -> `trailingBytes` (wire.ts) | `portable roaring: N bytes follow the bitmap's last container, which ends at byte E. One buffer holds one bitmap...` | bytes after the last container; without `whole` they are ignored |
 | layout | `the cookie` / `the container count` / `the run-container bitmap` / `the descriptive header` / `the offset header` needs bytes [a, b) of a N-byte buffer | a header field runs past the buffer |
 | layout | `unrecognized cookie 0x..., not a portable-format bitmap` | the first four bytes are neither cookie |
-| layout | `container keys are not strictly ascending (previousKey then key at index i)` | keys out of order or repeated |
+| layout | `container keys are not strictly ascending at index i` | keys out of order or repeated |
 | layout | `the offset header puts container i at byte S, but it starts at P` | an offset that is not where the container starts |
 | layout | `container i (array) needs bytes...` / `(bitmap)` / `(run count)` / `(run)` | a body runs past the buffer |
 | layout | `container i (array) is not strictly ascending at or after element e` | array values not strictly ascending |
@@ -482,10 +716,11 @@ throws `TypeError` on anything that is not a typed array. The caller-facing entr
 
 | Raised by | Message gist | Condition |
 |---|---|---|
-| `add`, `addMany`, `fromValues` (`checkedId`, `collect`) | `<value> is not an integer from 0 to 4294967295` | an id that is not an integer in range; `addMany` / `fromValues` throw before changing the bitmap |
-| `orInPlace`, `andInPlace`, `andNotInPlace` (`#of`) | `a TypeScript roaring bitmap combines only with another one` | the other operand is not a `TsBitmap` (the seam promises one codec per store, so the engine never does this) |
+| `add`, `addMany`, `fromValues` (`checkedId`, `collect`) | core's `refusalOfId` wording: `an id must be an integer from 0 to 4294967295; got a string`, and so on | an id that is not an integer in range (a BigInt or a Symbol included); the message names the kind of value and never repeats it; `addMany` / `fromValues` throw before changing the bitmap |
+| `orInPlace`, `andInPlace`, `andNotInPlace`, `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`, `isSubset`, `isEqual` (`#of`) | `a TypeScript roaring bitmap combines only with another one` | the other operand is not a `TsBitmap` (the seam promises one codec per store, so the engine never does this) |
 
-`has` of a bad id answers false; `remove` and `removeMany` of a bad id do nothing.
+In this module `has` of a bad id answers false, and `remove` and `removeMany` of a bad id do nothing (`remove` answers
+`false`); the public class refuses a bad id in all three.
 
 `containerMax` has one `RangeError` (`a bitset container holds no bits`) for a state the module's own invariants rule out
 (a bitset container is never empty); no input reaches it.
@@ -493,11 +728,12 @@ throws `TypeError` on anything that is not a typed array. The caller-facing entr
 ### What a caller sees
 
 - **A stored chunk the codec refuses.** The engine decodes through core's `decodeChunkBytes`, which calls
-  `safeDeserialize(bytes, maxBitmapBytes)` and then checks `maximum()` is at most 65,535. The `IntegrityError` is not caught
+  `safeDeserialize(bytes, maxBitmapBytes, { whole: true })` and then checks `maximum()` is at most 65,535. A stored chunk with
+  bytes after its bitmap is refused as an `IntegrityError`. The `IntegrityError` is not caught
   there; it propagates up the read as an `IntegrityError` naming the problem (the reader of the `.crbm` object treats it
   as a corrupt object; some core paths, such as erasure and the consistency check, inspect `IntegrityError` to decide what
   to do with a bad object).
-- **Bytes a caller supplies** (a `{ serialized }` load, or `deserializePortable`): core's `decodeSerialized` checks the
+- **Bytes a caller supplies** (a `{ serialized }` load, or `RoaringBitmap.deserialize`): core's `decodeSerialized` checks the
   value is a `Uint8Array` and under the load cap, calls `safeDeserialize(..., { whole: true })`, and converts the
   `IntegrityError` into `ValidationError`: `<what> is not a valid bitmap: <the message above>`. Those bytes are the
   caller's input, not a corrupt stored object.
@@ -509,7 +745,7 @@ throws `TypeError` on anything that is not a typed array. The caller-facing entr
 Everything here is a test, a workflow or a bench, not part of the module.
 
 - **The oracle against CRoaring** (`tests/roaring/codec-oracle.test.ts`, with the shared helper `tests/helpers/roaring-oracle.ts`).
-  Every codec in the helper's `CODECS` list (the native one, which proves the oracle against itself, and this one) is held
+  Every codec in the helper's `CODECS` list (the native one, which proves the oracle against itself, and this one, the store's) is held
   to three answers: CRoaring through the pinned `roaring` package (contents, operation results, and the bytes it stores
   after `removeRunCompression()` and `runOptimize()`); the stored-byte rule written from `docs/format.md` section 3
   alone (`ruleBytes`); and a plain `Set`. For each case: `fromValues` then `optimize()` then `serialize()` is
@@ -531,21 +767,50 @@ Everything here is a test, a workflow or a bench, not part of the module.
   copy-on-write against every mutator (before, during and with a clone during an `encodeChunks`), a bitmap combined with
   itself, and decodes that must not alias their input (a `Uint8Array`, a `Buffer`, a pooled `Buffer`, a
   `SharedArrayBuffer`, an offset subarray).
-- **The store's suites on this codec.** A vitest project, `ts-codec`, re-runs the flavor's, core's, the engine's
-  end-to-end and the memory and local-file drivers' suites with the internal switch flipped to this codec
-  (`tests/setup-codec-ts.ts`); a first test (`tests/roaring/codec-switch.test.ts`) fails if the flip did not take effect,
-  and the setup fails a test in which the native codec ran when it was not meant to. A test that cannot run on this codec
-  skips itself with `codecLeg()`.
+- **The small-body loops** (`tests/roaring/small-body-loops.test.ts`): `appendIds` of run containers at every length around the
+  old table threshold and with every base, and the bytes of bodies of 0 to 70 values against CRoaring.
+- **Run results** (`tests/roaring/run-combine-results.test.ts`): every combine of two run containers is exact, canonical (maximal
+  ascending runs) and in its smallest kind, on whole bitmaps against CRoaring, through serialize and decode.
+- **The subset kernel** (`tests/roaring/container-subset.test.ts`): `containersSubset` and `containersIntersect` on every pair
+  of kinds against a plain set, at the first and last element, and on whole bitmaps against CRoaring.
+- **The counting kernels** (`tests/roaring/count-kernels.test.ts`): `containerAndCard` and `containersIntersect` against a
+  `Set` for each of the nine ordered pairs of kinds (array, bitset, run on both sides, with the 16-bit kinds stored at an
+  offset in a shared slab), over generated sets that pick every branch (few, many, runs, the chunk ends, one side far longer);
+  the seven bitmap operations against CRoaring and a `Set` over ids at 2^31 and 0xFFFFFFFF, bitmaps built from ids and
+  decoded from run bytes; the identities between the counts and the built union, intersection and difference;
+  `isEqual` after `serialize` and `safeDeserialize`; empty bitmaps; a bitmap that is not a `TsBitmap`; the edge sizes of each
+  branch (31, 32 and 33 values, and 16 times the values less one, exactly and plus one, for array against array and array
+  against runs); and that the probe leaves no scratch bit behind after an intersect test that hits and one that scans to the
+  end (a count on an unrelated pair would see it). Each kernel was held by mutating it and watching a test fail.
+- **The store's suites on this codec.** This codec is the store's default in every vitest project, so the flavor's,
+  core's, the engine's end-to-end and the memory and local-file drivers' suites all run on it. A first test
+  (`tests/roaring/codec-switch.test.ts`) fails if this codec is not the one in force. A test that compares the two
+  codecs, or needs the native binding, runs under `withNativeCodec` (`tests/helpers/codec-leg.ts`), which puts the native
+  codec behind the store for that test alone.
 - **Strength and nightly runs.** The oracle's property counts, its small-window subset counts and the hostile-byte
   mutation count are reduced on a pull request and full strength when `CB_TEST_STRENGTH=full`, which the nightly
   full-strength workflow sets (`tests/helpers/strength.ts`: oracle properties 40 reduced, 200 full; subsets 4,096 and
   65,536; mutated payloads 10,000 and 100,000). The nightly workflow also names the two oracle test files among its
   triggers.
-- **Fuzz.** Two coverage-guided targets feed adversarial bytes to a safe deserializer and hold what it accepts to
-  `assertConsistentDecode` (a self-consistent bitmap, or a typed `CloudRoaringError`). `fuzz/targets/safe-deserialize.mjs`
-  runs the native codec's. `fuzz/targets/ts-safe-deserialize.mjs` runs this codec's, so it also reaches `decodeContainers`,
-  the slab and the aliasing paths, after the shared structural check (`portable/layout.ts`). Both are in the nightly fuzz
-  matrix (`pnpm fuzz:deser`, `pnpm fuzz:deser-ts`); `fuzz/README.md` describes them.
+- **Fuzz.** Two coverage-guided targets, both in the nightly fuzz matrix. `fuzz/targets/safe-deserialize.mjs`
+  (`pnpm fuzz:deser`) feeds adversarial bytes to this codec's `safeDeserialize`, each input read with and without
+  `whole`, and a second leg sends each input through `RoaringBitmap.deserialize`; it holds what either accepts to
+  `assertConsistentDecode` (a self-consistent bitmap, or a typed `CloudRoaringError`), and what the public door accepts to
+  a `serialize` then `deserialize` that gives an equal bitmap. `fuzz/targets/bitmap-ops.mjs` decodes bytes into a
+  `RoaringBitmap` and then runs a byte-driven sequence of the class's operations against a `Set` model, so guidance
+  reaches the kernels through shapes only a decode produces (run containers, a slab of small containers); every counting
+  method is checked there against the model on pairs of the starting bitmap, its clone, itself and small operands, reading no
+  input byte, so an input recorded before the counts were added decodes as it did. All of it is
+  instrumented JavaScript, so guidance reaches `decodeContainers`, the slab and the aliasing paths after the shared
+  structural check (`portable/layout.ts`). The committed reproducers are replayed through the same decoder on every pull
+  request (`tests/core/crbm/fuzz-corpus.test.ts`); `fuzz/README.md` describes the targets.
+- **The public class** (`tests/roaring/roaring-bitmap*.test.ts`): section 13 lists what each file holds.
+- **The paired bench** (`bench/ts-codec-paired.cjs`, recorded, never asserted). A change under this directory is held
+  to the store's hot paths by a paired comparison: the codec at the base commit, the codec at the head and the codec at the
+  base again as an A/A control, rotated within one run, one subject per process, over the engine bench's cells and the
+  write path. Each cell is judged by `bench/lib/paired-verdict.cjs`: the distribution-free 95% interval of the median
+  difference between the head and the mean of the base and the control must sit within a fixed 2% bar, with the control
+  itself within 2% of the base; every pass is kept and gated, and a round that ends at a load of 6 or more, or in which a figure is both more than 100 times its median and under half on CPU (the machine slept; a slow head burns CPU and is kept), is taken again.
 - **The benches** (recorded, never asserted). `bench/ts-codec.cjs` times one operation at a time on one chunk against the
   native codec (`has`, `decode`, `serialize`, `iterate`, `toUint32`, `optimize`, `count`, `clone`, `build`, `addMany`; and,
   or, andNot on six operand pairs; `--memory` adds bytes per decoded chunk by kind). `bench/ts-codec-engine.cjs` compares
@@ -556,6 +821,14 @@ Everything here is a test, a workflow or a bench, not part of the module.
   fails if their answers differ or a cell is missing. `pnpm bench:ts-codec-engine:check` runs every part once at tiny scale
   and fails only if the output is malformed, the codecs disagree on an answer, a store ran the wrong codec, the cache was
   not warm, or the two codecs wrote different bytes; it compares no duration with a bound. `bench/README.md` lists both.
+  `bench/count-kernels.cjs` times `andCardinality`, `intersects`, `isSubset` and `isEqual` against building the result and
+  taking its size, on the five data sets of the engine bench, a tiny-against-runs pair and two disjoint pairs, as a paired
+  comparison with a second build as the control; `bench/lib/count-cells.cjs` holds the cells and the stop rule, one decision
+  for the family: the four cardinalities and `intersects` call the kernels if `andCardinality` beats build-then-size on
+  every group (the median of the 31 rounds of the count against the build is below zero on each), and are otherwise all derived by building then counting. `--gate` prints one `RESULT` line and exits 0 (kept),
+  3 (derived) or 4 (the record is incomplete or invalid). Whether a change slows the store's hot paths is the
+  paired harness's question (`bench/ts-codec-paired.cjs`), not this one's. `--check` runs every cell once at a tiny scale and
+  fails if a count differs from the built result, a cell is missing, or the head does not time the count.
 
 ## 12. Behaviours worth knowing
 
@@ -571,16 +844,139 @@ Everything here is a test, a workflow or a bench, not part of the module.
   have been written in place; `encodeChunks` flags containers shared, so a write after it copies and leaves what the
   iterator holds untouched. To change a bitmap while walking it, collect the ids first (`toUint32Array()`) or iterate a
   `clone()`.
-- **A combine can leave a run in the result.** A pair of containers combines into an array or a bitset, never a run, but a
-  key held by only one side keeps that side's container by reference (a union copies the other side's), and that
-  container may be a run. `optimize()` before `serialize()` is what makes stored bytes depend on the set alone.
+- **A combine can leave a run in the result.** A pair of containers combines into an array or a bitset, except that two run
+  containers, and a run container with an array for `or`, keep a run result while it is the smaller form, and a key held by only one side keeps that side's container by
+  reference (a union copies the other side's), and that container may be a run. `optimize()` before `serialize()` is what
+  makes stored bytes depend on the set alone.
 - **`encodeChunks` flags the bitmap's containers shared.** Membership and bytes are untouched; the next write to each
   container then copies it once.
 - **`safeDeserialize` copies its input** before checking it, once per decode.
 - **Ids above 65,535 inside one chunk.** The codec itself accepts any container keys in a bitmap; a stored chunk is held to
   remainders `0..65535` by core's `maximum()` check after decode, not by this module.
 
-## 13. Credits
+## 13. The public class, `RoaringBitmap`
+
+`packages/roaring/src/bitmap.ts` is a public class around `TsBitmap`. The module's own files stay internal: `TsBitmap`,
+`encodeChunks`, `optimize` and the containers are not exported, so the seam is not frozen into the promise.
+
+```
+         import { RoaringBitmap } from '@cloudbitmaps/roaring'
+                                       |
+                 RoaringBitmap  (src/bitmap.ts)  #bitmap: TsBitmap
+                    |  checks every argument, then forwards
+                    v
+                 TsBitmap (this module)  ---->  containers: array | bitset | run
+                    ^
+   RoaringBitmap.deserialize(bytes) --> core decodeSerialized (type, size cap, copy, layout check, whole)
+                                        --> TsBitmap.safeDeserialize(..., { detached: true })
+```
+
+**What the shell adds and nothing else.**
+
+- **Ids are checked, and a refusal never repeats the value.** `has`, `add`, `addMany`, `remove`, `removeMany` and the
+  constructor throw `ValidationError` for anything that is not an integer from 0 to 4,294,967,295, using core's
+  `refusalOfId` (exported from core's main entry, which is outside the stability promise). The check runs before any
+  container is touched, so a refused call leaves the bitmap unchanged. `TsBitmap` keeps its own lenient rules for the
+  engine: `has` of a bad id answers false and a removal ignores it.
+- **`add` and `remove` take one id.** The shell reads `arguments.length` and refuses a second argument with a message that
+  names `addMany` or `removeMany`; no rest array is built on the per-id path. `remove` answers whether the id was there.
+- **Typed arrays are read safely.** A `Uint32Array` is read in place when it already ascends and sorted on a copy
+  otherwise, never changed or kept; one in a `SharedArrayBuffer` is copied first, because it is read twice (the sortedness
+  check, then the build) and another thread could write between the reads. A `Uint8Array`, `Uint8ClampedArray` or
+  `Buffer` passed as ids is refused: each byte would be read as an id.
+- **The statics and `xorInPlace`.** `RoaringBitmap.and`, `or`, `xor` and `andNot` check both operands, call the matching
+  `TsBitmap` static and wrap the result. `orMany` checks every element first (so nothing is combined when one is refused),
+  then calls `TsBitmap.orMany` (the many-way union above): the result's containers are its own and unflagged, and no
+  operand is written or flagged. `xorInPlace` is one in-place combine
+  (the same walk as `orInPlace`, with `containerXor` per shared key, a container only the operand holds copied in): a
+  bitset nobody else can see is written in place, and a bitmap xor-ed with itself is empty.
+- **Operands are branded.** `andInPlace`, `orInPlace`, `andNotInPlace`, `xorInPlace`, the statics and a bitmap passed to `addMany` or `removeMany`
+  are recognised by the class's private field, so one from a second installed copy of the package is refused rather than
+  read through members it does not share. `addMany(bitmap)` is `orInPlace` and `removeMany(bitmap)` is `andNotInPlace`.
+- **The counts and comparisons.** `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality` and `intersects`
+  check the operand with the brand, then answer through one switch (`COUNT_BY_KERNELS`, in `src/count-route.ts`): `true`
+  calls the codec's counting members above, `false` builds the combination with the matching `TsBitmap` static and reads
+  its `size` (or `isEmpty` for `intersects`). The switch is `true`: the count bench's record
+  (`bench/count-kernels-results.json`) has the count's median below the build's on every data set and
+  its gate prints `RESULT kept`; the speed of each answer against native is in the generated table of the API reference. Two calls measure more than 10 times native and ship with their figures shown: the first `deserialize` in a fresh process (about 14.6 times, a one-time cost of the first call; later decodes measure 2.2 to 5.9 times) and the union of 64 dense bitmaps with `orMany` (about 11 times). Both routes give the same answers and change neither operand, and the test
+  suite runs once on each (`tests/roaring/roaring-bitmap-counts.kernels.test.ts` and `.derived.test.ts`, one shared
+  suite). `isSubset` and `isEqual` always call their codec members. A non-bitmap operand is a `ValidationError` for all
+  seven, `isSubset` included.
+- **`minimum()`, `maximum()` are `undefined` when empty.** `minimum` reads the first container's smallest value
+  (`containerMin`, beside `containerMax`); neither scans.
+- **`clear()`** drops the key and container lists. A container a clone shares is left to the clone, so it does not copy.
+- **`runOptimize()`** runs `optimize` (each container in its smallest form; a run only where strictly smaller than the plain
+  body) and answers whether any container is a run afterwards (`hasRunContainer`), not whether anything changed.
+
+**The detached decode.** The store's chunk decode reads a bitset in place as a view over the private copy of the input and
+puts the arrays and runs of a multi-container decode in one slab. That is free for a one-container chunk and a hazard for a
+long-lived public bitmap: one decoded from 300 MB and then reduced by `andInPlace` to a few containers would keep the
+whole input alive. `RoaringBitmap.deserialize` passes `detached: true`, which gives every bitset, array and run its own
+storage and no slab, so the copy of the input is garbage when the call returns. The store's decode does not pass the flag
+and keeps its aliasing. The price is one more copy of the live data at decode.
+
+**The one door for bytes.**
+
+| Step | Where | Refusal |
+|---|---|---|
+| second argument is `undefined` or an object whose only key is `maxBytes` | the shell | a format argument, any other key, a bad `maxBytes` |
+| a zero-length or detached `Uint8Array` | the shell | an empty buffer is not a bitmap |
+| length over `maxBytes` when it is lower than the cap | the shell | before any byte is read |
+| type, the 537,403,396-byte cap, one copy of the input, the layout check, one whole bitmap | core's `decodeSerialized` | converted to `ValidationError`, `<what> is not a valid bitmap: <reason>`, with no container key |
+
+Core's own rule that an empty buffer is the empty bitmap stays for a store load, where an empty object means nothing was
+stored; the public door refuses it because a failed or truncated upload would otherwise become "no ids".
+
+**Errors the class raises.** Only `ValidationError`, never `IntegrityError` (that is for a stored object that is damaged),
+and one `RangeError` that is the runtime's own, from `toArray` or `toUint32Array` on a bitmap too large to allocate.
+
+| Raised by | Condition |
+|---|---|
+| the constructor, `add`, `addMany`, `has`, `remove`, `removeMany` | an id that is not an integer from 0 to 4294967295; a constructor or `addMany` argument that is not an iterable (a string included) |
+| `add`, `remove` | more than one argument |
+| the constructor | a `Uint8Array`, `Uint8ClampedArray` or `Buffer` |
+| `andInPlace`, `orInPlace`, `andNotInPlace`, `xorInPlace`, `RoaringBitmap.and`, `or`, `xor`, `andNot`, `orMany`, `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`, `isSubset`, `isEqual` | an operand (for `orMany`, any element, or a list that is not an iterable) that is not a `RoaringBitmap` of this copy of the package; nothing is combined |
+| `deserialize` | not a `Uint8Array`; empty or detached; over the cap or `maxBytes`; not one well-formed bitmap; a second argument other than `undefined` or `{ maxBytes }`; a `maxBytes` outside 0 to the cap |
+| `serialize` | an argument other than `undefined` or `'portable'` |
+
+**What watches it.**
+
+- `tests/roaring/roaring-bitmap.test.ts`: every method against CRoaring (through `roaring`), the stored-byte rule and a
+  plain `Set`, on generators biased to container boundaries, run ties, and ids at 2^31 and at 0xFFFFFFFF.
+- `tests/roaring/roaring-bitmap-algebra.test.ts`: the statics and `xorInPlace` against CRoaring on every pair of the oracle's
+  shapes (ids at 2^31 and 0xFFFFFFFF included) and on random container shapes; the laws (commutativity, associativity, `a xor a`
+  empty, `andNot` against `and` with a complement over the universe of the test, `orMany` equal to the fold of `or`,
+  `xorInPlace` equal to `xor`, absorption); that a result never changes when an operand later does and an operand never changes
+  when the result does, under every mutator, including a container only the second operand holds and `orMany` of one bitmap or
+  of the same bitmap twice; that a result keeps neither a decoded operand nor its input alive, `orMany`'s own result included;
+  and each refusal.
+- `tests/roaring/roaring-bitmap-counts.kernels.test.ts` and `tests/roaring/roaring-bitmap-counts.derived.test.ts`: the seven
+  counts and comparisons against CRoaring on every pair of the oracle's shapes (ids at 2^31 and 0xFFFFFFFF, empty, a bitmap
+  against itself and its clone) and on random container shapes, the identities against the returning forms
+  (`andCardinality(a, b) == and(a, b).size`, `intersects == andCardinality > 0`, `isSubset(a, b) == andNot(a, b).isEmpty`,
+  `isEqual` symmetric and equal to element-wise equality), that no operand or earlier clone changes, and each refusal, once with
+  each route of the switch; the suite also proves, for each of the seven methods, which route a run took (the combination it built, if any, and whether it called its codec member), and every pair of its shapes runs again with run containers on either side or both.
+- `tests/roaring/fuzz-count-reproducers.test.ts`: the committed `bitmap-ops` reproducers for the counts: two start from an
+  array, a bitset and a run and call every count; the third has no bitmap bytes and asks every counting method to take a
+  value that is not a bitmap. The target's check fires on a wrong answer from the first two and on a non-bitmap operand
+  that a method accepts.
+- `tests/roaring/ts-bitmap-sharing.test.ts`: at the codec level, which containers each static flags shared and which container
+  objects it hands back (`and` and the union `orMany` builds flag nothing; `or`, `xor` and `andNot` flag exactly the containers
+  only the first operand holds, and keep those objects; a container only the second operand holds is always a copy; no pair
+  kernel returns an operand's object).
+- `tests/roaring/roaring-bitmap.property.test.ts`: round trips, `clone` independence under every mutator and across
+  generations of clones, ascending iteration, and a load of a bitmap writing what a load of its ids writes.
+- `tests/roaring/roaring-bitmap-refusals.test.ts` and `tests/roaring/errors-carry-no-id.test.ts`: each refusal, the
+  bitmap unchanged after it, and no message carrying an id, a bound or a container key.
+- `tests/roaring/roaring-bitmap-deserialize.test.ts`: the door's table of inputs and the hostile shapes from the codec's
+  hostile-bytes test, run through the public door.
+- `tests/roaring/roaring-bitmap-retention.test.ts`: decodes a multi-container bitmap, reduces it, drops the input and checks
+  the heap falls, with a control that decodes without `detached` and does not.
+- The fuzz targets (section 11) and, on every build, `pnpm smoke`: the class from the main entry is one object under ESM and
+  `require()`, and it works. The package's main entry also loads the store's in-process backends and their Node builtins,
+  so the class runs where the package runs.
+
+## 14. Credits
 
 The Roaring Bitmap format and its algorithms are the work of Daniel Lemire and colleagues. See
 [roaringbitmap.org](https://roaringbitmap.org/) and the [Roaring format specification](https://github.com/RoaringBitmap/RoaringFormatSpec),

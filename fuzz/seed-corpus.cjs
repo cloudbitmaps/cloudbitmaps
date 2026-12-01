@@ -15,7 +15,7 @@
  * driving the `.crbm` writer class directly. That class is not public — and this is the better seed anyway,
  * because the bytes then come off exactly the code path that writes a real generation, so a corpus entry
  * cannot drift from the format the library actually emits. The bitmaps for the `safe-deserialize` target come
- * from the native `roaring` addon's portable serializer, which is what the library's codec calls.
+ * from the `roaring` package's portable serializer, the same bytes the library's TypeScript codec writes.
  *
  * Objects with an extension block, which carry a generation's metadata, come from the `.crbm` writer itself, through the fuzz
  * build (`fuzz/build/fuzz-core.js`): a load is not given metadata, so it writes format 1.0 only.
@@ -61,14 +61,14 @@ function valueSets() {
 }
 
 /**
- * Seeds for a safe-deserialize target. `runOptimized` also writes each set with its run containers (the plain
- * serialization of a set has none), which reach the run paths of a decoder that has them.
+ * Seeds for the safe-deserialize target. Each set is written plain and with its run containers (the plain
+ * serialization of a set has none), which reach the decoder's run paths.
  */
-function seedSafeDeserialize(target, runOptimized) {
+function seedSafeDeserialize(target) {
   const sets = valueSets();
   for (const [name, vals] of Object.entries(sets)) {
     const forms = [['valid', false]];
-    if (runOptimized) forms.push(['runs', true]);
+    forms.push(['runs', true]);
     for (const [form, runs] of forms) {
       const bitmap = new RoaringBitmap32(vals);
       if (runs) bitmap.runOptimize();
@@ -81,6 +81,41 @@ function seedSafeDeserialize(target, runOptimized) {
         flipped[0] = flipped[0] ^ 0xff; // corrupt the serialization cookie/header
         writeSeed(target, `flip-${form}-${name}.bin`, flipped);
       }
+    }
+  }
+}
+
+/**
+ * Seeds for the bitmap-ops target: `[u16 n][n bytes of a portable bitmap][operation bytes]`. The bitmaps are the
+ * safe-deserialize seeds' (plain and with run containers, so the decode reaches runs, bitsets and a slab of arrays),
+ * each followed by every operation once and then a deterministic spread of operation bytes. The `u16` caps the bitmap
+ * bytes at 65,535, so a seed too large for it is left out.
+ */
+function seedBitmapOps(target) {
+  const everyOperation = Uint8Array.from(
+    Array.from({ length: 15 }, (_, op) => [op, 0, 7, 0, 0, 3, 1, 0, 0, 0, 2]).flat(),
+  );
+  for (const [name, vals] of Object.entries(valueSets())) {
+    for (const [form, runs] of [
+      ['valid', false],
+      ['runs', true],
+    ]) {
+      const bitmap = new RoaringBitmap32(vals);
+      if (runs) bitmap.runOptimize();
+      const ser = bitmap.serialize(SerializationFormat.portable);
+      if (ser.length > 0xffff) continue;
+      let state = ser.length + 1;
+      const spread = Uint8Array.from({ length: 96 }, () => {
+        state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+        return state >> 16;
+      });
+      const input = new Uint8Array(2 + ser.length + everyOperation.length + spread.length);
+      input[0] = ser.length & 0xff;
+      input[1] = ser.length >> 8;
+      input.set(ser, 2);
+      input.set(everyOperation, 2 + ser.length);
+      input.set(spread, 2 + ser.length + everyOperation.length);
+      writeSeed(target, `${form}-${name}.bin`, input);
     }
   }
 }
@@ -218,8 +253,8 @@ function stridedVals(lo, count, step) {
 // ── crbm-index target: raw index-region byte blobs fed straight to parseIndex (no CRC wall) ──
 // Index entry wire form: varint(keyDelta) varint(offDelta)
 // varint(len) varint(cardinality) + 4-byte payload CRC (LE). parseIndex stores the CRC without validating it
-// here, so seed CRCs are arbitrary. offDelta=0 lays each chunk immediately after the previous (offsets stay in
-// bounds); keyDelta>0 after the first avoids the duplicate-key rejection.
+// here, so seed CRCs are arbitrary. offDelta=0 lays each chunk immediately after the previous (the only layout
+// parseIndex accepts); keyDelta>0 after the first avoids the duplicate-key rejection.
 function pushVarint(arr, v) {
   let x = v >>> 0;
   while (x > 0x7f) {
@@ -254,9 +289,18 @@ function seedCrbmIndex() {
     ],
   };
   for (const [name, entries] of Object.entries(layouts)) {
-    const region = indexRegion(entries);
+    const index = indexRegion(entries);
+    // The target reads the payload region's length from the first four bytes (little-endian), then the index.
+    const regionLength = entries.reduce((sum, e) => sum + e.len, 0);
+    const region = Uint8Array.from([
+      regionLength & 0xff,
+      (regionLength >>> 8) & 0xff,
+      (regionLength >>> 16) & 0xff,
+      (regionLength >>> 24) & 0xff,
+      ...index,
+    ]);
     writeSeed('crbm-index', `valid-${name}.bin`, region);
-    if (region.length > 6) {
+    if (region.length > 10) {
       writeSeed('crbm-index', `trunc-${name}.bin`, region.subarray(0, region.length - 3)); // sever a trailing CRC
     }
   }
@@ -283,14 +327,14 @@ async function seedCrbmExt() {
 
 async function main() {
   const only = process.argv[2];
-  if (!only || only === 'safe-deserialize') seedSafeDeserialize('safe-deserialize', false);
-  if (!only || only === 'ts-safe-deserialize') seedSafeDeserialize('ts-safe-deserialize', true);
+  if (!only || only === 'safe-deserialize') seedSafeDeserialize('safe-deserialize');
+  if (!only || only === 'bitmap-ops') seedBitmapOps('bitmap-ops');
   if (!only || only === 'crbm-reader') await seedCrbmReader();
   if (!only || only === 'crbm-index') seedCrbmIndex();
   if (!only || only === 'crbm-ext') await seedCrbmExt();
   const targets = only
     ? [only]
-    : ['safe-deserialize', 'ts-safe-deserialize', 'crbm-reader', 'crbm-index', 'crbm-ext'];
+    : ['safe-deserialize', 'bitmap-ops', 'crbm-reader', 'crbm-index', 'crbm-ext'];
   for (const t of targets) {
     const dir = path.join(CORPUS, t);
     const n = fs.existsSync(dir) ? fs.readdirSync(dir).length : 0;

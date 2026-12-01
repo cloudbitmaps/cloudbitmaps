@@ -66,7 +66,7 @@
  * its number after the winner's object was already in the bucket. Up there nothing collects it, and it was derived
  * from a generation the winner has replaced, so when the winner was another erasure it still holds the id that
  * erasure has just reported gone. That object is deleted before this call returns, once its footer matches the
- * rewrite's and a renewal of the row has refused every publish fenced on a row read before it, under the version the
+ * rewrite's (a read of it that faults is thrown instead, and the object stays) and a renewal of the row has refused every publish fenced on a row read before it, under the version the
  * footer read reported, unless {@link DISCARD_ATTEMPTS} renewals lose to other writes (a load, a rollback, a
  * retention write): then it is kept, and can hold the winner's id, until a later call takes it: any erasure that
  * rewrites the segment (this one's re-run among them, while its id is still in the current generation) numbers above it
@@ -74,7 +74,8 @@
  * past it their collection takes it as it takes any orphan — see `discardRefused`.
  *
  * Without that fence the failure was silent and severe, and both halves were reproduced: `nextGeneration` picks a
- * number above everything in the bucket, so a forward-only publish here always won — discarding a concurrent
+ * number above everything within the margin of the row's own numbers, so a forward-only publish here always won —
+ * discarding a concurrent
  * load's whole set, and letting two concurrent erasures each return `erased: true` while the second one's
  * generation put the first one's id back and collected the generation that had evidenced its removal. A false
  * Art. 17 receipt is the worst output this module can produce.
@@ -107,7 +108,8 @@
  */
 import { type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField, sameIncarnation } from './token';
-import { MAX_REMAINDER, splitId } from './bit-route';
+import { splitId } from './bit-route';
+import { decodeChunkBytes } from './chunk-checks';
 import type { CodecBitmap, CodecInterface } from './codec';
 import { requireCodec } from './codec';
 import type { Yielder } from './cooperative';
@@ -315,8 +317,9 @@ export interface EraseIdResult {
    * `collected`. Another object under the number, for a delete conditioned on the version searched, is not counted as
    * deleted: the receipt then rests on the listing of the bucket, and says `erased: true` only when that object does
    * not hold the id. When that read fails too, or the delete lands after it, the call reports the fault, and a re-run
-   * finds the object gone and lists nothing for the segment: keep the error with the ledger as the record of the
-   * deletion.
+   * finds the object gone and lists nothing for the segment. That delete is in no event: the call recorded only the
+   * generations it knew it had deleted (answered, or found gone by the read-back), and this one it could not learn the
+   * outcome of, so the thrown error, kept with the ledger, is the record of it, as before.
    *
    * A rollback that lands between the call's read of the row and one of its deletes, onto the generation being deleted,
    * leaves the pointer on an object that is gone. The call finds it at its next read of the row, or by reading the row
@@ -331,7 +334,9 @@ export interface EraseIdResult {
    *  - `erased: true` naming the generation it found the id in — the ordinary case, and the one that gives you
    *    the receipt the failed call could not;
    *  - `'not-member'` — a racing collector took that generation first. The bit is gone, but **no run reports a
-   *    receipt for it**, so keep the failed call's error alongside your ledger if you need the audit trail;
+   *    receipt for it** (the failed call's own `segment.collect` event names the generations it knew it had deleted; a
+   *    delete whose outcome it could not learn is in no event), so keep the failed call's error alongside your ledger
+   *    if you need the full trail;
    *  - `'absent'` — the segment's registry row is gone, so it is no longer a segment at all and
    *    `store.eraseSubject` will not even scan it. Anything left in the bucket is an **orphan**: list it with
    *    `listGenerations` (`store.generations`) and delete it with `dropSegment` (`store.dropSegment`), which both
@@ -350,6 +355,14 @@ export interface EraseIdResult {
  * because only other generations held the id, emits one `segment.collect` once no generation holds it, and so does one
  * that deleted only objects no read of the segment can open, which names no generation the id was found in. Either
  * event comes before the `NotFoundError` of a rollback that moved the pointer onto a generation the call deleted.
+ *
+ * A call that does not finish (it reports `erased: false`, or throws) emits one `segment.collect` too when it had
+ * deleted at least one object, with the generations it deleted (or found already deleted while deleting) and no
+ * `fromGeneration`, and a throw is thrown after it. The event holds only what the call confirmed: a delete that got
+ * no answer and whose read-back failed too is in no event, and its thrown error is the record. A refused rewrite's
+ * delete of the call's own unpublished object is not an erasure of a holder and is not in it. The result's `erased`,
+ * not the event, says whether the erasure finished. The sink's own faults are swallowed, so they never replace the
+ * call's error.
  */
 export async function eraseIdFromSegment(
   ref: SegmentRef,
@@ -357,12 +370,39 @@ export async function eraseIdFromSegment(
   deps: EraseIdDeps,
   options: { audit?: IAuditSink } = {},
 ): Promise<EraseIdResult> {
-  const first: Pass = {};
+  const passes: Pass[] = [];
+  const start = (): Pass => {
+    const pass: Pass = { removed: new Set() };
+    passes.push(pass);
+    return pass;
+  };
+  let result: EraseIdResult;
+  try {
+    result = await erasePasses(ref, id, deps, options, start);
+  } catch (err) {
+    // The call is already failing: what it deleted is recorded first. `safeAudit` swallows a sink's fault, so the
+    // recording never replaces `err`.
+    recordUnfinished(ref, passes, options);
+    throw err;
+  }
+  if (!result.erased) recordUnfinished(ref, passes, options);
+  return result;
+}
+
+/** The passes of {@link eraseIdFromSegment}: one, and a second when a row tombstoned during the first. */
+async function erasePasses(
+  ref: SegmentRef,
+  id: number,
+  deps: EraseIdDeps,
+  options: { audit?: IAuditSink },
+  start: () => Pass,
+): Promise<EraseIdResult> {
+  const first = start();
   const result = await eraseOnce(ref, id, deps, options, first);
   // A row tombstoned while this call ran is searched as a fresh call searches one: a cleartext destroy, or a drop whose
   // sweep left an object, leaves objects that can still hold the id. Once: the second pass starts on the tombstone.
   if (result.reason === 'destroyed' && first.tombstoned === false) {
-    const second: Pass = {};
+    const second = start();
     const again = await eraseOnce(ref, id, deps, options, second);
     // Nothing under the tombstone holds the id: the first pass's report stands, with the generation it read.
     if (again.reason === 'destroyed') return result;
@@ -380,7 +420,33 @@ export async function eraseIdFromSegment(
 }
 
 /**
- * What one pass of {@link eraseIdFromSegment} saw: whether the row it read first was a tombstone, the token of the row it
+ * Emit `segment.collect` for what a call deleted when it did not finish (it ended `superseded`, refused, or threw) and
+ * has emitted nothing for those deletions: the generations its passes deleted or found deleted while deleting, once,
+ * naming no generation the id was found in. A delete whose outcome the call could not learn is not among them.
+ * Nothing when it deleted nothing, or when a pass already emitted the event for them. The ledger's
+ * `erased`, not the event, says whether the erasure finished.
+ */
+function recordUnfinished(
+  ref: SegmentRef,
+  passes: readonly Pass[],
+  options: { audit?: IAuditSink },
+): void {
+  if (passes.some((pass) => pass.audited === true)) return;
+  const removed = [...new Set(passes.flatMap((pass) => [...pass.removed]))].sort(ascending);
+  if (removed.length === 0) return;
+  const token = [...passes].reverse().find((pass) => pass.readToken !== undefined)?.readToken;
+  safeAudit(options.audit ?? NOOP_AUDIT).onEvent({
+    kind: 'segment.collect',
+    namespace: ref.namespace,
+    segment: ref.segment,
+    ...incarnationField(token),
+    collected: removed,
+  });
+}
+
+/**
+ * What one pass of {@link eraseIdFromSegment} saw: every generation it deleted, whether the row it read first was a
+ * tombstone, the token of the row it
  * read when it finished by deleting objects and rewriting none, whether one of those it searched held the id, and the
  * error to raise once the call has recorded what it deleted, when the row named a generation it deleted.
  */
@@ -389,6 +455,12 @@ interface Pass {
   collectedOn?: Token;
   found?: boolean;
   missing?: NotFoundError;
+  /** Every generation a delete of this pass removed, noted the moment it succeeds, so a pass that then throws still has it. */
+  readonly removed: Set<number>;
+  /** The token of the row the pass read first, which an event for what it removed names the incarnation by. */
+  readToken?: Token;
+  /** Whether the pass's `segment.collect` event has been emitted, so the call emits at most one for its deletions. */
+  audited?: boolean;
 }
 
 /** What the row says about a call's premise: `null` while it holds, otherwise the reason to report. */
@@ -493,6 +565,7 @@ function recordCollect(
   options: { audit?: IAuditSink },
 ): EraseIdResult {
   if (pass.collectedOn !== undefined) {
+    pass.audited = true;
     safeAudit(options.audit ?? NOOP_AUDIT).onEvent({
       kind: 'segment.collect',
       namespace: ref.namespace,
@@ -546,6 +619,7 @@ async function eraseOnce(
 
   const record = await deps.registry.get(ref);
   if (record === null) return { ...base, erased: false, reason: 'absent', collected: [] };
+  seen.readToken = record.token;
   // A tombstone is no proof nothing readable is left (see `underTombstone`), nor a row with no pointer that nothing
   // was written (see `unpublished`): both are searched.
   const tombstoned = record.status === 'destroyed';
@@ -743,7 +817,7 @@ async function holds(c: HoldsCall, generation: number): Promise<boolean | null> 
       }
       throw err;
     }
-    return bytes !== null && codec.safeDeserialize(bytes, maxBytes).has(remainder);
+    return bytes !== null && decodeChunkBytes(codec, bytes, maxBytes).has(remainder);
   } catch (err) {
     if (isNotFoundError(err)) return null;
     throw err;
@@ -963,8 +1037,9 @@ function doomedGenerations(
  * license the skip. So every load that read the row before the call began is refused, by this call's write or by a write
  * that changed the `pointerId` or the ledger since the call read the row. The pointer is
  * named at the value it has ({@link renewPointer}), which changes nothing a read resolves and renews the row's
- * `pointerId`, the value the load's fence compares. A load numbers its object above the pointer (above everything in
- * the bucket, on a row with no pointer) and publishes it with a compare-and-swap fenced on the row it read, which a
+ * `pointerId`, the value the load's fence compares. A load numbers its object above the pointer (above everything
+ * listed within the margin of the row's own numbers,
+ * on a row with no pointer) and publishes it with a compare-and-swap fenced on the row it read, which a
  * write of the row's leases alone does not refuse. Re-proving the row before each delete does not fence it: the load can
  * publish at any time after the delete, and its row would then name an object that is not there. If the load published
  * first, this write loses and the row says why: a pointer that moved off `from` is `'superseded'` where a renewal is
@@ -1139,7 +1214,11 @@ async function collectAgain(
       break;
     }
     if (!again.pruned) break;
-    const more = await collectBelowPointer(ref, deps, { keep: 0, skipKnown: true });
+    const more = await collectBelowPointer(ref, deps, {
+      keep: 0,
+      skipKnown: true,
+      onDeleted: noteRemoved(c),
+    });
     deleted.push(...more.deleted);
     missing = more.missing;
     spared = more.knownSpared ?? [];
@@ -1210,6 +1289,7 @@ async function deleteFenced(
       break;
     }
     deleted.push(generation);
+    c.seen.removed.add(generation);
     watch.deleted(generation);
   }
   // No read follows the last delete, so a rollback onto it would go unseen: one read of the row covers it.
@@ -1218,10 +1298,18 @@ async function deleteFenced(
   return { deleted, moved };
 }
 
+/** The callback a collection pass of this call is given, noting each generation it deletes in the pass's record. */
+function noteRemoved(c: EraseCall): (generation: number) => void {
+  return (generation) => {
+    c.seen.removed.add(generation);
+  };
+}
+
 /**
  * Note that a delete loop of this call found the row naming `missing`, a generation it deleted. The call raises it in
  * place of its answer ({@link recordCollect}), after the `segment.collect` event when nothing left in the bucket holds
- * the id, and with no event when something does, since the erasure did not finish. Not thrown here: a `NotFoundError`
+ * the id, and when something does, after the unfinished call's event for what it deleted ({@link recordUnfinished}).
+ * Not thrown here: a `NotFoundError`
  * thrown while {@link stage} runs is translated by re-reading the row, which would report this as a race.
  */
 function notePointerOnDeleted(c: EraseCall, missing: number): void {
@@ -1276,7 +1364,8 @@ function sealedOnly(
  * row's `pointerId` ({@link fence}) before it deletes any, so the load that wrote it, fenced on the row it read
  * (or on there being no row, once a row appeared), is refused at its publish and never names an object that is gone;
  * then it deletes each holder while the row is still the one it renewed. A load that read the row after the renewal
- * writes an object of its own, numbered above every holder, which this call never deletes.
+ * writes an object of its own, numbered above every holder within the margin of the row's own numbers, which this
+ * call never deletes.
  *
  * `erased: true` only when a searched object held the id, as anywhere else. With only sealed holders the answer is
  * `'no-generation'`, with the generations it deleted in `collected`: the id was never found, and those objects can no
@@ -1371,7 +1460,11 @@ async function underTombstone(c: EraseCall): Promise<EraseIdResult> {
   const { ref, deps, base } = c;
   const holder = await holderUnderTombstone(c);
   if (holder === undefined) return { ...base, erased: false, reason: 'destroyed', collected: [] };
-  const collected = await gcOrphanGenerations(ref, deps, { keep: 0, incarnation: c.record });
+  const collected = await gcOrphanGenerations(ref, deps, {
+    keep: 0,
+    incarnation: c.record,
+    onDeleted: noteRemoved(c),
+  });
   const left = await holderLeft(c, new Set());
   if (left !== undefined) throw cannotRemove(c, left);
   return collectedAll(c, holder.generation, collected);
@@ -1411,8 +1504,8 @@ async function underTombstone(c: EraseCall): Promise<EraseIdResult> {
  *    lands inside it onto the generation being deleted leaves the pointer naming a missing object. The rollback's
  *    own move-then-verify catches every such landing except one whose check runs before the delete. A condition on
  *    the object cannot close that one, since the pointer then names the very object this call read, so the call
- *    detects it, as collection does, and throws `NotFoundError`: after its `segment.collect` event when nothing left
- *    in the bucket holds the id, at once when something does.
+ *    detects it, as collection does, and throws `NotFoundError`, after its `segment.collect` event for what it
+ *    deleted.
  *    What the condition does close is another object under the number: in that round trip another erasure can
  *    delete the holder and a load take its number, write and publish. Each delete passes the version of the read
  *    that made the object a holder (`versions`), so a driver that reports `conditionalDelete` refuses it for any
@@ -1499,7 +1592,7 @@ async function notInCurrent(c: EraseCall): Promise<EraseIdResult> {
     past = made.past === true;
   }
   const swept: { deleted: number[]; missing?: number; knownSpared?: number[] } = sweep
-    ? await collectBelowPointer(ref, deps, { keep: 0, skipKnown: true })
+    ? await collectBelowPointer(ref, deps, { keep: 0, skipKnown: true, onDeleted: noteRemoved(c) })
     : { deleted: [] };
   const collected = [...swept.deleted];
   let missing = swept.missing;
@@ -1610,8 +1703,7 @@ async function stage(c: EraseCall): Promise<EraseIdResult | Staged> {
     // `return await`, not `return`: the sweep's rejection must land in the `catch` below, which is where a
     // `NotFoundError` is translated by re-reading the row. A bare `return` of the promise hands it past the `try`.
     if (bytes === null) return await notInCurrent(c);
-    const target = codec.safeDeserialize(bytes, maxBytes);
-    assertRemaindersInRange(target, chunkKey); // invariant 5, on the chunk we are about to re-encode
+    const target = decodeChunkBytes(codec, bytes, maxBytes);
     if (!target.has(remainder)) return await notInCurrent(c);
     target.remove(remainder);
 
@@ -1696,11 +1788,57 @@ async function stage(c: EraseCall): Promise<EraseIdResult | Staged> {
 }
 
 /**
+ * {@link provenObject} for the discard, under the store's read retry, which here also repeats an {@link IntegrityError}:
+ * a footer that fails its own checks can be a bad read of the object this call wrote. The repeat of an
+ * {@link IntegrityError} is not reported to the retry's `onRetry`, which stays the hook of transient faults.
+ *
+ * "Not proven" (`null`, the object is kept) is the answer for an object that is gone or is another write's, and for one
+ * whose footer failed its checks on every read that was made, since a corrupt object under the number is not one this
+ * call can prove its own. A fault of any other kind, on any attempt, is thrown
+ * in place of that answer: the object may remain, and the caller must be told. With no read retry the read is made once.
+ */
+async function provenOwn(
+  c: EraseCall,
+  key: GenKey,
+  fingerprint: string,
+): Promise<{ readonly version: string | undefined } | null> {
+  const { deps } = c;
+  const retry = deps.readRetry;
+  const base = retry?.isRetryable ?? isTransientError;
+  let fault: unknown;
+  try {
+    return await retryRead(
+      async () => {
+        try {
+          return await provenObject(deps.storage, key, fingerprint);
+        } catch (err) {
+          if (!isIntegrityError(err)) fault = err;
+          throw err;
+        }
+      },
+      retry === undefined
+        ? undefined
+        : {
+            ...retry,
+            isRetryable: (err) => isIntegrityError(err) || base(err),
+            onRetry: (info) => {
+              if (!isIntegrityError(info.err)) retry.onRetry?.(info);
+            },
+          },
+    );
+  } catch (err) {
+    if (isIntegrityError(err) && fault === undefined) return null;
+    throw fault ?? err;
+  }
+}
+
+/**
  * Delete the object a refused rewrite wrote, when it would otherwise outlive the winner above its pointer.
  *
  * Only one position needs it: the pointer moved forward past `from` and stopped **below** `written`. Two winners
  * leave it there: one whose object was already in the bucket when this call took its number (`nextGeneration`
- * numbers above everything present), and a load that numbered after it from its own row, which takes
+ * numbers above everything present within the margin of the row's own numbers), and a load that numbered after it
+ * from its own row, which takes
  * `currentGen + 1` whenever no object holds that number, below this call's object. Either way the object is
  * above the winner's pointer, where no collection ever looks. The
  * object was derived from `from`, so when the winner was another erasure it still holds the id that erasure
@@ -1719,8 +1857,9 @@ async function stage(c: EraseCall): Promise<EraseIdResult | Staged> {
  * Above the winner's pointer the number can be taken again: another erasure, of an id this object still holds,
  * deletes it as a holder, and a load numbers `currentGen + 1`, which can be `written`. A footer names a write, not just
  * a set of ids: its checksum covers the write identity the writer drew, so a load of the ids this object holds writes
- * another footer. So the object is first matched to this rewrite's fingerprint by one read of its footer (one that is
- * gone, is another object, or cannot be read is kept, a load's object of the same ids included), and then the row the
+ * another footer. So the object is first matched to this rewrite's fingerprint by one read of its footer, repeated under
+ * the read retry on a transient fault (one that is gone or is another object is kept, a load's object of the same ids
+ * included, as is one whose footer fails its checks on every read), and then the row the
  * position was read from is renewed ({@link rowRenewal}) before the delete. Whoever wrote the object that read matched
  * read its row before writing it, so before the renewal, and its publish, fenced on that row, is refused. A publish
  * that landed after this call read the row makes the renewal lose, and the call reads the row and decides again. One
@@ -1740,7 +1879,9 @@ async function stage(c: EraseCall): Promise<EraseIdResult | Staged> {
  * wrote is gone. That one round trip stays open where the driver ignores the condition: there the delete removes
  * the load's generation. A driver that derives its versions from the bytes is covered, since another write's bytes
  * differ by the write identity. A rollback onto the
- * object inside it leaves the pointer on a missing object too, and nothing reports it. Any other fault of the discard,
+ * object inside it leaves the pointer on a missing object too, and nothing reports it. A footer read that faults (a
+ * timeout, a throttle, a server error) is retried under the store's read retry, and thrown when it still fails: it is not
+ * "not this object", and the object may remain. Any other fault of the discard,
  * the renewal's `TransientError` included, is thrown in place of the refusal, unlike a refused load's reclaim, which
  * swallows every fault: the object this call would leave above the pointer can hold an id that another erasure has
  * reported gone. Under a tombstone the delete is by number, with no read and no renewal: every writer refuses a
@@ -1767,7 +1908,7 @@ async function discardRefused(
     }
     if (row === null || row.status !== 'active' || row.currentGen === null) return row;
     if (row.currentGen <= from || row.currentGen >= own.generation) return row;
-    const proven = await provenObject(deps.storage, key, own.fingerprint);
+    const proven = await provenOwn(c, key, own.fingerprint);
     if (proven === null) return row;
     // The proof reads one object at one moment, and a load can have taken the number again since. Renewing the
     // row this decision read refuses every publish fenced on a row read before the proof; a renewal that loses means
@@ -1807,7 +1948,7 @@ async function finishRewrite(c: EraseCall, staged: Staged): Promise<EraseIdResul
   //
   // The new generation's content is `from` minus one bit, so it is only a valid successor to `from`. Publishing
   // it forward-only would land it over ANY newer generation, because `nextGeneration` deliberately picks a number
-  // above everything in the bucket — including an object a concurrent writer just published. Two ways that goes
+  // above everything near the row's own numbers — including an object a concurrent writer just published. Two ways that goes
   // wrong: a load that published between our read and our publish would have its whole set discarded and its
   // object collected; and of two concurrent erasures, the second one's generation would put the FIRST one's id
   // back, deleting the generation that evidenced its removal, while both returned `erased: true` with a
@@ -1867,7 +2008,11 @@ async function finishRewrite(c: EraseCall, staged: Staged): Promise<EraseIdResul
   // rather than trusting the one this call read, and why the receipt below reads what is left rather than
   // assuming. A rollback that lands between a re-proof and its delete, and that the row still shows when read again, makes
   // the call throw `NotFoundError`, after the `segment.rewrite` event above: the collection stopped there.
-  const swept = await collectBelowPointer(ref, deps, { keep: 0, skipKnown: true });
+  const swept = await collectBelowPointer(ref, deps, {
+    keep: 0,
+    skipKnown: true,
+    onDeleted: noteRemoved(c),
+  });
   if (swept.missing !== undefined) {
     throw pointerOnDeletedError(ref, { kind: 'erasure' }, swept.missing);
   }
@@ -2077,31 +2222,15 @@ async function* rewrite(
       const item = await stream.next();
       // The stream yields one item per key asked for; it ending early would drop chunks from the new generation.
       if (item.done === true || item.value.key !== k) {
-        throw new IntegrityError(`the chunk stream ended before chunk ${k}`);
+        throw new IntegrityError('the chunk stream ended before a chunk the rewrite needs');
       }
       const bytes = item.value.bytes;
       if (bytes === null) continue; // listed but absent: nothing to carry forward
-      const bitmap = codec.safeDeserialize(bytes, maxBytes);
-      assertRemaindersInRange(bitmap, k);
+      const bitmap = decodeChunkBytes(codec, bytes, maxBytes);
       yield { chunkKey: k, bitmap };
     }
   } finally {
     // However the rewrite ends, the stream sends nothing more; its reads in flight finish and are dropped.
     await stream.return(undefined);
-  }
-}
-
-/**
- * Invariant 5's range half, for one decoded chunk: every value in a chunk is a 16-bit remainder, so a value above
- * `MAX_REMAINDER` means the object was not written by this codec. `maximum()` is optional on the codec seam (a
- * codec with no size decision to make may omit it); when it is absent the check is skipped rather than faked.
- */
-function assertRemaindersInRange(bitmap: CodecBitmap, chunkKey: number): void {
-  const max = bitmap.maximum?.();
-  if (max !== undefined && max > MAX_REMAINDER) {
-    throw new IntegrityError(
-      `chunk ${chunkKey} payload holds value ${max}, outside the 16-bit remainder range [0, ${MAX_REMAINDER}] — ` +
-        `the stored object is corrupt or was not written by this codec; refusing to carry it into a new generation`,
-    );
   }
 }

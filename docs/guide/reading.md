@@ -55,6 +55,63 @@ and tail of a list (`days[0].union(days.slice(1))`) works for a list of one.
 **To keep a result, use the `*Into` verbs.** `intersectInto`, `unionInto` and `andNotInto` write the result as a new
 generation of another segment. See [Loading in depth](loading.md#write-a-result-into-another-segment-the-into-verbs); to write many results from one pass, see [`materializeMany`](loading.md#many-outputs-from-one-pass-materializemany).
 
+## Count a combine
+
+`intersectCount`, `unionCount` and `andNotCount` return how many ids a combine holds,
+the length of what `intersect`, `union` or `andNot` would stream, without streaming it. Each takes the options its
+stream takes (the range, `concurrency`, `budget`, `allowAbsentOperands`, and `exclude` on the first two) and returns a
+`Promise<number>`:
+
+<!-- typecheck-skip: a fragment: the page leaves `shoppers` and `subscribers` to the reader -->
+```ts
+const both = await shoppers.intersectCount([subscribers]);
+const either = await shoppers.unionCount([subscribers], { after: 0, through: 1_000_000 });
+const shoppersOnly = await shoppers.andNotCount([subscribers]);
+```
+
+An intersection decodes every key all its operands hold, and a key only some of them hold is not read at all, so
+`intersectCount` never answers from an index and is exact. In a union or a difference, a chunk key that only one operand
+holds, that no `exclude` holds and that the range does not cut is answered from that operand's index: its chunk is not
+read. Every other key is decoded and counted as the stream reads it, with the same plan and the same window, over those keys
+alone. So the cost against the other ways to get the number:
+
+- **`intersectCount` makes the requests `intersect` makes** and reads the same bytes, no id array being built.
+- **`unionCount` and `andNotCount` make no more requests than their streams, and read fewer bytes where the operands
+  share few chunks.** The packed layout (the shared chunks first in each object) is where it shows. The bench's record
+  ([`bench/combine-counts-results.json`](../../bench/combine-counts-results.json), counted over the in-memory backend;
+  the count verbs are also measured on S3, and the [benchmarks page](../benchmarks.md#counting-a-combine--counted-in-memory-and-measured-on-s3) has both, with the table) has two operands of 500,000 ids sharing 100 of 1,999 chunks reading 627,488 bytes for a
+  union or a difference where the stream read 2,587,256 and 1,607,372, and two of 10,000,000 ids making 6 requests and
+  reading 2,165,888 bytes where the stream made 36 and read 33,339,872 for the union. A 31-operand union of 500,000-id
+  operands reads 9,726,064 bytes against 40,102,468 and makes the same 93 requests. On the spread layout a union's saving runs
+  from under 1% (500,000 ids) to 14% (10,000,000 ids) of the bytes and a difference's to 8%, and the requests are the same or fewer.
+- **`unionCount([])` and `andNotCount([])`**, with no `exclude` and no range, are `count()` of the receiver, answered from
+  the registry row when it can be; a figure of 0 adds one registry read, which refuses a segment that does not exist as
+  the stream does. `intersectCount([])` is refused with `ValidationError`, as `intersect([])` is: an intersection over nothing has no meaning.
+
+**What it trusts:** `intersectCount` trusts no index: every key it counts is decoded, so it is exact. `unionCount` and
+`andNotCount` trust the index for each key they answer without decoding, as [`count()` does](#what-count-trusts); where
+that is not enough, `intersectCount` is exact and, for a union or a difference, you can stream the combine and add up
+its `batches()`. A decoded key is exact, a source that reports no per-chunk counts decodes every key, and a segment whose
+lone key the range cuts is decoded for that key.
+
+**On a pinned or leased handle** the count answers for the pinned generation, and an operand's lease is checked when the
+count starts and at each look. **Concurrent loads and erasures** are met as a combine's are. A union or a difference, and
+an intersection with an `exclude`, looks at its operands' generations every `concurrency` keys (a key answered from the
+index counts as one taken). An intersection with no `exclude` makes no such look: it decodes every key, so a move shows in
+the chunks it decodes, as in its stream. Either way it plans again above the last key it took when one moved, so what it
+serves of an earlier generation has the bound [a stream's has](#how-soon-a-reader-sees-a-new-load). A pinned operand's
+object is looked up before the first key, and at each look where there is one, so an erasure of what it pinned fails the
+count with `NotFoundError` there, even when the count has fewer keys than `concurrency`; a look that meets any other fault
+than a transient one, which is retried, raises it. That lookup is one footer read per pinned operand at each of those
+points (an intersection with no `exclude`: once, before the first key), which the streams do not make, so a pinned count
+makes more requests than its stream by that many; `budget` does not charge them, as it charges no row or tail read of a stream either. A lone-operand
+`unionCount` or `andNotCount` on a pinned handle is `count()` of the pin and makes no look. A count past its lease
+throws `LeaseExpiredError`.
+
+To keep the result rather than its size, use the [`*Into` verbs](loading.md#write-a-result-into-another-segment-the-into-verbs);
+for many counts over the same segments in one pass, a dry-run [`materializeMany`](loading.md#many-outputs-from-one-pass-materializemany);
+[the counting playbook](../playbooks/counting.md) compares the ways.
+
 ## What a read costs
 
 - **`count()` is one request when cold, and reads no payload.** The registry row records the id count of the
@@ -68,9 +125,12 @@ generation of another segment. See [Loading in depth](loading.md#write-a-result-
 - **`has()` comes from memory once warm.** A `has()` whose chunk is in the cache makes no request, beyond at most one
   pointer read per segment each `cache.genTtlMs` (2 s by default), and, on an encrypted segment whose reader the reader
   cache let go, a key unwrapped again through the keystore.
+- **A pinned handle makes one row read per `cache.genTtlMs` per pinned segment.** Every pin, handle and combine of the
+  segment in the store shares it, an idle pin makes none, and each invalidation of the segment in the store adds one more row read, and a pin whose generation is not in the row's
+  ledger adds one footer read per interval. Between checks a pinned read makes no request of its own. A store with no timed refresh makes none.
 - **`intersect` skips.** Two 2,000,000-id segments that share 100 of their 2,000 chunks intersect by fetching only the
   shared chunks. The [at-scale benchmark](../benchmarks.md#at-scale--measured-1k--10k--100k-segments) measured it at
-  24.6 ms, on in-memory storage on an Apple M3 Pro, so that figure times the engine and not object storage.
+  27.8 ms, on in-memory storage on an Apple M3 Pro, so that figure times the engine and not object storage.
 - **A `has()` that misses the cache is a ranged GET against object storage.** Callers that miss the same chunk of the
   same generation while a request for it is open wait on that request, with or without a cache, so fifty concurrent
   cold `has()` calls of one chunk make one GET. A combine or `iterate` does not join those requests: it reads each
@@ -111,6 +171,13 @@ decode the payloads, whose structure is checked. The same index supplies the chu
 fetches from, and `load`'s `cardinalityBefore` when the row carries no summary of the generation. Where an exact answer matters more than the request count, `iterate()` the
 segment and count what it yields.
 
+**`unionCount` and `andNotCount` trust the index in the same way, for the keys they do not decode; `intersectCount` decodes
+every key it counts and trusts none.** A key
+only one operand holds, that no exclude holds and the range does not cut is counted from the index's figure for it, with
+the same internal-consistency check at open and no more, so a corrupt but consistent index gives a wrong figure for that
+key with no error; on an encrypted object the index is authenticated, so a wrong figure there needs the key. Every other
+key is decoded, and a decode checks the payload's structure ([Count a combine](#count-a-combine)).
+
 ## `stat()`: the generation, its count, its metadata and its size
 
 `seg.stat()` returns `{ generation, cardinality, metadata?, sizeBytes }`: the number of the generation the handle reads, its
@@ -123,7 +190,8 @@ the key is unwrapped to open it, as for a count. A row with no summary it can us
 encrypted and whose key was not at hand writes none) is answered from the object's footer and index instead, with no
 payload read: a tail read more when cold, and a range read for an index longer than the tail read, on a segment of
 tens of thousands of chunks; that `stat()` keeps the generation open in the reader cache, as a read does. A pinned
-handle answers for the generation it pinned, and reads nothing while that generation is open. A segment with no
+handle answers for the generation it pinned, and reads nothing while that generation is open, apart from its check
+(a row read per interval on a store with a timed refresh). A segment with no
 generation answers `{ generation: null, cardinality: 0, sizeBytes: null }`, and a store whose source cannot report a
 size answers `sizeBytes: null`. On a source of your own without `stat`, the size comes from its `sizeOf`, a second
 resolution that a publish between the two can make another generation's. Answered from the row, a `stat()` reports
@@ -339,7 +407,8 @@ an id in a chunk it did not hold when the combine began is subtracted from there
 
 `seg.pin()` returns a handle held at the generation that is current right now, for the life of the handle. A long
 export, reconciliation or send then describes one instant instead of whichever generations happened to be current as
-it ran. An ordinary handle re-resolves on `cache.genTtlMs`; a pinned one does not.
+it ran. An ordinary handle re-resolves on `cache.genTtlMs`; a pinned one does not move, but every `cache.genTtlMs` it
+checks its segment's row, and fails once the segment is destroyed or its generation erased.
 
 <!-- typecheck: store -->
 ```ts
@@ -355,8 +424,10 @@ for await (const id of audience.iterate()) {
   `keep`, an erasure, the retention sweep) from deleting the generation underneath you. A pinned read deliberately does
   not heal forward, because silently serving a different generation is what a pin exists to prevent. It fails with
   `NotFoundError` instead, for any chunk it must fetch from a generation that has since been collected. Chunks it
-  already cached still answer, and so does every chunk of a small generation whose reader kept its chunks, for as long
-  as the pin's reader stays in the reader cache; the reader's reopen after an eviction then fails the same way.
+  already cached still answer, and so does every chunk of a small generation whose reader kept its chunks, until the
+  pin's next check on a store with a timed refresh, which fails the pin within `cache.genTtlMs` of the collection, and
+  on a store with none for as long as the pin's reader stays in the reader cache; the reader's reopen after an
+  eviction then fails the same way.
   [`pin({ leaseUntil })`](#hold-a-generation-for-a-job-a-lease) keeps the generation out of a load's collection until
   a time you choose.
 - **Size `keep` for your longest pinned job:** keep more generations than the loads that can land on the segment while
@@ -491,7 +562,9 @@ generation](correctness.md#one-generation-per-call): a combine that holds a segm
 it never reads a re-created segment's object, and where its object is gone or replaced a read that must fetch [fails
 with `NotFoundError` rather than going empty part-way through a call](correctness.md#pin-answers-from-what-it-holds).
 What invalidates a pin, what it answers from meanwhile, and what it needs are in [How a pin stays
-correct](correctness.md#how-a-pin-stays-correct).
+correct](correctness.md#how-a-pin-stays-correct). Every `cache.genTtlMs` a pin also has its segment's row read, and
+fails with `NotFoundError` once the segment is destroyed, gone or re-created, or its generation erased or collected, or recorded by its row as another object: the
+[erasure guide](erasure.md#who-stops-seeing-the-id-and-when) states the bound.
 
 ## Read a chunk at a time: `batches()`
 
