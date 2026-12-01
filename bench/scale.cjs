@@ -592,7 +592,7 @@ function homeRegions(r) {
     `<div class="cb-grid-body">`,
     `  <div class="cb-grid-key" style="--lit: ${litW}; --all: ${gridW}" aria-hidden="true">`,
     `    <p class="label is-hot">${n(fetchedChunks)} fetched · keys 0–${sharedChunks - 1}</p>`,
-    `    <p class="label">${n(perOperand)} never requested, never billed</p>`,
+    `    <p class="label">${n(perOperand)} never requested</p>`,
     `  </div>`,
     `  <svg class="cb-svg" viewBox="0 -4 ${gridW} ${gridH + 8}" role="img" aria-label="The key space of one operand, one cell per ${CELL} chunks: ${cells} cells, of which the first ${litCells}, the ${n(fetchedChunks)} chunks whose keys both operands share, are fetched. The other ${n(perOperand)} chunks are never requested.">`,
     `    <defs><pattern id="ci" width="${PITCH}" height="21" patternUnits="userSpaceOnUse"><rect class="idle" width="24" height="16" rx="2" /></pattern></defs>`,
@@ -609,7 +609,7 @@ function homeRegions(r) {
     `</div>`,
   ];
 
-  const HEAP_AXIS = 10;
+  const HEAP_AXIS = 16;
   const TRACK = 140;
   const scan = (ms) => (ms < 1000 ? `${ms.toFixed(1)} ms` : `${(ms / 1000).toPrecision(3)} s`);
   const bars = r.fleets.map((f) => {

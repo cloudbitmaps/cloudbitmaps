@@ -16,6 +16,7 @@ const FILES = [
   'bench/lib/remove-all.cjs',
   'bench/lib/tail-bytes.cjs',
   'site/demo.html',
+  'site-next/demo.html',
   'packages/core/src/core/bit-route.ts',
   FORMAT,
 ];
@@ -188,11 +189,13 @@ describe('site:replay:check', () => {
       const r = JSON.parse(readFileSync(p, 'utf8')) as typeof fixture;
       r.intersect.objectBytes.A = smaller;
       writeFileSync(p, JSON.stringify(r, null, 2) + '\n');
-      const page = join(d, 'site/demo.html');
-      let html = readFileSync(page, 'utf8');
-      html = swap(html, objectBytes.A, smaller);
-      html = swap(html, storageBytesRead + 2 * tail, total);
-      writeFileSync(page, html);
+      for (const dir of ['site', 'site-next']) {
+        const page = join(d, dir, 'demo.html');
+        let html = readFileSync(page, 'utf8');
+        html = swap(html, objectBytes.A, smaller);
+        html = swap(html, storageBytesRead + 2 * tail, total);
+        writeFileSync(page, html);
+      }
       return d;
     };
     // The page states the total read with A counted whole (under a tail), which the check allows ...

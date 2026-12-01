@@ -111,7 +111,7 @@
       <section class="cb-stack is-hero">
         <div class="cb-grid12">
           <div class="cb-hero-copy">
-            <p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v0.23.0</span></p>
+            <p class="label">Distributed, cloud-native bitmaps · roaring shipped · <span class="u">v0.27.0</span></p>
             <h1>Big bitmaps on object storage.</h1>
             <p class="cb-standfirst">No daemon. No second service. One bucket.</p>
             <p class="cb-lede">
@@ -162,7 +162,7 @@
     <rect class="hot" x="0" y="0" width="24" height="24" rx="3" />
     <rect class="hot" x="29" y="0" width="24" height="24" rx="3" />
   </svg>
-  <p class="label">Keys compared before any chunk is requested · 3,000 chunk bytes read · 24.6 <span class="u">ms</span> on the in-memory drivers · one recorded run</p>
+  <p class="label">Keys compared before any chunk is requested · 403,200 chunk bytes read · 27.8 <span class="u">ms</span> on the in-memory drivers · one recorded run</p>
 </div>
 <!-- BENCH:HOMESTRIP:END -->
           <div>
@@ -253,7 +253,7 @@
           </div>
           <div class="cb-op">
             <div class="cb-op-head">
-              <p class="label is-ours">CloudBitmaps <span class="u">v0.23.0</span></p>
+              <p class="label is-ours">CloudBitmaps <span class="u">v0.27.0</span></p>
               <h3>Your bucket</h3>
             </div>
             <div class="cb-op-rows">
@@ -352,7 +352,7 @@
           <h2>100 of 2,000 chunks. The other 1,900 are never requested.</h2>
           <p class="cb-lede">
             Keys are compared from each segment's index before any chunk is requested. Only a chunk whose key appears
-            in every operand is fetched — the rest are never requested and never billed.
+            in every operand is requested by key — the rest are never requested.
           </p>
         </div>
         <div class="cb-seam cb-cols-1">
@@ -370,7 +370,7 @@
 <div class="cb-grid-body">
   <div class="cb-grid-key" style="--lit: 285; --all: 1155" aria-hidden="true">
     <p class="label is-hot">100 fetched · keys 0–99</p>
-    <p class="label">1,900 never requested, never billed</p>
+    <p class="label">1,900 never requested</p>
   </div>
   <svg class="cb-svg" viewBox="0 -4 1155 108" role="img" aria-label="The key space of one operand, one cell per 10 chunks: 200 cells, of which the first 10, the 100 chunks whose keys both operands share, are fetched. The other 1,900 chunks are never requested.">
     <defs><pattern id="ci" width="29" height="21" patternUnits="userSpaceOnUse"><rect class="idle" width="24" height="16" rx="2" /></pattern></defs>
@@ -560,21 +560,21 @@
         <!-- BENCH:HOMEMEMORY:START -->
 <div class="cb-seam cb-cols-2 cb-memory">
   <div>
-    <p class="label">Retained heap · measured · 0–10 <span class="u">MiB</span> axis</p>
+    <p class="label">Retained heap · measured · 0–16 <span class="u">MiB</span> axis</p>
     <div class="cb-hbars">
       <div class="cb-hbar">
-        <p class="cb-figure-m">8.2 MiB</p>
-        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="25" width="96" height="115" /></svg>
+        <p class="cb-figure-m">13.0 MiB</p>
+        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="26" width="96" height="114" /></svg>
         <p class="label">1,000 segments</p>
       </div>
       <div class="cb-hbar">
-        <p class="cb-figure-m">8.3 MiB</p>
-        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="24" width="96" height="116" /></svg>
+        <p class="cb-figure-m">12.3 MiB</p>
+        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="32" width="96" height="108" /></svg>
         <p class="label">10,000 segments</p>
       </div>
       <div class="cb-hbar">
-        <p class="cb-figure-m">7.4 MiB</p>
-        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="36" width="96" height="104" /></svg>
+        <p class="cb-figure-m">12.4 MiB</p>
+        <svg class="cb-vbar" viewBox="0 0 96 140" preserveAspectRatio="none" aria-hidden="true"><rect class="idle" width="96" height="140" /><rect class="heap" y="31" width="96" height="109" /></svg>
         <p class="label">100,000 segments</p>
       </div>
     </div>
@@ -586,9 +586,9 @@
         <tr><th scope="col">Fleet</th><th scope="col">Discovery scan</th><th scope="col">Peak RSS, <span class="u">MiB</span></th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">1,000 segments</th><td>87.6 ms</td><td>68.1</td></tr>
-        <tr><th scope="row">10,000 segments</th><td>1.07 s</td><td>86.8</td></tr>
-        <tr><th scope="row">100,000 segments</th><td>11.6 s</td><td>162.2</td></tr>
+        <tr><th scope="row">1,000 segments</th><td>102.7 ms</td><td>83.7</td></tr>
+        <tr><th scope="row">10,000 segments</th><td>1.04 s</td><td>181.5</td></tr>
+        <tr><th scope="row">100,000 segments</th><td>21.8 s</td><td>185.3</td></tr>
       </tbody>
     </table>
   </div>
@@ -632,11 +632,11 @@
           </div>
           <div class="cb-cell cb-caveat">
             <h3 class="label">A flat heap does not make listing free</h3>
-            <p>Retained heap stays flat to 100,000 segments, but finding them is an O(total) scan: 11.6 s over that fleet, on one machine.</p>
+            <p>Retained heap stays flat to 100,000 segments, but finding them is an O(total) scan: 21.8 s over that fleet, on one machine.</p>
           </div>
           <div class="cb-cell cb-caveat">
             <h3 class="label">Latency is one run on one client</h3>
-            <p>A cold intersect sharing 100 chunks took 104.88 ms at the median from inside us-east-1, in the run of 2026-10-13 with a client of 128 sockets. 24.6 ms is the recorded run on the in-memory drivers, not a round trip to a bucket.</p>
+            <p>A cold intersect sharing 100 chunks took 103.85 ms at the median from inside us-east-1, in the run of 2026-11-03 with a client of 128 sockets. 27.8 ms is the recorded run on the in-memory drivers, not a round trip to a bucket.</p>
           </div>
           <div class="cb-cell cb-caveat">
             <h3 class="label">The prices are AWS list prices, in <span class="u">us-east-1</span></h3>
@@ -682,7 +682,7 @@
               <p class="cb-body">
                 Our cache tier is in-process RAM, but a miss is a ranged <code>GET</code> against object storage. A
                 sub-millisecond tail needs the whole set resident — that is a different machine — and a ranged chunk GET from
-                inside the region took about 29 ms at the median in the run of 2026-10-13.
+                inside the region took about 27 ms at the median in the run of 2026-11-03.
               </p>
             </div>
             <div class="cb-fit-item">
@@ -733,7 +733,7 @@
                   <p class="label">Install</p>
                   <p class="label">A codec and a storage</p>
                 </div>
-                <pre class="cb-pre"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</code><span class="c"># newer npm and pnpm: allow roaring's install script first (see the install guide)</span><span class="c"># the memory and local-filesystem drivers ship in core</span><span class="c"># on GCS or Azure Blob, swap @cloudbitmaps/s3 for @cloudbitmaps/gcs or @cloudbitmaps/azure-blob</span><span class="c"># to price a store: @cloudbitmaps/tools</span></pre>
+                <pre class="cb-pre"><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</code><span class="c"># the memory and local-filesystem drivers ship in core</span><span class="c"># on GCS or Azure Blob, swap @cloudbitmaps/s3 for @cloudbitmaps/gcs or @cloudbitmaps/azure-blob</span><span class="c"># to price a store: @cloudbitmaps/tools</span></pre>
               </div>
               <div class="cb-cell">
                 <p class="label">Six read calls</p>
@@ -750,7 +750,7 @@
 
     <footer class="foot">
       <div class="foot-inner">
-        <span>CloudBitmaps · v0.23.0 · Apache-2.0</span>
+        <span>CloudBitmaps · v0.27.0 · Apache-2.0</span>
         <a href="flavors.html">Flavors</a>
         <a href="architecture.html">Architecture</a>
         <a href="usage.html">Usage</a>

@@ -10,7 +10,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 // unmodified copy must pass. The footnote prints the run's commit, day and load average, so a page quoting a different
 // one is what the provenance cases plant.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const FILES = ['bench/scale-results.json', 'docs/benchmarks.md', 'site/benchmarks.html'];
+const FILES = [
+  'bench/scale-results.json',
+  'docs/benchmarks.md',
+  'site/benchmarks.html',
+  'site-next/benchmarks.html',
+  'site-next/index.html',
+];
 const PAGES = ['docs/benchmarks.md', 'site/benchmarks.html'];
 const PROVENANCE =
   /commit [0-9a-f]{8}, \d{4}-\d{2}-\d{2}, load [\d.]+ at the start and [\d.]+ at the end/;
