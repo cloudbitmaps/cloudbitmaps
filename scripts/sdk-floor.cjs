@@ -19,7 +19,8 @@
  *      pass at an earlier one.
  *   2. Exports the committed tree (`git archive HEAD`) into a new directory outside the checkout, adds a
  *      `pnpm.overrides` entry pinning the SDK to that version, and runs `pnpm install --no-frozen-lockfile` there.
- *      The repo's pnpm settings are kept as they are: the only dependency build script that runs is `roaring`'s.
+ *      The repo's pnpm settings are kept as they are: the only dependency build script that runs is `roaring`'s,
+ *      and the copy carries `pnpm-workspace.yaml`, so a new resolution there goes through its 7-day minimum release age.
  *   3. Checks that every installed copy of the SDK is exactly that version (the root's, the driver package's, and any
  *      under `node_modules/.pnpm`), and fails if none is found or one differs:
  *      a pin that silently did not take would run the newest SDK and report green.
