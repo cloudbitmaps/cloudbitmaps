@@ -13,6 +13,17 @@ so, and so do the module headers in the code.
 
 ### Added
 
+- **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
+  ran the bench at once, so its first minutes were timed while the build's load was still on the machine. The bench now waits at
+  least 3 minutes, and until the 1-minute load reads under 2.5 at two readings a minute apart, both taken at or after the 3
+  minutes, for at most 30 minutes (`SCALE_SETTLE_LOAD` and `SCALE_SETTLE_MAX_MIN` set the two limits), prints what it waited
+  for, and records `env.settle` in the results (whether the load settled, was skipped or timed out, and for how long); a
+  timed-out run measures anyway and says so. `SCALE_SETTLE_MAX_MIN=0` skips the wait, for a quick pass; a longest wait under
+  4 minutes (and above 0) can never be met, so the run waits that long and records `unreachable: true` with its timeout; a
+  skipped run is never `unreachable`. A maximum or threshold that is empty or only whitespace is ignored, the wait is timed
+  on a monotonic clock, and on Windows, where `os.loadavg()` is always zero, the wait reads as settled at minute 4.
+  `tests/bench/load-settle.test.ts` holds the wait to its rule with an injected load reader and clock.
+
 - **The multi suite has run on S3: an `intersect` and an `intersectCount` over three to ten operands, in seven shapes.**
   This is the suite's first committed run, `2026-11-29-17b36`, from AWS CloudShell in `us-east-1` (round-trip floor 5.09 ms, so in-region) against the published
   `0.27.0` packages: 20 cold reads of each verb in each shape, every one exact, each stage at exactly the requests the engine
