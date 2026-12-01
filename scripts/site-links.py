@@ -18,8 +18,10 @@ Three checks, from the same premise: a page nobody linked, a page nobody listed 
 
 3. LINK PREVIEWS. Every page must declare its preview tags exactly once, and the image they name must be a whole
    PNG on the page's own origin whose size equals the declared width and height. A scraper drops or crops an image
-   that disagrees with its tags, and the only symptom is a bare link in a feed. Facebook and LinkedIn read `og:*`
-   from `property` only; X reads `twitter:*` from `name` or `property`.
+   that disagrees with its tags, and the only symptom is a bare link in a feed. The check counts `og:*` tags only
+   when spelled with `property`, as the Open Graph protocol defines them, accepts `name` or `property` for
+   `twitter:*`, and requires `twitter:image:alt` explicitly so the alt text does not depend on X's fallback to
+   `og:image:alt`.
 """
 
 import re, sys, glob, os, struct
@@ -325,12 +327,12 @@ else:
 
 # ── 6 · every page carries a link preview, and the image behind it is served at the size it declares ─────────
 # Each tag is required exactly once: a missing tag drops the preview, and a repeated one is read by different
-# crawlers differently (a browser takes the first, some scrapers the last). `twitter:image:alt` is its own tag
-# because X does not fall back to `og:image:alt`. The image URL must sit on the page's own origin (the scheme and
+# crawlers differently (a browser takes the first, some scrapers the last). `twitter:image:alt` is required
+# explicitly so the alt text does not depend on X's fallback to `og:image:alt`. The image URL must sit on the page's own origin (the scheme and
 # host of its `og:url`, else its canonical), and its path must name a file under site/ that is a PNG whose header
 # size equals `og:image:width` x `og:image:height`: a scraper rejects or crops an image that disagrees with its
 # declared size, and a file cut short (no closing IEND chunk) is not a whole PNG. `og:*` tags count only when
-# spelled with `property` (Facebook and LinkedIn ignore `name`); `twitter:*` tags count with `name` or `property`.
+# spelled with `property`, as the Open Graph protocol defines them; `twitter:*` tags count with `name` or `property`.
 # A tag spelled the wrong way counts as missing. The alt, width and height values must be non-empty after
 # stripping; a missing `content` is empty. Only origins are compared, so a page whose `og:url` carries a path is
 # not penalised for it.
