@@ -1053,7 +1053,7 @@ call caught. A ledger entry carries `note`, never `reason`.
   last read. Every route needs a load of the id while it is erased, which
   [the first rule](erasure.md#three-rules-while-you-erase) asks you not to run.
   On a cleartext segment those two generations rest on a CRC32C identity that someone who can write your bucket can match
-  by calculation ([the limit, stated once](../../SECURITY.md#what-is-not-authenticated-by-design)). The decision is in that row: cleartext objects are not getting a keyed identity, and where some bucket writers are untrusted, the answer is to encrypt.
+  by calculation ([the limit, stated once](../../SECURITY.md#what-is-not-authenticated-by-design)). Cleartext objects have no keyed identity and none is planned, so where some bucket writers are untrusted, encrypt.
 - A tombstoned row has its bucket searched too. A crypto-shred leaves objects no read through the library can open
   (the row holds no key), but a cleartext destroy,
   a drop whose sweep left something, or a write that landed after it leaves objects anyone can read: when one holds
