@@ -50,6 +50,15 @@ function releaseAgeProblem(workspaceText: string, dependabotText: string): strin
   const minutes = (parse(workspaceText) as { minimumReleaseAge?: unknown } | null)
     ?.minimumReleaseAge;
   if (typeof minutes !== 'number') return 'pnpm-workspace.yaml sets no numeric minimumReleaseAge';
+  const days = dependabotCooldownDays(dependabotText, '/');
+  if (typeof days !== 'number') return 'the root npm entry in dependabot.yml sets no cooldown';
+  return minutes === days * 24 * 60
+    ? null
+    : `minimumReleaseAge is ${minutes} minutes but the cooldown is ${days} days (${days * 24 * 60} minutes)`;
+}
+
+/** The cooldown, in days, of the npm entry for `directory` in dependabot.yml, whatever else precedes it. */
+function dependabotCooldownDays(dependabotText: string, directory: string): unknown {
   const entry = (
     parse(dependabotText) as {
       updates?: {
@@ -58,12 +67,15 @@ function releaseAgeProblem(workspaceText: string, dependabotText: string): strin
         cooldown?: { 'default-days'?: unknown };
       }[];
     } | null
-  )?.updates?.find((u) => u['package-ecosystem'] === 'npm' && u.directory === '/');
-  const days = entry?.cooldown?.['default-days'];
-  if (typeof days !== 'number') return 'the root npm entry in dependabot.yml sets no cooldown';
-  return minutes === days * 24 * 60
+  )?.updates?.find((u) => u['package-ecosystem'] === 'npm' && u.directory === directory);
+  return entry?.cooldown?.['default-days'];
+}
+
+/** Why `fuzz/.npmrc` does not set `minimum-release-age` to `minutes` on a line of its own, or `null` when it does. */
+function fuzzNpmrcProblem(npmrcText: string, minutes: number): string | null {
+  return new RegExp(`^minimum-release-age=${minutes}\\r?$`, 'm').test(npmrcText)
     ? null
-    : `minimumReleaseAge is ${minutes} minutes but the cooldown is ${days} days (${days * 24 * 60} minutes)`;
+    : `fuzz/.npmrc does not set minimum-release-age=${minutes}`;
 }
 
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Manifest;
@@ -97,7 +109,9 @@ describe('a package is installable only once Dependabot would take it', () => {
   });
 
   it('applies the same age to fuzz/, whose install ignores the workspace file', () => {
-    expect(/^minimum-release-age=10080$/m.test(fuzzNpmrc)).toBe(true);
+    const days = dependabotCooldownDays(dependabot, '/fuzz');
+    expect(typeof days).toBe('number');
+    expect(fuzzNpmrcProblem(fuzzNpmrc, (days as number) * 24 * 60)).toBeNull();
   });
 
   it('is 7 days, 10080 minutes', () => {
@@ -153,5 +167,31 @@ describe('each check fails on a planted copy and passes on the legitimate look-a
     expect(releaseAgeProblem('minimumReleaseAge: 10080\n', bot('3'))).toMatch(/3 days/);
     expect(releaseAgeProblem('packages: []\n', bot('7'))).toMatch(/no numeric/);
     expect(releaseAgeProblem('minimumReleaseAge: 10080\n', 'updates: []\n')).toMatch(/no cooldown/);
+  });
+
+  it('a decoy entry with another cooldown ahead of the root npm entry does not decide the verdict', () => {
+    const bot =
+      'updates:\n' +
+      '  - package-ecosystem: github-actions\n    directory: /\n    cooldown:\n      default-days: 3\n' +
+      '  - package-ecosystem: npm\n    directory: /fuzz\n    cooldown:\n      default-days: 3\n' +
+      '  - package-ecosystem: npm\n    directory: /\n    cooldown:\n      default-days: 7\n';
+    expect(releaseAgeProblem('minimumReleaseAge: 10080\n', bot)).toBeNull();
+    expect(releaseAgeProblem('minimumReleaseAge: 4320\n', bot)).toMatch(/4320 minutes/);
+  });
+
+  it('a commented minimumReleaseAge, or one nested under another key, is missing', () => {
+    const bot =
+      'updates:\n  - package-ecosystem: npm\n    directory: /\n    cooldown:\n      default-days: 7\n';
+    expect(releaseAgeProblem('# minimumReleaseAge: 10080\npackages: []\n', bot)).toMatch(
+      /no numeric/,
+    );
+    expect(releaseAgeProblem('settings:\n  minimumReleaseAge: 10080\n', bot)).toMatch(/no numeric/);
+  });
+
+  it('a fuzz/.npmrc setting that is commented, another number, or ends in CRLF', () => {
+    expect(fuzzNpmrcProblem('#minimum-release-age=10080\n', 10080)).toMatch(/does not set/);
+    expect(fuzzNpmrcProblem('# note\nminimum-release-age=1440\n', 10080)).toMatch(/does not set/);
+    expect(fuzzNpmrcProblem('minimum-release-age=10080\n', 10080)).toBeNull();
+    expect(fuzzNpmrcProblem('# note\r\nminimum-release-age=10080\r\n', 10080)).toBeNull();
   });
 });

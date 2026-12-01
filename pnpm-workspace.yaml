@@ -19,13 +19,17 @@
 packages:
   - 'packages/*'
 
-# A version published less than 7 days ago (10080 minutes) is never resolved: not by `pnpm install`, `pnpm add`,
-# `pnpm update` or `pnpm dlx`, and not just by Dependabot. It is the same cooldown `.github/dependabot.yml` keeps,
-# so a package that days ago was a compromised release never reaches the lockfile; a test holds the two equal.
-# Dependabot's cooldown does not apply to its security updates, so a security fix younger than 7 days is let
-# through by naming the package here, exactly, in the pull request that takes it (see CONTRIBUTING.md,
-# "Dependency policy"):
+# A version published less than 7 days ago (10080 minutes) is never resolved: not by `pnpm install`, `pnpm add` or
+# `pnpm update`, and not just by Dependabot (`pnpm dlx` does not read the setting, so the one `dlx` in the repository
+# pins an exact, old version). It is the same cooldown `.github/dependabot.yml` keeps, so a package that days ago was a
+# compromised release never reaches the lockfile; a test holds the two numbers equal. The gate filters resolution, not
+# the lockfile: a frozen install accepts what the lockfile holds.
+# Dependabot's security updates bypass the gate on their own (it passes minimumReleaseAge=0 for them), so they need no
+# edit here. For a security fix taken by hand, or a Dependabot one that still fails to resolve (a transitive one), name
+# the package here in the pull request that takes it, pinned to the exact version, so no younger version of it passes
+# (see CONTRIBUTING.md, "Dependency policy"). Remove the entry once that version is 7 days old. The setting also accepts
+# patterns (`@org/*`); the policy is exact `name@version` entries only:
 #
 #   minimumReleaseAgeExclude:
-#     - some-package
+#     - some-package@1.2.3
 minimumReleaseAge: 10080

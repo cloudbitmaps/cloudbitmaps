@@ -260,12 +260,18 @@ peer, and no package pulls an SDK for a service the user does not use. Keep it t
    nobody can describe is removed.
 
 **A version must be 7 days old to be installed.** `pnpm-workspace.yaml` sets `minimumReleaseAge: 10080` (minutes), the
-same 7 days as the `cooldown` in `.github/dependabot.yml`, so `pnpm install`, `pnpm add`, `pnpm update` and `pnpm dlx`
-refuse a version published more recently, whoever runs them (`fuzz/.npmrc` carries the same age for `fuzz/`, whose install ignores the workspace file; `pnpm dlx` does not read the setting, which is why the one `dlx` here pins an exact, old version); a test holds the two numbers equal. Dependabot's cooldown
-does not cover its security updates, so a security fix younger than 7 days will not resolve until the pull request that
-takes it adds the package, by exact name, to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and names it in its
-description. That entry may stay: it only lets through the versions that package has had, and removing it later is
-tidiness, not a requirement. Check a package's age with `npm view <pkg> time --json`.
+same 7 days as the `cooldown` in `.github/dependabot.yml`, so `pnpm install`, `pnpm add` and `pnpm update` refuse to
+resolve a version published more recently, whoever runs them (`fuzz/.npmrc` carries the same age for `fuzz/`, whose
+install ignores the workspace file; `pnpm dlx` does not read the setting, which is why the one `dlx` here pins an exact,
+old version); a test holds the two numbers equal. The gate filters resolution, not the lockfile: a frozen install accepts
+whatever the lockfile already holds. Dependabot's security updates bypass the gate on their own: Dependabot passes
+`minimumReleaseAge=0` for them, and CI's frozen install accepts the result, so a Dependabot security pull request needs no
+exclude edit. Its version updates keep the gate. The exclude entry is the procedure for a security fix someone takes by
+hand (a manual `pnpm update`), and for a Dependabot security update that still fails to resolve (a transitive one, for
+example): the pull request that takes it adds the package, pinned to the exact version, to `minimumReleaseAgeExclude` in
+`pnpm-workspace.yaml` (`some-package@1.2.3`; pnpm refuses any younger version of it, while a bare name would exempt
+every future version too) and names it in its description. The entry may be removed once that version is 7 days old.
+The setting also accepts patterns (`@org/*`); the policy here is exact `name@version` entries only. Check a package's age with `npm view <pkg> time --json`.
 
 What we own rather than depend on, and why: the package build (`scripts/build.mjs`: esbuild for the bundles,
 `tsc` for the declarations) and the architecture checks (`eslint.config.js` + `tests/arch`). What we deliberately keep
