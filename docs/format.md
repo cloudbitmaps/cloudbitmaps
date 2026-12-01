@@ -820,7 +820,7 @@ beyond it: a change that breaks a reader may land in any minor release. These ar
     the footer stay?
 11. **Reader leniencies.** Answered, refused today: an index `gap` above 0; bytes between the last payload and the
     payload region's end; bytes between the index and the footer; bytes after a payload's bitmap. Still accepted, and
-    open to be refused, kept, or required: overlong varints; a cardinality that is not compared with the payload;\1 an unknown extension section type. Answered: the bytes of a cleartext object's `indexNonce` (an
+    open to be refused, kept, or required: overlong varints; a cardinality that is not compared with the payload; a `versionMinor`; an unknown extension section type. Answered: the bytes of a cleartext object's `indexNonce` (an
     all-zero value included) stay accepted, a free field and a documented limit.
 12. **Caps a writer promises to stay within.** Only the extension block's 4 KiB is written as a rule today. The
     others are what a reader of this library accepts: an index of 8 MiB, a payload of 1 MiB, a row of 1 MiB, a ledger of
