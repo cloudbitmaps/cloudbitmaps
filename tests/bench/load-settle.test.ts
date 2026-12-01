@@ -17,7 +17,14 @@ const { DEFAULTS, settleOptions, waitForSettledLoad } = createRequire(import.met
     minWaitMs?: number;
     pollMs?: number;
     maxWaitMs?: number;
-  }) => Promise<{ met: boolean; waitedMs: number; readings: number; lastLoad: number }>;
+  }) => Promise<{
+    met: boolean;
+    skipped: boolean;
+    unreachable: boolean;
+    waitedMs: number;
+    readings: number;
+    lastLoad: number;
+  }>;
 };
 
 const MIN = 60_000;
@@ -52,13 +59,58 @@ describe('waiting for the load to settle', () => {
       maxWaitMs: 10 * MIN,
     });
     expect(settleOptions({ SCALE_SETTLE_LOAD: 'x', SCALE_SETTLE_MAX_MIN: '-4' })).toEqual(DEFAULTS);
+    expect(settleOptions({ SCALE_SETTLE_LOAD: '0', SCALE_SETTLE_MAX_MIN: '' })).toEqual(DEFAULTS);
   });
 
-  it('on an idle machine still waits the 3 minutes, then is met at the next reading pair', async () => {
+  it('SCALE_SETTLE_MAX_MIN=0 means do not wait', () => {
+    expect(settleOptions({ SCALE_SETTLE_MAX_MIN: '0' }).maxWaitMs).toBe(0);
+  });
+
+  it('a longest wait of 0 skips the wait: one reading, no sleep, recorded as skipped', async () => {
+    let slept = 0;
+    const m = machine(() => 9);
+    const r = await waitForSettledLoad({
+      ...m,
+      sleep: async (ms: number) => {
+        slept += ms;
+      },
+      maxWaitMs: 0,
+    });
+    expect(slept).toBe(0);
+    expect(r).toMatchObject({ met: false, skipped: true, waitedMs: 0, readings: 1, lastLoad: 9 });
+  });
+
+  it('a longest wait under the floor plus one reading gap cannot be met: it waits the maximum and says unreachable', async () => {
+    const r = await waitForSettledLoad({ ...machine(() => 0.1), maxWaitMs: 2 * MIN });
+    expect(r).toMatchObject({ met: false, skipped: false, unreachable: true, waitedMs: 2 * MIN });
+    // The smallest maximum that can be met is the floor plus the gap.
+    const ok = await waitForSettledLoad({ ...machine(() => 0.1), maxWaitMs: 4 * MIN });
+    expect(ok).toMatchObject({ met: true, unreachable: false, waitedMs: 4 * MIN });
+    const short = await waitForSettledLoad({ ...machine(() => 0.1), maxWaitMs: 4 * MIN - 1 });
+    expect(short).toMatchObject({ met: false, unreachable: true });
+  });
+
+  it('on an idle machine still waits the 3 minutes, then takes two readings a minute apart: met at minute 4', async () => {
     const r = await waitForSettledLoad({ ...machine(() => 0.5) });
     expect(r.met).toBe(true);
-    expect(r.waitedMs).toBe(3 * MIN);
-    expect(r.readings).toBe(4);
+    expect(r.waitedMs).toBe(4 * MIN);
+    // Readings at minutes 0, 1 and 2 (before the floor, never counted), then 3 and 4.
+    expect(r.readings).toBe(5);
+  });
+
+  it('does not count a reading taken before the 3-minute floor', async () => {
+    // Quiet only until minute 2.5: the readings at minutes 0 to 2 are under the threshold and a pair of them must
+    // not meet the wait. Busy from minute 3 on, so it can only time out.
+    const quietBeforeFloor = (m: number) => (m < 3 ? 1 : 9);
+    const r = await waitForSettledLoad({ ...machine(quietBeforeFloor), maxWaitMs: 8 * MIN });
+    expect(r.met).toBe(false);
+    expect(r.waitedMs).toBe(8 * MIN);
+    // Under at minute 3 only, over at 4, under from 5: the pre-floor reading at 2 does not pair with the one at 3.
+    const r2 = await waitForSettledLoad({
+      ...machine((m) => (m === 3 || m >= 5 ? 1 : m < 3 ? 1 : 9)),
+    });
+    expect(r2.met).toBe(true);
+    expect(r2.waitedMs).toBe(6 * MIN);
   });
 
   it('waits until two readings a minute apart are both under the threshold', async () => {

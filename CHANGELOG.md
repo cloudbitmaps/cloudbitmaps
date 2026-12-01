@@ -15,9 +15,11 @@ so, and so do the module headers in the code.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
   ran the bench at once, so its first minutes were timed while the build's load was still on the machine. The bench now waits at
-  least 3 minutes, and until the 1-minute load reads under 2.5 at two readings a minute apart, for at most 30 minutes
-  (`SCALE_SETTLE_LOAD` and `SCALE_SETTLE_MAX_MIN` set the two limits), prints what it waited for, and records `env.settle` in
-  the results (whether the load settled or the wait timed out, and for how long); a timed-out run measures anyway and says so.
+  least 3 minutes, and until the 1-minute load reads under 2.5 at two readings a minute apart, both taken at or after the 3
+  minutes, for at most 30 minutes (`SCALE_SETTLE_LOAD` and `SCALE_SETTLE_MAX_MIN` set the two limits), prints what it waited
+  for, and records `env.settle` in the results (whether the load settled, was skipped or timed out, and for how long); a
+  timed-out run measures anyway and says so. `SCALE_SETTLE_MAX_MIN=0` skips the wait, for a quick pass; a longest wait under
+  4 minutes can never be met, so the run waits that long and records `unreachable: true` with its timeout.
   `tests/bench/load-settle.test.ts` holds the wait to its rule with an injected load reader and clock.
 
 - **The multi suite has run on S3: an `intersect` and an `intersectCount` over three to ten operands, in seven shapes.**
