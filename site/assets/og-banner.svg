@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 1200 630" preserveAspectRatio="xMidYMid slice">
+  <title>CloudBitmaps: set operations at object-storage prices</title>
+  <!-- The source of the link-preview PNGs (og-banner-1200x630.png, og-banner-1280x640.png). Colours are the
+       site's light theme (the bg, ink, muted and signal tokens in cloudbitmaps.css); the type is its
+       sans stack. All content sits in x 100..1100 and y 105..525, so a 1280x640 render, which crops
+       15 units off the top and bottom, and a slight crop at either side lose nothing. The logo is darkened
+       onto the ground (per-channel minimum) so its near-white backdrop disappears. How to regenerate: site/README.md. -->
+  <rect width="1200" height="630" fill="#f7f8fa" />
+  <image href="logo-light.png" xlink:href="logo-light.png" x="60" y="105" width="420" height="420" style="mix-blend-mode: darken" />
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif">
+    <text x="510" y="250" font-size="84" font-weight="700" fill="#12151a">CloudBitmaps</text>
+    <text x="510" y="326" font-size="40" font-weight="500" fill="#12151a">Set operations at</text>
+    <text x="510" y="376" font-size="40" font-weight="500" fill="#12151a">object-storage prices</text>
+    <text x="510" y="438" font-size="24" fill="#4b5361">Roaring bitmaps · TypeScript · Apache-2.0</text>
+    <text x="510" y="500" font-size="28" font-weight="600" fill="#0b4fcc">cloudbitmaps.pages.dev</text>
+  </g>
+</svg>
