@@ -28,6 +28,8 @@ so, and so do the module headers in the code.
   schema 5. `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
   `v1.0-unknown-section.crbm`, an object whose extension block holds a section type no reader knows, which is skipped.
   An object that a tool or test stamped with a minor above 0 no longer opens.
+  What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0
+  in the preamble and the footer.
 
 ### Added
 

@@ -586,9 +586,15 @@ export const REGISTRY_SCHEMA_VERSION = 5;
 interface RowSchema {
   /** The record's declared fields; a stored record with another is refused. */
   readonly fields: readonly string[];
-  /** Whether this schema can carry `record` as it is. The writer stamps the lowest schema that can. */
+  /**
+   * True only when this schema carries `record` unchanged: every key of it is in `fields`, and `upgrade(record)` equals
+   * it. The writer stamps the lowest schema that holds a record, so a record read back is the record written.
+   */
   readonly holds: (record: Record<string, unknown>) => boolean;
-  /** Reads a record stored as this schema into the current shape, in memory; the row is rewritten as the current schema on its next change. */
+  /**
+   * Reads a record stored as this schema into the current shape, in memory. On its next change the row is written as
+   * the lowest schema that carries it unchanged.
+   */
   readonly upgrade: (record: Record<string, unknown>) => Record<string, unknown>;
 }
 

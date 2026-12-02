@@ -45,8 +45,8 @@ interface MinorFeature {
 
 /**
  * The feature-to-minor table. A feature is a flag bit, a codec id, an element width, a container codec or an extension
- * section type; the stamp is the greatest `minor` among those an object uses. The spec's table (format 1.0 section 11) is
- * held equal to this one by a test.
+ * section type; the stamp is the greatest `minor` among those an object uses. A `section:` row is always minor 0: an
+ * optional section never raises the stamp. The spec's table (format 1.0 section 11) is held equal to this one by a test.
  */
 export const MINOR_FEATURES: readonly MinorFeature[] = [
   { id: 'flag:encrypted', minor: 0, present: (h) => (h.getUint32(0, true) & FLAG_ENCRYPTED) !== 0 },

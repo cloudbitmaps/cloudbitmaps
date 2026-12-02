@@ -1328,7 +1328,7 @@ describe('registry row schemas: the reader table', () => {
   const synthetic: RowSchemas = {
     [OLDER]: {
       fields: RECORD_FIELDS.filter((f) => f !== 'leases'),
-      holds: (r) => r.leases === undefined,
+      holds: (r) => r.leases === undefined && r.residency !== undefined,
       upgrade: (r) => ({ ...r, residency: r.residency ?? { region: 'none' } }),
     },
     [CURRENT]: ROW_SCHEMAS[CURRENT]!,
@@ -1356,15 +1356,20 @@ describe('registry row schemas: the reader table', () => {
     );
   });
 
-  it('writes the lowest schema that can carry the record', () => {
-    const plain = serializeRegistryEnvelope({ deleted: false, record }, synthetic);
+  it('writes the lowest schema that can carry the record, and a row reads back as written', () => {
+    const plainRecord = { ...record, residency: { region: 'eu' } } as unknown as RegistryRecord;
+    const plain = serializeRegistryEnvelope({ deleted: false, record: plainRecord }, synthetic);
     expect(JSON.parse(plain).schemaVersion).toBe(OLDER);
-    const leased = { ...record, leases: [] } as unknown as RegistryRecord;
+    const leased = { ...plainRecord, leases: [] } as unknown as RegistryRecord;
     const wide = serializeRegistryEnvelope({ deleted: false, record: leased }, synthetic);
     expect(JSON.parse(wide).schemaVersion).toBe(CURRENT);
-    // and each reads back under the table that wrote it
-    expect(parseRegistryEnvelope(plain, 'row', undefined, synthetic).record.segment).toBe('s');
-    expect(parseRegistryEnvelope(wide, 'row', undefined, synthetic).record.segment).toBe('s');
+    // a record the older schema would change (no residency) is written as the current schema
+    const bare = serializeRegistryEnvelope({ deleted: false, record }, synthetic);
+    expect(JSON.parse(bare).schemaVersion).toBe(CURRENT);
+    // and each reads back under the table that wrote it, exactly as written
+    expect(parseRegistryEnvelope(plain, 'row', undefined, synthetic).record).toEqual(plainRecord);
+    expect(parseRegistryEnvelope(wide, 'row', undefined, synthetic).record).toEqual(leased);
+    expect(parseRegistryEnvelope(bare, 'row', undefined, synthetic).record).toEqual(record);
   });
 
   it('refuses a schema newer than the table with the upgrade, and an absent one below it with the steps', () => {

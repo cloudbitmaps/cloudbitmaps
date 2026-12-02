@@ -346,20 +346,9 @@ export class CrbmWriter {
     view.setBigUint64(FOOTER.indexOffset, BigInt(indexOffset), true);
     view.setBigUint64(FOOTER.indexLength, BigInt(indexRegion.length), true);
     view.setUint32(FOOTER.indexCrc32c, crc32c(indexRegion), true);
-    view.setUint32(
-      FOOTER.flags,
-      FLAG_LITTLE_ENDIAN |
-        (encrypted ? FLAG_ENCRYPTED : 0) |
-        (this.metadata === undefined ? 0 : FLAG_EXTENSION),
-      true,
-    );
-    view.setUint16(
-      FOOTER.payloadCodecId,
-      this.options.payloadCodecId ?? PAYLOAD_CODEC_ROARING_PORTABLE,
-      true,
-    );
-    footer[FOOTER.elementWidth] = this.options.elementWidth ?? ELEMENT_WIDTH_32;
-    footer[FOOTER.containerCodec] = CONTAINER_CODEC_NONE;
+    // The flags, codec, width and container codec come from the one place that builds them, the header the stamp
+    // was computed from.
+    footer.set(this.interpretationHeader(), HEADER_START);
     footer[FOOTER.versionMajor] = VERSION_MAJOR;
     footer[FOOTER.versionMinor] = this.minor;
     // `indexNonce` is always set: encrypted, it is the index's AEAD nonce (its tag goes beside it); cleartext, it is

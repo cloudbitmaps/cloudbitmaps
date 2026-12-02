@@ -3,14 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { BufferReader } from '@/core/blob';
-import { crc32c } from '@/core/crbm/crc32c';
 import {
   EXT_SECTION_METADATA,
   FLAG_ENCRYPTED,
   FLAG_EXTENSION,
   FOOTER,
   FOOTER_BYTES,
-  FOOTER_CRC_COVERAGE,
   VERSION_MAJOR,
 } from '@/core/crbm/format';
 import { CrbmReader } from '@/core/crbm/reader';
@@ -27,7 +25,8 @@ import { aadFor } from '@/core/crypto';
 import type { Aead, AeadSealed, CrbmCrypto } from '@/core/crypto';
 import { IntegrityError, UnsupportedError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
-import { writeCrbm } from '../../helpers/crbm-extension';
+import { plant, writeCrbm } from '../../helpers/crbm-extension';
+import type { Plant } from '../../helpers/crbm-extension';
 import { fixedEntropy } from '../../helpers/entropy';
 
 const CHUNKS = [
@@ -57,29 +56,6 @@ const cleartext = (metadata?: Record<string, string>): Promise<Uint8Array> =>
   writeCrbm(CHUNKS, { generation: 4, metadata });
 const encrypted = (metadata?: Record<string, string>): Promise<Uint8Array> =>
   writeCrbm(CHUNKS, { generation: 4, metadata, crypto: spyCrypto().crypto });
-
-interface Plant {
-  major?: number;
-  minor?: number;
-  flags?: number;
-  reserved2?: number;
-  keyIdByte?: number;
-}
-
-/** `bytes` with the named header fields set in the footer and the preamble, and the footer CRC computed again. */
-function plant(bytes: Uint8Array, p: Plant): Uint8Array {
-  const out = Uint8Array.from(bytes);
-  const footer = out.subarray(out.length - FOOTER_BYTES);
-  const view = new DataView(footer.buffer, footer.byteOffset, FOOTER_BYTES);
-  if (p.major !== undefined) footer[FOOTER.versionMajor] = out[4] = p.major;
-  if (p.minor !== undefined) footer[FOOTER.versionMinor] = out[5] = p.minor;
-  if (p.flags !== undefined)
-    view.setUint32(FOOTER.flags, view.getUint32(FOOTER.flags, true) | p.flags, true);
-  if (p.reserved2 !== undefined) view.setUint16(FOOTER.reserved2, p.reserved2, true);
-  if (p.keyIdByte !== undefined) footer[FOOTER.keyId] = p.keyIdByte;
-  view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
-  return out;
-}
 
 const open = (bytes: Uint8Array, crypto?: CrbmCrypto): Promise<CrbmReader> =>
   CrbmReader.open(new BufferReader(bytes), { crypto });
@@ -162,6 +138,18 @@ describe('the version gate: a newer object asks for an upgrade', () => {
     const reader = await open(await encrypted(), spy.crypto);
     expect(reader.chunkKeys()).toEqual([0, 9]);
     expect(spy.opens()).toBeGreaterThan(0);
+  });
+
+  it('sameObject holds the same gate: an object planted at minor 1 is an UnsupportedError', async () => {
+    const bytes = await cleartext();
+    const fingerprint = (await open(bytes)).fingerprint;
+    expect(await CrbmReader.sameObject(new BufferReader(bytes), fingerprint)).toBe(true);
+    const err = await CrbmReader.sameObject(
+      new BufferReader(plant(bytes, { minor: 1 })),
+      fingerprint,
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnsupportedError);
+    expect((err as Error).message).toMatch(UPGRADE);
   });
 
   it('the footer-only reads hold the same gate', async () => {
@@ -250,6 +238,12 @@ describe('minimumMinor', () => {
     expect(minimumMinor(header(baseline | (1 << 9)), [], features)).toBe(2);
     expect(minimumMinor(header(baseline), [1, 77], features)).toBe(3);
     expect(minimumMinor(header(baseline | (1 << 9)), [77], features)).toBe(3);
+  });
+
+  it('every section row of the table is minor 0: an optional section never raises the stamp', () => {
+    const sections = MINOR_FEATURES.filter((f) => f.id.startsWith('section:'));
+    expect(sections.length).toBeGreaterThan(0);
+    for (const f of sections) expect(f.minor, f.id).toBe(0);
   });
 
   it('ignores the stamp bytes it is given, and wants exactly the 12 header bytes', () => {

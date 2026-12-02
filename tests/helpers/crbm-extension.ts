@@ -169,3 +169,26 @@ export class CountingReader implements BlobReader {
     return this.inner.getTail(maxBytes);
   }
 }
+
+export interface Plant {
+  major?: number;
+  minor?: number;
+  flags?: number;
+  reserved2?: number;
+  keyIdByte?: number;
+}
+
+/** `bytes` with the named header fields set in the footer and the preamble, and the footer CRC computed again. */
+export function plant(bytes: Uint8Array, p: Plant): Uint8Array {
+  const out = Uint8Array.from(bytes);
+  const footer = out.subarray(out.length - FOOTER_BYTES);
+  const view = new DataView(footer.buffer, footer.byteOffset, FOOTER_BYTES);
+  if (p.major !== undefined) footer[FOOTER.versionMajor] = out[4] = p.major;
+  if (p.minor !== undefined) footer[FOOTER.versionMinor] = out[5] = p.minor;
+  if (p.flags !== undefined)
+    view.setUint32(FOOTER.flags, view.getUint32(FOOTER.flags, true) | p.flags, true);
+  if (p.reserved2 !== undefined) view.setUint16(FOOTER.reserved2, p.reserved2, true);
+  if (p.keyIdByte !== undefined) footer[FOOTER.keyId] = p.keyIdByte;
+  view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
+  return out;
+}
