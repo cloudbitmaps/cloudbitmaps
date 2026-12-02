@@ -213,10 +213,24 @@ interface Options {
   clipboard?: { writeText: () => Promise<void> } | undefined;
 }
 
+type PartName =
+  | 'homeVideo'
+  | 'bar'
+  | 'sound'
+  | 'caption'
+  | 'homePause'
+  | 'link'
+  | 'howVideo'
+  | 'track'
+  | 'howWrap'
+  | 'howPause'
+  | 'copy'
+  | 'status';
+
 /** The markup the script depends on, as a small tree: the Home link and its buttons, the How it works player. */
 function makePage(pages: ('home' | 'how')[], playMode: PlayMode) {
   const roots: El[] = [];
-  const parts: Record<string, El> = {};
+  const parts: Partial<Record<PartName, El>> = {};
   const toggle = (id: string): El =>
     new El('button', { 'data-play-toggle': id, hidden: '' }, [
       new El('svg', {}, [new El('path', { 'data-play-path': '' })]),
@@ -330,7 +344,7 @@ function load(options: Options = {}) {
   };
   vm.runInNewContext(SCRIPT, { window, document });
   return {
-    ...(parts as Record<string, El>),
+    ...parts,
     document,
     created,
     navigator,
