@@ -103,10 +103,57 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     saveData = !!(window.navigator.connection && window.navigator.connection.saveData);
   } catch (e) {}
 
+  // ---- when a film cannot play (a host or browser that will not stream it), its silent GIF takes its place; a reader
+  // who prefers reduced motion or has Save-Data keeps the poster and never causes the GIF to be requested
+  var FILM_GIF = 'assets/video/how-it-works.gif';
+  function useGif(v) {
+    if (reduce || saveData || v.getAttribute('data-gif')) return;
+    v.setAttribute('data-gif', 'loading');
+    var img = document.createElement('img');
+    img.decoding = 'async';
+    img.setAttribute('style', v.getAttribute('style') || '');
+    img.alt = v.hasAttribute('data-autoplay')
+      ? ''
+      : 'How CloudBitmaps works, the film without sound';
+    img.onload = function () {
+      v.setAttribute('data-gif', 'done');
+      if (v.parentNode) v.parentNode.replaceChild(img, v);
+      var bar = img.parentNode && img.parentNode.querySelector('[data-video-progress]');
+      if (bar) {
+        bar.style.width = '';
+        bar.style.animation = '';
+      }
+      document.querySelectorAll('[data-sound-toggle]').forEach(function (btn) {
+        if (btn.getAttribute('data-sound-toggle') === v.id) btn.style.display = 'none';
+      });
+    };
+    img.onerror = function () {
+      v.setAttribute('data-gif', 'failed');
+    };
+    img.src = FILM_GIF;
+  }
+  document.querySelectorAll('video').forEach(function (v) {
+    v.addEventListener(
+      'error',
+      function () {
+        useGif(v);
+      },
+      true,
+    );
+    if (v.error || v.networkState === 3) useGif(v);
+  });
+
   // ---- the homepage video: muted, looping, playing only when motion is welcome; a sound toggle beside it
   document.querySelectorAll('video[data-autoplay]').forEach(function (v) {
     var bar = v.parentNode.querySelector('[data-video-progress]');
     if (!reduce && !saveData) {
+      var playing = false;
+      v.addEventListener('playing', function () {
+        playing = true;
+      });
+      window.setTimeout(function () {
+        if (!playing) useGif(v);
+      }, 6000);
       var p = v.play();
       if (p && p.catch) p.catch(function () {});
     }

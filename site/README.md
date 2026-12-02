@@ -101,14 +101,27 @@ across the width. Nav text is 15 px (14 px on a phone), so at the desktop scale 
 
 | file | what it is |
 |---|---|
-| `how-it-works.mp4` | The film: 1920 x 1080, 30 frames a second, H.264 (High) with `yuv420p` and AAC audio, 67 seconds, 6.2 MB, index (`moov`) before the data so playback starts at once. |
-| `how-it-works-poster.jpg` | A JPEG frame from the film, shown until the video plays, and always under *Reduce motion* or Save-Data. |
-| `how-it-works.chapters.vtt`, `how-it-works.descriptions.vtt` | The two caption tracks: eight chapters, and a text description of each scene. |
+| `assets/video/how-it-works.mp4` | The film: 1920 x 1080, 30 frames a second, H.264 (High) with `yuv420p` and AAC audio, 67 seconds, 6.2 MB, index (`moov`) before the data so playback starts at once. |
+| `assets/video/how-it-works-poster.jpg` | A JPEG frame from the film, shown until the video plays, and always under *Reduce motion* or Save-Data. |
+| `assets/video/how-it-works.chapters.vtt`, `assets/video/how-it-works.descriptions.vtt` | The two caption tracks: eight chapters, and a text description of each scene. |
+| `assets/video/how-it-works.gif` | The fallback: the same film without sound, 640 x 360, 12.5 frames a second, 67 seconds, 3.4 MB, a GIF made from the film. It is requested only when the film cannot play (see below). |
 
 Two `<video>` elements play it, each with a `<source src="assets/video/how-it-works.mp4" type="video/mp4">`: `#home-video`
 in `index.html` (muted, looping, started by `site.js` only without *Reduce motion* or Save-Data, with a Sound button
 that sets `aria-pressed`, and `aria-hidden` because the link around it names it) and the one in `architecture.html`
 (controls, an `aria-label`, and both tracks). Each page reads without the video.
+
+If the film cannot play, the GIF takes its place. Cloudflare Pages answers an HTTP range request with a 200 and the
+whole file, never a 206 (its documentation says "Pages returns 200 responses for HTTP range requests"; a probe of the
+site's own host got 200, no `Accept-Ranges`, for `Range: bytes=0-99`), and Apple's guidance is that iOS needs byte-range
+support to play media, so an iPhone or iPad may refuse the film. `site.js` therefore watches each `<video>`: on an
+`error` event (on the video or its `<source>`), or, for the Home loop, when it has not reported `playing` six seconds
+after the script started it, it requests `assets/video/how-it-works.gif`, keeps the poster showing until the image has
+loaded, then swaps the `<img>` in, in the same box with the same inline style. The Home image has `alt=""` like the
+video it replaces (`aria-hidden`); on How it works its `alt` says it is the film without sound, and the chapters stay
+in the page. The Sound button is hidden and the progress bar runs on its own 67-second animation. A reader who
+prefers reduced motion, or has Save-Data on, keeps the poster and never causes the GIF to be requested, and a browser
+that plays the film never downloads it. Without the script the page is unchanged.
 
 How it was made: the 43 MB export at 60 frames a second was re-encoded once with
 
