@@ -904,36 +904,6 @@
     {
       "file": "site/architecture.html",
       "claim": "which-fence",
-      "sentence": "2fd059eee9ca",
-      "starts": "eraseSubject streams the current generation, clears one bit"
-    },
-    {
-      "file": "site/architecture.html",
-      "claim": "every-holder-goes",
-      "sentence": "4fa7d975e855",
-      "starts": "There is no tombstone to honour on the"
-    },
-    {
-      "file": "site/architecture.html",
-      "claim": "object-write-resent",
-      "sentence": "3417b3b10e44",
-      "starts": "A write — a load, an Into 's"
-    },
-    {
-      "file": "site/architecture.html",
-      "claim": "row-write-settled",
-      "sentence": "3417b3b10e44",
-      "starts": "A write — a load, an Into 's"
-    },
-    {
-      "file": "site/architecture.html",
-      "claim": "sdk-retry",
-      "sentence": "3417b3b10e44",
-      "starts": "A write — a load, an Into 's"
-    },
-    {
-      "file": "site/architecture.html",
-      "claim": "which-fence",
       "sentence": "cddcbcae28dc",
       "starts": "Write conflicts are the one middle case, and"
     },
@@ -968,12 +938,6 @@
       "starts": "The write protocol gets named tests of its"
     },
     {
-      "file": "site/index.html",
-      "claim": "what-collection-does",
-      "sentence": "80877f1bab0b",
-      "starts": "All four rest on a protocol written down"
-    },
-    {
       "file": "site/llms.txt",
       "claim": "what-collection-does",
       "sentence": "f1623bc8e071",
@@ -984,18 +948,6 @@
       "claim": "which-fence",
       "sentence": "3a773934a67b",
       "starts": "Streams an unsorted id source into one immutable"
-    },
-    {
-      "file": "site/usage.html",
-      "claim": "every-holder-goes",
-      "sentence": "429709583bb6",
-      "starts": "So for each entry its ledger reports erased:"
-    },
-    {
-      "file": "site/usage.html",
-      "claim": "erasure-is-a-rewrite",
-      "sentence": "429709583bb6",
-      "starts": "So for each entry its ledger reports erased:"
     }
   ]
 }

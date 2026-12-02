@@ -42,8 +42,8 @@ README included: it is reachable on the site, though nothing links to it.
 | `usage.html` | Docs: install and a first query in three steps (the first two need no cloud account), guides, the API with what each call costs in requests, and the storage drivers. |
 | `benchmarks.html` | One question per section, losses included: what is measured, the crossover past which a flat cluster is cheaper, memory bounds, what is not measured yet, and what the run does not prove. |
 | `flavors/roaring.html` | The Roaring flavor, opening with a map from Redis bitmap calls to CloudBitmaps calls, then how ids are cut into chunks and what each encoding costs. Other flavors are listed here. This page took over the old Flavors hub. |
-| `demo.html`, `flavors.html` | Redirect stubs for the two retired pages. They carry no content and no figures. |
-| `404.html` | The not-found page, with links back to every page. |
+| `demo.html`, `flavors.html` | Redirect stubs for the two retired pages. They carry no content and no figures, repeat their target's canonical URL, and are marked `noindex`, so the sitemap and the canonical-count check read the five real pages. |
+| `404.html` | The not-found page, with links back to every page and the site footer (so it carries the version line). The host serves it at any path depth, so its links and assets are root-absolute on purpose; `scripts/site-links.py` and `tests/docs/links.test.ts` resolve them against `site/` on this page only. It is marked `noindex` and declares no canonical URL. |
 
 ## The stylesheet and the two scripts
 
@@ -91,7 +91,12 @@ them). Nothing loads from another origin: no CDN, no web fonts, no analytics, no
 there is no video), `how-it-works.chapters.vtt` and `how-it-works.descriptions.vtt` (the two caption tracks: eight
 chapters, and a text description of each scene). The video itself, `how-it-works.mp4` (under about 12 MB, H.264,
 muted loop on the homepage, controls on `architecture.html`), is added when it is exported; until the file exists
-every page shows the poster.
+every page shows the poster, and the two `<video>` elements (`#home-video` in `index.html`, and the one in the
+`architecture.html` film section) have no `<source>`.
+
+To add the film when the file arrives, put it at `assets/video/how-it-works.mp4` and give each of those two
+`<video>` elements, as its first child, `<source src="assets/video/how-it-works.mp4" type="video/mp4">`. The caption
+tracks and the poster stay as they are. `python3 scripts/site-links.py` then checks that the file exists.
 
 ## Redirects
 
@@ -134,8 +139,8 @@ against the files that produced them, and the pages against each other — with 
 | `scripts/site-figures.cjs` | Checks the site's money figures and its crossover rate against `bench/results.json`, `docs/benchmarks.md`, the latest calibration run's evidence in `bench/calibration/` and the pricing profile: every one must appear on `benchmarks.html`, which owns them, and a dollar amount that none of them accounts for fails on any of six site pages, `llms.txt`, the root and npm READMEs, the roadmap or `docs/benchmarks.md` — so no price can drift or improve without a run behind it. A run's figures pass at any honest precision, through the matcher its report is checked with, bindings included: wherever a paragraph, list item or table row states one of the run's figures or a request shape, every figure in it must also stand beside the words for the claim it makes. Inside `benchmarks.html`'s panel on the latest run, every unit and every count is checked, and each row against the run's derivation. The rate is required on `benchmarks.html` and its chart, and is checked wherever it stands in a block that quotes the run; stated anywhere else, it is not checked. Also: the measured values two pages quote — the RSS ceiling and soak figures on `benchmarks.html`, the encoding sizes on `flavors/roaring.html` — and any count of storage drivers on the pages or in `llms.txt`, against the drivers that ship, whether it says "drivers" or "backends". |
 | `scripts/site-links.py` | Links resolve; the crawler files exist; every page declares a canonical URL, and the sitemap and those URLs agree in both directions; external links open in a new tab, with `rel="noopener"` and an `aria-label`; a link to `page.html#id` names an id that page has; every page carries one each of the `og:image`, `og:image:width`, `og:image:height`, `og:image:alt`, `twitter:card`, `twitter:image` and `twitter:image:alt` tags, with the two images equal, on the page's own origin (from its `og:url`, else its canonical) and a whole PNG under `site/` whose real size is the declared one, and `twitter:card` equal to `summary_large_image`; and nothing a page loads — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` in any CSS — comes from another origin, and no script, the pages' inline ones included, holds an absolute URL. |
 | `scripts/site-classes.py` | Every class in a page's markup, nested pages included, and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. |
-| `scripts/site-replay.cjs --check` | `demo.html`'s figures still match the benchmark it replays, and every figure it writes with thousands separators is one the benchmark accounts for. |
-| `pnpm bench:check` | The crossover chart here, `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
+| `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper and the record items that replay the run) still matches the benchmark it replays: its figures, its provenance line, the stepper's data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
+| `pnpm bench:check` | The crossover chart and the at-scale table in the full record on `benchmarks.html` (between their BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
 | `pnpm bench:scale:check` | The at-scale table here and in `docs/benchmarks.md` is what `bench/scale-results.json` renders. |
 | `tests/docs/version-claims.test.ts` | The version the site states is the version that ships. |
 | `tests/docs/links.test.ts` | Relative links across the site and the docs resolve — and a link into a markdown file, its heading anchor too. |
