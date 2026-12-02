@@ -33,3 +33,8 @@ packages:
 #   minimumReleaseAgeExclude:
 #     - some-package@1.2.3
 minimumReleaseAge: 10080
+
+# Security fix taken by hand (cross-spawn, command injection on Windows). Remove once 7.1.2 is 7 days old, after
+# 2026-12-06T03:57Z.
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.2
