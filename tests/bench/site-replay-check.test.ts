@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
-// `pnpm site:replay:check` holds site/demo.html to bench/scale-results.json, and reads the reader's tail size from the
+// `pnpm site:replay:check` holds the worked example on site/architecture.html to bench/scale-results.json, and reads the reader's tail size from the
 // format source. Each case plants a defect in a copy of the files the script reads and expects it to fail; the
 // unmodified copy must pass. The script resolves its root from its own location, so the copy carries the script too.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -15,7 +15,7 @@ const FILES = [
   'bench/scale-results.json',
   'bench/lib/remove-all.cjs',
   'bench/lib/tail-bytes.cjs',
-  'site/demo.html',
+  'site/architecture.html',
   'packages/core/src/core/bit-route.ts',
   FORMAT,
 ];
@@ -38,10 +38,15 @@ function check(dir: string): { status: number | null; err: string } {
   return { status: r.status, err: r.stderr };
 }
 
-function edit(dir: string, file: string, from: string | RegExp, to: string): void {
+function edit(
+  dir: string,
+  file: string,
+  from: string | RegExp,
+  to: string | ((m: string) => string),
+): void {
   const p = join(dir, file);
   const before = readFileSync(p, 'utf8');
-  const after = before.replace(from, to);
+  const after = typeof to === 'string' ? before.replace(from, () => to) : before.replace(from, to);
   expect(after).not.toBe(before); // the mutation must land
   writeFileSync(p, after);
 }
@@ -49,7 +54,7 @@ function edit(dir: string, file: string, from: string | RegExp, to: string): voi
 // Replace a value inside the provenance sentence itself (the text after "checked into the repository ("), so a value
 // that also appears earlier on the page cannot make the case mutate the wrong place.
 function editSentence(dir: string, from: string | RegExp, to: string): void {
-  const p = join(dir, 'site/demo.html');
+  const p = join(dir, 'site/architecture.html');
   const html = readFileSync(p, 'utf8');
   const at = html.indexOf('checked into the repository (');
   expect(at).toBeGreaterThan(-1);
@@ -81,18 +86,18 @@ describe('site:replay:check', () => {
     ['load at the start', /1-minute load\s+[\d.]+ at the start/, '1-minute load 0.1 at the start'],
     ['load at the end', /and [\d.]+ at the end/, 'and 0.1 at the end'],
   ] as const) {
-    it(`fails when the demo's provenance line states another ${name}`, () => {
+    it(`fails when the example's provenance line states another ${name}`, () => {
       const d = copy();
       editSentence(d, from, to);
       const r = check(d);
       expect(r.status).toBe(1);
-      expect(r.err).toContain(`demo.html states ${name} `);
+      expect(r.err).toContain(`architecture.html states ${name} `);
     });
   }
 
   it('does not let a correct copy elsewhere on the page stand in for a stale line', () => {
     const d = copy();
-    const p = join(d, 'site/demo.html');
+    const p = join(d, 'site/architecture.html');
     const html = readFileSync(p, 'utf8');
     const line = /\(([^()]*Node v[\d.]+[^()]*)\)/.exec(html)![0];
     editSentence(d, record.measuredOn, '2000-01-01');
@@ -102,16 +107,19 @@ describe('site:replay:check', () => {
     );
     const r = check(d);
     expect(r.status).toBe(1);
-    expect(r.err).toContain('demo.html states day ');
+    expect(r.err).toContain('architecture.html states day ');
   });
 
-  it('fails when the page has a second copy of the provenance sentence, or none', () => {
+  it('fails when the record has a second copy of the provenance sentence, or none', () => {
     const d = copy();
-    const p = join(d, 'site/demo.html');
+    const p = join(d, 'site/architecture.html');
     const html = readFileSync(p, 'utf8');
     writeFileSync(
       p,
-      html.replace('</body>', '<p>checked into the repository (a second)</p></body>'),
+      html.replace(
+        'checked into the repository (',
+        'checked into the repository (a second) and again checked into the repository (',
+      ),
     );
     const two = check(d);
     expect(two.status).toBe(1);
@@ -120,6 +128,85 @@ describe('site:replay:check', () => {
     const none = check(d);
     expect(none.status).toBe(1);
     expect(none.err).toContain('0 sentences that open with');
+  });
+
+  it('fails when the stepper or the replay record cannot be found', () => {
+    const noStepper = copy();
+    edit(noStepper, 'site/architecture.html', '<section id="hw-example"', '<section id="other"');
+    const a = check(noStepper);
+    expect(a.status).toBe(1);
+    expect(a.err).toContain('no <section id="hw-example">');
+    const noRecord = copy();
+    edit(
+      noRecord,
+      'site/architecture.html',
+      '<summary>What this does not prove</summary>',
+      '<summary>What this proves</summary>',
+    );
+    const b = check(noRecord);
+    expect(b.status).toBe(1);
+    expect(b.err).toContain('has no replay record');
+  });
+
+  it("fails when a figure in the example's record is not the benchmark's", () => {
+    const d = copy();
+    edit(
+      d,
+      'site/architecture.html',
+      '3,800 chunk reads simply never happen',
+      '3,801 chunk reads simply never happen',
+    );
+    const r = check(d);
+    expect(r.status).toBe(1);
+    expect(r.err).toContain('states 3,801 in the worked example');
+  });
+
+  for (const [name, from, to, message] of [
+    [
+      'chunks a list holds',
+      'data-chunks-per-list="2000"',
+      'data-chunks-per-list="2100"',
+      'data-chunks-per-list="2100"',
+    ],
+    [
+      'shared chunks',
+      'data-shared-chunks="100"',
+      'data-shared-chunks="110"',
+      'data-shared-chunks="110"',
+    ],
+    [
+      'chunks a square stands for',
+      'data-chunks-per-square="50"',
+      'data-chunks-per-square="30"',
+      'must be a whole number',
+    ],
+  ] as const) {
+    it(`fails when the stepper states another count of ${name}`, () => {
+      const d = copy();
+      edit(d, 'site/architecture.html', from, to);
+      const r = check(d);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain(message);
+    });
+  }
+
+  it("fails when the stepper's drawing has a square too many, or one lit too few", () => {
+    const square = /<span style="aspect-ratio: 1;[^"{]*"><\/span>/;
+    const extra = copy();
+    edit(extra, 'site/architecture.html', square, (m) => m + m);
+    const a = check(extra);
+    expect(a.status).toBe(1);
+    expect(a.err).toContain('the stepper draws 81 squares');
+    const dim = copy();
+    edit(
+      dim,
+      'site/architecture.html',
+      /background: var\(--chunk\); box-shadow: 0 0 10px rgba\(23,111,255,\.5\)/,
+      'background: var(--cell); opacity: 0.3',
+    );
+    const b = check(dim);
+    expect(b.status).toBe(1);
+    expect(b.err).toContain('the stepper lights 3 squares');
   });
 
   it('fails when the record drops a field the page states', () => {
@@ -188,7 +275,7 @@ describe('site:replay:check', () => {
       const r = JSON.parse(readFileSync(p, 'utf8')) as typeof fixture;
       r.intersect.objectBytes.A = smaller;
       writeFileSync(p, JSON.stringify(r, null, 2) + '\n');
-      const page = join(d, 'site/demo.html');
+      const page = join(d, 'site/architecture.html');
       let html = readFileSync(page, 'utf8');
       html = swap(html, objectBytes.A, smaller);
       html = swap(html, storageBytesRead + 2 * tail, total);
