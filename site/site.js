@@ -211,7 +211,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     );
   }
   document.querySelectorAll('video').forEach(function (v) {
-    // the capture phase also hears a <track> child's error: only the video itself or its <source> means the film cannot play
+    // the capture phase also hears the error of a <track> child: only the video itself or its <source> means the film cannot play
     v.addEventListener(
       'error',
       function (e) {
@@ -220,7 +220,13 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       },
       true,
     );
-    if (v.error || v.networkState === 3) useGif(v);
+    // an error that fired before this script ran. A reload can report no source (3) for a moment before the source
+    // is chosen, so that state is judged again shortly rather than at once
+    if (v.error) useGif(v);
+    else if (v.networkState === 3)
+      window.setTimeout(function () {
+        if (v.error || v.networkState === 3) useGif(v);
+      }, 250);
   });
 
   // ---- the Home loop and the How it works film: muted, looping, started by script and only when motion is
@@ -275,7 +281,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       });
     arm();
   });
-  // Home has a sound toggle, shown only once the film is playing; its state follows the video's own muted flag
+  // Home has a sound toggle, shown only once the film is playing; its state follows the muted flag of the video
   document.querySelectorAll('[data-sound-toggle]').forEach(function (btn) {
     var v = document.getElementById(btn.getAttribute('data-sound-toggle'));
     if (!v) return;

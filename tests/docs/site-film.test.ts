@@ -208,6 +208,7 @@ interface Options {
   reduce?: boolean;
   saveData?: boolean;
   hidden?: boolean;
+  networkState?: number;
   playMode?: PlayMode;
   pages?: ('home' | 'how')[];
   clipboard?: { writeText: () => Promise<void> } | undefined;
@@ -228,7 +229,7 @@ type PartName =
   | 'status';
 
 /** The markup the script depends on, as a small tree: the Home link and its buttons, the How it works player. */
-function makePage(pages: ('home' | 'how')[], playMode: PlayMode) {
+function makePage(pages: ('home' | 'how')[], playMode: PlayMode, networkState: number) {
   const roots: El[] = [];
   const parts: Partial<Record<PartName, El>> = {};
   const toggle = (id: string): El =>
@@ -245,6 +246,7 @@ function makePage(pages: ('home' | 'how')[], playMode: PlayMode) {
       style: 'position: absolute',
     });
     video.playMode = playMode;
+    video.networkState = networkState;
     video.appendChild(
       new El('source', { src: 'assets/video/how-it-works.mp4', type: 'video/mp4' }),
     );
@@ -273,6 +275,7 @@ function makePage(pages: ('home' | 'how')[], playMode: PlayMode) {
       style: 'width: 100%',
     });
     video.playMode = playMode;
+    video.networkState = networkState;
     const track = new El('track', { kind: 'chapters' });
     video.appendChild(
       new El('source', { src: 'assets/video/how-it-works.mp4', type: 'video/mp4' }),
@@ -296,7 +299,11 @@ function makePage(pages: ('home' | 'how')[], playMode: PlayMode) {
 /** Everything a case needs: the page's parts, the clock, and the listeners the script registered. */
 function load(options: Options = {}) {
   requested = [];
-  const { roots, parts } = makePage(options.pages ?? ['home'], options.playMode ?? 'pending');
+  const { roots, parts } = makePage(
+    options.pages ?? ['home'],
+    options.playMode ?? 'pending',
+    options.networkState ?? 2,
+  );
   const docListeners: { type: string; fn: () => void }[] = [];
   const created: El[] = [];
   const document = {
@@ -436,6 +443,19 @@ describe('site.js against a fake page', () => {
   it('a play() that says the source cannot play requests the fallback at once', async () => {
     load({ playMode: 'NotSupportedError' });
     await flush();
+    expect(requested).toEqual([WEBP, GIF]);
+  });
+
+  it('a source state of none that settles within a moment is not a failure, and one that stays is', () => {
+    const settles = load({ networkState: 3 });
+    expect(requested).toEqual([]);
+    (settles.homeVideo as Video).networkState = 2;
+    settles.advance(250);
+    expect(requested).toEqual([]);
+    const stays = load({ networkState: 3 });
+    stays.advance(249);
+    expect(requested).toEqual([]);
+    stays.advance(1);
     expect(requested).toEqual([WEBP, GIF]);
   });
 
