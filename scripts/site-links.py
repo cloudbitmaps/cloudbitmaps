@@ -1,6 +1,6 @@
 """Every internal link and asset reference in site/ must resolve, and the crawler files must agree with reality.
 
-Three checks, from the same premise: a page nobody linked, a page nobody listed and a page with no preview image all fail silently.
+Four checks, from the same premise: a page nobody linked, a page nobody listed, a page with no preview image and a header that drifted from the others all fail silently.
 
 1. LINKS. Cross-links accumulate while pages are built one at a time, and a link to a page that does not exist
    yet is indistinguishable from a typo unless something enumerates them. This prints outstanding targets rather
@@ -22,6 +22,9 @@ Three checks, from the same premise: a page nobody linked, a page nobody listed 
    when spelled with `property`, as the Open Graph protocol defines them, accepts `name` or `property` for
    `twitter:*`, and requires `twitter:image:alt` explicitly so the alt text does not depend on X's fallback to
    `og:image:alt`.
+
+4. THE HEADER. Every page with the main navigation carries the same tabs in the same order, each resolving to the same
+   place from any depth, with `aria-current="page"` on this page's own tab at most once and never on the home page.
 """
 
 import re, sys, glob, os, struct
@@ -461,5 +464,60 @@ elif not pages:
     print('site-links: no pages found — the link-preview check is measuring nothing')
 else:
     print(f'site-links: all {len(pages)} page(s) carry a link preview whose PNG exists at its declared size.')
+
+# 4. THE HEADER. Every page that carries the main navigation carries the same one: the same tabs in the same order,
+# each resolving to the same place whatever the page's own depth (`../usage.html` from the Roaring page is `usage.html`),
+# with `aria-current="page"` on the tab whose target is the page itself, once at most, and never on the home page.
+NAV_RE = re.compile(r'<nav\s[^>]*class="site-nav"[^>]*>(.*?)</nav>', re.S)
+TAB_RE = re.compile(r'<a\s([^>]*)>(.*?)</a\s*>', re.S)
+
+
+def nav_tabs(page, html):
+    """The ordered (target, text, current) of a page's main navigation, or None when it has none."""
+    m = NAV_RE.search(html)
+    if m is None:
+        return None
+    tabs = []
+    for attrs, inner in TAB_RE.findall(m.group(1)):
+        href = re.search(r'href="([^"]*)"', attrs)
+        target = href.group(1) if href else ''
+        if not ABSOLUTE.match(target):
+            target = rel(resolve_ref(page, target))
+        text = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', inner)).strip()
+        tabs.append((target, text, 'aria-current="page"' in attrs))
+    return tabs
+
+
+nav_problems = []
+home = None
+navs = {}
+for page in pages:
+    tabs = nav_tabs(page, open(page, encoding='utf-8').read())
+    if tabs is not None:
+        navs[rel(page)] = tabs
+home = navs.get('index.html')
+if home is None:
+    nav_problems.append('index.html has no <nav class="site-nav">, so there is no header to compare the others with')
+else:
+    want = [(t[0], t[1]) for t in home]
+    for name, tabs in sorted(navs.items()):
+        if [(t[0], t[1]) for t in tabs] != want:
+            nav_problems.append(f'{name}: the header tabs differ from index.html\'s: {[(t[0], t[1]) for t in tabs]}')
+        current = [t[0] for t in tabs if t[2]]
+        if name == 'index.html':
+            if current:
+                nav_problems.append('index.html: the home page marks a tab aria-current="page"')
+        elif len(current) > 1:
+            nav_problems.append(f'{name}: {len(current)} tabs are aria-current="page", at most one may be')
+        elif current and current[0] != name:
+            nav_problems.append(f'{name}: aria-current="page" is on the tab for {current[0]}, not this page')
+
+if nav_problems:
+    failed = True
+    print(f'site-links: {len(nav_problems)} header problem(s)')
+    for p in nav_problems:
+        print(f'    {p}')
+else:
+    print(f'site-links: the header is the same on all {len(navs)} page(s) that carry it.')
 
 sys.exit(1 if failed else 0)

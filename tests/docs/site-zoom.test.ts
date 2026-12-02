@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -74,5 +74,62 @@ describe('site desktop scale', () => {
 
   it('refuses a size divided by the knob itself', () => {
     expect(zoomProblems(`${real}\n.x{font-size:calc(12px / var(--site-zoom))}`)).not.toEqual([]);
+  });
+});
+
+/** Every `.html` file under `site/`, as a path relative to it. */
+function pagesUnder(dir: string, base = dir): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'assets' ? [] : pagesUnder(full, base);
+    return entry.name.endsWith('.html') ? [full.slice(base.length + 1)] : [];
+  });
+}
+
+/**
+ * The viewport-relative lengths a page writes in its inline styles and `<style>` bodies that are not divided by
+ * the scale in effect. The pages are edited by hand, so this is the realistic way the rule gets broken: `3vw`
+ * would be 25% too wide on the desktop, where the scale is 0.75.
+ */
+function undividedViewportUnits(html: string): string[] {
+  const styled = [
+    ...[...html.matchAll(/\sstyle="([^"]*)"/g)].map((m) => m[1]!),
+    ...[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]!),
+  ];
+  const bad: string[] = [];
+  for (const value of styled) {
+    for (const m of value.matchAll(
+      /\b\d+(?:\.\d+)?(?:vw|vh|vmin|vmax)\b(?!\s*\/\s*var\(--zoom-applied\))/g,
+    )) {
+      bad.push(m[0]);
+    }
+  }
+  return bad;
+}
+
+describe('site pages divide viewport units by the desktop scale', () => {
+  const pages = pagesUnder(resolve(ROOT, 'site'));
+
+  it('finds the pages', () => {
+    expect(pages).toContain('index.html');
+    expect(pages).toContain('flavors/roaring.html');
+  });
+
+  it.each(pages)('%s has no undivided vw, vh, vmin or vmax', (page) => {
+    expect(undividedViewportUnits(readFileSync(resolve(ROOT, 'site', page), 'utf8'))).toEqual([]);
+  });
+
+  it('refuses an undivided unit planted in an inline style and in a style body', () => {
+    const real = readFileSync(resolve(ROOT, 'site/index.html'), 'utf8');
+    const inline = real.replace('<body', '<body style="width: 3vw"');
+    expect(inline).not.toBe(real);
+    expect(undividedViewportUnits(inline)).toEqual(['3vw']);
+    expect(undividedViewportUnits('<style>.a { height: 40.5vh }</style>')).toEqual(['40.5vh']);
+  });
+
+  it('accepts a unit divided by the scale in effect', () => {
+    expect(
+      undividedViewportUnits('<p style="font-size: calc(2.1vw / var(--zoom-applied))">x</p>'),
+    ).toEqual([]);
   });
 });
