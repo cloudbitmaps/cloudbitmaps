@@ -36,3 +36,8 @@ packages:
 # After adding the entry, run `pnpm up -r some-package`. Without `-r` only the root project is updated, and a pinned
 # `@version` is not taken for an indirect dependency.
 minimumReleaseAge: 10080
+
+# Security fix taken by hand (cross-spawn, command injection on Windows). Remove once 7.1.2 is 7 days old, after
+# 2026-12-06T03:57Z.
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.2
