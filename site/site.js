@@ -103,13 +103,22 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     saveData = !!(window.navigator.connection && window.navigator.connection.saveData);
   } catch (e) {}
 
-  // ---- when a film cannot play (a host or browser that will not stream it), its silent GIF takes its place; a reader
-  // who prefers reduced motion or has Save-Data keeps the poster and never causes the GIF to be requested
+  // ---- when a film cannot play (a host or browser that will not stream it), its silent animation takes its place:
+  // an animated WebP, with the GIF behind it for a browser that cannot show one. A reader who prefers reduced
+  // motion or has Save-Data keeps the poster and never causes either file to be requested.
   var FILM_GIF = 'assets/video/how-it-works.gif';
+  var FILM_WEBP = 'assets/video/how-it-works.webp';
   function useGif(v) {
     if (reduce || saveData || v.getAttribute('data-gif')) return;
     v.setAttribute('data-gif', 'loading');
+    var pic = document.createElement('picture');
+    var alt = document.createElement('source');
+    alt.type = 'image/webp';
+    alt.srcset = FILM_WEBP;
+    pic.style.display = 'contents';
+    pic.appendChild(alt);
     var img = document.createElement('img');
+    pic.appendChild(img);
     img.decoding = 'async';
     img.setAttribute('style', v.getAttribute('style') || '');
     img.alt = v.hasAttribute('data-autoplay')
@@ -117,8 +126,8 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       : 'How CloudBitmaps works, the film without sound';
     img.onload = function () {
       v.setAttribute('data-gif', 'done');
-      if (v.parentNode) v.parentNode.replaceChild(img, v);
-      var bar = img.parentNode && img.parentNode.querySelector('[data-video-progress]');
+      if (v.parentNode) v.parentNode.replaceChild(pic, v);
+      var bar = pic.parentNode && pic.parentNode.querySelector('[data-video-progress]');
       if (bar) {
         bar.style.width = '';
         bar.style.animation = '';
