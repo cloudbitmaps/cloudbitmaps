@@ -174,6 +174,7 @@ export const PORT_KEYS: readonly string[] = [
   'generation',
   'chunkKey',
   'wrappedDeks',
+  'sealVersion',
   'keyId',
   'retention',
   'residency',

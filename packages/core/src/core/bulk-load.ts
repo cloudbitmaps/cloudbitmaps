@@ -9,7 +9,7 @@ import { YIELD_EVERY_IDS, yieldEvery } from './cooperative';
 import type { Clock, Entropy } from './determinism';
 import { incarnationField } from './token';
 import { MAX_REMAINDER, isBadIdError, splitId } from './bit-route';
-import { keyContextOf, sameKeys } from './crypto';
+import { keyContextOf, refuseUnsealedRow, sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import type {
   GenerationMetadata,
@@ -544,6 +544,7 @@ async function keyForWrite(
   if (existing?.wrappedDeks !== undefined && existing.wrappedDeks.length > 0) {
     // Reuse the segment's DEK: the one the caller already asked for when the row still carries its wrappings,
     // otherwise a fresh unwrap of what the row carries now.
+    refuseUnsealedRow(key, existing);
     const early = ahead.unwrapped;
     const aead =
       early !== undefined && sameKeys(early.wrapped, existing.wrappedDeks)

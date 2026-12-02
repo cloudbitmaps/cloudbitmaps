@@ -130,7 +130,7 @@ import { DEFAULT_MAX_BITMAP_BYTES } from './crbm/format';
 import { footerCrcOf } from './crbm/fingerprint';
 import type { CrbmReader } from './crbm/reader';
 import { mapWithConcurrency } from './concurrency';
-import { keyContextOf } from './crypto';
+import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore } from './crypto';
 import {
   IntegrityError,
@@ -2050,6 +2050,7 @@ async function resolveDek(
           `(encryption.keystore on the store)`,
       );
     }
+    refuseUnsealedRow(ref, record, true);
     return await deps.keystore.openDek(record.wrappedDeks, keyContextOf(ref));
   }
   // A row with no pointer holds no key because it holds no data yet, so it is not a cleartext segment.

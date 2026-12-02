@@ -561,6 +561,14 @@ export interface RegistryRecord extends SegmentRef {
    */
   readonly wrappedDeks?: readonly WrappedDek[];
   /**
+   * The marker of an encrypted row written by a build that binds each wrapped key to its store, namespace and segment:
+   * the integer `1`. Set once, by the write that mints the wrappings, and carried unchanged by every later write; no
+   * write adds it to a row that lacks it. A row with wrappings and no `sealVersion` was written by an earlier release,
+   * and a build that unwraps or opens through it refuses with `UnsupportedError` naming the steps to export and reload.
+   * An older build refuses a row that carries it, as a field its schema does not declare.
+   */
+  readonly sealVersion?: number;
+  /**
    * Optional **external** key reference (reserved) — e.g. a KMS key ARN for a future KMS keystore adapter that
    * keeps wrapped material in the KMS rather than in-band {@link wrappedDeks}. Unused by the in-process BYOK
    * keystore. Clearable on crypto-shred.
@@ -645,6 +653,8 @@ export interface NewRegistryRecord {
   readonly currentGen: number | null;
   /** The segment's wrapped data keys, which make it an encrypted segment. Absent for a cleartext one. */
   readonly wrappedDeks?: readonly WrappedDek[];
+  /** `1` when `wrappedDeks` are freshly minted wrappings; see {@link RegistryRecord.sealVersion}. Absent for a cleartext row. */
+  readonly sealVersion?: number;
   /** An external key reference. Reserved: the in-process keystore does not use it. */
   readonly keyId?: string;
   /** Defaults to `'active'`. */
@@ -678,6 +688,7 @@ export type RegistryPatch = Partial<
     RegistryRecord,
     | 'currentGen'
     | 'wrappedDeks'
+    | 'sealVersion'
     | 'keyId'
     | 'status'
     | 'retention'

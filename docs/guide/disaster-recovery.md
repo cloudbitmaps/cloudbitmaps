@@ -766,11 +766,11 @@ list, a `token` in any form but the library's, or a `pointerId` that is not one 
 lowercase hex digits of incarnation id, a decimal counter and a write part (16 lowercase hex digits), `.`-separated; a
 `pointerId` has the same form, the token's incarnation and a counter no higher than the token's. Each is an
 `IntegrityError`, and its message names the row's key, except for a row over the 1 MiB size cap and a malformed
-`wrappedDeks` list. Rows are stamped `schemaVersion` 5, and the registry reads rows stamped 5 only. A row with another
+`wrappedDeks` list. Rows are stamped `schemaVersion` 5 or 6 (the lowest that holds the row), and the registry reads rows stamped 5 and 6. A row with another
 `schemaVersion` is refused with `UnsupportedError` naming its key: a higher one was written by a newer release, and the
 fix is to upgrade the process reading it, not to touch the row; one stamped 1 to 4 cannot be read, deleted or dropped
 by the library, and the fix is to move the bucket's segments to a new prefix by the steps in the [CHANGELOG](../../CHANGELOG.md)'s Breaking entry for registry schema 5, then delete the old one. A process that
-reads an older schema refuses a schema-5 row the same way.
+reads an older schema refuses a row of a later one the same way, as it refuses `sealVersion` in a row stamped 5.
 
 One refused row costs far more than its own segment:
 

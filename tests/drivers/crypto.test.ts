@@ -260,7 +260,7 @@ describe('InProcessKeystore refuses what it does not take', () => {
     const make = (): InProcessKeystore => build({ keys, activeKeyId: 'a', recoveryKeyID: 'rec' });
     expect(make).toThrow(ValidationError);
     expect(make).toThrow(
-      'InProcessKeystore does not take `recoveryKeyID`. It takes `keys`, `activeKeyId`, `recoveryKeyId`.',
+      'InProcessKeystore does not take `recoveryKeyID`. It takes `keys`, `activeKeyId`, `recoveryKeyId`, `storeId`.',
     );
   });
 
@@ -282,6 +282,8 @@ describe('InProcessKeystore refuses what it does not take', () => {
       { keys, activeKeyId: 'a', recoveryKeyId: 1 },
       /`recoveryKeyId` must be a string/,
     ],
+    ['a numeric storeId', { keys, activeKeyId: 'a', storeId: 1 }, /`storeId` must be a string/],
+    ['a null storeId', { keys, activeKeyId: 'a', storeId: null }, /`storeId` must be a string/],
     [
       'a null recoveryKeyId',
       { keys, activeKeyId: 'a', recoveryKeyId: null },
@@ -299,8 +301,8 @@ describe('InProcessKeystore refuses what it does not take', () => {
     expect((thrown as Error).message).toMatch(message);
   });
 
-  it('still takes the three documented options, and wraps under both KEKs', async () => {
-    const ks = build({ keys, activeKeyId: 'a', recoveryKeyId: 'rec' });
+  it('still takes the four documented options, and wraps under both KEKs', async () => {
+    const ks = build({ keys, activeKeyId: 'a', recoveryKeyId: 'rec', storeId: 'shop' });
     expect((await ks.createDek(SEG)).wrapped.map((w) => w.keyId)).toEqual(['a', 'rec']);
     expect(() => build({ keys, activeKeyId: 'a', recoveryKeyId: undefined })).not.toThrow();
   });

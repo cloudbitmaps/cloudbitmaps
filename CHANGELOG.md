@@ -19,6 +19,25 @@ so, and so do the module headers in the code.
   `CrbmCrypto` is now plain data, `{ aead, ref, generation }`, and the `aadFor` export of `@cloudbitmaps/core` is removed: a caller that reads an encrypted archive passes the key's `Aead`, the segment and the generation, and never builds associated data.
   `SealMismatchError`, exported with the `.crbm` reader from `@cloudbitmaps/core`'s main entry, is a subclass of `IntegrityError` with `reason: 'index-tag'`, raised when an encrypted object's index does not open under the key and the segment and generation it is read as. It is an `IntegrityError` to every check: `instanceof IntegrityError` holds, its `name` is `'IntegrityError'` and `errorKind` returns `'IntegrityError'`, so code that classifies errors sees no change; its message now begins `.crbm generation <n> index: `. A chunk or the metadata that fails after the index opened stays a plain `IntegrityError`. An erasure deletes an object it cannot search only on `SealMismatchError`, as it did on an index that failed to open before; a damaged index checksum or a torn object still makes it throw.
 
+- **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
+  earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
+  `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and
+  neither does a segment copied, objects and row, into a store with another store id and the same key-encryption key. A wrong store id, namespace or segment, a different key and a tampered wrapping are one
+  `IntegrityError` that lists these causes and names none. The blob layout is unchanged and no object byte changes. The default store id gives no separation between stores, so a deployment that shares a
+  key-encryption key across stores must set one; it is a name for the store, never a bucket name, and it is kept with the key-encryption keys, because losing it leaves every segment unreadable. A custom
+  keystore may still ignore the context (it is advice to it), and gives up the binding. The registry row gains `sealVersion`, the integer `1`, set only by the write that mints a segment's data key and carried
+  unchanged by every later write (a registry refuses a patch that adds it to a row that lacks it, one that changes it, and one that replaces the wrapped keys of a row); a row that carries it is stamped
+  `schemaVersion` 6 and any other stays 5, and an older build refuses a row that carries it. A row with wrapped keys and no `sealVersion` is an encrypted row an earlier release wrote: this build refuses it with
+  `UnsupportedError`, naming the segment and these steps, wherever a key is unwrapped or an encrypted object is opened (a read, a load, a bulk load, a rollback, a consistency check of summaries and an erasure of one
+  id), before the keystore is asked. It still crypto-shreds (`destroySegment`), drops, sweeps by retention and purges a tombstone, none of which unwraps a key.
+  What an operator with encrypted segments does:
+  1. With the release that wrote the data, export each encrypted segment (`store.exportSegments`) with the same keystore and key-encryption keys, and keep each row's retention and residency and each
+     generation's metadata. **The export writes encrypted segments in the clear**: put the files on an encrypted volume, keep them short-lived and delete them afterwards.
+  2. With this release, on a new prefix, load each file with the same keystore: new data keys are minted, bound to the namespace, segment and store id.
+  3. Restore retention and residency, move traffic, then retire the old prefix by crypto-shred (`destroySegment`, which works on an old row in this build) and not only by deleting its objects.
+  The key-encryption keys carry over unchanged. Cleartext segments need nothing. **Until a segment is moved, an erasure of one id from it (`eraseId`, `eraseSubject`) is refused**: the options are the release that
+  wrote it, or a shred of the whole segment. A custom keystore adds nothing for the wrap, and one that caches unwrapped keys by wrapped blob keys its cache on the context.
+
 - **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** No stored byte changes: every object and golden file written before still reads, and
   the writer stamps what it stamped (minor 0). What changes is what a reader does with bytes it did not write.
   A `versionMinor` above the highest this build reads (1.0) is an `UnsupportedError`:
@@ -30,8 +49,8 @@ so, and so do the module headers in the code.
   before the reserved-byte and geometry checks and before any decryption, so a newer object that also sets a reserved byte
   reports "upgrade", where it used to report a damaged footer. The footer-only reads (a pin's, a rollback's and an
   erasure's check of an object's footer) run the same gate. A registry row stamped with a schema newer than the build reads is still an
-  `UnsupportedError`, now with the upgrade request in its text; the row reader is a table of schemas, with one entry,
-  schema 5. `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
+  `UnsupportedError`, now with the upgrade request in its text; the row reader is a table of schemas (schemas 5 and 6
+  with the entry above). `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
   `v1.0-unknown-section.crbm`, an object whose extension block holds a section type no reader knows, which is skipped.
   An object that a tool or test stamped with a minor above 0 no longer opens.
   What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0
