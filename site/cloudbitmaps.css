@@ -134,6 +134,32 @@
 :root {
   --site-zoom: 0.75; /* desktop scale: one knob */
   --zoom-applied: 1; /* the scale in effect: --site-zoom on desktop, 1 elsewhere */
+  --vw: calc(1vw / var(--zoom-applied)); /* one window vw, whatever the zoom */
+
+  /* The type scale: every size on a page is one of these, written at the size it should have on a touch screen.
+     The three that end in a max() are the small roles: they keep their touch size and render no smaller than
+     11 px on a mouse, where the page scale would otherwise shrink them. */
+  --t-display: clamp(42px, calc(22.6px + 4.35 * var(--vw)), 82px); /* the home page's headline */
+  --t-h1: clamp(36px, calc(28px + 2.2 * var(--vw)), 60px); /* every other page headline */
+  --t-h2: clamp(28px, calc(22px + 1.9 * var(--vw)), 44px); /* section headings */
+  --t-h3: clamp(20px, calc(17.5px + 0.65 * var(--vw)), 24px); /* sub-headings */
+  --t-stat: clamp(26px, calc(20px + 1.2 * var(--vw)), 34px); /* figures set large */
+  --t-card: 18px; /* card and step titles */
+  --t-lead: clamp(17px, calc(15.5px + 0.4 * var(--vw)), 19px); /* the paragraph under a heading */
+  --t-body: 17px; /* running text */
+  --t-small: 15px; /* card text, table cells, notes */
+  --t-ui: max(14px, calc(11.25px / var(--zoom-applied))); /* navigation, buttons, chips, tabs */
+  --t-code: max(14px, calc(11.25px / var(--zoom-applied))); /* code blocks and inline code */
+  --t-cap: max(13px, calc(11px / var(--zoom-applied))); /* captions, table heads, labels, tags */
+  --lh-tight: 1.05;
+  --lh-head: 1.15;
+  --lh-text: 1.55;
+
+  /* Space: the side gutter and the three section bands. */
+  --gutter: clamp(20px, calc(12px + 1.6 * var(--vw)), 28px);
+  --sp-band: clamp(56px, calc(30px + 6.2 * var(--vw)), 96px);
+  --sp-band-md: clamp(48px, calc(32px + 4 * var(--vw)), 72px);
+  --sp-band-sm: clamp(40px, calc(28px + 2.8 * var(--vw)), 56px);
 }
 /* Desktop scale: the whole site renders at --site-zoom of its CSS size on every device with a mouse or trackpad, at any
    window width, so narrowing a desktop window never makes the type larger. Phones and tablets, touch screens in
@@ -152,6 +178,19 @@ html {
 }
 body {
   margin: 0;
+  font-family: Manrope, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-size: var(--t-body);
+  line-height: var(--lh-text);
+}
+h1,
+h2 {
+  line-height: var(--lh-tight);
+}
+h3,
+h4 {
+  line-height: var(--lh-head);
 }
 a {
   color: var(--link);
@@ -252,7 +291,7 @@ button {
   padding: 6px 10px;
   border-radius: 8px;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--t-ui);
 }
 .k-side a:hover {
   background: var(--panel);
@@ -287,7 +326,7 @@ button {
   flex-wrap: wrap;
   gap: 8px 22px;
   margin-left: auto;
-  font-size: 15px;
+  font-size: var(--t-ui);
   font-weight: 500;
 }
 .nav-tab {
@@ -314,7 +353,6 @@ button {
     margin-left: 0;
     justify-content: space-between;
     gap: 8px;
-    font-size: 14px;
   }
   .theme-btn {
     margin-left: auto;
@@ -343,7 +381,7 @@ button {
   border-radius: 10px;
   padding: 0 14px;
   font-family: 'Geist Mono', ui-monospace, monospace;
-  font-size: 13px;
+  font-size: var(--t-cap);
   font-weight: 600;
   background: transparent;
   color: var(--text);
@@ -361,14 +399,14 @@ button {
   background: transparent;
   color: #c2cad6;
   font-family: Manrope, system-ui, sans-serif;
-  font-size: calc(12px / var(--zoom-applied));
+  font-size: var(--t-cap);
   font-weight: 700;
 }
 .copy-btn:hover {
   color: #ffffff;
   border-color: #4a596c;
 }
-/* The design in plain words follows the page's 1200 px column and its 28 px gutters at every width: the container
+/* The design in plain words follows the page's 1200 px column and its side gutters at every width: the container
    picks the desktop or the phone drawing by the layout width (a mouse scales the page, so the window is not the
    measure), and site.js scales the drawing so its content fills the column. */
 #hw-design {
@@ -379,7 +417,7 @@ button {
   display: block;
 }
 .hw-frame {
-  width: min(1200px, calc(100% - 56px));
+  width: min(1200px, calc(100% - 2 * var(--gutter)));
   margin: 0 auto;
   overflow: clip;
 }
@@ -406,10 +444,10 @@ button {
   padding: 0 24px;
   font-family: Manrope, system-ui, sans-serif;
   color: var(--ink);
-  font-size: 18px;
+  font-size: var(--t-lead);
 }
 .moved-h {
-  font-size: 36px;
+  font-size: var(--t-h1);
   line-height: 1.1;
   letter-spacing: -0.02em;
   margin: 0 0 12px;
