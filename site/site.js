@@ -98,7 +98,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
   try {
     reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   } catch (e) {}
-  var saveData = false; // a reader on a metered connection gets the poster; the film with controls is on How it works
+  var saveData = false; // a reader on a metered connection keeps the poster, on Home and on How it works
   try {
     saveData = !!(window.navigator.connection && window.navigator.connection.saveData);
   } catch (e) {}
@@ -121,9 +121,10 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     pic.appendChild(img);
     img.decoding = 'async';
     img.setAttribute('style', v.getAttribute('style') || '');
-    img.alt = v.hasAttribute('data-autoplay')
-      ? ''
-      : 'How CloudBitmaps works, the film without sound';
+    img.alt =
+      v.getAttribute('aria-hidden') === 'true'
+        ? ''
+        : 'How CloudBitmaps works, the film without sound';
     img.onload = function () {
       v.setAttribute('data-gif', 'done');
       if (v.parentNode) v.parentNode.replaceChild(pic, v);
@@ -152,7 +153,8 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     if (v.error || v.networkState === 3) useGif(v);
   });
 
-  // ---- the homepage video: muted, looping, playing only when motion is welcome; a sound toggle beside it
+  // ---- the Home loop and the How it works film: muted, looping, playing only when motion is welcome; Home has a
+  // sound toggle beside it, the film keeps its own controls
   document.querySelectorAll('video[data-autoplay]').forEach(function (v) {
     var bar = v.parentNode.querySelector('[data-video-progress]');
     if (!reduce && !saveData) {
