@@ -552,7 +552,12 @@ function siteMemory(rel) {
   const j = html.indexOf('</section>', i);
   if (i === -1 || j === -1) throw new Error(`no #b-memory section in ${rel}`);
   const sec = html.slice(i, j);
-  const text = (h) => h.replace(/<[^>]+>/g, '').trim();
+  // A cell's text is its text nodes joined: what sits between a `>` and the next `<`, so no tag is stripped by pattern.
+  const text = (h) =>
+    [...`>${h}<`.matchAll(/>([^<>]*)</g)]
+      .map((m) => m[1])
+      .join('')
+      .trim();
   const rows = [...sec.matchAll(/<tr[^>]*>((?:(?!<\/tr>)[\s\S])*?)<\/tr>/g)]
     .map((m) => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => text(c[1])))
     .filter((cells) => /^\d/.test(cells[0] ?? ''));
