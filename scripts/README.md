@@ -125,7 +125,7 @@ DevTools Protocol like `site-screenshots.mjs`. In CI it runs on one Node leg, af
 **Contexts.** Touch has page zoom 1 and a coarse pointer (a phone or tablet, landscape included): widths 320, 360, 375,
 390, 393, 414, 430, 480, 600, 768, 834, 1024, 1180 and 1366, dark, plus light at 390, 768 and 1180. Mouse has page zoom 0.75
 and a fine pointer: windows 390, 700, 1024, 1280, 1440 and 1920, dark, plus light at 1024 and 1440. A narrow mouse window
-is checked because it gets the phone layouts at the smaller zoom. Reduced motion is on, so the worked-example stepper holds
+is checked because it gets the phone layouts at the smaller zoom. Chrome starts with a fine, hovering pointer as its default, because a headless Chrome on a machine with no input device (a CI runner) reports no pointer at all and the mouse contexts would be checked at the wrong zoom; touch emulation replaces it in the touch contexts, and `SITE_LAYOUT_POINTER` (Blink's pointer settings) overrides it, which is how the environment proof was shown to fail on a Chrome with no pointer. Reduced motion is on, so the worked-example stepper holds
 on its last step and every run measures the same page (the other steps are not measured). A finding's width class is the
 layout width: under 600 `phone`, 600 to 1099 `tablet`, 1100 and up `wide`.
 

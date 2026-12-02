@@ -622,6 +622,9 @@ async function launchChrome() {
       '--no-default-browser-check',
       '--disable-extensions',
       '--disable-background-networking',
+      // A headless Chrome with no input device reports no pointer at all (as the CI runner's does). The mouse contexts
+      // are meant to see a fine pointer that can hover; the touch contexts' emulation overrides this for them.
+      `--blink-settings=${process.env.SITE_LAYOUT_POINTER ?? 'primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'}`,
       // The runner's sandbox profile can refuse Chrome's own; the pages are this repo's own files.
       ...(process.env.CI ? ['--no-sandbox'] : []),
       'about:blank',
