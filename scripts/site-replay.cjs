@@ -172,8 +172,8 @@ function checkPage() {
     problems.push('architecture.html has no <section id="hw-example"> (the stepper)');
   if (recordEnd === -1) {
     problems.push(
-      `architecture.html has no replay record: the items from "${REPLAY_FIRST.replace(/<[^>]+>/g, '')}" ` +
-        `through "${REPLAY_LAST.replace(/<[^>]+>/g, '')}"`,
+      'architecture.html has no replay record: the items from the one headed "100 of 2,000 keys" ' +
+        'through the one headed "What this does not prove"',
     );
   }
   if (problems.length) return problems;
