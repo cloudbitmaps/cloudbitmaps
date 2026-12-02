@@ -469,7 +469,7 @@
                       intersectInto
                     </td>
                     <td style="padding: 13px 16px; color: var(--text)">
-                      Saves the result as a new version of dest. An empty result is refused, so a
+                      Saves the result as a new version of dest. An empty result over a non-empty dest is refused, so a
                       mistyped list can&#8217;t wipe it.
                     </td>
                   </tr>
@@ -1851,7 +1851,7 @@
                     color: #8b95a4;
                   "
                 >
-                  <span style="color: #e8edf5">quickstart.ts</span><span>no setup</span>
+                  <span style="color: #e8edf5">quickstart.mjs</span><span>no setup</span>
                 </figcaption>
                 <pre
                   tabindex="0"
@@ -2264,7 +2264,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     The container choice needs nothing from you, and neither do the memory drivers.
                     This runs as written.
                   </p>
-                  <p class="rec-sub">quickstart.tsNo setup</p>
+                  <p class="rec-sub">quickstart.mjsNo setup</p>
                   <pre tabindex="0" class="rec-code"><code>
 import { CloudRoaring, MemoryStorage }
   from '@cloudbitmaps/roaring';
