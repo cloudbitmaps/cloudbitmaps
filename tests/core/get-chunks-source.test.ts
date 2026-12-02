@@ -103,10 +103,12 @@ class CountingStorage extends MemoryStorageDriver {
 class WatchingKeystore extends InProcessKeystore {
   readonly plains = new Watched(true);
   override async openDek(wrapped: Parameters<InProcessKeystore['openDek']>[0]): Promise<Aead> {
-    const aead = await super.openDek(wrapped);
+    const aead = await super.openDek(wrapped, REF);
     return {
       seal: (plain, aad) => aead.seal(plain, aad),
       open: (sealed, aad) => this.plains.track(aead.open(sealed, aad)),
+      derive: (info) => aead.derive(info),
+      newWriteId: () => aead.newWriteId(),
     };
   }
 }

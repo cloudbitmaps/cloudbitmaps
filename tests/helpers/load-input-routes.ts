@@ -64,6 +64,7 @@ export const ROUTED: readonly string[] = [
   'tests/core/erase-sealed-does-not-stop-scan.test.ts',
   'tests/core/erase-sealed-only-order.test.ts',
   'tests/core/erase-foreign-sealed.test.ts',
+  'tests/core/key-context.test.ts',
   'tests/core/load-refusal-cleanup.test.ts',
   'tests/core/load-reclaim-identical-bytes.test.ts',
   'tests/core/load-refusal-below-pointer.test.ts',

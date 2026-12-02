@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { aadFor } from '@/core/crypto';
 import type { IKeystore } from '@/core/crypto';
 import { openGenerationReader } from '@/core/crbm-open';
 import { IntegrityError, KeyUnavailableError, NotFoundError, TransientError } from '@/core/errors';
@@ -54,7 +53,9 @@ async function twoGenerations(w: World): Promise<void> {
 async function describedBy(w: World): Promise<unknown> {
   const row = (await w.registry.get(SEG))!;
   const aead =
-    row.wrappedDeks === undefined ? undefined : await w.load.keystore!.openDek(row.wrappedDeks);
+    row.wrappedDeks === undefined
+      ? undefined
+      : await w.load.keystore!.openDek(row.wrappedDeks, SEG);
   return usableSummary(SEG, row, aead);
 }
 
@@ -163,7 +164,7 @@ describe('a rollback of an encrypted segment', () => {
     const row = (await w.registry.get(SEG))!;
     expect(row.currentGen).toBe(0);
     expect(Object.keys(row.summary!).sort()).toEqual(['generation', 'sealed']);
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
     expect(openSummary(aead, SEG, row.summary as never)).toEqual({
       cardinality: 3,
       fingerprint: expect.stringMatching(FINGERPRINT),
@@ -175,7 +176,8 @@ describe('a rollback of an encrypted segment', () => {
       { ...SEG, generation: 0 },
       {
         aead,
-        aadFor: (scope) => aadFor(SEG, 0, scope),
+        ref: SEG,
+        generation: 0,
       },
     );
     expect(reader.metadata).toEqual(A);
@@ -221,9 +223,9 @@ describe('a rollback of an encrypted segment', () => {
     for (const stranger of strangers) {
       const w = world(key());
       await twoGenerations(w);
-      await expect(stranger.openDek((await w.registry.get(SEG))!.wrappedDeks!)).rejects.toSatisfy(
-        (e) => e instanceof KeyUnavailableError || e instanceof IntegrityError,
-      );
+      await expect(
+        stranger.openDek((await w.registry.get(SEG))!.wrappedDeks!, SEG),
+      ).rejects.toSatisfy((e) => e instanceof KeyUnavailableError || e instanceof IntegrityError);
       await rollbackSegment(SEG, 0, { ...w.deps, keystore: stranger });
       const row = (await w.registry.get(SEG))!;
       expect(row.currentGen).toBe(0);
@@ -329,7 +331,7 @@ describe('the undo of a rollback whose target was collected while the pointer mo
     expect(row.currentGen).toBe(1);
     expect(row.summary).toEqual(before.summary);
     expect(
-      openSummary(await keystore.openDek(row.wrappedDeks!), SEG, row.summary as never),
+      openSummary(await keystore.openDek(row.wrappedDeks!, SEG), SEG, row.summary as never),
     ).toEqual({
       cardinality: 1,
       fingerprint: expect.stringMatching(FINGERPRINT),
@@ -417,7 +419,7 @@ describe('the store passes its keystore to a rollback', () => {
     const row = (await backend.registry.get(SEG))!;
     expect(row.currentGen).toBe(0);
     expect(
-      openSummary(await keystore.openDek(row.wrappedDeks!), SEG, row.summary as never),
+      openSummary(await keystore.openDek(row.wrappedDeks!, SEG), SEG, row.summary as never),
     ).toEqual({
       cardinality: 3,
       fingerprint: expect.stringMatching(FINGERPRINT),
@@ -459,10 +461,10 @@ describe('a rollback on a store that holds a keystore', () => {
     const keystore = key();
     let opened = 0;
     const spy: IKeystore = {
-      createDek: () => keystore.createDek(),
+      createDek: () => keystore.createDek(SEG),
       openDek: (wrapped) => {
         opened += 1;
-        return keystore.openDek(wrapped);
+        return keystore.openDek(wrapped, SEG);
       },
     };
     await rollbackSegment(SEG, 0, { ...w.deps, keystore: spy });
@@ -491,7 +493,7 @@ describe('a rollback on a store that holds a keystore', () => {
       const w = world(real);
       await twoGenerations(w);
       const unreachable: IKeystore = {
-        createDek: () => real.createDek(),
+        createDek: () => real.createDek(SEG),
         openDek: () => Promise.reject(failure),
       };
       const calls: Record<string, number> = {};

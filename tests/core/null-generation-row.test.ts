@@ -236,7 +236,7 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       // DEK here would leave the generation undecryptable.
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world(keystore);
-      const minted = await keystore.createDek();
+      const minted = await keystore.createDek(SEG);
       await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
 
       await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3], {
@@ -256,7 +256,7 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       // first-publish path here and skip the check entirely.
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world(); // …and this world has no keystore wired
-      const minted = await keystore.createDek();
+      const minted = await keystore.createDek(SEG);
       await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
 
       await expect(
@@ -276,7 +276,7 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       // the two must not disagree.
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world();
-      const minted = await keystore.createDek();
+      const minted = await keystore.createDek(SEG);
       await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
       await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3]); // object only, unpublished
 

@@ -39,7 +39,7 @@ function world(options: { encrypted?: boolean } = {}) {
       return async (wrapped: Parameters<IKeystore['openDek']>[0]) => {
         opens.n += 1;
         if (opens.fail !== undefined) throw opens.fail;
-        return real.openDek(wrapped);
+        return real.openDek(wrapped, SEG);
       };
     },
   });
@@ -300,7 +300,7 @@ describe('checkConsistency with summaries', () => {
     expect(moved.summariesUnchecked).toBe(1);
     // A good summary, and a keystore that cannot open the segment's key.
     const again = (await w.registry.get(SEG))!;
-    const aead = await w.real.openDek(again.wrappedDeks!);
+    const aead = await w.real.openDek(again.wrappedDeks!, SEG);
     const { fingerprint, tailBytes } = openSummary(aead, SEG, good);
     await w.registry.compareAndSwap(SEG, again.token, {
       summary: sealSummary(aead, SEG, 1, 4, fingerprint, tailBytes),

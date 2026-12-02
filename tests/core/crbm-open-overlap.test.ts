@@ -118,10 +118,10 @@ function storeOn(w: World, keystore: IKeystore, storage: IStorageDriver = logged
 function loggedKeystore(w: World, until?: Promise<void>): IKeystore {
   return {
     ...bindAll(w.keystore),
-    openDek: async (wrapped) => {
+    openDek: async (wrapped, ctx) => {
       w.log.push('keystore.openDek');
       await until;
-      return w.keystore.openDek(wrapped);
+      return w.keystore.openDek(wrapped, ctx);
     },
   } as IKeystore;
 }
@@ -378,10 +378,10 @@ describe('which opens send an early tail read, and of what size', () => {
     const fault = new KeyUnavailableError('key revoked');
     const keystore: IKeystore = {
       ...bindAll(w.keystore),
-      openDek: async (wrapped) => {
+      openDek: async (wrapped, ctx) => {
         w.log.push('keystore.openDek');
         if (keys++ > 0) throw fault;
-        return w.keystore.openDek(wrapped);
+        return w.keystore.openDek(wrapped, ctx);
       },
     } as IKeystore;
     const unhandled = await unhandledDuring(async () => {

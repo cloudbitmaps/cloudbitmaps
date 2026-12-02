@@ -29,8 +29,8 @@ import {
   rollbackKnown,
   usableKnownGens,
 } from './known-generations';
-import { aadFor } from './crypto';
 import { generationsOf } from './generation-list';
+import { keyContextOf } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore } from './crypto';
 import {
   IntegrityError,
@@ -149,7 +149,7 @@ async function currentDescription(
     deps.keystore !== undefined
   ) {
     try {
-      aead = await deps.keystore.openDek(record.wrappedDeks);
+      aead = await deps.keystore.openDek(record.wrappedDeks, keyContextOf(ref));
     } catch {
       return undefined;
     }
@@ -348,7 +348,7 @@ export async function rollbackSegment(
     );
   }
   const crypto: CrbmCrypto | undefined =
-    aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(ref, toGeneration, scope) };
+    aead === undefined ? undefined : { aead, ref, generation: toGeneration };
   const reader = await openRollbackTargetFrom(footer, targetKey, crypto);
   if (footer.encrypted !== keyed) {
     throw new IntegrityError(
@@ -536,7 +536,7 @@ async function rollbackKey(
   let missing = 'the store has no keystore';
   if (keystore !== undefined) {
     try {
-      return await keystore.openDek(record.wrappedDeks!);
+      return await keystore.openDek(record.wrappedDeks!, keyContextOf(ref));
     } catch (err) {
       if (keyServiceUnanswered(err)) {
         if (mustOpen === undefined) return undefined;

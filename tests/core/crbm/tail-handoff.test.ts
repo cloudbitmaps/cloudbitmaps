@@ -9,7 +9,6 @@ import type { BlobReader } from '@/core/blob';
 import { openCrbmReaderKeeping } from '@/core/crbm/reader';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { AEAD_NONCE_BYTES, AEAD_TAG_BYTES, PAYLOAD_START } from '@/core/crbm/format';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import { IntegrityError } from '@/core/errors';
@@ -23,7 +22,8 @@ const PAYLOADS = new Map(KEYS.map((k) => [k, new Uint8Array(randomBytes(SIZE))])
 const dek = new Uint8Array(randomBytes(32));
 const cryptoFor = (): CrbmCrypto => ({
   aead: new NodeAead(dek),
-  aadFor: (scope) => aadFor(SEG, 3, scope),
+  ref: SEG,
+  generation: 3,
 });
 
 async function build(

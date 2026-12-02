@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { BufferReader, BufferSink } from '@/core/blob';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import { crc32c } from '@/core/crbm/crc32c';
@@ -16,7 +15,7 @@ const GEN = 7;
 
 /** A CrbmCrypto bound to a DEK + a (segment, generation) — what the storage-source bridge builds per object. */
 function cryptoFor(dek: Uint8Array, generation = GEN, ref = SEG): CrbmCrypto {
-  return { aead: new NodeAead(dek), aadFor: (scope) => aadFor(ref, generation, scope) };
+  return { aead: new NodeAead(dek), ref: ref, generation: generation };
 }
 
 const CHUNKS = [

@@ -2,7 +2,6 @@ import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
 import { randomBytes } from 'node:crypto';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { loadSegment } from '@/core/load';
-import { aadFor } from '@/core/crypto';
 import { summaryAgrees, usableSummary } from '@/core/summary';
 import { openGenerationReader } from '@/core/crbm-open';
 import { publishGeneration } from '../helpers/publish';
@@ -414,7 +413,7 @@ describe("a segment's encryption posture is decided at its first generation", ()
     await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1], {
       registry: w.registry,
     });
-    const minted = await keystore.createDek();
+    const minted = await keystore.createDek(SEG);
 
     await expect(
       publishGeneration(w.registry, { ...SEG, generation: 1 }, { wrappedDeks: minted.wrapped }),
@@ -674,13 +673,16 @@ describe('a summary never describes another generation than the one the row name
   async function agreement(w: Awaited<ReturnType<typeof world>>) {
     const row = (await w.registry.get(SEG))!;
     const aead =
-      row.wrappedDeks === undefined ? undefined : await w.deps.keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined
+        ? undefined
+        : await w.deps.keystore!.openDek(row.wrappedDeks, SEG);
     const crypto =
       aead === undefined
         ? undefined
         : {
             aead,
-            aadFor: (scope: number | 'index' | 'metadata') => aadFor(SEG, row.currentGen!, scope),
+            ref: SEG,
+            generation: row.currentGen!,
           };
     const reader = await openGenerationReader(
       w.storage,

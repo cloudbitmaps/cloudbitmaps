@@ -36,8 +36,8 @@ import type { GenKey, IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRe
 import type { BlobReader } from './blob';
 import { openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
+import { keyContextOf } from './crypto';
 import type { Aead, IKeystore, WrappedDek } from './crypto';
-import { aadFor } from './crypto';
 import { MAX_STORED_KNOWN_GENERATIONS, usableKnownGens } from './known-generations';
 import { knownGensShapeFault } from './known-generations-shape';
 import { summaryAgrees, usableSummary } from './summary';
@@ -183,7 +183,10 @@ async function checkSummary(
   if (keyed) {
     if (deps.keystore === undefined) return { kind: 'ok', unchecked: true };
     try {
-      aead = await deps.keystore.openDek(live.wrappedDeks as readonly WrappedDek[]);
+      aead = await deps.keystore.openDek(
+        live.wrappedDeks as readonly WrappedDek[],
+        keyContextOf(ref),
+      );
     } catch (err) {
       if (isIntegrityError(err) || isKeyUnavailableError(err))
         return { kind: 'ok', unchecked: true };
@@ -217,7 +220,7 @@ async function checkSummary(
   const reader = await openNamedGeneration(
     deps.storage,
     { namespace: ref.namespace, segment: ref.segment, generation },
-    aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(ref, generation, scope) },
+    aead === undefined ? undefined : { aead, ref, generation },
     described,
     found,
   );

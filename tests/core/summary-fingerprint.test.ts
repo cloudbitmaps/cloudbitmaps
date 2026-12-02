@@ -30,7 +30,9 @@ async function world(encrypted = false) {
   const described = async (ref: SegmentRef) => {
     const row = (await backend.registry.get(ref))!;
     const aead =
-      row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined
+        ? undefined
+        : await keystore!.openDek(row.wrappedDeks, { segment: 's' });
     return { row, summary: usableSummary(ref, row, aead) };
   };
   /** The fingerprint of the object the row's pointer names, as a pin records it. */

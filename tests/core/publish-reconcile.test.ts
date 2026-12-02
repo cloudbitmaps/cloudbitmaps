@@ -1480,7 +1480,7 @@ describe('a publish that is settled by reading the row carries the generation su
   const described = async (k: Keyed): Promise<unknown> => {
     const row = (await k.w.base.get(SEG))!;
     const aead =
-      row.wrappedDeks === undefined ? undefined : await k.keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined ? undefined : await k.keystore!.openDek(row.wrappedDeks, SEG);
     return usableSummary(SEG, row, aead);
   };
   /** Every write sent since `from` moved the pointer with a summary, and the same one each time. */

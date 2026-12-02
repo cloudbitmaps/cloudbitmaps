@@ -353,7 +353,7 @@ describe('retireExpired — faults, races and malformed input', () => {
     // un-fences the name for every writer. The sweep purges only rows it stamped itself.
     const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
     const w = world();
-    const minted = await keystore.createDek();
+    const minted = await keystore.createDek({ segment: 's' });
     await w.registry.create({ segment: 'gdpr' }, { currentGen: 0, wrappedDeks: minted.wrapped });
     await w.store().setRetention({ segment: 'gdpr' }, { expiresAt: EXPIRED });
     await destroySegment({ segment: 'gdpr' }, { registry: w.registry }, { confirmSegment: 'gdpr' });
@@ -621,7 +621,7 @@ describe('retireExpired — faults, races and malformed input', () => {
 
     await w.load('plain', [1]);
     await w.store().setRetention({ segment: 'plain' }, { expiresAt: EXPIRED });
-    const minted = await keystore.createDek();
+    const minted = await keystore.createDek({ segment: 's' });
     await w.registry.create({ segment: 'enc' }, { currentGen: null, wrappedDeks: minted.wrapped });
     await w.store().setRetention({ segment: 'enc' }, { expiresAt: EXPIRED });
 
@@ -709,7 +709,7 @@ describe('retireExpired — tombstone purge', () => {
     // Purging is scoped to rows that still carry an EXPIRED policy, which makes them attributably ours.
     const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
     const w = world();
-    const minted = await keystore.createDek();
+    const minted = await keystore.createDek({ segment: 's' });
     await w.registry.create({ segment: 'gdpr' }, { currentGen: 0, wrappedDeks: minted.wrapped });
     await destroySegment({ segment: 'gdpr' }, { registry: w.registry }, { confirmSegment: 'gdpr' });
 

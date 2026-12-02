@@ -88,7 +88,15 @@ segment's registry row: its `wrappedDeks` lists both key ids, the active one and
 
 **KMS and Vault.** The default is dependency-free, in-process, bring-your-own-key. `IKeystore` is the interface a KMS
 or Vault adapter would implement; none ships, and encryption never forces a cloud dependency on you. It is exported by
-`@cloudbitmaps/core/driver-kit`, with `WrappedDek`, `Aead` and `AeadSealed`, the types its methods name.
+`@cloudbitmaps/core/driver-kit`, with `WrappedDek`, `Aead`, `AeadSealed` and `KeyContext`, the types its methods name.
+
+**Writing a keystore or an `Aead`.** The contract each side keeps:
+
+- `createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`: the segment the key is for, in a new object that holds nothing else (`namespace` is left out for a segment that has none). The in-process keystore accepts it and does not use it. A keystore that caches unwrapped keys by wrapped blob must key its cache on the context as well as the blob, so one segment's wrapping never serves another's.
+- `Aead.derive(info)` returns a new `Aead` under a key derived from this one's: HKDF-Expand with SHA-256 for one 32-byte block, so the key is `HMAC-SHA-256(key, info ‖ 0x01)`, with no extract step and no salt, and the result seals and opens with AES-256-GCM. The same `info` gives the same key and a different `info` a different one. It must use `info`: an implementation that ignores it hands every caller one key. An `Aead` that `derive` returned must throw when asked to derive, so no chain of keys forms.
+- `Aead.newWriteId()` returns 16 bytes from a cryptographically secure random source, different on every call. An implementation that returns a constant gives every write the same identity.
+
+An object whose index does not open under the key and the segment and generation it is read as raises an `IntegrityError` (`errorKind` returns `'IntegrityError'`), whose message names the generation and the index: the object was not sealed under this key for this segment and generation, or its sealed index was altered and its checksums recomputed. A chunk or the metadata that fails after the index opened is an `IntegrityError` too: the object is then the segment's own, and the fault is corruption. An erasure tells the two apart, and deletes without searching it only an object whose index does not open ([three rules while you erase](erasure.md#three-rules-while-you-erase)).
 
 ## Erase a segment or a namespace (crypto-shred)
 

@@ -856,7 +856,7 @@ keystore, and the wrapped per-segment DEKs live in the segment's registry row. S
   for await (const rec of backend.registry.list()) {
     if (rec.status === 'destroyed' || rec.wrappedDeks === undefined) continue;
     try {
-      await keystore.openDek(rec.wrappedDeks);
+      await keystore.openDek(rec.wrappedDeks, { namespace: rec.namespace, segment: rec.segment });
     } catch (err) {
       const why = err instanceof KeyUnavailableError ? 'no KEK it names is held' : 'no wrapping opens';
       console.error(rec.namespace ?? '_default', rec.segment, rec.wrappedDeks.map((w) => w.keyId), why);

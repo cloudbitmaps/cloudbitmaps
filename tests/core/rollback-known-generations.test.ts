@@ -46,10 +46,10 @@ const keyService = (): IKeystore & { opened: () => number } => {
   const inner = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
   let opened = 0;
   return {
-    createDek: () => inner.createDek(),
+    createDek: () => inner.createDek(SEG),
     openDek: (wrapped) => {
       opened += 1;
-      return inner.openDek(wrapped);
+      return inner.openDek(wrapped, SEG);
     },
     opened: () => opened,
   };
@@ -95,7 +95,7 @@ const countOf = async (w: World): Promise<number | undefined> => {
   const row = await rowOf(w);
   if (row.summary === undefined) return undefined;
   if ('sealed' in row.summary) {
-    const aead = await w.keystore!.openDek(row.wrappedDeks!);
+    const aead = await w.keystore!.openDek(row.wrappedDeks!, SEG);
     return openSummary(aead, SEG, row.summary).cardinality;
   }
   return row.summary.cardinality;

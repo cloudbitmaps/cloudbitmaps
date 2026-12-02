@@ -11,7 +11,6 @@ import type { CloudRoaringOptions, CombineOptions, MaterializeResult } from '@/i
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
 import { InProcessKeystore } from '@/drivers/crypto';
-import { aadFor } from '@/core/crypto';
 import { openGenerationReader } from '@/core/crbm-open';
 import { incarnationOf } from '@/core/token';
 import type { MetricEvent } from '@/core/metrics';
@@ -258,8 +257,8 @@ async function wholeObject(w: World, generation: number): Promise<string> {
  */
 async function decrypted(w: World, generation: number): Promise<string> {
   const row = await w.backend.registry.get(DEST);
-  const aead = await w.keystore!.openDek(row!.wrappedDeks!);
-  const crypto = { aead, aadFor: (scope: never) => aadFor(DEST, generation, scope) };
+  const aead = await w.keystore!.openDek(row!.wrappedDeks!, { segment: 's' });
+  const crypto = { aead, ref: DEST, generation: generation };
   const reader = await openGenerationReader(w.backend.storage, { ...DEST, generation }, crypto);
   const parts: string[] = [JSON.stringify(reader.metadata ?? null)];
   for (const key of reader.chunkKeys()) {

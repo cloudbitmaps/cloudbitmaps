@@ -9,7 +9,7 @@ import { YIELD_EVERY_IDS, yieldEvery } from './cooperative';
 import type { Clock, Entropy } from './determinism';
 import { incarnationField } from './token';
 import { MAX_REMAINDER, isBadIdError, splitId } from './bit-route';
-import { aadFor, sameKeys } from './crypto';
+import { keyContextOf, sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import type {
   GenerationMetadata,
@@ -548,8 +548,8 @@ async function keyForWrite(
     const aead =
       early !== undefined && sameKeys(early.wrapped, existing.wrappedDeks)
         ? await early.aead
-        : await options.keystore.openDek(existing.wrappedDeks);
-    return { crypto: { aead, aadFor: (scope) => aadFor(key, key.generation, scope) } };
+        : await options.keystore.openDek(existing.wrappedDeks, keyContextOf(key));
+    return { crypto: { aead, ref: key, generation: key.generation } };
   }
   if (existing !== null && existing.currentGen !== null) {
     // An existing lineage with no key material on the row: the segment is cleartext, and one segment cannot be
@@ -560,9 +560,9 @@ async function keyForWrite(
     // Otherwise the segment stays what it is: cleartext.
     return {};
   }
-  const minted = await options.keystore.createDek();
+  const minted = await options.keystore.createDek(keyContextOf(key));
   return {
-    crypto: { aead: minted.aead, aadFor: (scope) => aadFor(key, key.generation, scope) },
+    crypto: { aead: minted.aead, ref: key, generation: key.generation },
     newWrapped: minted.wrapped,
   };
 }

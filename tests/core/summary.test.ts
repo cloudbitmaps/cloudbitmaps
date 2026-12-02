@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { aadFor } from '@/core/crypto';
+import { aadFor } from '../helpers/aad';
 import type { Aead } from '@/core/crypto';
 import { IntegrityError } from '@/core/errors';
 import type { RegistryRecord, SealedRegistrySummary } from '@/core/ports';
@@ -35,7 +35,7 @@ const TAIL = 300;
 
 async function aeadOf(): Promise<Aead> {
   const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
-  return (await keystore.createDek()).aead;
+  return (await keystore.createDek(REF)).aead;
 }
 
 const bytesOf = (sealed: string): Uint8Array => new Uint8Array(Buffer.from(sealed, 'base64'));
@@ -463,6 +463,8 @@ describe('what a row lets a reader use of its summary', () => {
       open: () => {
         throw new RangeError('the key service is down');
       },
+      derive: aead.derive.bind(aead),
+      newWriteId: aead.newWriteId.bind(aead),
     };
     expect(() => usableSummary(REF, r, broken)).toThrow(RangeError);
   });

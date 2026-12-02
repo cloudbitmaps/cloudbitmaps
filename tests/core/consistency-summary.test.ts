@@ -209,7 +209,7 @@ describe('checkConsistency with summaries', () => {
     const w = world(true);
     await w.store.load(SEG, [1, 2, 3]);
     const row = (await w.registry.get(SEG))!;
-    const aead = await w.keystore.openDek(row.wrappedDeks!);
+    const aead = await w.keystore.openDek(row.wrappedDeks!, SEG);
     const { fingerprint, tailBytes } = openSummary(
       aead,
       SEG,
@@ -232,7 +232,7 @@ describe('checkConsistency with summaries', () => {
     const w = world(true);
     await w.store.load(SEG, [1, 70_000, 140_000, 210_000, 280_000]);
     const row = (await w.registry.get(SEG))!;
-    const aead = await w.keystore.openDek(row.wrappedDeks!);
+    const aead = await w.keystore.openDek(row.wrappedDeks!, SEG);
     const opened = openSummary(aead, SEG, row.summary as { generation: number; sealed: string });
     const wrong = opened.tailBytes + 8;
     // Still a number a sealed summary of this object can carry, so the summary is used and held to the object.

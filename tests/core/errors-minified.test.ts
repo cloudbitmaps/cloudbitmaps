@@ -16,6 +16,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  */
 /** What every class's constructor can be given: the classes that take more than a message ignore what they do not read. */
 const DETAILS = { option: 'maxBufferedBytes', limit: 1, spent: 2 };
+/** A class that carries its parent's name and kind: a marked subtype, told apart by its own brand. */
+const NAMED_AS: Readonly<Record<string, string>> = { SealMismatchError: 'IntegrityError' };
 type ErrorConstructor = new (message: string, details: typeof DETAILS) => Error;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -50,9 +52,9 @@ describe('the errors under a minifying bundler', () => {
       expect(classes.filter(([name, C]) => C.name !== name).length).toBeGreaterThan(0);
       for (const [name, C] of classes) {
         const err = new C('a message', DETAILS);
-        expect(err.name, name).toBe(name);
+        expect(err.name, name).toBe(NAMED_AS[name] ?? name);
         // Every exported class has a kind, so a caller never has to fall back on `instanceof`.
-        expect((core.errorKind as (e: unknown) => unknown)(err), name).toBe(name);
+        expect((core.errorKind as (e: unknown) => unknown)(err), name).toBe(NAMED_AS[name] ?? name);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -83,7 +85,7 @@ describe('errorKind names one class', () => {
   it('for each class, and no other', () => {
     expect(kinds.length).toBeGreaterThan(10);
     for (const [name, C] of kinds) {
-      expect(errorKind(new C('m', DETAILS)), name).toBe(name);
+      expect(errorKind(new C('m', DETAILS)), name).toBe(NAMED_AS[name] ?? name);
       expect(errorKind(new Error('m')), `${name}: Error`).toBeUndefined();
       expect(errorKind({ name }), `${name}: { name }`).toBeUndefined();
     }

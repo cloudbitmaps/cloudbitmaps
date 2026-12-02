@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { aadFor } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import { writeCrbm } from '../helpers/crbm-extension';
 import { eraseIdFromSegment } from '@/core/erase-id';
@@ -97,7 +96,7 @@ describe('erasure with an encrypted object the segment key does not open', () =>
     const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
     const sealed = await writeCrbm([{ chunkKey: 0, payload: Uint8Array.of(1), cardinality: 1 }], {
       generation: 0,
-      crypto: { aead: new NodeAead(randomBytes(32)), aadFor: (scope) => aadFor(SEG, 0, scope) },
+      crypto: { aead: new NodeAead(randomBytes(32)), ref: SEG, generation: 0 },
     });
     await storage.putImmutable({ ...SEG, generation: 0 }, async (out) => out.write(sealed));
     const generation = await nextGeneration(SEG, { storage, registry });

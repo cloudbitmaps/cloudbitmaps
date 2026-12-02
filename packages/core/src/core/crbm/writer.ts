@@ -23,6 +23,8 @@
 import { IntegrityError, ValidationError } from '../errors';
 import type { Entropy } from '../determinism';
 import type { AeadSealed, CrbmCrypto } from '../crypto';
+import { forWrite } from '../seal-context';
+import type { SealContext } from '../seal-context';
 import { metadataBytes } from '../metadata';
 import type { GenerationMetadata } from '../ports';
 import { requireInteger } from '../check';
@@ -36,6 +38,7 @@ import {
   ELEMENT_WIDTH_32,
   EXT_MAGIC,
   EXT_SECTION_HEADER_BYTES,
+  WRITE_ID_BYTES,
   EXT_SECTION_METADATA,
   EXT_TRAILER_BYTES,
   FLAG_ENCRYPTED,
@@ -110,12 +113,19 @@ export class CrbmWriter {
   private footerCrc32c: number | undefined;
   /** A cleartext generation's write identity, drawn at construction; `undefined` for an encrypted one. */
   private readonly writeIdentity: Uint8Array | undefined;
+  /** An encrypted generation's associated data, made once its header is final; `undefined` for a cleartext one. */
+  private readonly seal: SealContext | undefined;
 
   constructor(
     private readonly sink: BlobSink,
     private readonly options: CrbmWriterOptions,
   ) {
     requireInteger(options.generation, { min: 0, what: 'generation' });
+    if (options.crypto !== undefined && options.crypto.generation !== options.generation) {
+      throw new ValidationError(
+        `the key is bound to generation ${options.crypto.generation}, and the object is generation ${options.generation}: they must be the same`,
+      );
+    }
     this.metadata = metadataBytes(options.metadata, (message) => {
       throw new ValidationError(message);
     });
@@ -131,6 +141,14 @@ export class CrbmWriter {
         `this object needs format ${VERSION_MAJOR}.${this.minor}, which this build does not read back`,
       );
     }
+    // The header is final here, stamped as the footer will hold it, and the footer's identity slot is written zero.
+    const header12 = this.interpretationHeader();
+    header12[FOOTER.versionMajor - HEADER_START] = VERSION_MAJOR;
+    header12[FOOTER.versionMinor - HEADER_START] = this.minor;
+    this.seal =
+      options.crypto === undefined
+        ? undefined
+        : forWrite(options.crypto, { header12, writeId: new Uint8Array(WRITE_ID_BYTES) });
   }
 
   /** The footer's interpretation header, bytes [20, 32), as the options make it (its stamp left zero). */
@@ -181,8 +199,8 @@ export class CrbmWriter {
 
     await this.ensurePreamble();
     // Encrypt (if configured) to the on-disk bytes; the CRC + index length cover what actually lands on disk.
-    const crypto = this.options.crypto;
-    const stored = crypto ? framed(crypto.aead.seal(payload, crypto.aadFor(chunkKey))) : payload;
+    const seal = this.seal;
+    const stored = seal ? framed(seal.aead.seal(payload, seal.aadFor(chunkKey))) : payload;
     await this.sink.write(stored);
     this.entries.push({
       chunkKey,
@@ -216,8 +234,8 @@ export class CrbmWriter {
     let indexRegion = indexPlain;
     let indexNonce: Uint8Array | undefined;
     let indexTag: Uint8Array | undefined;
-    if (this.options.crypto !== undefined) {
-      const sealed = this.options.crypto.aead.seal(indexPlain, this.options.crypto.aadFor('index'));
+    if (this.seal !== undefined) {
+      const sealed = this.seal.aead.seal(indexPlain, this.seal.aadFor('index'));
       indexRegion = sealed.ciphertext;
       indexNonce = sealed.nonce;
       indexTag = sealed.tag;
@@ -276,8 +294,8 @@ export class CrbmWriter {
    * `nonce ‖ ciphertext ‖ tag`, sealed with the metadata scope of the associated data.
    */
   private extensionBlock(metadata: Uint8Array): Uint8Array {
-    const crypto = this.options.crypto;
-    const body = crypto ? framed(crypto.aead.seal(metadata, crypto.aadFor('metadata'))) : metadata;
+    const seal = this.seal;
+    const body = seal ? framed(seal.aead.seal(metadata, seal.aadFor('metadata'))) : metadata;
     const sectionsLength = EXT_SECTION_HEADER_BYTES + body.length;
     const block = new Uint8Array(sectionsLength + EXT_TRAILER_BYTES);
     const view = new DataView(block.buffer);

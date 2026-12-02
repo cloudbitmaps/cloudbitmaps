@@ -211,7 +211,7 @@ describe('setRetention / getRetention / clearRetention', () => {
     it('refuses to put a policy on a crypto-shredded tombstone', async () => {
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world(keystore);
-      const minted = await keystore.createDek();
+      const minted = await keystore.createDek(SEG);
       await w.registry.create(SEG, { currentGen: 0, wrappedDeks: minted.wrapped });
       await destroySegment(SEG, { registry: w.registry }, { confirmSegment: 's' });
 

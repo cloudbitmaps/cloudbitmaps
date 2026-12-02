@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { BufferReader } from '@/core/blob';
 import { CrbmReader } from '@/core/crbm/reader';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
@@ -27,7 +26,8 @@ const CHUNKS = [
 ];
 const crypto: CrbmCrypto = {
   aead: new NodeAead(randomBytes(32)),
-  aadFor: (scope) => aadFor({ segment: 'seg' }, 4, scope),
+  ref: { segment: 'seg' },
+  generation: 4,
 };
 
 const open = (bytes: Uint8Array, key?: CrbmCrypto): Promise<CrbmReader> =>

@@ -8,15 +8,21 @@
  * one secret to back up** — lose it and that segment's at-rest bytes are unrecoverable by design (re-seed the
  * segment from your source of truth); see the encryption guide.
  */
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import type { Aead, AeadSealed, IKeystore, WrappedDek } from '../core/crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import type { Aead, AeadSealed, IKeystore, KeyContext, WrappedDek } from '../core/crypto';
 import { refuseUnknownOptions } from './_shared/options';
-import { IntegrityError, KeyUnavailableError, ValidationError } from '../core/errors';
+import {
+  IntegrityError,
+  KeyUnavailableError,
+  UnsupportedError,
+  ValidationError,
+} from '../core/errors';
 
 const UTF8 = new TextEncoder();
 const KEY_BYTES = 32; // AES-256
 const NONCE_BYTES = 12; // GCM standard nonce
 const TAG_BYTES = 16; // GCM tag
+const WRITE_ID_BYTES = 16;
 
 /** A `Uint8Array`, a `Buffer` among them, from this realm or another. */
 const isBytes = (v: unknown): v is Uint8Array =>
@@ -31,6 +37,9 @@ function ownKey(key: Uint8Array): Buffer {
   own.set(key);
   return own;
 }
+
+/** The `NodeAead`s that {@link NodeAead.derive} made, which derive no further. */
+const DERIVED = new WeakSet<NodeAead>();
 
 /** AES-256-GCM AEAD bound to one 32-byte key. A fresh CSPRNG 96-bit nonce per `seal`; `aad` is authenticated,
  * never stored. Nonce-reuse safety: the random-96-bit birthday bound is ~q²/2⁹⁷, negligible below ~2³² seals
@@ -47,6 +56,24 @@ export class NodeAead implements Aead {
     if (key.length !== KEY_BYTES)
       throw new ValidationError(`AEAD key must be ${KEY_BYTES} bytes, got ${key.length}`);
     this.key = ownKey(key);
+  }
+
+  /**
+   * An `Aead` under `HMAC-SHA-256(key, info ‖ 0x01)`: HKDF-Expand with SHA-256 for one 32-byte block, with no extract
+   * step and no salt. Throws {@link UnsupportedError} on an `Aead` that is itself derived, so no chain forms.
+   */
+  derive(info: Uint8Array): Aead {
+    if (DERIVED.has(this)) throw new UnsupportedError('a derived AEAD does not derive another key');
+    if (!isBytes(info)) throw new ValidationError('derive info must be a Uint8Array');
+    const block = createHmac('sha256', this.key).update(info).update(Uint8Array.of(1)).digest();
+    const child = new NodeAead(block);
+    DERIVED.add(child);
+    return child;
+  }
+
+  /** 16 bytes from `node:crypto`'s CSPRNG, never from the injectable entropy seam. */
+  newWriteId(): Uint8Array {
+    return randomBytes(WRITE_ID_BYTES);
   }
 
   seal(plaintext: Uint8Array, aad: Uint8Array): AeadSealed {
@@ -173,7 +200,8 @@ export class InProcessKeystore implements IKeystore {
 
   // async to satisfy the IKeystore seam (a KMS adapter awaits a network call here); the in-process path is
   // synchronous, but staying async keeps unwrap failures as rejections, matching a remote keystore.
-  async createDek(): Promise<{ wrapped: WrappedDek[]; aead: Aead }> {
+  async createDek(ctx: KeyContext): Promise<{ wrapped: WrappedDek[]; aead: Aead }> {
+    void ctx; // accepted, and not used by the wrapping
     const dek = randomBytes(KEY_BYTES);
     const ids = this.recoveryKeyId ? [this.activeKeyId, this.recoveryKeyId] : [this.activeKeyId];
     const wrapped = ids.map((keyId) => ({
@@ -184,7 +212,8 @@ export class InProcessKeystore implements IKeystore {
   }
 
   // async for the same reason as createDek — a synchronous unwrap failure surfaces as a promise rejection.
-  async openDek(wrapped: readonly WrappedDek[]): Promise<Aead> {
+  async openDek(wrapped: readonly WrappedDek[], ctx: KeyContext): Promise<Aead> {
+    void ctx; // accepted, and not used by the wrapping
     // Try EVERY held wrapping, not just the first: a DEK is wrapped under both the active KEK and (if
     // configured) the offline recovery KEK precisely so a damaged/tampered active-KEK wrapping can be
     // recovered from the other. Returning on the first held keyId and letting a corrupt unwrap throw would

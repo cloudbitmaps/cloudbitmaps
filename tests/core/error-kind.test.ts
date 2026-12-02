@@ -2,7 +2,9 @@ import * as errors from '@/core/errors';
 import {
   BudgetExceededError,
   CloudRoaringError,
+  IntegrityError,
   LeaseExpiredError,
+  SealMismatchError,
   StaleOperandError,
   TransientError,
   ValidationError,
@@ -11,6 +13,7 @@ import {
   isCapabilityError,
   isCloudRoaringError,
   isIntegrityError,
+  isSealMismatchError,
   isKeyUnavailableError,
   isLeaseExpiredError,
   isLeaseLimitError,
@@ -44,6 +47,7 @@ describe('the error brands are GLOBALLY REGISTERED symbols', () => {
   it.each([
     ['cloudbitmaps.error', new ValidationError('x')],
     ['cloudbitmaps.error.transient', new TransientError('x')],
+    ['cloudbitmaps.error.seal-mismatch', new SealMismatchError('x')],
   ])('%s is on the thrown error and resolves through the global registry', (key, err) => {
     const global = Symbol.for(key);
     // `Symbol.keyFor(global) === key` is TAUTOLOGICAL — `global` was just created here by `Symbol.for`, so
@@ -104,6 +108,9 @@ const predicates: Record<ErrorKind, (e: unknown) => boolean> = {
   StaleOperandError: isStaleOperandError,
 };
 
+/** A class of the module's that carries its parent's kind: a marked subtype, told apart by its own brand. */
+const KIND_OF: Readonly<Record<string, ErrorKind>> = { SealMismatchError: 'IntegrityError' };
+
 const brand = Symbol.for('cloudbitmaps.error');
 /** What a foreign copy of the package could throw: branded, with the class's name. */
 const branded = (name: string): Error =>
@@ -117,13 +124,16 @@ describe('errorKind', () => {
   it.each(classes)(
     '%s is named by errorKind, and so is a class added without a kind',
     (name, Class) => {
-      // A new class not added to the kinds comes back as 'CloudRoaringError', which is not its own name.
-      expect(errorKind(instanceOf(Class))).toBe(name);
+      // A new class not added to the kinds comes back as 'CloudRoaringError', which is not its own name; a marked
+      // subtype comes back as its parent's kind.
+      expect(errorKind(instanceOf(Class))).toBe(KIND_OF[name] ?? name);
     },
   );
 
   it('has a kind for exactly the classes the module exports', () => {
-    expect(new Set(classes.map(([name]) => name))).toEqual(new Set(Object.keys(predicates)));
+    expect(new Set(classes.map(([name]) => name).filter((name) => !(name in KIND_OF)))).toEqual(
+      new Set(Object.keys(predicates)),
+    );
   });
 
   it.each(classes)('%s: each predicate says what errorKind says', (_name, Class) => {
@@ -179,6 +189,28 @@ describe('errorKind', () => {
   ])('%s has no kind', (_what, value) => {
     expect(errorKind(value)).toBeUndefined();
     for (const predicate of Object.values(predicates)) expect(predicate(value)).toBe(false);
+  });
+
+  it('a SealMismatchError is an IntegrityError by name and kind, and only its brand tells it apart', () => {
+    const err = new SealMismatchError('x');
+    expect(err.name).toBe('IntegrityError');
+    expect(errorKind(err)).toBe('IntegrityError');
+    expect(isIntegrityError(err)).toBe(true);
+    expect(isSealMismatchError(err)).toBe(true);
+    expect(err.reason).toBe('index-tag');
+    expect(isSealMismatchError(new IntegrityError('x'))).toBe(false);
+  });
+
+  it('one from another copy, branded and named IntegrityError with the seal-mismatch mark, reads the same', () => {
+    const clone = Object.defineProperty(
+      branded('IntegrityError'),
+      Symbol.for('cloudbitmaps.error.seal-mismatch'),
+      {
+        value: true,
+      },
+    );
+    expect(errorKind(clone)).toBe('IntegrityError');
+    expect(isSealMismatchError(clone)).toBe(true);
   });
 
   it('classifies a branded clone whose name is not a string as a CloudRoaringError', () => {

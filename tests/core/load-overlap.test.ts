@@ -290,7 +290,7 @@ describe('the early key is used only for the row the write sees', () => {
     const asked: Array<readonly WrappedDek[]> = [];
     const deps = opens(w, asked);
     const first = (await w.registry.get(SEG))!.wrappedDeks!;
-    const swapped = (await w.keys.createDek()).wrapped;
+    const swapped = (await w.keys.createDek(SEG)).wrapped;
     const ids = (async function* () {
       yield 1;
       const row = (await w.registry.get(SEG))!;

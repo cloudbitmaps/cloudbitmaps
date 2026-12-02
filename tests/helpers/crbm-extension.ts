@@ -68,6 +68,14 @@ export class CounterNonceAead implements Aead {
   open(sealed: AeadSealed, aad: Uint8Array): Uint8Array {
     return this.open_.open(sealed, aad);
   }
+
+  derive(info: Uint8Array): Aead {
+    return this.open_.derive(info);
+  }
+
+  newWriteId(): Uint8Array {
+    return this.open_.newWriteId();
+  }
 }
 
 /** Where a written object's parts sit: its footer view, its index offset, its minor and whether it flags a block. */

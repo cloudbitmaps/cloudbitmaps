@@ -17,10 +17,12 @@
  * checks its trailer, its CRC32C, its sections and the metadata in them before anything trusts them, and holds payloads
  * to the bytes before it. An object without the flag has no block, and is read exactly as before.
  */
-import { isIntegrityError, UnsupportedError, ValidationError } from '../errors';
+import { isIntegrityError, SealMismatchError, UnsupportedError, ValidationError } from '../errors';
 import { crbmIntegrity } from './integrity';
 import type { BlobReader } from '../blob';
 import type { CrbmCrypto } from '../crypto';
+import { forWrite } from '../seal-context';
+import type { SealContext } from '../seal-context';
 import { MAX_METADATA_BYTES, metadataFromBytes } from '../metadata';
 import type { ChunkRead, GenerationMetadata, ReadChunksOptions } from '../ports';
 import { requirePositiveInteger } from '../check';
@@ -31,7 +33,7 @@ import { MAX_RANGES_IN_FLIGHT, planChunkReads } from './plan-reads';
 import type { ChunkExtent, PlannedRead } from './plan-reads';
 import { readVarint } from './varint';
 import { fingerprintFor, sizePart } from './fingerprint';
-import { checkStamp, checkVersionGate } from './version';
+import { HEADER_BYTES, HEADER_START, checkStamp, checkVersionGate } from './version';
 import {
   AEAD_NONCE_BYTES,
   AEAD_TAG_BYTES,
@@ -59,6 +61,7 @@ import {
   MAX_EXT_BYTES,
   PAYLOAD_CODEC_ROARING_PORTABLE,
   VERSION_MAJOR,
+  WRITE_ID_BYTES,
 } from './format';
 
 /**
@@ -118,7 +121,7 @@ export interface CrbmReaderOptions {
   /** Hard cap on the whole index region fetched/parsed from one object (default 8 MB). */
   readonly maxIndexBytes?: number;
   /**
-   * Decryption context for an encrypted object (its DEK's AEAD + AAD builder). Required iff the object's footer sets
+   * Decryption context for an encrypted object (its DEK's AEAD, and the segment and generation the object belongs to). Required iff the object's footer sets
    * `FLAG_ENCRYPTED`: an encrypted object opened without one throws {@link ValidationError}, and an object that is
    * not encrypted, opened with one, is refused with {@link IntegrityError}.
    */
@@ -301,7 +304,7 @@ export class CrbmReader {
      */
     readonly servedFromTail: boolean,
     /** Set iff the object is encrypted — used to decrypt each chunk payload in {@link getChunk}. */
-    private readonly crypto: CrbmCrypto | undefined,
+    private readonly crypto: SealContext | undefined,
     /** The footer's own CRC, as verified at open: it covers the index's CRC, the chunk count and the generation. */
     private readonly footerCrc: number,
     /**
@@ -500,16 +503,16 @@ export class CrbmReader {
     // Decrypt the index (nonce/tag from the footer) before parsing; AAD binds it to this (segment, generation).
     // A wrong key / tampered index / wrong context fails here as an IntegrityError — never a wrong parse. Before the
     // extension block, so a wrong key is reported here, as one, and not at the sealed metadata.
-    const indexForParse = encrypted
-      ? options.crypto!.aead.open(
-          {
-            nonce: footer.subarray(FOOTER.indexNonce, FOOTER.indexNonce + AEAD_NONCE_BYTES),
-            ciphertext: indexBytes,
-            tag: footer.subarray(FOOTER.indexTag, FOOTER.indexTag + AEAD_TAG_BYTES),
-          },
-          options.crypto!.aadFor('index'),
-        )
-      : indexBytes;
+    // The associated data comes from the footer's own bytes, as stored: the interpretation header [20, 32) and the
+    // write's identity slot [68, 84).
+    const sealed = encrypted
+      ? forWrite(options.crypto!, {
+          header12: footer.subarray(HEADER_START, HEADER_START + HEADER_BYTES),
+          writeId: footer.subarray(FOOTER.keyId, FOOTER.keyId + WRITE_ID_BYTES),
+        })
+      : undefined;
+    const indexForParse =
+      sealed === undefined ? indexBytes : openIndex(sealed, footer, indexBytes, generation);
 
     // --- Extension block (flagged): sections ‖ u32 sectionsLength ‖ u32 crc32c ‖ "CRBX", just before the index ---
     let payloadEnd = indexOffset;
@@ -558,7 +561,7 @@ export class CrbmReader {
       }
       ({ metadata, metadataLength, sectionTypes } = extensionContents(
         covered.subarray(0, sectionsLength),
-        options.crypto,
+        sealed,
       ));
       payloadEnd = extStart;
     }
@@ -602,7 +605,7 @@ export class CrbmReader {
       index.cardinalitySum,
       index,
       servedFromTail,
-      options.crypto,
+      sealed,
       storedFooterCrc,
       metadata,
       metadata === undefined
@@ -965,6 +968,34 @@ function extensionCorrupt(message: string): never {
 }
 
 /**
+ * The index's plaintext: the nonce and tag come from the footer, the associated data from the sealed context. An index
+ * that does not authenticate is a {@link SealMismatchError}: it was not sealed under this key for this segment and
+ * generation. Any other error from the AEAD passes through.
+ */
+function openIndex(
+  sealed: SealContext,
+  footer: Uint8Array,
+  indexBytes: Uint8Array,
+  generation: number,
+): Uint8Array {
+  try {
+    return sealed.aead.open(
+      {
+        nonce: footer.subarray(FOOTER.indexNonce, FOOTER.indexNonce + AEAD_NONCE_BYTES),
+        ciphertext: indexBytes,
+        tag: footer.subarray(FOOTER.indexTag, FOOTER.indexTag + AEAD_TAG_BYTES),
+      },
+      sealed.aadFor('index'),
+    );
+  } catch (err) {
+    if (!isIntegrityError(err)) throw err;
+    throw new SealMismatchError(`.crbm generation ${generation} index: ${(err as Error).message}`, {
+      cause: err,
+    });
+  }
+}
+
+/**
  * Read the sections of an extension block, its bytes before the trailer, once their CRC has passed. Each section is
  * `u8 type ‖ u32 length ‖ bytes`, in strictly ascending type order, and together they fill the region exactly. Type 1
  * is the generation's metadata, held to the metadata rules and its canonical form (and opened first with `crypto`,
@@ -976,7 +1007,7 @@ function extensionCorrupt(message: string): never {
  */
 export function parseExtension(
   sections: Uint8Array,
-  crypto: CrbmCrypto | undefined,
+  crypto: SealContext | undefined,
 ): GenerationMetadata | undefined {
   return extensionContents(sections, crypto).metadata;
 }
@@ -984,7 +1015,7 @@ export function parseExtension(
 /** {@link parseExtension}'s walk, with the canonical length of the metadata it decoded, for the reader's weight. */
 function extensionContents(
   sections: Uint8Array,
-  crypto: CrbmCrypto | undefined,
+  crypto: SealContext | undefined,
 ): {
   metadata: GenerationMetadata | undefined;
   metadataLength: number;
@@ -1024,7 +1055,7 @@ function extensionContents(
 /** The metadata section's record: its canonical JSON, opened first when the object is encrypted. */
 function metadataSection(
   body: Uint8Array,
-  crypto: CrbmCrypto | undefined,
+  crypto: SealContext | undefined,
 ): { metadata: GenerationMetadata; metadataLength: number } {
   if (crypto === undefined) {
     return { metadata: metadataFromBytes(body, extensionCorrupt), metadataLength: body.length };
@@ -1046,9 +1077,9 @@ function metadataSection(
   } catch (err) {
     if (!isIntegrityError(err)) throw err;
     // The index has opened under the same key and generation, so the key is right: the causes left are these, and a
-    // CrbmCrypto written before the extension block existed, which maps only chunk keys and the index, is one of them.
+    // context written before the extension block existed, which maps only chunk keys and the index, is one of them.
     extensionCorrupt(
-      "the sealed metadata does not open: tampered bytes, a block moved from another object, or a CrbmCrypto whose aadFor does not map the 'metadata' scope",
+      "the sealed metadata does not open: tampered bytes, a block moved from another object, or a context whose associated data does not map the 'metadata' scope",
     );
   }
   return { metadata: metadataFromBytes(plain, extensionCorrupt), metadataLength: plain.length };

@@ -5,7 +5,7 @@ import type { BlobReader } from '@/core/blob';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { AEAD_NONCE_BYTES, AEAD_TAG_BYTES, PAYLOAD_START } from '@/core/crbm/format';
-import { aadFor } from '@/core/crypto';
+import { aadFor, aeadSeeing } from '../../helpers/aad';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import { IntegrityError, ValidationError } from '@/core/errors';
@@ -40,7 +40,8 @@ const PAYLOADS = new Map(KEYS.map((k) => [k, new Uint8Array(randomBytes(SIZE))])
 
 const cryptoFor = (dek: Uint8Array): CrbmCrypto => ({
   aead: new NodeAead(dek),
-  aadFor: (scope) => aadFor(SEG, 3, scope),
+  ref: SEG,
+  generation: 3,
 });
 
 async function build(crypto?: CrbmCrypto): Promise<Uint8Array> {
@@ -235,11 +236,12 @@ describe('CrbmReader.readChunks: payload cap and associated data', () => {
     const bytes = await build(cryptoFor(dek));
     const asked: unknown[] = [];
     const spying: CrbmCrypto = {
-      aead: new NodeAead(dek),
-      aadFor: (scope) => {
-        asked.push(scope);
-        return aadFor(SEG, 3, scope);
-      },
+      aead: aeadSeeing(new NodeAead(dek), (aad, { scope, chunkKey }) => {
+        if (scope === 0) asked.push(chunkKey);
+        return aad;
+      }),
+      ref: SEG,
+      generation: 3,
     };
     const reader = await CrbmReader.open(new BufferReader(bytes), { crypto: spying });
     asked.length = 0;
@@ -248,8 +250,11 @@ describe('CrbmReader.readChunks: payload cap and associated data', () => {
 
     // A reader whose associated data for chunk 1 is chunk 2's cannot open chunk 1, however it was fetched.
     const crossed: CrbmCrypto = {
-      aead: new NodeAead(dek),
-      aadFor: (scope) => aadFor(SEG, 3, scope === 1 ? 2 : scope),
+      aead: aeadSeeing(new NodeAead(dek), (aad, { scope, chunkKey }) =>
+        scope === 0 && chunkKey === 1 ? aadFor(SEG, 3, 2) : aad,
+      ),
+      ref: SEG,
+      generation: 3,
     };
     const other = await CrbmReader.open(new BufferReader(bytes), { crypto: crossed });
     await expect(getChunks(other, [0, 1, 2])).rejects.toBeInstanceOf(IntegrityError);
@@ -300,7 +305,7 @@ async function object(sizes: readonly number[], crypto?: CrbmCrypto): Promise<Ui
   const sink = new BufferSink();
   const writer = new CrbmWriter(sink, {
     entropy: zeroEntropy,
-    generation: 1,
+    generation: crypto?.generation ?? 1,
     ...(crypto ? { crypto } : {}),
   });
   const payload = new Uint8Array(randomBytes(MIB));
@@ -371,10 +376,13 @@ describe('CrbmReader.readChunks: what a stream holds and has in flight', () => {
       getTail: (max) => inner.getTail(max),
     };
     const watching: CrbmCrypto | undefined = crypto && {
-      aadFor: crypto.aadFor,
+      ref: crypto.ref,
+      generation: crypto.generation,
       aead: {
         seal: (p, a) => crypto.aead.seal(p, a),
         open: (sealed, aad) => plains.track(crypto.aead.open(sealed, aad)),
+        derive: (info) => crypto.aead.derive(info),
+        newWriteId: () => crypto.aead.newWriteId(),
       },
     };
     const reader = await CrbmReader.open(blob, watching ? { crypto: watching } : {});

@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import roaring from 'roaring';
-import { aadFor } from '@/core/crypto';
 import { openGenerationReader } from '@/core/crbm-open';
 import { publishGeneration } from '../helpers/publish';
 import { IntegrityError } from '@/core/errors';
@@ -247,7 +246,7 @@ describe('an encrypted load with metadata', () => {
     const summary = row.summary!;
     expect(Object.keys(summary).sort()).toEqual(['generation', 'sealed']);
 
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
     expect(openSummary(aead, SEG, summary as never)).toEqual({
       cardinality: 7,
       fingerprint: expect.stringMatching(FINGERPRINT),
@@ -260,7 +259,8 @@ describe('an encrypted load with metadata', () => {
       { ...SEG, generation: 0 },
       {
         aead,
-        aadFor: (scope) => aadFor(SEG, 0, scope),
+        ref: SEG,
+        generation: 0,
       },
     );
     expect(reader.metadata).toEqual({ owner: 'a-recognisable-owner' });
@@ -320,7 +320,7 @@ describe('an encrypted load with metadata', () => {
     const { store, registry, keystore } = encrypted();
     await store.load(SEG, [1, 2, 3]);
     const row = (await registry.get(SEG))!;
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
     expect(openSummary(aead, SEG, row.summary as never)).toEqual({
       cardinality: 3,
       fingerprint: expect.stringMatching(FINGERPRINT),
@@ -336,7 +336,7 @@ describe('an encrypted load with metadata', () => {
     await store.load(SEG, [1, 2, 3], { metadata: { run: 'two' } });
     const row = (await registry.get(SEG))!;
     expect(row.currentGen).toBe(1);
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
 
     // The first generation's blob, planted on the row that names the second as current.
     const planted = { generation: 1, sealed: first.sealed };
@@ -382,7 +382,7 @@ describe('the loader that publishes by itself', () => {
     expect(row.summary).toEqual(written.summary);
     expect(Object.keys(row.summary!).sort()).toEqual(['generation', 'sealed']);
     expect(
-      openSummary(await keystore.openDek(row.wrappedDeks!), SEG, row.summary as never),
+      openSummary(await keystore.openDek(row.wrappedDeks!, SEG), SEG, row.summary as never),
     ).toEqual({
       cardinality: 3,
       fingerprint: expect.stringMatching(FINGERPRINT),

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { BufferReader } from '@/core/blob';
 import { decodeChunkBytes } from '@/core/chunk-checks';
 import { CrbmReader } from '@/core/crbm/reader';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
@@ -44,7 +43,8 @@ describe('a sealed chunk', () => {
   const dek = randomBytes(32);
   const crypto: CrbmCrypto = {
     aead: new NodeAead(dek),
-    aadFor: (scope) => aadFor({ segment: 's' }, 1, scope),
+    ref: { segment: 's' },
+    generation: 1,
   };
   const opened = async (payload: Uint8Array): Promise<Uint8Array> => {
     const bytes = await writeCrbm([{ chunkKey: 0, payload, cardinality: 4 }], {
