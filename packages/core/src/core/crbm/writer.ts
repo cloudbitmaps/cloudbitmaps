@@ -121,6 +121,11 @@ export class CrbmWriter {
     private readonly options: CrbmWriterOptions,
   ) {
     requireInteger(options.generation, { min: 0, what: 'generation' });
+    if (options.crypto !== undefined && options.crypto.generation !== options.generation) {
+      throw new ValidationError(
+        `the key is bound to generation ${options.crypto.generation}, and the object is generation ${options.generation}: they must be the same`,
+      );
+    }
     this.metadata = metadataBytes(options.metadata, (message) => {
       throw new ValidationError(message);
     });

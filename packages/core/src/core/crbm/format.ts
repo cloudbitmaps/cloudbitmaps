@@ -39,7 +39,7 @@ export const FOOTER = {
   endMagic: 100, // char[4]
 } as const;
 
-/** The width of the footer's `keyId` slot, which the associated data takes as the write's identity. */
+/** The width of the footer's `keyId` slot, which the reader hands the associated-data builder as the write's identity; the builder does not use it. */
 export const WRITE_ID_BYTES = 16;
 
 /** Footer bytes covered by `footer_crc32c` (everything before the CRC field). */

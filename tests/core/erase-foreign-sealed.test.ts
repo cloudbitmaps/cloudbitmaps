@@ -5,8 +5,14 @@ import { writeCrbmGenerationStream } from '../helpers/crbm-write';
 import { crc32c } from '@/core/crbm/crc32c';
 import { FOOTER, FOOTER_BYTES, FOOTER_CRC_COVERAGE } from '@/core/crbm/format';
 import { aadFor, aeadSeeing } from '../helpers/aad';
+import { plant } from '../helpers/crbm-extension';
 import { eraseIdFromSegment } from '@/core/erase-id';
-import { IntegrityError, isSealMismatchError, WriteConflictError } from '@/core/errors';
+import {
+  IntegrityError,
+  isSealMismatchError,
+  UnsupportedError,
+  WriteConflictError,
+} from '@/core/errors';
 import { openGenerationReader } from '@/core/crbm-open';
 import { loadSegment } from '@/core/load';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
@@ -115,6 +121,10 @@ function rechecksummed(bytes: Uint8Array): Uint8Array {
   return bytes;
 }
 
+/** An error that is an integrity error and not a seal mismatch: the kind a damaged object of the segment's own raises. */
+const plainIntegrity = (e: unknown): boolean =>
+  e instanceof IntegrityError && !isSealMismatchError(e);
+
 /** The ids as the ascending chunks a generation is written from. */
 async function* chunksOf(ids: number[]): AsyncGenerator<{ chunkKey: number; bitmap: CodecBitmap }> {
   const byChunk = new Map<number, number[]>();
@@ -122,6 +132,22 @@ async function* chunksOf(ids: number[]): AsyncGenerator<{ chunkKey: number; bitm
   for (const chunkKey of [...byChunk.keys()].sort((a, b) => a - b)) {
     yield { chunkKey, bitmap: storeCodec.fromValues(byChunk.get(chunkKey)!) };
   }
+}
+
+/** The segment's own object whose index and chunks open under the row's key and whose metadata was sealed for another generation. */
+async function metadataCorruptUnderRowKey(w: W, generation: number, ids: number[]): Promise<void> {
+  const row = (await w.registry.get(REF))!;
+  const aead = await w.keystore.openDek(row.wrappedDeks!, REF);
+  await writeCrbmGenerationStream(w.storage, { ...REF, generation }, chunksOf(ids), {
+    metadata: { source: 'test' },
+    crypto: {
+      aead: aeadSeeing(aead, (aad, { scope }) =>
+        scope === 2 ? aadFor(REF, generation + 1000, 'metadata') : aad,
+      ),
+      ref: REF,
+      generation,
+    },
+  });
 }
 
 /**
@@ -264,7 +290,7 @@ describe("an object sealed under the row's own key that does not open is corrupt
     await loadSegment(REF, [1, 2], w.deps, KEEP);
     await corruptUnderRowKey(w, 1, [X]);
     const before = (await w.registry.get(REF))!;
-    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(IntegrityError);
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(plainIntegrity);
     expect(await generations(w.storage)).toEqual([0, 1]);
     expect((await w.registry.get(REF))!.token).toBe(before.token);
   });
@@ -274,7 +300,7 @@ describe("an object sealed under the row's own key that does not open is corrupt
     await loadSegment(REF, [1, 2], w.deps, KEEP);
     await corruptUnderRowKey(w, 1, [X]);
     await loadSegment(REF, [1, 2, 3], w.deps, KEEP); // 2, current; 1 is below it
-    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(IntegrityError);
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(plainIntegrity);
     expect(await generations(w.storage)).toContain(1);
   });
 
@@ -328,7 +354,7 @@ describe("an object sealed under the row's own key that does not open is corrupt
       await rewriteObject(w.storage, at, damage);
       const present = await generations(w.storage);
       const before = (await w.registry.get(REF))!;
-      await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(IntegrityError);
+      await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(plainIntegrity);
       expect(await generations(w.storage)).toEqual(present);
       expect((await w.registry.get(REF))!.token).toBe(before.token);
     });
@@ -364,7 +390,7 @@ describe("an object sealed under the row's own key that does not open is corrupt
     await w.registry.compareAndSwap(REF, row.token, { knownGens: undefined });
     await rollbackSegment(REF, 1, { storage: w.storage, registry: w.registry });
     expect((await w.registry.get(REF))!.currentGen).toBe(1);
-    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(IntegrityError);
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(isSealMismatchError);
     expect(await generations(w.storage)).toEqual([0, 1, 2]);
   });
 });
@@ -415,7 +441,7 @@ describe('an encrypted object under a cleartext row with a pointer', () => {
     await loadSegment(REF, [1, X], plain(w), KEEP); // 0
     await loadSegment(REF, [1, 2], plain(w), KEEP); // 1, current
     await rewriteObject(w.storage, 0, flipIndexByte);
-    await expect(eraseIdFromSegment(REF, X, plain(w))).rejects.toBeInstanceOf(IntegrityError);
+    await expect(eraseIdFromSegment(REF, X, plain(w))).rejects.toSatisfy(plainIntegrity);
     expect(await generations(w.storage)).toEqual([0, 1]);
   });
 });
@@ -464,9 +490,7 @@ describe('the erasure deletes an object unsearched only on a seal mismatch', () 
     const err = await openWithRowKey(w, 1).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(IntegrityError);
     expect(isSealMismatchError(err)).toBe(false);
-    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(
-      (e: unknown) => e instanceof IntegrityError && !isSealMismatchError(e),
-    );
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(plainIntegrity);
     expect(await generations(w.storage)).toEqual([0, 1]);
   });
 
@@ -500,8 +524,43 @@ describe('the erasure deletes an object unsearched only on a seal mismatch', () 
     ).rejects.toBe(fault);
   });
 
+  it('an encrypted object of a newer format is refused as one: the erasure throws UnsupportedError and keeps it', async () => {
+    const w = world();
+    await loadSegment(REF, [1, 2], w.deps, KEEP);
+    await loadSegment(REF, [1, 2, X], w.deps, KEEP);
+    await rollbackSegment(REF, 0, w.deps); // 1, the segment's own object, is above the pointer
+    await rewriteObject(w.storage, 1, (bytes) => plant(bytes, { minor: 1 })); // header and checksums repaired
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(UnsupportedError);
+    expect(await generations(w.storage)).toEqual([0, 1]);
+  });
+
+  it("the segment's own object copied to another number does not open there: it is counted sealed, and deleted", async () => {
+    const w = world();
+    await loadSegment(REF, [1, 2], w.deps, KEEP); // 0, current
+    const copy = await bytesOf(w.storage, 0);
+    await w.storage.putImmutable({ ...REF, generation: 1 }, async (out) => out.write(copy)); // above the pointer
+    expect(isSealMismatchError(await openWithRowKey(w, 1).catch((e: unknown) => e))).toBe(true);
+    expect(await eraseIdFromSegment(REF, 4242, w.deps)).toMatchObject({
+      erased: false,
+      reason: 'not-member',
+      collected: [1],
+    });
+    expect(await generations(w.storage)).toEqual([0]);
+  });
+
+  it('sealed metadata that does not open after the index did is a plain integrity error: the erasure throws, and nothing is deleted', async () => {
+    const w = world();
+    await loadSegment(REF, [1, 2], w.deps, KEEP);
+    await metadataCorruptUnderRowKey(w, 1, [X]);
+    const err = await openWithRowKey(w, 1).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(IntegrityError);
+    expect(isSealMismatchError(err)).toBe(false);
+    await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toSatisfy(plainIntegrity);
+    expect(await generations(w.storage)).toEqual([0, 1]);
+  });
+
   it('the brand reads across copies: an error carrying the registered symbol is recognised', () => {
-    const err = new Error('from another copy');
+    const err = Object.assign(new Error('from another copy'), { name: 'IntegrityError' });
     Object.defineProperty(err, Symbol.for('cloudbitmaps.error'), { value: true });
     Object.defineProperty(err, Symbol.for('cloudbitmaps.error.seal-mismatch'), { value: true });
     expect(isSealMismatchError(err)).toBe(true);

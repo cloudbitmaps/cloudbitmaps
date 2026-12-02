@@ -28,14 +28,6 @@
     "reason": "`openDek` takes the `KeyContext` of the segment the key belongs to as a second argument; the in-process keystore accepts it and does not use it"
   },
   {
-    "entry": "@cloudbitmaps/core/driver-kit ErrorKind",
-    "reason": "adds the kind `'SealMismatchError'`, named for an encrypted object whose index does not open under the segment's key; it is an `IntegrityError`"
-  },
-  {
-    "entry": "@cloudbitmaps/roaring ErrorKind",
-    "reason": "adds the kind `'SealMismatchError'`, named for an encrypted object whose index does not open under the segment's key; it is an `IntegrityError`"
-  },
-  {
     "entry": "@cloudbitmaps/core/driver-kit KeyContext",
     "reason": "adds the type `KeyContext`, `{ namespace?, segment }`, that `IKeystore.createDek` and `openDek` now take; no existing signature besides those changes"
   },

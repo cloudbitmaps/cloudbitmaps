@@ -36,6 +36,17 @@ describe('the associated data builder', () => {
     expect(hex(bare.aadFor('index'))).toBe('01000001007300000000000000000100000000');
   });
 
+  it('gives the v1 bytes for a 256-byte segment at generation 2^40 + 5', () => {
+    // u16 length 0x0100 and u64 generation 0x0000010000000005, both little-endian.
+    const long = forWrite(
+      { aead, ref: { segment: 'a'.repeat(256) }, generation: 2 ** 40 + 5 },
+      zeros,
+    );
+    expect(hex(long.aadFor('index'))).toBe(
+      `0100000001${'61'.repeat(256)}05000000000100000100000000`,
+    );
+  });
+
   it('ignores the write id and header it is given, and hands back the same AEAD', () => {
     const other = forWrite(crypto, {
       header12: new Uint8Array(12).fill(9),

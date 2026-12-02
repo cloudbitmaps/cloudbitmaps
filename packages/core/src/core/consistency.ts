@@ -36,6 +36,7 @@ import type { GenKey, IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRe
 import type { BlobReader } from './blob';
 import { openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
+import { keyContextOf } from './crypto';
 import type { Aead, IKeystore, WrappedDek } from './crypto';
 import { MAX_STORED_KNOWN_GENERATIONS, usableKnownGens } from './known-generations';
 import { knownGensShapeFault } from './known-generations-shape';
@@ -182,7 +183,10 @@ async function checkSummary(
   if (keyed) {
     if (deps.keystore === undefined) return { kind: 'ok', unchecked: true };
     try {
-      aead = await deps.keystore.openDek(live.wrappedDeks as readonly WrappedDek[], ref);
+      aead = await deps.keystore.openDek(
+        live.wrappedDeks as readonly WrappedDek[],
+        keyContextOf(ref),
+      );
     } catch (err) {
       if (isIntegrityError(err) || isKeyUnavailableError(err))
         return { kind: 'ok', unchecked: true };

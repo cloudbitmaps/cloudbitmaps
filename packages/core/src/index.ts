@@ -147,7 +147,7 @@ export {
 
 // Encryption-at-rest: the `.crbm` reader's crypto data (`core/`, crypto-free). The default in-process AES-256-GCM
 // implementation needs `node:crypto`, so `@cloudbitmaps/core/node` exports it. The keystore port (`IKeystore`,
-// `Aead`, `AeadSealed`, `WrappedDek`) is exported from `@cloudbitmaps/core/driver-kit`; a KMS or Vault adapter would
+// `Aead`, `AeadSealed`, `WrappedDek`, `KeyContext`) is exported from `@cloudbitmaps/core/driver-kit`; a KMS or Vault adapter would
 // implement the same `IKeystore`; none ships. See the encryption guide for key-management guidance.
 export type { CrbmCrypto } from './core/crypto';
 export type { KeyContext } from './core/crypto';

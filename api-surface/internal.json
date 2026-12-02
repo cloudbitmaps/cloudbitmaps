@@ -257,7 +257,7 @@
     "@cloudbitmaps/core EraseIdResult.namespace": "readonly namespace?: string;",
     "@cloudbitmaps/core EraseIdResult.reason": "readonly reason?: 'absent' | 'destroyed' | 'no-generation' | 'not-member' | 'superseded';",
     "@cloudbitmaps/core EraseIdResult.segment": "readonly segment: string;",
-    "@cloudbitmaps/core ErrorKind": "type ErrorKind = 'CloudRoaringError' | 'ValidationError' | 'WriteConflictError' | 'IntegrityError' | 'SealMismatchError' | 'NotFoundError' | 'UnsupportedError' | 'CapabilityError' | 'TransientError' | 'KeyUnavailableError' | 'BudgetExceededError' | 'LeaseExpiredError' | 'LeaseLimitError' | 'StaleOperandError';",
+    "@cloudbitmaps/core ErrorKind": "type ErrorKind = 'CloudRoaringError' | 'ValidationError' | 'WriteConflictError' | 'IntegrityError' | 'NotFoundError' | 'UnsupportedError' | 'CapabilityError' | 'TransientError' | 'KeyUnavailableError' | 'BudgetExceededError' | 'LeaseExpiredError' | 'LeaseLimitError' | 'StaleOperandError';",
     "@cloudbitmaps/core ExportFailure": "interface ExportFailure",
     "@cloudbitmaps/core ExportFailure.error": "readonly error: string;",
     "@cloudbitmaps/core ExportFailure.namespace": "readonly namespace?: string;",

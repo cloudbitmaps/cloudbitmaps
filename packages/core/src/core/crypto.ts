@@ -95,6 +95,19 @@ export interface KeyContext {
 }
 
 /**
+ * The {@link KeyContext} of `ref`, as a new object: its segment and, when it has one, its namespace. A ref can carry
+ * more (a chunk key, a generation, a listed row's fields); a keystore is told only which segment the key is for.
+ */
+export function keyContextOf(ref: {
+  readonly namespace?: string;
+  readonly segment: string;
+}): KeyContext {
+  return ref.namespace === undefined
+    ? { segment: ref.segment }
+    : { namespace: ref.namespace, segment: ref.segment };
+}
+
+/**
  * What the encrypting codec needs: the {@link Aead} for this segment's DEK and the (segment, generation) the object
  * belongs to. Plain data: the library derives each object's associated data from it, so a caller that reads an
  * encrypted archive builds this from what it knows and needs no knowledge of the byte layout.

@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 /**
- * Associated data is built in one place, `packages/core/src/core/seal-context.ts`. A file anywhere else under
+ * The associated data of an encrypted object (its chunks, index and metadata) and of a registry row's sealed summary is
+ * built in one place, `packages/core/src/core/seal-context.ts`. A file anywhere else under
  * `packages/<package>/src` that builds it itself, however it spells that, can drift from the builder: an object sealed
  * with one layout and opened with another fails as an authentication error that looks like corruption.
  *
@@ -12,13 +13,19 @@ import ts from 'typescript';
  *
  *   - calls `aadFor(...)` as a bare function, or imports `aadFor` from a module named `crypto` (the old builder, whose
  *     signature was `(ref, generation, scope)`);
- *   - calls `.encode(...)` on a value that reads `.namespace` or `.segment` (the length-framed namespace and segment);
+ *   - calls `.encode(...)` on a value that is or reads a `namespace` or `segment`, destructured or not (the
+ *     length-framed namespace and segment);
  *   - names the version byte or a scope byte (`AAD_VERSION`, `SCOPE_CHUNK`, `SCOPE_INDEX`, `SCOPE_METADATA`,
  *     `SCOPE_SUMMARY`).
  *
  * It passes: the builder module itself; `crypto.aadFor('index')`, a method of the built context; and a comment that
- * names `aadFor`. Known limit: a file that assembles the bytes without any of the three forms (a hand-written layout
- * that names its pieces differently) is not seen; this is a gate against the old spellings, not a proof of absence.
+ * names `aadFor`.
+ *
+ * Known limits: it reads spellings, not meaning. A layout assembled without encoding a namespace or segment value (a
+ * name copied into another variable first, `Buffer.from(...)`, a hand-written byte loop, a copy of the prefix under
+ * other names) is not seen. The other way, an encode of a namespace or segment for another purpose (a hash input, a
+ * JSON text) fails it: none exists today, and the first one goes beside the builder or adds an exact exemption here,
+ * with its reason.
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BUILDER = 'packages/core/src/core/seal-context.ts';
@@ -38,7 +45,14 @@ export function findAadBuilding(source: string, fileName = 'file.ts'): Finding[]
   const readsRefName = (node: ts.Node): boolean => {
     let hit = false;
     const walk = (n: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(n) && /^(namespace|segment)$/.test(n.name.text)) hit = true;
+      // `ref.segment`, or a bare `segment` or `namespace` (one destructured from a ref); not a key of an object literal.
+      if (
+        ts.isIdentifier(n) &&
+        /^(namespace|segment)$/.test(n.text) &&
+        !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)
+      ) {
+        hit = true;
+      }
       ts.forEachChild(n, walk);
     };
     walk(node);
@@ -128,6 +142,11 @@ describe('associated data is built in one module', () => {
       ['an aliased import of the old builder', "import { aadFor as aad } from '../core/crypto';"],
       ['an encoded namespace', "const ns = new TextEncoder().encode(ref.namespace ?? '');"],
       ['an encoded segment', 'const seg = UTF8.encode(key.segment);'],
+      ['a destructured segment', 'const { segment } = ref;\nconst seg = UTF8.encode(segment);'],
+      [
+        'a destructured namespace',
+        "const { namespace } = ref;\nconst ns = UTF8.encode(namespace ?? '');",
+      ],
       ['the version byte', 'const AAD_VERSION = 1;'],
       ['a scope byte', 'out[o] = SCOPE_INDEX;'],
     ])('fails on %s', (_name, source) => {
@@ -146,6 +165,10 @@ describe('associated data is built in one module', () => {
       ],
       ['an import of another crypto name', "import { sameKeys } from './crypto';"],
       ['an encode of something else', 'const bytes = UTF8.encode(label);'],
+      [
+        'a key named segment in an encoded object',
+        'const b = UTF8.encode(JSON.stringify({ segment: label }));',
+      ],
       ['a segment read that is not encoded', 'const name = ref.segment;'],
       ['the builder import', "import { forWrite, summaryAad } from './seal-context';"],
     ])('passes %s', (_name, source) => {

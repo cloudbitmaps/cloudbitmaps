@@ -305,7 +305,7 @@ async function object(sizes: readonly number[], crypto?: CrbmCrypto): Promise<Ui
   const sink = new BufferSink();
   const writer = new CrbmWriter(sink, {
     entropy: zeroEntropy,
-    generation: 1,
+    generation: crypto?.generation ?? 1,
     ...(crypto ? { crypto } : {}),
   });
   const payload = new Uint8Array(randomBytes(MIB));

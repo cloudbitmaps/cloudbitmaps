@@ -218,7 +218,7 @@ describe('the requests and errors of a rollback, by target', () => {
     await w.load([7]);
     expect(await traced(w, 0, { keystore, allowUnknown: true })).toMatchInlineSnapshot(`
       {
-        "outcome": "SealMismatchError: .crbm generation 0 index: AEAD authentication failed (wrong key, tampered data, or wrong context)",
+        "outcome": "IntegrityError: .crbm generation 0 index: AEAD authentication failed (wrong key, tampered data, or wrong context)",
         "trace": [
           "getTail g0 262144",
         ],

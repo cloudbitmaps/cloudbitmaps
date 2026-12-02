@@ -36,6 +36,7 @@ import { footerCrcOf } from './crbm/fingerprint';
 import { publishGenerationKept, type PublishResult } from './publish';
 import type { Clock, Entropy, Rng } from './determinism';
 import { heldGenerations, onlyLeasesDiffer } from './leases';
+import { keyContextOf } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import {
   KeyUnavailableError,
@@ -371,7 +372,7 @@ export async function judgeLoad(
         `segment "${ref.segment}" is encrypted but load was given no keystore`,
       );
     }
-    aead = Promise.resolve(await deps.keystore.openDek(wrapped, ref));
+    aead = Promise.resolve(await deps.keystore.openDek(wrapped, keyContextOf(ref)));
   }
   // A load that no bound needs the size for never reads the current object, so nothing wrong with that object stops it
   // (damaged, gone, a newer format, a read that failed): the judgement reports the size it could not read as `null`
@@ -541,7 +542,7 @@ async function currentCardinality(
       );
     }
     // The load already asked the keystore for this row's key (see `loadSegment`): one unwrap serves the guard and the write.
-    aead = await (unwrapped ?? deps.keystore.openDek(wrapped, ref));
+    aead = await (unwrapped ?? deps.keystore.openDek(wrapped, keyContextOf(ref)));
     const opened = aead;
     crypto = { aead: opened, ref, generation };
   }
@@ -609,7 +610,10 @@ function startUnwrap(
     wrappedKeys !== undefined &&
     wrappedKeys.length > 0 &&
     keystore !== undefined
-    ? { wrapped: wrappedKeys, aead: settled((async () => keystore.openDek(wrappedKeys, ref))()) }
+    ? {
+        wrapped: wrappedKeys,
+        aead: settled((async () => keystore.openDek(wrappedKeys, keyContextOf(ref)))()),
+      }
     : undefined;
 }
 

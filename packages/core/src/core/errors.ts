@@ -66,9 +66,9 @@ export class IntegrityError extends CloudRoaringError {}
  * is raised only when the index's authentication fails; a chunk or the metadata that fails after the index opened is
  * a plain {@link IntegrityError}, because the object is then the segment's own and the fault is corruption.
  *
- * It is an {@link IntegrityError} to every check that asks: `isIntegrityError` and `instanceof` hold. `errorKind`
- * names it `'SealMismatchError'`. It carries a registered `Symbol.for` brand, which `isSealMismatchError`
- * reads in every copy of the package.
+ * It is an {@link IntegrityError} to every check: its `name` is `'IntegrityError'`, so `errorKind` returns
+ * `'IntegrityError'`, and `isIntegrityError` and `instanceof` hold, in this copy of the package and in any other. Its
+ * registered `Symbol.for` brand, which `isSealMismatchError` reads in every copy, and its `reason` tell it apart.
  */
 export class SealMismatchError extends IntegrityError {
   /** Cross-bundle brand — see {@link isSealMismatchError}. */
@@ -243,7 +243,9 @@ NAMES.set(CloudRoaringError, 'CloudRoaringError');
 NAMES.set(ValidationError, 'ValidationError');
 NAMES.set(WriteConflictError, 'WriteConflictError');
 NAMES.set(IntegrityError, 'IntegrityError');
-NAMES.set(SealMismatchError, 'SealMismatchError');
+// A seal mismatch carries its parent's name, so `errorKind`, a log line and another copy of the package all read it as
+// the integrity error it is; its brand tells it apart.
+NAMES.set(SealMismatchError, 'IntegrityError');
 NAMES.set(NotFoundError, 'NotFoundError');
 NAMES.set(LeaseExpiredError, 'LeaseExpiredError');
 NAMES.set(LeaseLimitError, 'LeaseLimitError');
@@ -340,15 +342,15 @@ export function isNotFoundError(err: unknown): err is NotFoundError {
 
 /** Corrupt/oversized/failed-checksum bytes from a tier. */
 export function isIntegrityError(err: unknown): err is IntegrityError {
-  return (
-    isCloudRoaringError(err) &&
-    (err.name === 'IntegrityError' || hasBrand(err, SEAL_MISMATCH_BRAND))
-  );
+  return isCloudRoaringError(err) && err.name === 'IntegrityError';
 }
 
-/** An encrypted object's index did not open under the segment's key: see {@link SealMismatchError}. */
+/**
+ * An encrypted object's index did not open under the segment's key: an {@link IntegrityError}, by brand and name as
+ * {@link isIntegrityError} reads it, that carries the seal-mismatch brand. See {@link SealMismatchError}.
+ */
 export function isSealMismatchError(err: unknown): err is SealMismatchError {
-  return hasBrand(err, SEAL_MISMATCH_BRAND);
+  return isIntegrityError(err) && hasBrand(err, SEAL_MISMATCH_BRAND);
 }
 
 /**
@@ -384,7 +386,6 @@ export type ErrorKind =
   | 'ValidationError'
   | 'WriteConflictError'
   | 'IntegrityError'
-  | 'SealMismatchError'
   | 'NotFoundError'
   | 'UnsupportedError'
   | 'CapabilityError'
@@ -404,7 +405,6 @@ const KIND_NAMES: Record<ErrorKind, true> = {
   ValidationError: true,
   WriteConflictError: true,
   IntegrityError: true,
-  SealMismatchError: true,
   NotFoundError: true,
   UnsupportedError: true,
   CapabilityError: true,

@@ -5,6 +5,7 @@ import type { CrbmCrypto } from '@/core/crypto';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { FOOTER } from '@/core/crbm/format';
+import { ValidationError } from '@/core/errors';
 import { forWrite } from '@/core/seal-context';
 import { NodeAead } from '@/drivers/crypto';
 import { zeroEntropy } from '../../helpers/entropy';
@@ -25,9 +26,9 @@ const crypto: CrbmCrypto = {
   generation: 2,
 };
 
-async function written(): Promise<Uint8Array> {
+async function written(options: { metadata?: Record<string, string> } = {}): Promise<Uint8Array> {
   const sink = new BufferSink();
-  const writer = new CrbmWriter(sink, { entropy: zeroEntropy, generation: 2, crypto });
+  const writer = new CrbmWriter(sink, { entropy: zeroEntropy, generation: 2, crypto, ...options });
   await writer.addChunk(0, randomBytes(40), 5);
   await writer.finish();
   return sink.bytes();
@@ -41,13 +42,19 @@ describe('the builder sees the footer as stored', () => {
     spy.mockClear();
   });
 
-  it('on write: the header that lands at footer [20, 32), and a zero write id', async () => {
-    const bytes = await written();
-    expect(spy).toHaveBeenCalledTimes(1);
-    const { header12, writeId } = spy.mock.calls[0]![1];
-    expect(Buffer.from(header12)).toEqual(Buffer.from(footerOf(bytes).subarray(20, 32)));
-    expect(Buffer.from(writeId)).toEqual(Buffer.alloc(16));
-  });
+  it.each([
+    ['no metadata', {}],
+    ['metadata', { metadata: { k: 'v' } }],
+  ] as const)(
+    'on write, with %s: the header that lands at footer [20, 32), and a zero write id',
+    async (_what, options) => {
+      const bytes = await written(options);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const { header12, writeId } = spy.mock.calls[0]![1];
+      expect(Buffer.from(header12)).toEqual(Buffer.from(footerOf(bytes).subarray(20, 32)));
+      expect(Buffer.from(writeId)).toEqual(Buffer.alloc(16));
+    },
+  );
 
   it('on open: exactly the stored footer bytes [20, 32) and [68, 84)', async () => {
     const bytes = await written();
@@ -63,6 +70,14 @@ describe('the builder sees the footer as stored', () => {
     // Verbatim: views of the fetched footer, not copies built from parsed fields.
     expect(header12.byteLength).toBe(12);
     expect(writeId.byteLength).toBe(16);
+    expect(writeId.buffer).toBe(header12.buffer);
+    expect(writeId.byteOffset - header12.byteOffset).toBe(FOOTER.keyId - 20);
+  });
+
+  it('a writer refuses a key bound to another generation than the one it writes', () => {
+    expect(
+      () => new CrbmWriter(new BufferSink(), { entropy: zeroEntropy, generation: 3, crypto }),
+    ).toThrow(ValidationError);
   });
 
   it('a cleartext object never reaches the builder', async () => {
