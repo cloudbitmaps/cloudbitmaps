@@ -415,10 +415,7 @@ function render(r) {
   // directly under a bordered panel it is the same three numbers twice. This is the derived line the panel
   // gets instead.
   const heaps = r.fleets.map((f) => f.heapRetainedMiB);
-  const fleetLo = Math.min(...r.fleets.map((f) => f.n));
-  const fleetHi = Math.max(...r.fleets.map((f) => f.n));
   const heapSpread = round(Math.max(...heaps) - Math.min(...heaps), 1);
-  const fleetFactor = Math.round(fleetHi / fleetLo);
 
   // One decimal everywhere, so the .num columns line up on the decimal point. A bare `7` beside `7.9` breaks
   // the tabular alignment that is the entire reason those columns are right-aligned.
@@ -523,9 +520,6 @@ function write(rel, body) {
   fs.writeFileSync(path.join(ROOT, rel), body);
   log(rel);
 }
-function esc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 function round(n, d) {
   const f = 10 ** d;
   return Math.round(n * f) / f;
@@ -571,7 +565,9 @@ function doCheck() {
   const { mdTable, rows, heapSpread } = render(results);
   const problems = [];
   if (scaleRegion('docs/benchmarks.md').region !== '\n' + mdTable + '\n') {
-    problems.push('the at-scale table in docs/benchmarks.md is not what bench/scale-results.json renders');
+    problems.push(
+      'the at-scale table in docs/benchmarks.md is not what bench/scale-results.json renders',
+    );
   }
   const site = siteMemory('site/benchmarks.html');
   const digits = (cell) => cell.replace(/[^\d]/g, '');
@@ -595,7 +591,9 @@ function doCheck() {
     );
     process.exit(1);
   }
-  console.log('bench:scale:check: the docs table and the site memory table are what bench/scale-results.json renders.');
+  console.log(
+    'bench:scale:check: the docs table and the site memory table are what bench/scale-results.json renders.',
+  );
 }
 
 // ── entry ────────────────────────────────────────────────────────────────────────────────────────────

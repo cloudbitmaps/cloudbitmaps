@@ -602,7 +602,8 @@ for (const page of PAGES) {
   if (page.requireHeld) {
     for (const [name, want] of anchors) {
       if (want === null || !DOCS_HELD.has(name)) continue;
-      if (!calibration.statesFigure(visible, want)) fail(`${page.rel} never states ${name} (${want})`);
+      if (!calibration.statesFigure(visible, want))
+        fail(`${page.rel} never states ${name} (${want})`);
     }
   }
 
@@ -958,12 +959,19 @@ const specAnchors = [];
     }
     // A page that states "N hard correctness invariants" must state AGENTS.md's count. The benchmarks page's sentence
     // lived in the removed full record, so no designed page states one now; a page that does again is held to it.
-    for (const rel of ['site/benchmarks.html', 'site/index.html', 'site/architecture.html', 'site/usage.html']) {
+    for (const rel of [
+      'site/benchmarks.html',
+      'site/index.html',
+      'site/architecture.html',
+      'site/usage.html',
+    ]) {
       const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
       const stated = /(\d+)\s+hard correctness invariants/.exec(text);
       if (!stated) continue;
       if (Number(stated[1]) !== invariantCount) {
-        fail(`${rel} says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`);
+        fail(
+          `${rel} says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
+        );
       } else {
         specAnchors.push([`${rel} · hard invariants`, String(invariantCount)]);
       }
