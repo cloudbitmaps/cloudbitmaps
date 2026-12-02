@@ -78,6 +78,31 @@ function fuzzNpmrcProblem(npmrcText: string, minutes: number): string | null {
     : `fuzz/.npmrc does not set minimum-release-age=${minutes}`;
 }
 
+const EXACT_ENTRY = /^(@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Why an entry of `minimumReleaseAgeExclude` breaks the policy (exact `name@version` entries only, each a version the
+ * lockfile holds, so a stale entry fails), or `null` when every entry, or the absence of the list, is fine.
+ */
+function excludeProblem(workspaceText: string, lockfileText: string): string | null {
+  const list = (parse(workspaceText) as { minimumReleaseAgeExclude?: unknown } | null)
+    ?.minimumReleaseAgeExclude;
+  if (list === undefined || list === null) return null;
+  if (!Array.isArray(list)) return 'minimumReleaseAgeExclude is not a list';
+  const held = new Set(
+    Object.keys(
+      (parse(lockfileText) as { packages?: Record<string, unknown> } | null)?.packages ?? {},
+    ),
+  );
+  for (const entry of list) {
+    if (typeof entry !== 'string' || !EXACT_ENTRY.test(entry))
+      return `minimumReleaseAgeExclude entry ${JSON.stringify(entry)} is not an exact name@version`;
+    if (!held.has(entry))
+      return `minimumReleaseAgeExclude entry ${entry} names a version pnpm-lock.yaml does not hold`;
+  }
+  return null;
+}
+
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Manifest;
 const lockfile = readFileSync(join(ROOT, 'pnpm-lock.yaml'), 'utf8');
 const workspace = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
@@ -112,6 +137,10 @@ describe('a package is installable only once Dependabot would take it', () => {
     const days = dependabotCooldownDays(dependabot, '/fuzz');
     expect(typeof days).toBe('number');
     expect(fuzzNpmrcProblem(fuzzNpmrc, (days as number) * 24 * 60)).toBeNull();
+  });
+
+  it('excludes only exact versions the lockfile holds', () => {
+    expect(excludeProblem(workspace, lockfile)).toBeNull();
   });
 
   it('is 7 days, 10080 minutes', () => {
@@ -193,5 +222,34 @@ describe('each check fails on a planted copy and passes on the legitimate look-a
     expect(fuzzNpmrcProblem('# note\nminimum-release-age=1440\n', 10080)).toMatch(/does not set/);
     expect(fuzzNpmrcProblem('minimum-release-age=10080\n', 10080)).toBeNull();
     expect(fuzzNpmrcProblem('# note\r\nminimum-release-age=10080\r\n', 10080)).toBeNull();
+  });
+
+  it('an exclude entry that is not an exact version, or names one the lockfile lacks', () => {
+    const ws = (...entries: string[]) =>
+      `minimumReleaseAge: 10080\nminimumReleaseAgeExclude:\n${entries.map((e) => `  - '${e}'\n`).join('')}`;
+    const lock = "lockfileVersion: '9.0'\n\npackages:\n  cross-spawn@7.1.2:\n    resolution: {}\n";
+    expect(excludeProblem(ws('cross-spawn'), lock)).toMatch(/"cross-spawn" is not an exact/);
+    expect(excludeProblem(ws('cross-*@1.0.0'), lock)).toMatch(/"cross-\*@1\.0\.0" is not an exact/);
+    expect(excludeProblem(ws('cross-spawn@^7'), lock)).toMatch(/"cross-spawn@\^7" is not an exact/);
+    expect(excludeProblem(ws('cross-spawn@~7.1.2'), lock)).toMatch(/is not an exact/);
+    expect(excludeProblem(ws('cross-spawn@7.1.2'), "lockfileVersion: '9.0'\n")).toMatch(
+      /cross-spawn@7\.1\.2 names a version/,
+    );
+    expect(excludeProblem(ws('cross-spawn@7.1.2'), 'packages:\n  cross-spawn@7.0.6: {}\n')).toMatch(
+      /cross-spawn@7\.1\.2 names a version/,
+    );
+  });
+
+  it('an exact exclude entry the lockfile holds, an empty list and an absent key pass', () => {
+    const lock = "packages:\n  cross-spawn@7.1.2: {}\n  '@scope/pkg@1.2.3': {}\n";
+    const ws = (entries: string) => `minimumReleaseAge: 10080\n${entries}`;
+    expect(
+      excludeProblem(ws('minimumReleaseAgeExclude:\n  - cross-spawn@7.1.2\n'), lock),
+    ).toBeNull();
+    expect(
+      excludeProblem(ws("minimumReleaseAgeExclude:\n  - '@scope/pkg@1.2.3'\n"), lock),
+    ).toBeNull();
+    expect(excludeProblem(ws('minimumReleaseAgeExclude: []\n'), lock)).toBeNull();
+    expect(excludeProblem(ws(''), lock)).toBeNull();
   });
 });

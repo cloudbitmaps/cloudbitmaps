@@ -270,8 +270,9 @@ exclude edit. Its version updates keep the gate. The exclude entry is the proced
 hand (a manual `pnpm update`), and for a Dependabot security update that still fails to resolve (a transitive one, for
 example): the pull request that takes it adds the package, pinned to the exact version, to `minimumReleaseAgeExclude` in
 `pnpm-workspace.yaml` (`some-package@1.2.3`; pnpm refuses any younger version of it, while a bare name would exempt
-every future version too) and names it in its description. The entry may be removed once that version is 7 days old.
-The setting also accepts patterns (`@org/*`); the policy here is exact `name@version` entries only. Check a package's age with `npm view <pkg> time --json`.
+every future version too) and names it in its description, then runs `pnpm up -r some-package` (without `-r` only the root project is updated, and a pinned
+`@version` is not taken for an indirect dependency). The entry may be removed once that version is 7 days old.
+The setting also accepts patterns (`@org/*`); the policy here is exact `name@version` entries only, and a test checks that each is a version the lockfile holds. Check a package's age with `npm view <pkg> time --json`.
 
 What we own rather than depend on, and why: the package build (`scripts/build.mjs`: esbuild for the bundles,
 `tsc` for the declarations) and the architecture checks (`eslint.config.js` + `tests/arch`). What we deliberately keep
