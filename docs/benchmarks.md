@@ -42,6 +42,21 @@ The comparison line is **$346/mo**, standing, whether or not you send it traffic
 otherwise unauditable — a reader cannot judge a baseline without knowing whether it is sized for the reference
 dataset or several times larger than it. Look up the instance class and check us.
 
+The prices are the `aws-us-east-1-ondemand` list prices the estimator quotes (`packages/tools/src/cost.ts`): $0.40
+per million S3 GETs, $5.00 per million PUTs and $0.023 per GiB-month. A PUT therefore bills at 12.5 times a GET
+($5.00 ÷ $0.40), so an ingest-heavy workload priced without its PUTs is understated; the library's metrics sink cannot
+see a PUT at all (it emits no `storage.put` event) and reports only chunk reads as `storage.get`, so request counts
+come from the AWS SDK layer.
+
+How the comparison figures are derived (**derived**, by the cost estimator in
+[`packages/tools/src/cost.ts`](../packages/tools/src/cost.ts)): a month is 730 hours, AWS's own convention
+(365 days × 24 hours ÷ 12 months), which is 2,628,000 seconds. The cluster is 3 nodes × 730 hours × $0.158 an hour,
+$346.02, published as $346. The reference set at rest is $0.0276 a month, the `atRest.monthlyUSD` of
+[`bench/results.json`](../bench/results.json), shown as $0.03: $0.0276 ÷ $346 is 0.008%. The read crossover divides the
+cluster by the metered cost of a second of reads: $346 ÷ ($0.40 per million GETs × 2,628,000 seconds a month) is
+329.15 cache-miss GETs a second. For a cold intersect of two segments that make 6 GETs ($2.40 per million
+intersects) the same division gives 54.9 a second.
+
 "Redis" is the legible example of the axis, not the opponent: the axis is **reserved capacity vs metered
 requests**, and any always-on node crosses any per-request meter somewhere.
 
@@ -116,7 +131,7 @@ chunks lie in the object, not how many there are.
   bytes a second; a multipart load of a 12.6 MB segment at 10.92 million ids a second, 10,958,768 bytes a second.
   Every load was a segment's first, and made 2 PUT + 3 GET single-part and, for a multipart load, 5 PUT-class + 3 GET.
 - **`andNot`** of a 1,999-chunk segment against ten excludes took 230.61 ms at the median and made 33 GETs: for each
-  of the eleven operands, a pointer read, a tail read and one range read.
+  of the eleven operands, a pointer read, a tail read and one range read. At $0.40 per million GETs those 33 requests are $13.20 per million `andNot`s (**derived**: 33 × $0.40).
 - **`andNotCount`, measured on S3 for the first time.** The same call as the `andNot`, returning the size of the result and not the ids, over the same operands: 3 calls, each returned 475,000, the `andNot`'s size, and each made the same 33 GETs. Its median was 124.62 ms (p95 155.73 ms), against the stream's 230.61 ms: 3 calls against 10, the stream drained by the harness one id at a time and the count not, so this sets the count method against stream-and-count, the recipe it replaces, on the same operands in the same run, and does not say how much of the gap is the bytes. It read 3,455,937 bytes a call (567,600 of chunks, 2,883,584 of tails, 4,753 of pointers), against the stream's 4,436,321: the same tails and pointers, and only the shared chunks. The measured bytes are 4,753 above the in-memory count of the same call: the pointer reads that count leaves out (**derived**). The run's [report](../bench/calibration/2026-11-03-56b81.md#the-count-stage) sets the two side by side.
 - **A steady `store.load()` at `keep: 12` is measured**, on the same run. One segment was loaded in 18 loads, and each
   load made the requests of its kind (the table below). A segment's first load made 2 PUT + 3 GET. A reload made
@@ -601,7 +616,11 @@ _Measured on Apple M3 Pro (arm64, node v24.22.1, commit df765485, 2026-11-18, lo
   larger fleet holds the same resident reader set, and unusually _wide_ segments can't pin gigabytes of indices
   while the count looks "in bounds". Peak RSS is shown for context only: it is a **process high-water** that may also
   fold in the benchmark's own fleet-_seeding_ allocations (not returned to the OS after GC), and is **not** a clean
-  read-path footprint. The flat **live-heap** column is the bound. Live
+  read-path footprint. The flat **live-heap** column is the bound. The soak (`pnpm soak`, [`bench/soak-results.json`](../bench/soak-results.json), **measured**) ran 90 seconds over 400
+  segments: 11,632 combines alongside 4,656 re-loads. The store's external memory (the typed arrays its bitmaps live in)
+  moved by -0.36 MiB, where a rise above 1.49 MiB would have failed the run. Across the 100× larger fleet the retained
+  heap stayed inside a 0.7 MiB band (13.0 MiB at 1,000 segments, 12.3 at 10,000, 12.4 at 100,000; **derived** from the
+  table above). Live
   heap plus the soak's external-memory watch (typed arrays' backing stores, which the store's bitmaps use) prove **no leak** on the read path. A store with a timed refresh also keeps each segment's resolution in a second cache bounded at 8 × `cache.readerMax` entries and `cache.readerMaxBytes` / 16 bytes (8,192 and 4 MiB by default), a few hundred bytes an entry; [what each reader holds](guide/sizing.md#what-each-reader-holds) gives the heap it takes.
 - **The hard RSS ceiling — measured.** A sustained read + combine + re-load workload over **400 segments**
   completes inside a hard **384 MiB** cgroup ceiling with swap disabled (`--memory-swap == --memory`), so the
