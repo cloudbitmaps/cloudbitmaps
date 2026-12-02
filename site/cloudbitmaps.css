@@ -146,6 +146,7 @@
   --t-stat: clamp(26px, calc(20px + 1.2 * var(--vw)), 34px); /* figures set large */
   --t-card: 18px; /* card and step titles */
   --t-lead: clamp(17px, calc(15.5px + 0.4 * var(--vw)), 19px); /* the paragraph under a heading */
+  --t-tagline: clamp(20px, calc(2.1 * var(--vw)), 28px); /* the home page's one-line promise under the headline */
   --t-body: 17px; /* running text */
   --t-small: 15px; /* card text, table cells, notes */
   --t-ui: max(14px, calc(11.25px / var(--zoom-applied))); /* navigation, buttons, chips, tabs */

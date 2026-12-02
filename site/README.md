@@ -100,6 +100,7 @@ layout width):
 | `--t-stat` | figures set large | 26 | 29.2 | 34 | 25.5 |
 | `--t-card` | card and step titles | 18 | 18 | 18 | 13.5 |
 | `--t-lead` | the paragraph under a heading | 17.1 | 18.6 | 19 | 14.25 |
+| `--t-tagline` | the home page's one-line promise under its headline | 20 | 20 | 28 | 21 |
 | `--t-body` | running text | 17 | 17 | 17 | 12.75 |
 | `--t-small` | card text, table cells, notes | 15 | 15 | 15 | 11.25 |
 | `--t-ui` | navigation, buttons, chips, tabs | 14 | 14 | 14 | 11.25 |

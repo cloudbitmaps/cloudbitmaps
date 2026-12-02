@@ -236,7 +236,7 @@ const defined = definedTokens(css);
 describe('site type and spacing scale', () => {
   it('the stylesheet defines the scale once and writes no literal font size elsewhere', () => {
     expect(cssProblems(css)).toEqual([]);
-    for (const token of ['--t-body', '--t-cap', '--sp-band', '--gutter']) {
+    for (const token of ['--t-body', '--t-cap', '--t-tagline', '--sp-band', '--gutter']) {
       expect(defined.has(token)).toBe(true);
     }
   });
