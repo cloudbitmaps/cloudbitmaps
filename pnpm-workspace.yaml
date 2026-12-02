@@ -28,8 +28,11 @@ packages:
 # edit here. For a security fix taken by hand, or a Dependabot one that still fails to resolve (a transitive one), name
 # the package here in the pull request that takes it, pinned to the exact version, so no younger version of it passes
 # (see CONTRIBUTING.md, "Dependency policy"). Remove the entry once that version is 7 days old. The setting also accepts
-# patterns (`@org/*`); the policy is exact `name@version` entries only:
+# patterns (`@org/*`); the policy is exact `name@version` entries only, each one a version the lockfile holds:
 #
 #   minimumReleaseAgeExclude:
 #     - some-package@1.2.3
+#
+# After adding the entry, run `pnpm up -r some-package`. Without `-r` only the root project is updated, and a pinned
+# `@version` is not taken for an indirect dependency.
 minimumReleaseAge: 10080
