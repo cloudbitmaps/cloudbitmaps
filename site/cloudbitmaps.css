@@ -212,6 +212,11 @@ button {
   outline: calc(2px / var(--zoom-applied)) solid var(--focus);
   outline-offset: calc(2px / var(--zoom-applied));
 }
+/* A film fills a box that clips its overflow, so its ring is drawn inside the picture rather than outside it. */
+video:focus-visible {
+  outline-offset: calc(-2px / var(--zoom-applied));
+  border-radius: inherit;
+}
 [hidden] {
   display: none !important;
 }

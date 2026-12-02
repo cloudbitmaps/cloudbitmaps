@@ -697,6 +697,10 @@ describe('the markup site.js depends on', () => {
     if (/(?:^|\n)\.h3-prog\s*\{[^}]*animation:\s*h3-prog/.test(sheet)) {
       out.push('css: .h3-prog animates on its own');
     }
+    if (!/(?:^|\n)video:focus-visible\s*\{[^}]*outline-offset:\s*calc\(\s*-/.test(sheet)) {
+      out.push('css: a film in a box that clips its overflow has no focus ring drawn inside it');
+    }
+    if (/\boutline:\s*(?:none|0)\b/.test(sheet)) out.push('css: a rule removes the focus ring');
     return out;
   }
 
@@ -730,6 +734,18 @@ describe('the markup site.js depends on', () => {
     const sheet = css.replace(/\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/, '');
     expect(sheet).not.toBe(css);
     expect(problems(files(), sheet)).not.toEqual([]);
+  });
+
+  it('refuses a stylesheet whose film would show its focus ring outside its clipping box', () => {
+    const sheet = css.replace(/(?:^|\n)video:focus-visible\s*\{[^}]*\}/, '');
+    expect(sheet).not.toBe(css);
+    expect(problems(files(), sheet)).not.toEqual([]);
+    const outside = css.replace(
+      /(video:focus-visible\s*\{[^}]*outline-offset:\s*)calc\(\s*-/,
+      '$1calc(',
+    );
+    expect(outside).not.toBe(css);
+    expect(problems(files(), outside)).not.toEqual([]);
   });
 
   it('refuses a missing status line and a tab role', () => {

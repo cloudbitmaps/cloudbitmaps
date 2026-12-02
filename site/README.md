@@ -60,7 +60,7 @@ README included: it is reachable on the site, though nothing links to it.
 | hook | what it does |
 |---|---|
 | `[data-d1-root]`, `[data-d1]`, `[data-d1-go]` | The six-step stepper on `architecture.html`: chips, Play / Pause, Previous and Next. Its markup is a template in the page (`#d1-template`) that the script expands again at each step. |
-| `[data-autoplay]`, `[data-video-progress]` | The homepage film starts muted and loops, with a progress bar. It stays on its poster under *Reduce motion* and when the browser asks to save data. |
+| `[data-autoplay]`, `[data-video-progress]` | The homepage film starts muted and loops, with a progress bar. It stays on its poster under *Reduce motion* and when the browser asks to save data. A film's keyboard focus ring is drawn inside the picture (the box around a film clips what is outside it); `tests/docs/site-film.test.ts` holds the rule. |
 | `[data-sound-toggle]`, `[data-sound-path]`, `[data-film-caption]` | The Home film's Sound button and its caption, both `hidden` until the film is playing; its name stays "Sound" and `aria-pressed` follows the video's `muted` flag. |
 | `[data-play-toggle]`, `[data-play-label]`, `[data-play-path]` | A Pause / Play button for a film: on Home while the loop plays, and on both pages for the animation that replaces a film. |
 | `[data-announce]` | One polite status line on the usage and How it works pages: copy results, the package manager and each stepper step a reader chooses. |
