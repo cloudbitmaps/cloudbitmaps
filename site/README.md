@@ -15,6 +15,7 @@ README included: it is reachable on the site, though nothing links to it.
 - [The stylesheet and the two scripts](#the-stylesheet-and-the-two-scripts)
 - [The desktop scale](#the-desktop-scale)
 - [Fonts](#fonts)
+- [The header](#the-header)
 - [The film](#the-film)
 - [Redirects](#redirects)
 - [Everything else](#everything-else)
@@ -23,7 +24,7 @@ README included: it is reachable on the site, though nothing links to it.
 - [Changing it](#changing-it)
 
 ```
- header (logo · How it works · Docs · Benchmarks · GitHub · theme button)
+ header (logo · How it works · Docs · Benchmarks · Roaring · GitHub · theme button)
    |
    +-- index.html ............ what it is, the film, the cost against Redis
    +-- architecture.html ..... how it works: the film, the drawing, a real query step by step
@@ -85,18 +86,49 @@ Manrope (400, 500, 600, 700, 800) and Geist Mono (400, 500, 600), Latin subset, 
 `assets/fonts/`, both under the SIL Open Font License 1.1 (`LICENSE-Manrope.txt`, `LICENSE-GeistMono.txt` sit beside
 them). Nothing loads from another origin: no CDN, no web fonts, no analytics, no remote images.
 
+## The header
+
+One header, with the same five tabs in the same order on every page: How it works, Docs, Benchmarks, Roaring, GitHub
+(the last opens in a new tab), then the theme button. The markup is `<nav class="site-nav">` holding `<a
+class="nav-tab">` links, and the page you are on carries `aria-current="page"` (drawn as a 2 px accent underline).
+`cloudbitmaps.css` defines `.site-nav` and `.nav-tab`; under 640 px the nav drops to its own row and spreads its tabs
+across the width. Nav text is 15 px (14 px on a phone), so at the desktop scale of 0.75 it renders at 11.25 px and
+10.5 px, above the 9.5 px floor. A new page adds its tab to all five pages and marks its own as current.
+
 ## The film
 
-`assets/video/` holds the film's files: `how-it-works-poster.png` (shown until the video plays, and always when
-there is no video), `how-it-works.chapters.vtt` and `how-it-works.descriptions.vtt` (the two caption tracks: eight
-chapters, and a text description of each scene). The video itself, `how-it-works.mp4` (under about 12 MB, H.264,
-muted loop on the homepage, controls on `architecture.html`), is added when it is exported; until the file exists
-every page shows the poster, and the two `<video>` elements (`#home-video` in `index.html`, and the one in the
-`architecture.html` film section) have no `<source>`.
+`assets/video/` holds the film's files:
 
-To add the film when the file arrives, put it at `assets/video/how-it-works.mp4` and give each of those two
-`<video>` elements, as its first child, `<source src="assets/video/how-it-works.mp4" type="video/mp4">`. The caption
-tracks and the poster stay as they are. `python3 scripts/site-links.py` then checks that the file exists.
+| file | what it is |
+|---|---|
+| `how-it-works.mp4` | The film: 1920 x 1080, 30 frames a second, H.264 (High) with `yuv420p` and AAC audio, 67 seconds, 6.2 MB, index (`moov`) before the data so playback starts at once. |
+| `how-it-works-poster.jpg` | A JPEG frame from the film, shown until the video plays, and always under *Reduce motion* or Save-Data. |
+| `how-it-works.chapters.vtt`, `how-it-works.descriptions.vtt` | The two caption tracks: eight chapters, and a text description of each scene. |
+
+Two `<video>` elements play it, each with a `<source src="assets/video/how-it-works.mp4" type="video/mp4">`: `#home-video`
+in `index.html` (muted, looping, started by `site.js` only without *Reduce motion* or Save-Data, with a Sound button
+that sets `aria-pressed`, and `aria-hidden` because the link around it names it) and the one in `architecture.html`
+(controls, an `aria-label`, and both tracks). Each page reads without the video.
+
+How it was made: the 43 MB export at 60 frames a second was re-encoded once with
+
+```
+ffmpeg -i export.mp4 -vf "fps=30" -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k how-it-works.mp4
+```
+
+The rule a replacement must meet: one MP4 on the site's own origin; H.264, `yuv420p`, at most 1920 x 1080 and 30
+frames a second; AAC audio or none; at most 12 MB (raise CRF by 2, up to 28, before lowering the size); index before
+data; a JPEG poster taken from the film; encode once from the best export, and use a file that already meets the rule
+as it is. Check it with:
+
+```
+ffprobe -v error -show_entries format=duration,size:stream=codec_name,profile,level,width,height,avg_frame_rate,pix_fmt,bit_rate -of compact assets/video/how-it-works.mp4
+ffprobe -v trace assets/video/how-it-works.mp4 2>&1 | grep -m1 -o "type:'\(moov\|mdat\)'"
+```
+
+The second must print `moov`. The host must answer HTTP range requests (Cloudflare Pages does; Safari will not play a
+video without them). Python's `http.server` does not, so test the film locally with a server that does.
+`python3 scripts/site-links.py` checks that the files exist.
 
 ## Redirects
 
