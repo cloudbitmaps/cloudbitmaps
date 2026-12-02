@@ -43,6 +43,15 @@ def rel(page):
     return os.path.relpath(page, ROOT).replace(os.sep, '/')
 
 
+def clean_url_file(url_path):
+    """The file the host serves for a root-absolute URL path (`/x` is x.html, else x/index.html), or None."""
+    p = url_path.strip('/')
+    for candidate in (['index.html'] if not p else [f'{p}.html', f'{p}/index.html']):
+        if os.path.exists(os.path.join(ROOT, candidate)):
+            return os.path.join(ROOT, candidate)
+    return None
+
+
 def resolve_ref(page, target):
     """Resolve a link/asset target the way a BROWSER would: relative to the page holding it, not to site/.
 
@@ -50,7 +59,13 @@ def resolve_ref(page, target):
     level. From `site/flavors/roaring.html`, `../cloudbitmaps.css` joined onto site/ resolves to
     `site/../cloudbitmaps.css` — the repo root — and would be reported as a broken asset on a page whose
     stylesheet is perfectly fine. Anchoring on the page's own directory is what makes nesting checkable at all.
+
+    The one exception is `404.html` (see the header): its root-absolute references resolve against site/ with
+    the host's clean-URL rule, and an unresolved one comes back as the path it would have been.
     """
+    if rel(page) == '404.html' and target.startswith('/') and not target.startswith('//'):
+        file_part = target.split('#')[0].split('?')[0]
+        return clean_url_file(file_part) or os.path.normpath(os.path.join(ROOT, file_part.lstrip('/')))
     return os.path.normpath(os.path.join(os.path.dirname(page), target))
 
 # ── 1 · internal references, and the fragments on them ────────────────────────────────────────────────────
@@ -189,12 +204,27 @@ else:
     else:
         print(f'site-links: robots/sitemap/llms present; sitemap matches {len(canonical)} canonical URL(s).')
 
-    # A page with no canonical at all would silently shrink the comparison set on both sides and pass.
-    if len(canonical) != len(pages):
+    # A page with no canonical at all would silently shrink the comparison set on both sides and pass. Only the
+    # indexable pages are counted: a `noindex` page (a redirect stub, the 404 page) is not one (see the header).
+    def noindex(page):
+        return any(
+            n == 'meta' and a.get('name', '').lower() == 'robots' and 'noindex' in a.get('content', '').lower()
+            for n, a in site_markup.tags(open(page).read())
+        )
+
+    indexable = [p for p in pages if not noindex(p)]
+    declared_by = {}
+    for p in indexable:
+        for line in open(p):
+            if 'rel="canonical"' in line:
+                m = re.search(r'href="([^"]+)"', line)
+                if m:
+                    declared_by.setdefault(m.group(1), []).append(rel(p))
+    if len(declared_by) != len(indexable):
         failed = True
         print(
-            f'site-links: {len(pages)} page(s) but only {len(canonical)} canonical URL(s) — '
-            'a page without <link rel="canonical"> makes the sitemap check vacuous for that page.'
+            f'site-links: {len(indexable)} indexable page(s) but {len(declared_by)} distinct canonical URL(s) — '
+            'a page without <link rel="canonical"> (or two sharing one) makes the sitemap check vacuous for that page.'
         )
 
     # ── 4 · every advertised URL must actually SERVE the page that claims it ───────────────────────────────
