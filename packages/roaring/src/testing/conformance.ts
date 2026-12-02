@@ -1206,8 +1206,14 @@ function registrySummary(makeDriver: () => IRegistryDriver): void {
     expect((await drainRecords(d.list()))[0]!.summary).toEqual(clearSummary);
 
     // A sealed summary goes with wrapped keys: an encrypted segment's row never carries a clear one.
+    // The write that sets wrapped keys carries `sealVersion: 1`; a registry refuses a patch that sets them without it.
     const wrappedDeks = [{ keyId: 'active', wrapped: 'YWN0aXZlLXdyYXBwZWQ=' }];
-    await d.compareAndSwap(SEG, t0, { currentGen: 4, wrappedDeks, summary: sealedSummary });
+    await d.compareAndSwap(SEG, t0, {
+      currentGen: 4,
+      wrappedDeks,
+      sealVersion: 1,
+      summary: sealedSummary,
+    });
     expect((await d.get(SEG))!.summary).toEqual(sealedSummary);
     expect((await drainRecords(d.list()))[0]!.summary).toEqual(sealedSummary);
   });
@@ -1606,7 +1612,7 @@ function registryPointerId(makeDriver: () => IRegistryDriver): void {
       { summary: clearSummary },
       { keyId: 'k1' },
       { keyId: undefined },
-      { wrappedDeks },
+      { wrappedDeks, sealVersion: 1 },
       { wrappedDeks: undefined },
       { status: 'destroyed' },
     ];

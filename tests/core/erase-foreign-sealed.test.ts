@@ -245,7 +245,11 @@ describe('an object sealed under a key the row does not hold', () => {
   it('on a row with no pointer that holds a key: it goes as a sealed holder', async () => {
     const w = world();
     const minted = await w.keystore.createDek(REF);
-    await w.registry.create(REF, { currentGen: null, wrappedDeks: minted.wrapped });
+    await w.registry.create(REF, {
+      currentGen: null,
+      wrappedDeks: minted.wrapped,
+      sealVersion: 1,
+    });
     await sealedElsewhere(w, 0, [X]);
     expect(await eraseIdFromSegment(REF, X, w.deps)).toEqual({
       segment: 's',
@@ -262,7 +266,11 @@ describe('the last look at the bucket counts an object it cannot search', () => 
   it('one sealed elsewhere that appears during the deletes is left, and the erasure asks for a re-run', async () => {
     const w = world();
     const minted = await w.keystore.createDek(REF);
-    await w.registry.create(REF, { currentGen: null, wrappedDeks: minted.wrapped });
+    await w.registry.create(REF, {
+      currentGen: null,
+      wrappedDeks: minted.wrapped,
+      sealVersion: 1,
+    });
     await sealedElsewhere(w, 0, [X]);
     // While the erasure deletes the object at 0, a first load of its own key writes one at 5.
     let planted = false;
@@ -337,7 +345,11 @@ describe("an object sealed under the row's own key that does not open is corrupt
       'on a row with no pointer that holds a key',
       async (w) => {
         const minted = await w.keystore.createDek(REF);
-        await w.registry.create(REF, { currentGen: null, wrappedDeks: minted.wrapped });
+        await w.registry.create(REF, {
+          currentGen: null,
+          wrappedDeks: minted.wrapped,
+          sealVersion: 1,
+        });
         await bulkLoadCrbmGeneration(w.storage, { ...REF, generation: 0 }, [1, X], {
           registry: w.registry,
           keystore: w.keystore,

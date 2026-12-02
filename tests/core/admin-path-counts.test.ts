@@ -6,6 +6,7 @@ import { NotFoundError, TransientError, ValidationError } from '@/core/errors';
 import { loadSegment } from '@/core/load';
 import type { GenKey, IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
 import { sealSummary } from '@/core/summary';
+import { keyContextOf } from '@/core/crypto';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { CloudRoaring, MemoryStorage } from '@/index';
@@ -481,7 +482,7 @@ describe('the reader count is the sum of its per-chunk cardinalities', () => {
     const other: SegmentRef = { segment: 'e' };
     await w.store.load(other, [1, 2, 3, 100_000]);
     const row = (await w.backend.registry.get(other))!;
-    const aead = await w.keystore.openDek(row.wrappedDeks!, SEG);
+    const aead = await w.keystore.openDek(row.wrappedDeks!, keyContextOf(other));
     const reader = await openGenerationReader(w.backend.storage, key(other), {
       aead,
       ref: other,

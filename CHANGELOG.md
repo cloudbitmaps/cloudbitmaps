@@ -36,7 +36,7 @@ so, and so do the module headers in the code.
   2. With this release, on a new prefix, load each file with the same keystore: new data keys are minted, bound to the namespace, segment and store id.
   3. Restore retention and residency, move traffic, then retire the old prefix by crypto-shred (`destroySegment`, which works on an old row in this build) and not only by deleting its objects.
   The key-encryption keys carry over unchanged. Cleartext segments need nothing. **Until a segment is moved, an erasure of one id from it (`eraseId`, `eraseSubject`) is refused**: the options are the release that
-  wrote it, or a shred of the whole segment. A custom keystore adds nothing for the wrap, and one that caches unwrapped keys by wrapped blob keys its cache on the context.
+  wrote it, or a shred of the whole segment. A custom keystore adds nothing for the wrap, and one that caches unwrapped keys by wrapped blob keys its cache on the context. A custom registry's own conformance tests must now send `sealVersion: 1` in every patch that sets `wrappedDeks`, and never replace a row's wrappings (clearing them is the crypto-shred and is unchanged); the shipped conformance suite does.
 
 - **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** No stored byte changes: every object and golden file written before still reads, and
   the writer stamps what it stamped (minor 0). What changes is what a reader does with bytes it did not write.

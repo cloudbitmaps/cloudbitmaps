@@ -3,11 +3,12 @@ import { loadSegment, type LoadOptions } from '@/core/load';
 import { destroySegment } from '@/core/erasure';
 import { KeyUnavailableError, TransientError, ValidationError } from '@/core/errors';
 import type { SegmentRef } from '@/core/ports';
-import type { WrappedDek } from '@/core/crypto';
+import { keyContextOf, type WrappedDek } from '@/core/crypto';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { storeCodec } from '../helpers/store-codec';
 import { testEntropy } from '../helpers/entropy';
+import { writeRowRaw } from '../helpers/raw-registry-row';
 
 /**
  * A load starts its existence check and its key unwrap while it encodes, joins them where the write needs them, and
@@ -290,11 +291,11 @@ describe('the early key is used only for the row the write sees', () => {
     const asked: Array<readonly WrappedDek[]> = [];
     const deps = opens(w, asked);
     const first = (await w.registry.get(SEG))!.wrappedDeks!;
-    const swapped = (await w.keys.createDek(SEG)).wrapped;
+    const swapped = (await w.keys.createDek(keyContextOf(SEG))).wrapped;
     const ids = (async function* () {
       yield 1;
-      const row = (await w.registry.get(SEG))!;
-      await w.registry.compareAndSwap(SEG, row.token, { wrappedDeks: swapped });
+      // Written raw: a foreign writer of the registry's store replaces the wrappings, which a patch refuses.
+      writeRowRaw(w.registry, SEG, { wrappedDeks: swapped });
       yield 2;
     })();
     const r = await loadSegment(SEG, ids, deps, { allowEmpty: true, keep: 9 });

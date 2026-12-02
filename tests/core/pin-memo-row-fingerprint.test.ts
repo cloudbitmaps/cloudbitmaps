@@ -84,15 +84,15 @@ describe("a live pin holds a memoised reader to the row's fingerprint (invariant
 function gatedKeystore(inner: IKeystore) {
   let armed: { entered: () => void; release: Promise<void> } | undefined;
   const keystore: IKeystore = {
-    createDek: () => inner.createDek(A),
-    openDek: async (wrapped: readonly WrappedDek[]): Promise<Aead> => {
+    createDek: (ctx) => inner.createDek(ctx),
+    openDek: async (wrapped: readonly WrappedDek[], ctx): Promise<Aead> => {
       const held = armed;
       armed = undefined;
       if (held !== undefined) {
         held.entered();
         await held.release;
       }
-      return inner.openDek(wrapped, A);
+      return inner.openDek(wrapped, ctx);
     },
   };
   /** Hold the next `openDek`; `entered` settles when it is called, and `release` lets it go. */
@@ -182,10 +182,10 @@ describe('a reader a live pin has held to the row is not held to it again', () =
     ).pinnedAt!;
     let unwraps = 0;
     const keystore: IKeystore = {
-      createDek: () => inner.createDek(A),
-      openDek: (wrapped) => {
+      createDek: (ctx) => inner.createDek(ctx),
+      openDek: (wrapped, ctx) => {
         unwraps += 1;
-        return inner.openDek(wrapped, A);
+        return inner.openDek(wrapped, ctx);
       },
     };
     const store = new CloudRoaring({ storage: backend, retry: false, encryption: { keystore } });

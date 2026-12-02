@@ -3,6 +3,7 @@ import { publishGeneration } from '../helpers/publish';
 import { randomBytes } from 'node:crypto';
 import { CloudRoaring } from '@/index';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
+import { keyContextOf } from '@/core/crypto';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { KeyUnavailableError } from '@/core/errors';
 import type { SegmentRef } from '@/index';
@@ -236,8 +237,12 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       // DEK here would leave the generation undecryptable.
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world(keystore);
-      const minted = await keystore.createDek(SEG);
-      await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
+      const minted = await keystore.createDek(keyContextOf(SEG));
+      await w.registry.create(SEG, {
+        currentGen: null,
+        wrappedDeks: minted.wrapped,
+        sealVersion: 1,
+      });
 
       await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3], {
         registry: w.registry,

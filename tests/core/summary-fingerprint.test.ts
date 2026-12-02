@@ -3,6 +3,7 @@ import { CloudRoaring, InProcessKeystore, MemoryStorage } from '@/index';
 import type { SegmentRef } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, RegistryRecord } from '@/core/ports';
+import { keyContextOf } from '@/core/crypto';
 import { usableSummary } from '@/core/summary';
 
 /**
@@ -32,7 +33,7 @@ async function world(encrypted = false) {
     const aead =
       row.wrappedDeks === undefined
         ? undefined
-        : await keystore!.openDek(row.wrappedDeks, { segment: 's' });
+        : await keystore!.openDek(row.wrappedDeks, keyContextOf(ref));
     return { row, summary: usableSummary(ref, row, aead) };
   };
   /** The fingerprint of the object the row's pointer names, as a pin records it. */

@@ -93,7 +93,7 @@ describe('the shared record builders set it', () => {
       { currentGen: 4 },
       { currentGen: 3 },
       { status: 'destroyed' },
-      { wrappedDeks: [{ keyId: 'k', wrapped: 'd3JhcHBlZA==' }] },
+      { wrappedDeks: [{ keyId: 'k', wrapped: 'd3JhcHBlZA==' }], sealVersion: 1 },
       { keyId: 'k2' },
       { keyId: undefined },
       { summary: undefined },
