@@ -19,7 +19,7 @@ README included: it is reachable on the site, though nothing links to it.
 - [The film](#the-film)
 - [Redirects](#redirects)
 - [Everything else](#everything-else)
-- [The full record](#the-full-record)
+- [Where the figures live](#where-the-figures-live)
 - [How it stays true](#how-it-stays-true)
 - [Changing it](#changing-it)
 
@@ -66,7 +66,6 @@ README included: it is reachable on the site, though nothing links to it.
 | `[data-pm]`, `[data-pm-cmd]` | The npm / pnpm / yarn tabs over an install command. |
 | `[data-copy]` | The copy buttons on code blocks; the label reads "Copied" for a moment. |
 | `[data-fit-width]` | Scales the design drawing to its frame between 1200 and 1440 px. |
-| `#full-record` | The collapsed record at the foot of a page opens from a link to an anchor inside it. |
 
 ## The desktop scale
 
@@ -188,13 +187,13 @@ demo and flavors redirects as a meta refresh, so they also work from disk and on
 | `llms.txt` | A plain-text account of the library, written to be read and quoted by an AI assistant. Its version, its presence, its dollar amounts and its count of storage drivers are gated, the last two by `scripts/site-figures.cjs`, which reads a count of "backends" as well as of "drivers". |
 | `robots.txt`, `sitemap.xml` | Crawler directives, and the list of every page that has its own address. |
 
-## The full record
+## Where the figures live
 
-Each page ends with a collapsed "The full record": the exact wording and every figure of the page's claims, in
-plain text. The designed part of a page may explain a point in plainer words; the record keeps the precise claim and
-number beside it, and the figure gate reads it. Closed `<details>` content is in the page's text and in
-`textContent`, but not in a browser's rendered text until opened, so a check that reads rendered text opens
-`#full-record` first.
+The pages carry no collapsed "full record": it was removed on the maintainer's decision, and the repository's docs
+hold every figure it listed. The designed part of a page states what it needs in plain words; the exact figures, how
+each was measured and its source are in the repository's [benchmarks doc](../docs/benchmarks.md) (the cost
+derivation and list prices, the single-bucket run, the at-scale table, the soak, the encoded sizes), with the
+format, sizing and cost guides beside it. `benchmarks.html` points to that doc in one line near its top.
 
 ## How it stays true
 
@@ -203,12 +202,12 @@ against the files that produced them, and the pages against each other — with 
 
 | gate | checks |
 |---|---|
-| `scripts/site-figures.cjs` | Checks the site's money figures and its crossover rate against `bench/results.json`, `docs/benchmarks.md`, the latest calibration run's evidence in `bench/calibration/` and the pricing profile: every one must appear on `benchmarks.html`, which owns them, and a dollar amount that none of them accounts for fails on any of six site pages, `llms.txt`, the root and npm READMEs, the roadmap or `docs/benchmarks.md` — so no price can drift or improve without a run behind it. A run's figures pass at any honest precision, through the matcher its report is checked with, bindings included: wherever a paragraph, list item or table row states one of the run's figures or a request shape, every figure in it must also stand beside the words for the claim it makes. Inside `benchmarks.html`'s panel on the latest run, every unit and every count is checked, and each row against the run's derivation. The rate is required on `benchmarks.html` and its chart, and is checked wherever it stands in a block that quotes the run; stated anywhere else, it is not checked. Also: the measured values two pages quote — the RSS ceiling and soak figures on `benchmarks.html`, the encoding sizes on `flavors/roaring.html` — and any count of storage drivers on the pages or in `llms.txt`, against the drivers that ship, whether it says "drivers" or "backends". |
+| `scripts/site-figures.cjs` | Checks the site's money figures and its crossover rate against `bench/results.json`, `docs/benchmarks.md`, the latest calibration run's evidence in `bench/calibration/` and the pricing profile: every one the designed page owns must appear on `benchmarks.html`, and the ones only the removed record stated are held on `docs/benchmarks.md`, and a dollar amount that none of them accounts for fails on any of six site pages, `llms.txt`, the root and npm READMEs, the roadmap or `docs/benchmarks.md` — so no price can drift or improve without a run behind it. A run's figures pass at any honest precision, through the matcher its report is checked with, bindings included: wherever a paragraph, list item or table row states one of the run's figures or a request shape, every figure in it must also stand beside the words for the claim it makes. Inside `benchmarks.html`'s panel on the latest run, every unit and every count is checked, and each row against the run's derivation. The rate is required on `benchmarks.html` and its chart, and is checked wherever it stands in a block that quotes the run; stated anywhere else, it is not checked. Also: the measured values two pages quote — the RSS ceiling and soak figures on `benchmarks.html`, the encoding sizes on `flavors/roaring.html` — and any count of storage drivers on the pages or in `llms.txt`, against the drivers that ship, whether it says "drivers" or "backends". |
 | `scripts/site-links.py` | Links resolve; the crawler files exist; every page declares a canonical URL, and the sitemap and those URLs agree in both directions; external links open in a new tab, with `rel="noopener"` and an `aria-label`; a link to `page.html#id` names an id that page has; every page carries one each of the `og:image`, `og:image:width`, `og:image:height`, `og:image:alt`, `twitter:card`, `twitter:image` and `twitter:image:alt` tags, with the two images equal, on the page's own origin (from its `og:url`, else its canonical) and a whole PNG under `site/` whose real size is the declared one, and `twitter:card` equal to `summary_large_image`; and nothing a page loads — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` in any CSS — comes from another origin, and no script, the pages' inline ones included, holds an absolute URL. Also that the main navigation is the same on every page that carries it: the same tabs in the same order, each resolving to the same place from any depth, `aria-current="page"` on this page's own tab at most once and never on the home page. |
 | `scripts/site-classes.py` | Every class in a page's markup, nested pages included, and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. |
-| `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper and the record items that replay the run) still matches the benchmark it replays: its figures, its provenance line, the stepper's data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
-| `pnpm bench:check` | The crossover chart and the at-scale table in the full record on `benchmarks.html` (between their BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
-| `pnpm bench:scale:check` | The at-scale table here and in `docs/benchmarks.md` is what `bench/scale-results.json` renders. |
+| `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper) still matches the benchmark it replays: the stepper's figures, data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
+| `pnpm bench:check` | The crossover chart on `benchmarks.html` (between its BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
+| `pnpm bench:scale:check` | The at-scale table in `docs/benchmarks.md` is what `bench/scale-results.json` renders, and the memory table and heap band of `benchmarks.html` (`#b-memory`) state its figures. |
 | `tests/docs/version-claims.test.ts` | The version the site states is the version that ships. |
 | `tests/docs/links.test.ts` | Relative links across the site and the docs resolve — and a link into a markdown file, its heading anchor too. |
 
