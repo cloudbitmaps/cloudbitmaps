@@ -117,12 +117,12 @@ The first 8 bytes of the object.
 |---:|---:|---|---|
 | 0 | 4 | `magic` | the ASCII bytes `CRBM`: `43 52 42 4D` |
 | 4 | 1 | `versionMajor` | the format's major version; 1 |
-| 5 | 1 | `versionMinor` | the format's minor version; 0 |
+| 5 | 1 | `versionMinor` | the format's minor version, the minimum a reader needs ([section 11](#11-versioning-and-compatibility)); 0 |
 | 6 | 2 | `reserved` | written as zero |
 
 - **Layout.** The footer repeats `magic`, `versionMajor` and `versionMinor`, and the footer is the authority: a reader
   needs the preamble only to recognise a file from its first bytes. Chunk payloads start at offset 8.
-- **Writer today.** Writes `CRBM`, 1, 0 and two zero bytes.
+- **Writer today.** Writes `CRBM`, 1, the object's stamp (0) and two zero bytes.
 - **Reader today.** Compares the first six bytes with the footer, and refuses a disagreement with an `IntegrityError`;
   refuses a non-zero byte 6 or 7 with an `IntegrityError`. Both checks run only when its first read happens to cover
   offset 0 (an object that fits in the tail read); a larger object is opened without looking at the preamble, and the
@@ -217,7 +217,7 @@ ties and are stored as arrays (22 and 26 bytes).
 
 The codec is a field of the container, not of the format: `.crbm` is a shared container, and only the payload bytes
 belong to a codec. The intent is that an id is never reused for another codec, and none is reserved for a codec that
-does not exist; whether a 1.x release may add a codec is a question for the freeze review
+does not exist; a later minor may add one, which raises the stamp so an older reader refuses it
 ([section 11](#11-versioning-and-compatibility)).
 
 ## 4. The extension block
@@ -344,7 +344,7 @@ The last 104 bytes of the object. Its position is fixed, so a reader finds it fr
 | 26 | 1 | `elementWidth` | `u8` | bits per id; 32 |
 | 27 | 1 | `containerCodec` | `u8` | a transform over each payload; 0 is none |
 | 28 | 1 | `versionMajor` | `u8` | the format's major version; 1 |
-| 29 | 1 | `versionMinor` | `u8` | the format's minor version; 0 |
+| 29 | 1 | `versionMinor` | `u8` | the minimum minor a reader needs ([section 11](#11-versioning-and-compatibility)); 0 today |
 | 30 | 2 | `reserved2` | `u16` | reserved; written as zero, and refused when not |
 | 32 | 8 | `generation` | `u64` | the generation number the object was written as |
 | 40 | 12 | `indexNonce` | bytes | the index's AEAD nonce when encrypted; on a cleartext object, the write's identity: 12 bytes its writer drew once for the object |
@@ -360,7 +360,7 @@ The last 104 bytes of the object. Its position is fixed, so a reader finds it fr
 | Bit | Mask | Name | Meaning |
 |---:|---:|---|---|
 | 0 | `0x01` | `FLAG_ENCRYPTED` | the payloads, the index and any metadata section are sealed ([section 8](#8-encryption-at-rest)) |
-| 1 | `0x02` | reserved | no meaning; a writer leaves it clear |
+| 1 | `0x02` | reserved | no meaning; a writer leaves it clear. No release has set it, so a later minor may assign it, like bits 4 to 31 |
 | 2 | `0x04` | `FLAG_LITTLE_ENDIAN` | integers are little-endian; set by every writer, and a reader refuses an object without it |
 | 3 | `0x08` | `FLAG_EXTENSION` | an extension block sits before the index ([section 4](#4-the-extension-block)) |
 | 4 to 31 | | reserved | no meaning; a writer leaves them clear |
@@ -381,7 +381,9 @@ that cannot be ignored. (A change that can be ignored is a new extension section
 - **`containerCodec`.** A reader refuses any value but 0.
 - **`versionMajor`.** A reader refuses any value but its own major version, 1, with an `UnsupportedError` ([section
   11](#11-versioning-and-compatibility)).
-- **`versionMinor`.** Written as 0. A reader does not branch on it today.
+- **`versionMinor`.** The minimum reader version of the object's content, 0 today. A reader refuses a value above the highest
+  minor it reads with an `UnsupportedError`, and one that is not the minimum its content implies with an `IntegrityError`
+  ([section 11](#11-versioning-and-compatibility)).
 - **`reserved2`.** Written as zero; a reader refuses a non-zero value with an `IntegrityError`, and so must a port.
 - **`generation`.** The number in the object's key; a generation is self-describing. A reader opening an object under a
   key refuses it with an `IntegrityError` when the footer names another generation. A value past 2^53 − 1 is refused.
@@ -412,30 +414,30 @@ The reader therefore refuses the ignorable bytes no writer writes: `reserved2`, 
 does not end at the footer, and, in the object, the preamble's bytes 6 and 7 (when the first read covers them), a payload
 gap and bytes after a bitmap. Two different readings follow, by what the reader does with the footer.
 
-- **At an open.** On an encrypted object, what stays free after those checks is `versionMinor` (8 bits; the preamble
-  repeats it but is unauthenticated, so it constrains nothing) and the extension flag, which an object with no block
-  does not have to set: a flagged block pads the object by exactly 12 bytes (a block with no section: the trailer
+- **At an open.** On an encrypted object, what stays free after those checks is the extension flag, which an object with
+  no block does not have to set: a flagged block pads the object by exactly 12 bytes (a block with no section: the trailer
   alone) or by 17 to 4,108 bytes (any section adds at least 5, and the block is capped at 4,096 + 12). The nonce and
   tag are the index's AEAD inputs, `chunkCount` and `totalCardinality` must be zero, the CRC of the index is the
   ciphertext's, `indexOffset` and `indexLength` are fixed by the object's size (only their sum is checked), and `generation` must equal the key's.
-  So a chosen CRC is matched by chance, about 2^-23, where before it could be matched by calculation. A cleartext
+  So a chosen CRC is matched by chance, about 2^-31, where before it could be matched by calculation. A cleartext
   object also leaves its 12-byte `indexNonce` free, by design, since it is the write's identity.
 - **Footer only.** A comparison that reads only the footer (a fingerprint compare) runs the same footer checks as the
-  open's first steps, and no more: `reserved2`, `keyId`, a cleartext `indexTag` and the index geometry (the index
-  region ends where the footer begins), for a footer of major version 1, after the end magic and the CRC. It reads no
-  index and no body, so on an encrypted object `flags`, `elementWidth`, `payloadCodecId`, `containerCodec`,
-  `versionMinor`, `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag`, `indexCrc32c` and `generation` are free CRC input: it
+  open's first steps, and no more: the version and flag gate, then `reserved2`, `keyId`, a cleartext `indexTag` and the index geometry (the index
+  region ends where the footer begins), after the end magic and the CRC. It reads no
+  index and no body, so on an encrypted object the extension bit of `flags`, `elementWidth`, `payloadCodecId`, `containerCodec`,
+  `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag`, `indexCrc32c` and `generation` are free CRC input: it
   identifies the footer and proves nothing about the body, and a chosen match is a calculation. A port that does a
   footer-only comparison must refuse the same fields and geometry, and must use the result only to decide whether to keep, skip,
   delete or move onto an object, never to serve a member from it.
 
-**Check order today.** The object's size and at least 112 bytes, then `endMagic`, then `footerCrc32c`, then, for a footer
-of major version 1, `reserved2`, `keyId`, a cleartext `indexTag` and that the index ends where the footer begins, then
-`versionMajor`, then (a missing key on an encrypted object is a `ValidationError`), then the little-endian flag, then
-unknown flag bits, then `elementWidth`, `payloadCodecId` and `containerCodec`, then the four `u64` fields
-(`indexOffset`, `indexLength`, `totalCardinality`, `generation`) each as a safe integer, then (a key given for an object
-that is not encrypted is an `IntegrityError`), then the index start and the index cap, then the preamble against the
-footer and its bytes 6 and 7 (when the first read covers offset 0), then the index CRC.
+**Check order today.** The object's size and at least 112 bytes, then `endMagic`, then `footerCrc32c`, then the version and flag gate ([section 11](#11-versioning-and-compatibility)): `versionMajor`, `versionMinor` against
+the highest minor the reader reads, the little-endian flag, unknown flag bits; then `reserved2`, `keyId`, a cleartext
+`indexTag`, `indexOffset` and `indexLength` each as a safe integer, and that the index ends where the footer begins (a
+footer-only read stops here); then (a missing key on an encrypted object is a `ValidationError`), `elementWidth`,
+`payloadCodecId` and `containerCodec`, the other two `u64` fields (`totalCardinality`, `generation`) each as a safe
+integer, (a key given for an object that is not encrypted is an `IntegrityError`), the index start and cap, the preamble
+against the footer and its bytes 6 and 7 (when the first read covers offset 0), the index CRC, the index's decryption,
+the extension block, then `versionMinor` against `minimumMinor`.
 
 ## 7. Checksums
 
@@ -764,34 +766,104 @@ segment from the sweeps that decide which objects are still referenced.
 
 ## 11. Versioning and compatibility
 
-There are two version numbers: the **object format** (`versionMajor` and `versionMinor` in the footer, 1.0 today) and
-the **row schema** (`schemaVersion` in the envelope, 5 today). They move independently.
+**Two numbers.** An object carries `versionMajor` and `versionMinor`, in the preamble and the footer (1.0 today). A
+registry row carries `schemaVersion` (5 today). They move independently.
+
+**Major.** A change an old reader cannot be made to handle safely is a new major: the position, width or meaning of any
+byte of the preamble, footer or index entry; the checksum or its coverage; the cipher, the key derivation, the wrapping or
+the associated-data construction; the fingerprint; the element width; removing a defined value. A reader refuses a major
+it does not read with an `UnsupportedError` naming the version found, the versions it reads and the upgrade. A new major
+keeps the end magic, the footer checksum and `versionMajor` at their offsets, so an old reader reaches the version check.
+
+**Minor is the minimum reader version.** `versionMinor` is the lowest minor a reader needs to read this object, computed by
+one function, `minimumMinor`, from what the writer wrote: the footer's interpretation header (bytes 20 to 31, verbatim) and
+the extension section types present. A writer stamps exactly that, in the preamble and the footer. A reader that reads
+minors up to *m* refuses an object stamped above *m* with an `UnsupportedError` naming both versions and the upgrade, and
+refuses an object whose stamp is not what its content implies with an `IntegrityError`, so the byte is never free. A minor
+adds and never redefines. Each feature the format has, and the lowest minor that reads it:
+
+| Feature | What it is | Minor |
+|---|---|---|
+| `flag:encrypted` | footer flag bit 0 | 0 |
+| `flag:little-endian` | footer flag bit 2 | 0 |
+| `flag:extension` | footer flag bit 3, the extension block | 0 |
+| `payload-codec:1` | `payloadCodecId` 1, portable Roaring | 0 |
+| `element-width:32` | `elementWidth` 32 | 0 |
+| `container-codec:0` | `containerCodec` 0, none | 0 |
+| `section:1` | extension section type 1, the generation's metadata | 0 |
+
+The stamp is the greatest minor in the rows an object uses. A `section:` row is always minor 0: an optional section never
+raises the stamp. A test holds this table equal to the code's.
+
+**Optional and required additions.** An addition an old reader may ignore is an extension section (type 1 to 255) that does
+not raise the stamp: a reader skips an unknown section after checking its header, order and length. Its body is free bytes,
+at most 4 KiB in all, and no check constrains them. An addition that must be understood sets a new flag bit or a new
+codec id and raises the stamp; an unknown flag bit, codec id or container codec is refused as unsupported. There is no
+critical section range. Reserved bytes are zero and refused when not, so a later minor may give them a meaning and every
+earlier reader refuses it. No field is added to the 104-byte footer: additions go in sections.
+
+**Order of checks.** A reader checks the magic, the footer checksum, then the major, the minor and the flag bits, and only
+then the reserved bytes and the geometry, so a newer object reports "upgrade" and never "tampering". The version and flag
+gate precedes any decryption call. The stamp is compared with the content after the extension block is read, because the
+section types are known only then.
+
+```
+ magic -> footer CRC -> major -> minor -> flags -> reserved2, key_id, cleartext index_tag, geometry -> decrypt -> sections -> stamp == minimumMinor
+          IntegrityError   \______ UnsupportedError ______/   \______________ IntegrityError ______________/
+```
+
+Before this order, the reserved-byte and geometry checks ran first, so a newer object that also set a reserved byte reported
+"tampering".
+
+**The associated data.** Whatever construction binds the footer's interpretation header takes its 12 bytes (footer bytes
+20 to 31) verbatim, never re-serialised from parsed fields, and the version gate runs before any AEAD call. The
+associated data of this release does not bind the header.
+
+**Every footer byte is exactly one of:** checked against a closed set or a derived value; authenticated; or free, with its reason in [section 6](#6-the-footer): at an open, the cleartext write identity and the extension flag
+(its only effect is a padded block); on a footer-only read, every field that read does not check, since it only decides
+whether to keep, skip, delete or move onto an object. An addition may not introduce a fourth kind.
+
+**Writers** never write a major or minor they were not built to read back, and stamp the lowest minor (and the lowest
+`schemaVersion`) sufficient for what they wrote.
+
+**Rows.** A build reads every row schema it has a reader for (a table of readers, each reading its schema into the current
+shape in memory; on its next change a row is written as the lowest schema that carries it unchanged). A build refuses a newer schema with an
+`UnsupportedError`, and a field its schema does not declare with an `IntegrityError`. This release has one reader, for
+schema 5.
 
 **What a reader does today.**
 
 | It meets | It does | Error |
 |---|---|---|
 | a footer whose `versionMajor` is not its own (1) | refuses; a newer major says to upgrade, an older says no release writes that version | `UnsupportedError` |
-| a `versionMinor` | does not branch on it | none |
+| a `versionMinor` above the highest it reads | refuses, naming the version found, the version it reads and the upgrade | `UnsupportedError` |
+| a `versionMinor` that is not the minimum its content implies | refuses | `IntegrityError` |
 | a footer flag bit it does not know (including the reserved ones), or without the little-endian bit | refuses | `UnsupportedError` |
 | an `elementWidth`, `payloadCodecId` or `containerCodec` it does not know | refuses, naming the value | `UnsupportedError` |
 | an extension section type it does not know | skips the body, after checking its header, order and length | none |
 | an extension block that is malformed, or a flag with no valid block | refuses | `IntegrityError` |
 | a footer, index, block or payload whose CRC or bounds fail | refuses; the message ends "re-load from source or roll back" | `IntegrityError` |
-| a registry row whose `schemaVersion` is not 5 | refuses ([section 10](#10-the-registry-row-schema-5)) | `UnsupportedError`, or `IntegrityError` when the stamp is absent or malformed |
+| a registry row whose `schemaVersion` is newer than its table | refuses ([section 10](#10-the-registry-row-schema-5)) | `UnsupportedError` |
+| a registry row whose `schemaVersion` is not in its table, below the newest | refuses, with the steps to export and reload | `UnsupportedError`, or `IntegrityError` when the stamp is absent or malformed |
 | a registry record or envelope with a field it does not declare | refuses | `IntegrityError` |
+
+The texts a user sees for a newer object:
+
+- `.crbm format 1.<m> needs a newer reader; this build reads 1.<max>: upgrade @cloudbitmaps/core`
+- `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`
+- `.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`
 
 **Before 1.0.** The format and the row can change in a minor release. A change that makes the stored bytes of one
 release unreadable by the next is listed under **Breaking** in the [changelog](../CHANGELOG.md), and a store moves by
 **exporting its segments with the release that wrote them and loading them with the new one into a new prefix**: there
 is no upgrade in place and no downgrade, and the rows of one prefix are all of one release. The changelog's Breaking
-entries on registry schemas 4 and 5 give the steps and say what stays behind. One limit of that policy: a reader refuses
-a changed object only when the footer's `versionMajor` or a flag bit tells it to, so an incompatible change made
-without either is misread by an older reader, not refused.
+entries on registry schemas 4 and 5 give the steps and say what stays behind.
 
 **What a 1.0 would promise is not decided.** The freeze is settled by a **freeze review**, inside the planning of the
 1.0 release, and not before. Until it has run, this page describes this release and promises nothing
-beyond it: a change that breaks a reader may land in any minor release. These are the questions the review decides.
+beyond it: a change that breaks a reader may land in any minor release. The policy above answers the questions about how
+a version is gated (a new codec, row schemas, what a major is, how an incompatible change is marked, extension points,
+reserved bytes and the minor); these are the questions the review still decides.
 
 1. **Which number is "1.0".** The promise attaches to the library's 1.0 release. The object footer already reads
    "format 1.0", which is a different number: does the first frozen object format keep that number, or move?
@@ -801,27 +873,15 @@ beyond it: a change that breaks a reader may land in any minor release. These ar
    numbers of section 8, and the plaintext of the sealed summary of section 10.
 3. **Identity.** Does the promise cover only the fingerprint's spelling and the meaning of `summary`, `knownGens` and
    `pointerId`, leaving rollback, pin and cache behaviour to the API, or the identity rules of section 9 as a whole?
-4. **A new payload codec in 1.x.** Is a new `payloadCodecId` a 1.x addition that an older reader refuses by naming the
-   id, or a major change? Can a `containerCodec` value, or `versionMinor`, carry a 1.x change?
-5. **Row schemas.** A reader reads exactly one schema, so a new schema in a 1.x minor stops every older 1.x reader. Does
-   every 1.x read every schema an earlier 1.x wrote, with older readers refusing a newer one and the changelog saying
-   so, or is a new schema a major change?
-6. **What "major" means.** Is a change of meaning a new footer `versionMajor`, a new library major, or both?
-7. **Marking an incompatible change before 1.0.** Must such a change bump `versionMajor` or set a new flag bit, so that
-   an older reader refuses it rather than misreads it?
-8. **Extension points after the freeze.** Do flag bits and extension section types stay open, assigned one at a time by
-   later releases? Is flag bit 1 retired or available? A section must be safe to ignore and a flag bit is the mechanism
-   for what is not; is that the whole of the mechanism?
-9. **Reserved bytes.** Answered for the bytes a reader now refuses when non-zero: preamble bytes 6 and 7, the footer's
-   `reserved2` and `keyId`, and the cleartext `indexTag`. A meaning given to any of them is therefore a change an older
-   reader refuses, so it needs a new `versionMajor` or a flag bit. Answered too for the cleartext `indexNonce`, which holds a write identity and is accepted with any value: it stays a free field and a documented limit, and no keyed
-   identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
-10. **`versionMinor`.** No reader branches on it. Is it informational only, and does the comparison of the preamble with
-    the footer stay?
+9. **The cleartext `indexNonce`.** Answered. Reserved bytes are answered above: the bytes a reader refuses when non-zero
+   are preamble bytes 6 and 7, the footer's `reserved2` and `keyId`, and the cleartext `indexTag`. The cleartext
+   `indexNonce` holds a write identity and is accepted with any value: it stays a free field and a documented limit, and
+   no keyed identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
 11. **Reader leniencies.** Answered, refused today: an index `gap` above 0; bytes between the last payload and the
-    payload region's end; bytes between the index and the footer; bytes after a payload's bitmap. Still accepted, and
-    open to be refused, kept, or required: overlong varints; a cardinality that is not compared with the payload; a `versionMinor`; an unknown extension section type. Answered: the bytes of a cleartext object's `indexNonce` (an
-    all-zero value included) stay accepted, a free field and a documented limit.
+    payload region's end; bytes between the index and the footer; bytes after a payload's bitmap. Answered, accepted: the bytes of a cleartext
+    object's `indexNonce` (an all-zero value included), a free field and a documented limit (question 9), and an unknown
+    extension section's body, which the policy above keeps free. Still accepted, and open to be refused, kept, or
+    required: overlong varints; a cardinality that is not compared with the payload.
 12. **Caps a writer promises to stay within.** Only the extension block's 4 KiB is written as a rule today. The
     others are what a reader of this library accepts: an index of 8 MiB, a payload of 1 MiB, a row of 1 MiB, a ledger of
     192 entries written and 384 read, leases 64 and 256, 8 wrapped keys, governance objects of 64 KiB, metadata of 1 KiB
@@ -838,17 +898,17 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 
 | Where | What it holds today | What a reader does today | Question |
 |---|---|---|---|
-| footer `flags` bit 1 and bits 4 to 31 | written clear | refuses an object that sets one, with an `UnsupportedError` | 8 |
+| footer `flags` bit 1 and bits 4 to 31 | written clear | refuses an object that sets one, with an `UnsupportedError` | none: answered in section 11 |
 | footer `reserved2` (offset 30) | written zero | refuses a non-zero value | 9 |
 | preamble bytes 6 and 7 | written zero | refuses a non-zero byte, when its first read covers the front of the object | 9 |
 | footer `keyId` (offset 68, 16 bytes) | written zero; the wrapped keys are in the row | refuses a non-zero byte | 9 |
 | footer `indexNonce` on a cleartext object | the write's identity, 12 bytes drawn once per object; all zero in an object written by an earlier release, and when the writer was given zero entropy | does not interpret it: accepts any value, all-zero included | 9, 11 |
 | footer `indexTag` on a cleartext object | written zero | refuses a non-zero byte | 9 |
-| footer `versionMinor` | written 0 | does not branch on it | 10 |
-| `elementWidth` other than 32 | not written | refuses it | 6 |
-| `payloadCodecId` other than 1 | not written | refuses it, naming the id | 4 |
-| `containerCodec` other than 0 | not written | refuses it | 4 |
-| extension section types 2 to 255 | not written; type 0 is never a section | skips the body after checking its header, order and length | 8 |
+| footer `versionMinor` | written as the minimum minor its content needs, 0 for every object today | refuses a value above the highest minor it reads (`UnsupportedError`), and a value that is not the minimum its content implies (`IntegrityError`) | none: answered in section 11 |
+| `elementWidth` other than 32 | not written | refuses it | none: answered in section 11 |
+| `payloadCodecId` other than 1 | not written | refuses it, naming the id | none: answered in section 11 |
+| `containerCodec` other than 0 | not written | refuses it | none: answered in section 11 |
+| extension section types 2 to 255 | not written; type 0 is never a section | skips the body after checking its header, order and length | none: answered in section 11 |
 | row `keyId` | optional string, unused | stored and returned | none yet: an external key reference for a future key-management adapter |
 | row `residency` | optional object | stored and returned, with no meaning | none yet |
 | index `gap` above 0 | written 0 | refuses it | 11 |
@@ -858,8 +918,8 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 | bytes after a payload's bitmap | none written | refuses them | 11 |
 | an entry's cardinality against its payload | written equal | does not compare them | 11 |
 
-A reader must not refuse a value in the fields it still ignores today: the cleartext `indexNonce`, `versionMinor` and an
-unknown extension section type. Question 9 records that the cleartext `indexNonce` stays so.
+A reader must not refuse a value in the fields it still ignores today: the cleartext `indexNonce` and the body of an
+unknown extension section. Question 9 records that the cleartext `indexNonce` stays so.
 
 ## 13. The golden corpus
 
@@ -877,7 +937,11 @@ fails after a code change, the format changed, which needs a new format version,
 | `v1.0-basic-write-identity.crbm` | 145 | 7 | `145:4278738239` | `v1.0-basic.crbm` with the write identity `c0 c1 c2 … cb` (twelve distinct bytes) at footer offset 40, and so another `footerCrc32c`; every other byte is the original's |
 | `v1.0-metadata-write-identity.crbm` | 220 | 7 | `220:4126890553` | `v1.0-metadata.crbm` with the same identity, the same way |
 | `v1.0-load-write-identity.crbm` | 8,505 | 0 | `8505:727501847` | `v1.0-load.crbm` with the same identity, the same way |
+| `v1.0-unknown-section.crbm` | 178 | 7 | `178:1235034564` | `v1.0-basic.crbm` with an extension block holding one section of type 200 and a 16-byte body (`10 11 … 1f`), a type no reader of this release knows: it is skipped, the object reads as the basic one, and its stamp stays 0; the footer sets `FLAG_EXTENSION`. No writer of this library produces it: the block was spliced in, the index offset moved and the footer checksum recomputed |
 | `metadata-canonical.json` | | | | the canonical-JSON vectors for the metadata section: each input, the canonical text it must become and that text's UTF-8 bytes |
+
+`v1.0-unknown-section.crbm` is checked one way only: the reader must decode it (skipping the section), since no writer of
+this library writes a section type it does not know.
 
 The three `basic`/`metadata` files use payload bytes that are not a Roaring bitmap on purpose: they pin the container
 (preamble, index, footer, block, sealing), and `v1.0-load.crbm` pins the payload codec.

@@ -374,11 +374,11 @@ describe('the attack: an old encrypted object at a retaken generation number', (
 });
 
 describe('what an encrypted footer leaves free', () => {
-  it('is versionMinor, the generation (which an open through the engine holds to the key) and the extension flag as the padding of an unknown section', async () => {
+  it('is the generation (which an open through the engine holds to the key) and the extension flag as the padding of an unknown section', async () => {
     const bytes = await encrypted();
     const crypto = cryptoFor(dek);
     // Each bit of each footer byte the CRC covers, flipped with the CRC computed again. The tail
-    // read is a footer's worth, so the preamble (which repeats versionMinor) is not read, as for a large object.
+    // read is a footer's worth, so the preamble is not read, as for a large object.
     const accepted = new Set<number>();
     for (let at = 0; at < FOOTER_CRC_COVERAGE; at++) {
       for (let bit = 0; bit < 8; bit++) {
@@ -394,7 +394,7 @@ describe('what an encrypted footer leaves free', () => {
       }
     }
     // Byte 39, the top of the generation, is refused: 2^56 is not a safe integer.
-    expect([...accepted]).toEqual([FOOTER.versionMinor, ...range(FOOTER.generation, 7)]);
+    expect([...accepted]).toEqual(range(FOOTER.generation, 7));
 
     // The one remaining way to reach a size: a block of an unknown section type, which also sets the flag.
     const padded = spliceBlock(bytes, extensionBlock(section(2, new Uint8Array(40))));

@@ -566,56 +566,102 @@ export interface RegistryEnvelope {
 }
 
 /**
- * Current registry-row schema version — a pre-1.0 format-freeze prerequisite. Every persistent
- * registry driver — every one of which persists the `{ deleted, record }` envelope — stamps its rows
- * with this so a reader can fail-closed on a layout it does not read instead of misparsing it. Bump only
- * on a backward-incompatible change. Policy: any stamp but this one → `UnsupportedError` (fail-closed); an
- * **absent** or malformed stamp → `IntegrityError`, since every row this build writes has one.
+ * The current registry-row schema, the highest in {@link ROW_SCHEMAS}: the shape every row is read into. Every persistent
+ * registry driver, each persisting the `{ deleted, record }` envelope, stamps its rows with the lowest schema in the table
+ * that can carry them (this one, while the table has one entry), so a reader can fail closed on a layout it does not read
+ * instead of misparsing it. A stamp above the table → `UnsupportedError`; an **absent** or malformed stamp →
+ * `IntegrityError`, since every row this build writes has one.
  *
  * Schema 5 is the record with `knownGens`, the ledger of the generations a row made current (each with its object's footer
- * checksum, in the order they were made current), and a summary that records `tailBytes`. This build reads schema 5 and
- * nothing else: a row stamped lower carries no ledger and, below 4, no `pointerId` either, so nothing could say which
- * generations the row published or which write set what it resolves to.
+ * checksum, in the order they were made current), and a summary that records `tailBytes`. A row stamped lower carries no
+ * ledger and, below 4, no `pointerId` either, so nothing could say which generations the row published or which write set
+ * what it resolves to; this build does not read one.
  */
 export const REGISTRY_SCHEMA_VERSION = 5;
 
 /**
+ * One row schema this build reads: the fields its record may carry, whether a record can be written as it, and how a
+ * record of it becomes the current shape.
+ */
+interface RowSchema {
+  /** The record's declared fields; a stored record with another is refused. */
+  readonly fields: readonly string[];
+  /**
+   * True only when this schema carries `record` unchanged: every key of it is in `fields`, and `upgrade(record)` equals
+   * it. The writer stamps the lowest schema that holds a record, so a record read back is the record written.
+   */
+  readonly holds: (record: Record<string, unknown>) => boolean;
+  /**
+   * Reads a record stored as this schema into the current shape, in memory. On its next change the row is written as
+   * the lowest schema that carries it unchanged.
+   */
+  readonly upgrade: (record: Record<string, unknown>) => Record<string, unknown>;
+}
+
+/** Row schemas by `schemaVersion`. */
+export type RowSchemas = Readonly<Record<number, RowSchema>>;
+
+/**
+ * The row reader table: every schema this build reads. A row stamped with a schema in the table is read, whatever its
+ * age; one above the highest entry is refused as newer ({@link UnsupportedError}); one not in the table below it is
+ * refused with the steps to export and reload. Schema 5 is the current shape, so its reader changes nothing.
+ */
+export const ROW_SCHEMAS: RowSchemas = {
+  5: { fields: RECORD_FIELDS, holds: () => true, upgrade: (record) => record },
+};
+
+const highestSchema = (schemas: RowSchemas): number =>
+  Math.max(...Object.keys(schemas).map(Number));
+
+/**
  * Validate a persisted registry row's `schemaVersion` (untrusted bytes, invariant 5) and return it: an absent or
- * malformed value → `IntegrityError`; any version but {@link REGISTRY_SCHEMA_VERSION} → `UnsupportedError`
- * (fail-closed rather than misread a format this build does not read), naming what to do for an earlier one. The steps
+ * malformed value → `IntegrityError`; a version above the table's highest → `UnsupportedError` (an older build refuses a
+ * newer row); a version the table lacks below it → `UnsupportedError` naming what to do for an earlier one. The steps
  * are in the changelog's entry for the release that introduced the schema; the message names that entry and no anchor,
  * which cannot go stale.
  */
-export function assertRegistrySchemaVersion(raw: unknown, ctx: string): number {
+export function assertRegistrySchemaVersion(
+  raw: unknown,
+  ctx: string,
+  schemas: RowSchemas = ROW_SCHEMAS,
+): number {
   if (raw === undefined) {
     throw new IntegrityError(`registry row has no schemaVersion: ${ctx}`);
   }
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
     throw new IntegrityError(`registry row has a malformed schemaVersion (${shown(raw)}): ${ctx}`);
   }
-  if (raw < REGISTRY_SCHEMA_VERSION) {
+  const highest = highestSchema(schemas);
+  if (raw > highest) {
     throw new UnsupportedError(
-      `registry row schemaVersion ${raw} is one this build does not read: it reads schema ` +
-        `${REGISTRY_SCHEMA_VERSION} only. Export the segments with the release that wrote the row and load them ` +
-        `with this one into a new prefix (steps: ` +
-        `https://github.com/cloudbitmaps/cloudbitmaps/blob/main/CHANGELOG.md, the Breaking entry on registry schema 5): ${ctx}`,
+      `registry row schemaVersion ${raw} is newer than this build reads (v${highest}): upgrade @cloudbitmaps/core: ${ctx}`,
     );
   }
-  if (raw > REGISTRY_SCHEMA_VERSION) {
+  if (schemas[raw] === undefined) {
     throw new UnsupportedError(
-      `registry row schemaVersion ${raw} is newer than this build reads (v${REGISTRY_SCHEMA_VERSION}): ${ctx}`,
+      `registry row schemaVersion ${raw} is one this build does not read: it reads schema ` +
+        `${Object.keys(schemas).join(', ')} only. Export the segments with the release that wrote the row and load them ` +
+        `with this one into a new prefix (steps: ` +
+        `https://github.com/cloudbitmaps/cloudbitmaps/blob/main/CHANGELOG.md, the Breaking entry on registry schema 5): ${ctx}`,
     );
   }
   return raw;
 }
 
-/** Serialize a registry envelope for persistence, stamping the current {@link REGISTRY_SCHEMA_VERSION}. */
-export function serializeRegistryEnvelope(env: RegistryEnvelope): string {
-  return JSON.stringify({
-    schemaVersion: REGISTRY_SCHEMA_VERSION,
-    deleted: env.deleted,
-    record: env.record,
-  });
+/**
+ * Serialize a registry envelope for persistence, stamping the lowest schema in the table that can carry the record (the
+ * current one while the table has one entry).
+ */
+export function serializeRegistryEnvelope(
+  env: RegistryEnvelope,
+  schemas: RowSchemas = ROW_SCHEMAS,
+): string {
+  const record = env.record as unknown as Record<string, unknown>;
+  const versions = Object.keys(schemas)
+    .map(Number)
+    .sort((x, y) => x - y);
+  const schemaVersion = versions.find((v) => schemas[v]!.holds(record)) ?? highestSchema(schemas);
+  return JSON.stringify({ schemaVersion, deleted: env.deleted, record: env.record });
 }
 
 // ── The OCC token ────────────────────────────────────────────────────────────────────────────────────────────
@@ -742,6 +788,7 @@ export function parseRegistryEnvelope(
   text: string,
   ctx: string,
   expected?: SegmentRef,
+  schemas: RowSchemas = ROW_SCHEMAS,
 ): RegistryEnvelope {
   let parsed: unknown;
   try {
@@ -755,7 +802,7 @@ export function parseRegistryEnvelope(
     throw new IntegrityError(`registry row has a malformed envelope: ${ctx}`);
   }
   const env = parsed as { schemaVersion?: unknown; deleted?: unknown; record?: unknown };
-  assertRegistrySchemaVersion(env.schemaVersion, ctx);
+  const schemaVersion = assertRegistrySchemaVersion(env.schemaVersion, ctx, schemas);
   const extra = Object.keys(env).filter((k) => !ENVELOPE_FIELDS.includes(k));
   if (extra.length > 0) {
     throw new IntegrityError(
@@ -765,7 +812,18 @@ export function parseRegistryEnvelope(
   if (typeof env.deleted !== 'boolean' || env.record === null || typeof env.record !== 'object') {
     throw new IntegrityError(`registry row has a malformed envelope: ${ctx}`);
   }
-  const r = env.record as Record<string, unknown>;
+  let r = env.record as Record<string, unknown>;
+  const schema = schemas[schemaVersion]!;
+  if (schema !== schemas[highestSchema(schemas)]) {
+    // An older schema is held to its own declared fields, then read as the current shape.
+    const undeclared = Object.keys(r).filter((k) => !schema.fields.includes(k));
+    if (undeclared.length > 0) {
+      throw new IntegrityError(
+        `registry record has fields a schema-${schemaVersion} row does not declare (${shown(undeclared.join(', '))}): ${ctx}`,
+      );
+    }
+    r = schema.upgrade(r);
+  }
   assertStoredRecordShape(r, ctx);
   if (typeof r.token !== 'string') {
     throw new IntegrityError(`registry row is missing its token: ${ctx}`);
@@ -783,7 +841,7 @@ export function parseRegistryEnvelope(
       `registry row names another segment than the one it is stored for: ${ctx}`,
     );
   }
-  return { deleted: env.deleted, record: env.record as RegistryRecord };
+  return { deleted: env.deleted, record: r as unknown as RegistryRecord };
 }
 
 /**

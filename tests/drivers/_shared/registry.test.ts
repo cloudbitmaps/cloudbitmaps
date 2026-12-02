@@ -9,10 +9,12 @@ import {
   RECORD_FIELDS,
   recordFromNew,
   REGISTRY_SCHEMA_VERSION,
+  ROW_SCHEMAS,
   serializeRegistryEnvelope,
   validateNewRegistryRecord,
   validateRegistryPatch,
   type RegistryEnvelope,
+  type RowSchemas,
 } from '@/drivers/_shared/registry';
 import { MAX_TAIL_BYTES } from '@/core/summary';
 import { usableKnownGens } from '@/core/known-generations';
@@ -1312,6 +1314,78 @@ describe('registry validators: a bad wrappedDeks list is a ValidationError from 
     expect(classOf(() => validateRegistryPatch({ wrappedDeks } as never))).toBe('validation');
     expect(classOf(() => assertStoredRecordShape({ ...stored(TK), wrappedDeks }, 'row'))).toBe(
       'integrity',
+    );
+  });
+});
+
+/**
+ * The row reader table. This build's table has one entry, so a second schema is proved with a synthetic table the tests
+ * pass in: schema 4 there is the current shape without `leases`, read into the current shape with a default added.
+ */
+describe('registry row schemas: the reader table', () => {
+  const CURRENT = Math.max(...Object.keys(ROW_SCHEMAS).map(Number));
+  const OLDER = CURRENT - 1;
+  const synthetic: RowSchemas = {
+    [OLDER]: {
+      fields: RECORD_FIELDS.filter((f) => f !== 'leases'),
+      holds: (r) => r.leases === undefined && r.residency !== undefined,
+      upgrade: (r) => ({ ...r, residency: r.residency ?? { region: 'none' } }),
+    },
+    [CURRENT]: ROW_SCHEMAS[CURRENT]!,
+  };
+  const record = stored(TK) as unknown as RegistryRecord;
+
+  it('has the current schema as its one entry', () => {
+    expect(Object.keys(ROW_SCHEMAS)).toEqual([String(REGISTRY_SCHEMA_VERSION)]);
+  });
+
+  it('reads an older schema in memory as the current shape', () => {
+    const text = rowText(OLDER, stored(TK));
+    const parsed = parseRegistryEnvelope(text, 'row', undefined, synthetic);
+    expect(parsed.record.residency).toEqual({ region: 'none' });
+    expect(parsed.record.segment).toBe('s');
+    // the same bytes are not read by a build whose table lacks that schema
+    expect(() => parseRegistryEnvelope(text, 'row')).toThrow(UnsupportedError);
+  });
+
+  it('holds an older schema to its own fields', () => {
+    const text = rowText(OLDER, { ...stored(TK), leases: [] });
+    expect(() => parseRegistryEnvelope(text, 'row', undefined, synthetic)).toThrow(IntegrityError);
+    expect(() => parseRegistryEnvelope(text, 'row', undefined, synthetic)).toThrow(
+      new RegExp(`schema-${OLDER} row does not declare \\(leases\\)`),
+    );
+  });
+
+  it('writes the lowest schema that can carry the record, and a row reads back as written', () => {
+    const plainRecord = { ...record, residency: { region: 'eu' } } as unknown as RegistryRecord;
+    const plain = serializeRegistryEnvelope({ deleted: false, record: plainRecord }, synthetic);
+    expect(JSON.parse(plain).schemaVersion).toBe(OLDER);
+    const leased = { ...plainRecord, leases: [] } as unknown as RegistryRecord;
+    const wide = serializeRegistryEnvelope({ deleted: false, record: leased }, synthetic);
+    expect(JSON.parse(wide).schemaVersion).toBe(CURRENT);
+    // a record the older schema would change (no residency) is written as the current schema
+    const bare = serializeRegistryEnvelope({ deleted: false, record }, synthetic);
+    expect(JSON.parse(bare).schemaVersion).toBe(CURRENT);
+    // and each reads back under the table that wrote it, exactly as written
+    expect(parseRegistryEnvelope(plain, 'row', undefined, synthetic).record).toEqual(plainRecord);
+    expect(parseRegistryEnvelope(wide, 'row', undefined, synthetic).record).toEqual(leased);
+    expect(parseRegistryEnvelope(bare, 'row', undefined, synthetic).record).toEqual(record);
+  });
+
+  it('refuses a schema newer than the table with the upgrade, and an absent one below it with the steps', () => {
+    const newer = rowText(CURRENT + 1, stored(TK));
+    expect(() => parseRegistryEnvelope(newer, 'row')).toThrow(UnsupportedError);
+    expect(() => parseRegistryEnvelope(newer, 'row')).toThrow(
+      /newer than this build reads.*upgrade/,
+    );
+    expect(() =>
+      parseRegistryEnvelope(rowText(OLDER - 1, stored(TK)), 'row', undefined, synthetic),
+    ).toThrow(/does not read.*new prefix/);
+  });
+
+  it('writes the one schema this build has', () => {
+    expect(JSON.parse(serializeRegistryEnvelope({ deleted: false, record })).schemaVersion).toBe(
+      REGISTRY_SCHEMA_VERSION,
     );
   });
 });
