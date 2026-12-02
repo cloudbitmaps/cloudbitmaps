@@ -233,12 +233,6 @@ button {
     animation: none;
   }
 }
-.hw-d {
-  display: block;
-}
-.hw-p {
-  display: none;
-}
 .k-side a {
   display: block;
   padding: 6px 10px;
@@ -360,9 +354,23 @@ button {
   color: #ffffff;
   border-color: #4a596c;
 }
+/* The design in plain words follows the page's 1200 px column and its 28 px gutters at every width: the container
+   picks the desktop or the phone drawing by the layout width (a mouse scales the page, so the window is not the
+   measure), and site.js scales the drawing so its content fills the column. */
+#hw-design {
+  container-type: inline-size;
+}
+.hw-d,
+.hw-p {
+  display: block;
+}
 .hw-frame {
+  width: min(1200px, calc(100% - 56px));
+  margin: 0 auto;
+  overflow: clip;
+}
+.hw-frame[data-scroll] {
   overflow-x: auto;
-  max-width: 100%;
 }
 .hw-d-frame {
   display: block;
@@ -370,7 +378,7 @@ button {
 .hw-p-frame {
   display: none;
 }
-@media (max-width: 1199px) {
+@container (max-width: 1099px) {
   .hw-d-frame {
     display: none;
   }

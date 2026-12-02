@@ -229,13 +229,26 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
     });
   });
 
-  // ---- the wide diagram on How it works: shrink to fit between 1200 and 1440 px, never below 1200
-  var wide = document.querySelector('[data-fit-width]');
-  if (wide) {
+  // ---- the drawings on How it works: each is scaled so its content (the drawing less its inset margins) fills the
+  // page column exactly; a drawing that would fall below its minimum scale scrolls inside its own frame instead
+  var fits = document.querySelectorAll('[data-fit-width]');
+  if (fits.length) {
     var fit = function () {
-      var w = wide.parentNode.clientWidth,
-        full = +wide.getAttribute('data-fit-width');
-      wide.style.zoom = w > 0 && w < full ? (w / full).toFixed(4) : '';
+      fits.forEach(function (el) {
+        var frame = el.parentNode,
+          w = frame.clientWidth,
+          full = +el.getAttribute('data-fit-width'),
+          inset = +el.getAttribute('data-fit-inset') || 0,
+          min = +el.getAttribute('data-fit-min') || 0;
+        if (!(w > 0)) return;
+        var z = Math.max(min, Math.min(1, w / full));
+        el.style.zoom = z.toFixed(4);
+        el.style.marginLeft = ((w - full * z) / 2 / z - inset).toFixed(2) + 'px';
+        if (full * z > w + 0.5) {
+          el.style.marginLeft = -inset + 'px';
+          frame.setAttribute('data-scroll', '');
+        } else frame.removeAttribute('data-scroll');
+      });
     };
     fit();
     window.addEventListener('resize', fit);
