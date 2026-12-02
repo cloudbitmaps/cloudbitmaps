@@ -261,8 +261,12 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       // first-publish path here and skip the check entirely.
       const keystore = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
       const w = await world(); // …and this world has no keystore wired
-      const minted = await keystore.createDek(SEG);
-      await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
+      const minted = await keystore.createDek(keyContextOf(SEG));
+      await w.registry.create(SEG, {
+        currentGen: null,
+        wrappedDeks: minted.wrapped,
+        sealVersion: 1,
+      });
 
       await expect(
         bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3], {
@@ -289,6 +293,7 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       const rec = (await w.registry.get(SEG))!;
       expect(rec.currentGen).toBe(0);
       expect(rec.wrappedDeks).toEqual(minted.wrapped);
+      expect(rec.sealVersion).toBeUndefined();
     });
   });
 });

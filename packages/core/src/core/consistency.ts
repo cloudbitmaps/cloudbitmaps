@@ -181,8 +181,8 @@ async function checkSummary(
   const keyed = live.wrappedDeks !== undefined && live.wrappedDeks.length > 0;
   let aead: Aead | undefined;
   if (keyed) {
-    if (deps.keystore === undefined) return { kind: 'ok', unchecked: true };
     refuseUnsealedRow(ref, live);
+    if (deps.keystore === undefined) return { kind: 'ok', unchecked: true };
     try {
       aead = await deps.keystore.openDek(
         live.wrappedDeks as readonly WrappedDek[],

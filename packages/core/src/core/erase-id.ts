@@ -2044,13 +2044,13 @@ async function resolveDek(
   checkRequireEncryption(deps.requireEncryption);
   if (row.tombstoned) return undefined;
   if (record.wrappedDeks !== undefined && record.wrappedDeks.length > 0) {
+    refuseUnsealedRow(ref, record, true);
     if (deps.keystore === undefined) {
       throw new KeyUnavailableError(
         `segment "${ref.segment}" is encrypted, and the erasure has no keystore to open its key ` +
           `(encryption.keystore on the store)`,
       );
     }
-    refuseUnsealedRow(ref, record, true);
     return await deps.keystore.openDek(record.wrappedDeks, keyContextOf(ref));
   }
   // A row with no pointer holds no key because it holds no data yet, so it is not a cleartext segment.

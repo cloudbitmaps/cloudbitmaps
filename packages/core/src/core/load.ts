@@ -367,12 +367,12 @@ export async function judgeLoad(
   const wrapped = row?.wrappedDeks;
   let aead: PromiseLike<Aead> | undefined;
   if (row !== null && wrapped !== undefined && wrapped.length > 0) {
+    refuseUnsealedRow(ref, row);
     if (deps.keystore === undefined) {
       throw new KeyUnavailableError(
         `segment "${ref.segment}" is encrypted but load was given no keystore`,
       );
     }
-    refuseUnsealedRow(ref, row);
     aead = Promise.resolve(await deps.keystore.openDek(wrapped, keyContextOf(ref)));
   }
   // A load that no bound needs the size for never reads the current object, so nothing wrong with that object stops it
@@ -537,13 +537,13 @@ async function currentCardinality(
   let crypto: CrbmCrypto | undefined;
   const wrapped = record.wrappedDeks;
   if (wrapped !== undefined && wrapped.length > 0) {
+    refuseUnsealedRow(ref, record);
     if (deps.keystore === undefined) {
       throw new KeyUnavailableError(
         `segment "${ref.segment}" is encrypted but load was given no keystore`,
       );
     }
     // The load already asked the keystore for this row's key (see `loadSegment`): one unwrap serves the guard and the write.
-    refuseUnsealedRow(ref, record);
     aead = await (unwrapped ?? deps.keystore.openDek(wrapped, keyContextOf(ref)));
     const opened = aead;
     crypto = { aead: opened, ref, generation };

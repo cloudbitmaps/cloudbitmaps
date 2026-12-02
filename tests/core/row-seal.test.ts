@@ -249,6 +249,9 @@ describe('no other write adds sealVersion to an old encrypted row', () => {
     ).rejects.toBeInstanceOf(ValidationError);
     const res = await destroySegment(REF, w.deps, { confirmSegment: 'seg' });
     expect(res).toMatchObject({ destroyed: true, cryptoShredded: true });
+    const shredded = await rowOf(w);
+    expect(shredded.wrappedDeks).toBeUndefined();
+    expect(shredded.sealVersion).toBe(1);
   });
 });
 
@@ -277,6 +280,7 @@ describe('an old encrypted row is refused where a key is unwrapped or an encrypt
 
   it('a bulk load', async () => {
     const w = await oldWorld();
+    const before = await rowOf(w);
     await refusesAsOld(() =>
       bulkLoadCrbmGeneration(w.storage, { ...REF, generation: 2 }, [5], {
         registry: w.registry,
@@ -284,6 +288,7 @@ describe('an old encrypted row is refused where a key is unwrapped or an encrypt
       }),
     );
     expect(w.keystore.opened).toBe(0);
+    expect(await rowOf(w)).toEqual(before);
   });
 
   it('a read of chunks, of one chunk, and of one chunk at a generation', async () => {
@@ -294,7 +299,7 @@ describe('an old encrypted row is refused where a key is unwrapped or an encrypt
     expect(w.keystore.opened).toBe(0);
   });
 
-  it('a rollback, with or without a keystore', async () => {
+  it('a rollback', async () => {
     const w = await oldWorld();
     await refusesAsOld(() => rollbackSegment(REF, 0, w.deps));
     expect(w.keystore.opened).toBe(0);
@@ -319,6 +324,34 @@ describe('an old encrypted row is refused where a key is unwrapped or an encrypt
     expect(w.keystore.opened).toBe(0);
   });
 
+  it('with no keystore wired, every site gives the migration error, not a missing keystore', async () => {
+    const w = await oldWorld();
+    const keyless = { ...w.deps, keystore: undefined } as unknown as typeof w.deps;
+    await refusesAsOld(() => judgeLoad(REF, 3, keyless));
+    await refusesAsOld(() => loadSegment(REF, [1, 2, 3, 4], keyless));
+    await refusesAsOld(() =>
+      bulkLoadCrbmGeneration(w.storage, { ...REF, generation: 2 }, [5], { registry: w.registry }),
+    );
+    await refusesAsOld(() =>
+      collect(
+        new CrbmStorageChunkSource(w.storage, { registry: w.registry }).getChunks!(REF, [0], {
+          concurrency: 1,
+        }),
+      ),
+    );
+    await refusesAsOld(() => rollbackSegment(REF, 0, keyless));
+    await expect(eraseIdFromSegment(REF, 1, keyless)).rejects.toBeInstanceOf(UnsupportedError);
+    await expect(eraseIdFromSegment(REF, 1, keyless)).rejects.toThrow(
+      /release that wrote the segment, or shred the whole segment/,
+    );
+    const report = await runConsistencyCheck(
+      { storage: w.storage, registry: w.registry },
+      { summaries: true },
+    );
+    expect(JSON.stringify(report)).toMatch(/earlier release/);
+    expect((await rowOf(w)).currentGen).toBe(1);
+  });
+
   it('a listing of the generations opens no key and leaves the description out', async () => {
     const w = await oldWorld();
     const listed = await listGenerations(REF, w.deps);
@@ -340,6 +373,7 @@ describe('an old encrypted row still takes the operations that unwrap nothing', 
     const res = await destroySegment(REF, w.deps, { confirmSegment: 'seg' });
     expect(res).toMatchObject({ destroyed: true, cryptoShredded: true });
     expect((await rowOf(w)).wrappedDeks).toBeUndefined();
+    expect((await rowOf(w)).sealVersion).toBeUndefined();
   });
 
   it('a drop', async () => {
@@ -347,6 +381,7 @@ describe('an old encrypted row still takes the operations that unwrap nothing', 
     const res = await dropSegment(REF, w.deps, { confirmSegment: 'seg' });
     expect(res.generationsRemaining).toEqual([]);
     expect((await rowOf(w)).status).toBe('destroyed');
+    expect((await rowOf(w)).sealVersion).toBeUndefined();
   });
 
   it('a retention sweep, and the purge of the tombstone it leaves', async () => {
@@ -360,6 +395,7 @@ describe('an old encrypted row still takes the operations that unwrap nothing', 
     });
     expect(swept.entries.map((e) => e.action)).toEqual(['retired']);
     expect((await rowOf(w)).status).toBe('destroyed');
+    expect((await rowOf(w)).sealVersion).toBeUndefined();
     const purged = await retireExpired(w.deps, {
       now: expiresAt + 1 + 2 * 86_400_000,
       scan: 'fleet',
@@ -367,6 +403,10 @@ describe('an old encrypted row still takes the operations that unwrap nothing', 
     });
     expect(purged.entries.map((e) => e.action)).toEqual(['purged-tombstone']);
     expect(await w.registry.get(REF)).toBeNull();
+    await loadSegment(REF, [7], w.deps);
+    const reborn = await rowOf(w);
+    expect(reborn.sealVersion).toBe(1);
+    expect(reborn.wrappedDeks).toHaveLength(1);
   });
 });
 

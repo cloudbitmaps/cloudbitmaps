@@ -1975,13 +1975,13 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
       }
       return undefined; // cleartext segment
     }
+    refuseUnsealedRow(ref, { wrappedDeks, sealVersion });
     const keystore = this.keystore;
     if (keystore === undefined) {
       throw new KeyUnavailableError(
         `segment "${ref.segment}" is encrypted, and the store reading it was built with no keystore (encryption.keystore)`,
       );
     }
-    refuseUnsealedRow(ref, { wrappedDeks, sealVersion });
     const aead = await (unwrap ?? (() => keystore.openDek(wrappedDeks, keyContextOf(ref))))();
     return { aead, ref, generation };
   }

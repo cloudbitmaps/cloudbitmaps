@@ -479,7 +479,8 @@ async function encodedBeforeTheRow(
 
 /**
  * The segment's row as the write judges it (when a registry is wired), with the refusals it makes on it: a
- * destroyed segment, whose write would create bytes no reader can reach, and an encrypted one with no keystore.
+ * destroyed segment, whose write would create bytes no reader can reach, one an earlier release wrote, and an encrypted
+ * one with no keystore.
  * A present cleartext row the caller already read is used as read (see `row`).
  */
 async function rowForWrite(
@@ -503,6 +504,8 @@ async function rowForWrite(
         `use a new segment`,
     );
   }
+
+  if (existing !== null) refuseUnsealedRow(ref, existing);
 
   // An encrypted row with no keystore is a lost key, not a cleartext segment — the same fail-fast the erasure
   // rewrite does. Without it this wrote a CLEARTEXT generation onto a row that still advertises `wrappedDeks`, and the
@@ -544,7 +547,6 @@ async function keyForWrite(
   if (existing?.wrappedDeks !== undefined && existing.wrappedDeks.length > 0) {
     // Reuse the segment's DEK: the one the caller already asked for when the row still carries its wrappings,
     // otherwise a fresh unwrap of what the row carries now.
-    refuseUnsealedRow(key, existing);
     const early = ahead.unwrapped;
     const aead =
       early !== undefined && sameKeys(early.wrapped, existing.wrappedDeks)
