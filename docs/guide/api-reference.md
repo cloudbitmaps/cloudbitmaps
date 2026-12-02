@@ -968,7 +968,7 @@ storage delete given `ifVersion` that removes only the object that version names
 before anything is read or written (the in-repo drivers are held to this by the suite; `validateSegmentRef`,
 `checkDeleteOptions` and `checkRegistryWriteOptions` do it), if your storage reports `conditionalDelete: true`, if you
 report write tokens, a `create` and a `compareAndSwap` that call `onToken` before sending anything that can land, so
-that one whose `onToken` throws leaves the row untouched, and the four `currentGen: null` obligations listed below.
+that one whose `onToken` throws leaves the row untouched, a row's `sealVersion` stored, returned and kept, and the writes its rule forbids refused (below), and the four `currentGen: null` obligations listed below.
 
 </details>
 
@@ -1150,7 +1150,18 @@ the registry conformance suite's `delete` cases are the test.
 shipped registry stamps every row it writes with the lowest schema that holds it (6 for a row with `sealVersion`, 5 for any other) and reads rows stamped 5 and 6. A row stamped
 1 to 4 is refused with `UnsupportedError` naming the row: by `get`, by every
 `list()` that reaches it, and by every write, which reads the row first, so no write changes it. A stamp above 6 is
-refused the same way, and so is `sealVersion` in a row stamped 5. The library cannot read, change or delete such a row; the [CHANGELOG](../../CHANGELOG.md)'s Breaking entry for registry schema 5 gives the steps that move a bucket of them to a new prefix.
+refused the same way. The library cannot read, change or delete such a row; the [CHANGELOG](../../CHANGELOG.md)'s Breaking entry for registry schema 5 gives the steps that move a bucket of them to a new prefix. A row stamped 5
+that carries `sealVersion` is not one the library writes, and is refused with `IntegrityError`, as a field its schema
+does not declare ([a registry row the library did not write](disaster-recovery.md#a-registry-row-the-library-did-not-write)).
+
+**An encrypted row's `sealVersion` is stored as written.** A registry returns it from `get` and
+`list` and keeps it across every patch that does not name it, a crypto-shred's included. It refuses with
+`ValidationError`, changing nothing, a create that carries it without `wrappedDeks` or with any value but `1`, and a
+patch that names it as `undefined`, adds it to a row without it other than with the new `wrappedDeks` it marks,
+changes it, sets new `wrappedDeks` without it, or replaces the `wrappedDeks` a row holds; clearing them is the
+crypto-shred and is allowed. `ObjectStoreRegistry` already does. A registry that drops the field makes every
+encrypted segment this release writes read as one an earlier release wrote, which a read refuses with
+`UnsupportedError`.
 
 `pointerId` is the token of the most recent write that named a field a read resolves through: the row's `create`, or a
 `compareAndSwap` whose patch names `currentGen`, `status`, `wrappedDeks`, `keyId` or `summary` (the resolved fields), by
@@ -1193,7 +1204,7 @@ registry conformance suite requires a driver** to set and keep `pointerId` by th
 (round-trip it through `create`, `get`, `list` and `compareAndSwap`, keep it across a patch that does not mention it or
 that names the pointer at its own value, store it as it was when the write was called, and refuse a malformed one,
 one without a fingerprint included, with `ValidationError` on the write), and, for a registry that persists rows, to
-refuse a row stamped with an earlier schema on every read and write.
+refuse a row stamped with an earlier schema on every read and write, and to store `sealVersion` and refuse the writes its rule forbids (above).
 
 **`knownGens` is the ledger of the generations a row knows and has not decided to delete**: the ones it made current and,
 when a publish over a row with no usable ledger seeds one, the ones a count by `keep` keeps in the bucket, which can include an
