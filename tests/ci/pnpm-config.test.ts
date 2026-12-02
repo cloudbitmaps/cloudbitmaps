@@ -90,7 +90,9 @@ function excludeProblem(workspaceText: string, lockfileText: string): string | n
   if (list === undefined || list === null) return null;
   if (!Array.isArray(list)) return 'minimumReleaseAgeExclude is not a list';
   const held = new Set(
-    Object.keys((parse(lockfileText) as { packages?: Record<string, unknown> } | null)?.packages ?? {}),
+    Object.keys(
+      (parse(lockfileText) as { packages?: Record<string, unknown> } | null)?.packages ?? {},
+    ),
   );
   for (const entry of list) {
     if (typeof entry !== 'string' || !EXACT_ENTRY.test(entry))
@@ -233,7 +235,7 @@ describe('each check fails on a planted copy and passes on the legitimate look-a
     expect(excludeProblem(ws('cross-spawn@7.1.2'), "lockfileVersion: '9.0'\n")).toMatch(
       /cross-spawn@7\.1\.2 names a version/,
     );
-    expect(excludeProblem(ws('cross-spawn@7.1.2'), "packages:\n  cross-spawn@7.0.6: {}\n")).toMatch(
+    expect(excludeProblem(ws('cross-spawn@7.1.2'), 'packages:\n  cross-spawn@7.0.6: {}\n')).toMatch(
       /cross-spawn@7\.1\.2 names a version/,
     );
   });
@@ -242,7 +244,7 @@ describe('each check fails on a planted copy and passes on the legitimate look-a
     const lock = "packages:\n  cross-spawn@7.1.2: {}\n  '@scope/pkg@1.2.3': {}\n";
     const ws = (entries: string) => `minimumReleaseAge: 10080\n${entries}`;
     expect(
-      excludeProblem(ws("minimumReleaseAgeExclude:\n  - cross-spawn@7.1.2\n"), lock),
+      excludeProblem(ws('minimumReleaseAgeExclude:\n  - cross-spawn@7.1.2\n'), lock),
     ).toBeNull();
     expect(
       excludeProblem(ws("minimumReleaseAgeExclude:\n  - '@scope/pkg@1.2.3'\n"), lock),
