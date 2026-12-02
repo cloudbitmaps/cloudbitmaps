@@ -34,5 +34,13 @@
   {
     "entry": "@cloudbitmaps/roaring ErrorKind",
     "reason": "adds the kind `'SealMismatchError'`, named for an encrypted object whose index does not open under the segment's key; it is an `IntegrityError`"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit KeyContext",
+    "reason": "adds the type `KeyContext`, `{ namespace?, segment }`, that `IKeystore.createDek` and `openDek` now take; no existing signature besides those changes"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit KeyContext.namespace",
+    "reason": "adds the optional `namespace` of the new `KeyContext`"
   }
 ]
