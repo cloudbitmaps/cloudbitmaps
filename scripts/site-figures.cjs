@@ -490,15 +490,18 @@ for (const page of PAGES) {
     fail(`${page.rel} is missing`);
   }
   if (!html) continue;
-  // The inlined crossover chart is stripped out before the prose scan, and then checked separately below.
+  // The generated crossover chart (the BENCH:CHART region) is checked separately below, against the figures it marks.
   //
-  // Why: its y-axis ticks are $0/$200/$400/$600 and its curve labels restate the crossovers, so left in, it
-  // would make the inverse check fire on four axis labels. Whitelisting those four strings would be the wrong
-  // fix — it widens the allow-list permanently to silence a specific run, and a later Y_MAX change would then
-  // introduce new unaccounted figures OR silently pass. The chart is not prose: bench/run.cjs generates it from
-  // the same bench/results.json this script reads, so it cannot drift from the anchors independently. What it
-  // CAN do is disagree about the crossover it marks, so that is asserted directly.
+  // The chart is not prose: bench/run.cjs generates it from the same bench/results.json this script reads, so it
+  // cannot drift from the anchors independently. What it CAN do is disagree about the crossover it marks, so that is
+  // asserted directly. The dollar ticks of the standalone chart (bench/crossover.svg) are another matter: the
+  // full record lists them as that diagram's labels, in plain text. They are accepted there, and only there, and only
+  // the ticks results.json declares (see the label paragraphs below), so a tick that changes is still caught.
   const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) || [];
+  // An HTML page only: the repository's benchmarks doc carries the same markers around an image of the standalone chart.
+  const chartRegion = page.rel.endsWith('.html')
+    ? (/<!-- BENCH:CHART:START -->([\s\S]*?)<!-- BENCH:CHART:END -->/.exec(html)?.[1] ?? null)
+    : null;
 
   // Meta descriptions are pulled into the scan explicitly. Stripping tags removes attribute VALUES, so
   // every money figure inside <meta name="description" content="..."> would be invisible to the check below —
@@ -525,7 +528,15 @@ for (const page of PAGES) {
     .join(' ');
   // A markdown or text file is not markup: stripping "tags" there would delete prose such as `<runId>`.
   const isHtml = page.rel.endsWith('.html');
-  const withoutComments = withoutCommentsOrGenerated(html, page.rel);
+  const withoutComments = withoutCommentsOrGenerated(html, page.rel).replace(
+    /(<p class="rec-note">Its labels:)([\s\S]*?)(<\/p>)/g,
+    (_all, open, labels, close) =>
+      open +
+      labels.replace(/\$(\d+)(?![\d.,])/g, (tick, n) =>
+        (results.chartAxes?.monthlyUSDTicks ?? []).includes(Number(n)) ? '' : tick,
+      ) +
+      close,
+  );
   const visible = isHtml
     ? removeAll(
         removeAll(
@@ -542,19 +553,20 @@ for (const page of PAGES) {
 
   // ── the chart, checked rather than exempted ──────────────────────────────────────────────────────────
   // Mirrors bench/run.cjs's own rounding: one decimal below 100/s, none above.
-  const chartLabel = (n) => `crossover ≈ ${n.toFixed(n < 100 ? 1 : 0)} /s`;
-  const chart = svgs.find((s) => s.includes('crossover'));
-  if (page.requireAll && !chart) {
+  // The page's chart marks the crossover as "<rate> GETs/s" and the flat cluster as "$<price>/mo flat", the figures
+  // bench/run.cjs derives from the estimator.
+  if (page.requireAll && chartRegion === null) {
     fail(
-      'benchmarks.html no longer inlines the crossover chart — run `pnpm bench` to refill BENCH:CHART',
+      'benchmarks.html no longer carries its generated crossover chart — run `pnpm bench` to refill BENCH:CHART',
     );
-  } else if (chart) {
+  } else if (chartRegion !== null) {
+    const chartText = chartRegion.replace(/<[^>]+>/g, ' ');
     for (const [what, want] of [
-      ['the read crossover', chartLabel(results.readCrossoverPerSec)],
+      ['the read crossover', `${results.readCrossoverPerSec} GETs/s`],
       ['the Redis baseline', `$${results.redisBaselineUSD}/mo`],
     ]) {
-      if (!chart.includes(want)) {
-        fail(`the inlined chart does not mark ${what} (${want}) — stale? re-run \`pnpm bench\``);
+      if (!chartText.includes(want)) {
+        fail(`the generated chart does not mark ${what} (${want}) — stale? re-run \`pnpm bench\``);
       }
     }
   }
@@ -587,6 +599,7 @@ for (const page of PAGES) {
     expectedEngine.steadyLoad.listing.perMillion,
     expectedEngine.steadyLoad.average.perMillion,
     '$0.03', // at-rest, the rounded form
+    `$${atRestExact}`, // at-rest, as the estimator returns it: the record's derivation row divides it by the cluster
     // What one expected cold intersect, andNot and iterate cost, a count at the list price: owned by /benchmarks.
     expectedEngine.coldIntersect.each,
     expectedEngine.andNot.each,
@@ -1071,7 +1084,11 @@ const specAnchors = [];
   //
   // The FLOOR is the point. A statement that stops matching shows only as the tally quietly falling by one while
   // the run stays green, because it looks identical to a statement that was deleted. A count that can only go up without a deliberate edit turns both into failures.
-  const DRIVER_STATEMENT_FLOOR = 15;
+  // The 3.0 design merged two pages into others (the demo into How it works, the flavors hub into the roaring page)
+  // and turned Home's fact strip and hero into one footer line, so the statements are fewer by structure, not by loss.
+  // The floor follows the site as it is now (the footer line on each of the six pages, including the not-found page,
+  // and the statements in the body copy) and still fails on any further drop.
+  const DRIVER_STATEMENT_FLOOR = 11;
   const alsoChecked = checkDriverCountEverywhere(backends.size);
   if (alsoChecked < DRIVER_STATEMENT_FLOOR) {
     fail(

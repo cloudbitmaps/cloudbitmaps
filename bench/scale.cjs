@@ -440,9 +440,6 @@ function render(r) {
   const seededBy = throughLoad
     ? 'through `store.load()`'
     : 'by writing and publishing each generation';
-  const seededByHtml = throughLoad
-    ? 'through <code>store.load()</code>'
-    : 'by writing and publishing each generation';
   // The run's own label, from what the results file records: the commit, the day and the 1-minute load average
   // at the start and the end of the run.
   const provenance = `commit ${r.env.commit.slice(0, 8)}${r.env.commit.endsWith('-dirty') ? ' (dirty tree)' : ''}, ${r.measuredOn}, load ${r.env.loadavgStart[0]} at the start and ${r.env.loadavgEnd[0]} at the end`;
@@ -486,41 +483,30 @@ function render(r) {
     `(isolating read-path RSS in a reader-only process is a follow-up). Fleet seeded ${seededBy} at ~${seedLo}–${seedHi} ` +
     `durable segments/s (fsync-bound); discovery is LocalFs-filesystem-bound, and its scan took ${discSteps} — ` +
     `read the milliseconds as this run's, not as a law._`;
-  // The site's own markup, which site/cloudbitmaps.css styles: a table class the stylesheet does not define
-  // renders as a bare unstyled table, with nothing complaining.
-  // Numeric columns take `.num` (tabular, right-aligned) so the fleet sizes and MiB figures line up.
+  // The 3.0 site's own markup for the table and the note under it: a `.rec-table` frame (the stylesheet's scrolling,
+  // focusable region for a table in the full record) holding a plain table, then one paragraph. A class the stylesheet
+  // does not define renders as a bare unstyled table, with nothing complaining. The note is plain text, with no
+  // emphasis or code spans, because the record's paragraphs carry none.
   //
-  // The footnote here is deliberately SHORTER than the markdown one: the page already carries a three-row
-  // list explaining what is bounded, what is not, and what degrades. Repeating those explanations under the
-  // table would say the same thing twice in two voices. What only the run knows — the machine, the node
-  // version, the seed rate, the intersect result — stays.
+  // The note is deliberately SHORTER than the markdown one: the record already carries a three-row list explaining what
+  // is bounded, what is not, and what degrades, so repeating those under the table would say the same thing twice in
+  // two voices. What only the run knows (the machine, the node version, the seed rate, the intersect result) stays.
   const htmlRows = rows
-    .map(
-      (row) =>
-        `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td>` +
-        `<td class="num">${row[3]}</td></tr>`,
-    )
+    .map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`)
     .join('');
   const htmlTable =
-    `<div class="tpanel">` +
-    // The cap is already in the heap column's own header, where it qualifies the column it applies to —
-    // repeating it here would say "1024" twice on one panel. The head carries the axis instead.
-    `<div class="tpanel-head"><span class="label">Memory at fleet scale</span>` +
-    `<span class="label">Measured &middot; ${fleetLo.toLocaleString('en-US')} &rarr; ` +
-    `${fleetHi.toLocaleString('en-US')} segments</span></div>` +
-    `<div class="tscroll"><table><thead><tr>` +
-    header.map((h, i) => `<th${i > 0 ? ' class="num"' : ''}>${esc(h)}</th>`).join('') +
-    `</tr></thead><tbody>${htmlRows}</tbody></table></div>` +
-    `<p class="tpanel-foot">Across a <strong>${fleetFactor}&times;</strong> larger fleet, retained heap stayed ` +
-    `inside a <strong>${heapSpread} MiB</strong> band. Intersection of two ` +
+    `<div class="rec-table" tabindex="0" role="region" aria-label="Fleet"><table><thead><tr>` +
+    header.map((h) => `<th>${esc(h)}</th>`).join('') +
+    `</tr></thead><tbody>${htmlRows}</tbody></table></div>\n` +
+    `<p>Across a ${fleetFactor}\u00d7 larger fleet, retained heap stayed ` +
+    `inside a ${heapSpread} MiB band. Intersection of two ` +
     `${r.intersect.idsPerSegment.toLocaleString('en-US')}-id segments ` +
     `(${r.intersect.chunksPerSegment.toLocaleString('en-US')} chunks each, ${r.intersect.sharedChunks} shared) ` +
-    `<strong>${perSeg}</strong>, in ${r.intersect.intersectMs} ms against the in-memory drivers. ${bytesSentence} Fleet seeded ` +
-    `${seededByHtml} at ~${seedLo}&ndash;${seedHi} ` +
+    `${perSeg}, in ${r.intersect.intersectMs} ms against the in-memory drivers. ${bytesSentence} Fleet seeded ` +
+    `${seededBy.replace(/`/g, '')} at ~${seedLo}\u2013${seedHi} ` +
     `durable segments/s (fsync-bound). Measured on ${esc(r.env.cpu)} (${r.env.arch}, node ` +
-    `${r.env.node}, ${esc(provenance)}) &mdash; discovery is filesystem-bound here, and its scan took ` +
-    `${esc(discSteps)}; read the milliseconds as this run's.</p>` +
-    `</div>`;
+    `${r.env.node}, ${esc(provenance)}) \u2014 discovery is filesystem-bound here, and its scan took ` +
+    `${esc(discSteps)}; read the milliseconds as this run's.</p>`;
   const summary =
     `scale: ` +
     r.fleets

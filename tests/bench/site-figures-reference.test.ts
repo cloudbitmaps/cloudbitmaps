@@ -65,10 +65,11 @@ describe("site:figures holds the reference set's Redis to bench/results.json", (
 
   it.each([
     ['its cluster', '3 × cache.t4g.medium', '3 × cache.t4g.small'],
-    ['the line against it', '<strong>135.42</strong>', '<strong>135.4</strong>'],
+    ['the line against it', '135.42', '135.4'],
   ])('fails the page when it misstates %s', (name, right, wrong) => {
     expect(html).toContain(right);
-    const r = siteFigures({ [PAGE]: html.replace(right, wrong) });
+    // Every statement of the figure goes, so the page as a whole stops naming it.
+    const r = siteFigures({ [PAGE]: html.replaceAll(right, wrong) });
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain(`never states reference set · ${name}`);
   });
