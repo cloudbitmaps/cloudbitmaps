@@ -1890,22 +1890,22 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               <details class="rec-item">
                 <summary>Containers that pick themselves.</summary>
                 <div class="rec-body">
-                  <p>Flavors · roaring · shipped · v0.27.0</p>
+                  <p class="rec-meta">Flavors · roaring · shipped · v0.27.0</p>
                   <p>
                     Every chunk of ids is stored in whichever of three encodings measures smallest —
                     and that is measured on write, per chunk, with no configuration and no tuning
                     knob. A real segment routinely holds all three at once.
                   </p>
-                  <p>
+                  <p class="rec-meta">
                     npm i @cloudbitmaps/roaring · no third-party dependency · Roaring in TypeScript,
                     no native addon
                   </p>
-                  <p>This flavor decides</p>
-                  <p>Bytes inside a chunkyes</p>
-                  <p>Chunk keysengine, not codec</p>
-                  <p>Tieringengine, not codec</p>
-                  <p>Intersectionengine, not codec</p>
-                  <p>Storage driversengine, not codec</p>
+                  <p class="rec-sub">This flavor decides</p>
+                  <p class="rec-fact">Bytes inside a chunkyes</p>
+                  <p class="rec-fact">Chunk keysengine, not codec</p>
+                  <p class="rec-fact">Tieringengine, not codec</p>
+                  <p class="rec-fact">Intersectionengine, not codec</p>
+                  <p class="rec-fact">Storage driversengine, not codec</p>
                 </div>
               </details>
               <details class="rec-item">
@@ -1915,13 +1915,13 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     Because the id space is 232 wide and almost all of it is empty. The bitset does
                     not care: it costs the same whether you store five ids or five million.
                   </p>
-                  <p>One flat bitset over all 32 bits</p>
+                  <p class="rec-sub">One flat bitset over all 32 bits</p>
                   <p>
                     4,294,967,296 possible ids, one bit each, is 512 MiB — allocated up front and
                     paid in full for a segment holding five ids. Nothing about it scales with what
                     you actually stored.
                   </p>
-                  <p>Roaring, same id space</p>
+                  <p class="rec-sub">Roaring, same id space</p>
                   <p>
                     The space is cut into 65,536 chunks of 65,536 ids. A chunk nobody has written to
                     does not exist, and a chunk that does exist is stored in whichever encoding is
@@ -2016,7 +2016,9 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     Then you are already using the shape this is built for. Here is exactly what
                     carries over, and what does not.
                   </p>
-                  <p>The calls you already make Same operations · different storage</p>
+                  <p class="rec-meta">
+                    The calls you already make Same operations · different storage
+                  </p>
                   <div class="rec-table" tabindex="0" role="region" aria-label="In Redis">
                     <table>
                       <thead>
@@ -2132,7 +2134,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     you trigger yourself (retireExpired). A load collects the generations it
                     supersedes itself, and an *Into does when you pass keep.
                   </p>
-                  <p>You are not giving up the bitmap</p>
+                  <p class="rec-sub">You are not giving up the bitmap</p>
                   <p>
                     A Redis bitmap is one flat bit array. Roaring stores each 65,536-id chunk as
                     whichever of three encodings is smallest for that chunk — and past 4,096 ids in
@@ -2144,7 +2146,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     rejected; it is the one this codec picks whenever it is the right answer. The
                     figure below is that choice being made.
                   </p>
-                  <p>You stop paying where it is wrong</p>
+                  <p class="rec-sub">You stop paying where it is wrong</p>
                   <p>
                     A sparse cohort in Redis still costs the whole span. Here a chunk nobody wrote
                     to does not exist, and a thinly-populated one is stored as a list instead.
@@ -2172,35 +2174,35 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     mechanism: three encodings are costed for the same chunk and the smallest one is
                     what gets stored.
                   </p>
-                  <p>Encode · write path · Worked example, not a measurement</p>
-                  <p>01 Split</p>
-                  <p>1_234_567_890</p>
+                  <p class="rec-meta">Encode · write path · Worked example, not a measurement</p>
+                  <p class="rec-sub">01 Split</p>
+                  <p class="rec-code">1_234_567_890</p>
                   <ul class="rec-list">
                     <li>key · 0x4996</li>
                     <li>rem 0x02D2</li>
                   </ul>
-                  <p>16 bits + 16 bits</p>
-                  <p>02 Group</p>
+                  <p class="rec-meta">16 bits + 16 bits</p>
+                  <p class="rec-sub">02 Group</p>
                   <ul class="rec-list">
                     <li>0x0000 · 2 ids</li>
                     <li>0x0001 · 61,904 ids</li>
                     <li>0x4996 · 9,001 ids</li>
                   </ul>
-                  <p>one chunk holds up to 65,536 ids</p>
-                  <p>03 Choose</p>
+                  <p class="rec-meta">one chunk holds up to 65,536 ids</p>
+                  <p class="rec-sub">03 Choose</p>
                   <ul class="rec-list">
                     <li>array 17.6 KiB 2 B × 9,001 ids</li>
                     <li>bitset 8.0 KiB 65,536 bits, flat</li>
                     <li>run 23.8 KiB 4 B × 6,102 runs</li>
                   </ul>
-                  <p>smallest encoding wins, per chunk, on write</p>
-                  <p>04 Store</p>
+                  <p class="rec-meta">smallest encoding wins, per chunk, on write</p>
+                  <p class="rec-sub">04 Store</p>
                   <ul class="rec-list">
                     <li>0x0000 · array</li>
                     <li>0x0001 · bitset</li>
                     <li>0x4996 · bitset</li>
                   </ul>
-                  <p>one segment, mixed containers</p>
+                  <p class="rec-meta">one segment, mixed containers</p>
                   <p>
                     No configuration, no hint, no tuning knob — and nothing above the container ever
                     learns which one it got. All three answer has(id) identically.
@@ -2221,7 +2223,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     you in two cases, and one of them is a reason to pick a different flavor rather
                     than a different library.
                   </p>
-                  <p>Uniformly dense ids</p>
+                  <p class="rec-sub">Uniformly dense ids</p>
                   <p>
                     If nearly every chunk is dense, every chunk picks bitset and you have paid for a
                     decision engine that always returns the same answer. A plain-bitset flavor is
@@ -2231,7 +2233,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     Roaring wins the other shapes by 543×, 63× and 1.88×. It is decided against, not
                     queued.
                   </p>
-                  <p>Pure TypeScript, no edge claim</p>
+                  <p class="rec-sub">Pure TypeScript, no edge claim</p>
                   <p>
                     This flavor implements the Roaring format and algorithms in TypeScript, so it
                     has no native addon, no install script and no platform matrix. It loads where
@@ -2241,13 +2243,13 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     RoaringBitmap in TypeScript you can import from @cloudbitmaps/roaring, with no
                     native code.
                   </p>
-                  <p>Sub-millisecond p99</p>
+                  <p class="rec-sub">Sub-millisecond p99</p>
                   <p>
                     No codec fixes this. A membership check that misses the cache costs one ranged
                     GET against object storage, once the segment's pointer and index are read, where
                     a RAM store costs a memory read. Use Redis.
                   </p>
-                  <p>Very small segments</p>
+                  <p class="rec-sub">Very small segments</p>
                   <p>
                     A few thousand ids fit in a single cache entry anywhere. The tiering, the
                     generation bookkeeping and the key alignment are all overhead you do not need
@@ -2262,7 +2264,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                     The container choice needs nothing from you, and neither do the memory drivers.
                     This runs as written.
                   </p>
-                  <p>quickstart.tsNo setup</p>
+                  <p class="rec-sub">quickstart.tsNo setup</p>
                   <pre tabindex="0" class="rec-code"><code>
 import { CloudRoaring, MemoryStorage }
   from '@cloudbitmaps/roaring';
@@ -2281,7 +2283,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
               <details class="rec-item">
                 <summary>Pick the codec that matches your ids.</summary>
                 <div class="rec-body">
-                  <p>Flavors · one engine, pluggable codecs</p>
+                  <p class="rec-meta">Flavors · one engine, pluggable codecs</p>
                   <p>
                     @cloudbitmaps/core is codec-agnostic. The cache over immutable generations, the
                     load-and-publish write path, chunk-skipping intersection, generation GC,
@@ -2292,12 +2294,12 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
                     rest.
                   </p>
                   <p>Choose on the shape of your id space, not on a benchmark.</p>
-                  <p>Shared by every flavor</p>
-                  <p>Storage drivers · 4</p>
-                  <p>TiersRAM cache · storage objects</p>
-                  <p>API surfacehas count iterate intersect union andNot</p>
-                  <p>Chunk-skipping intersectcodec-independent</p>
-                  <p>Core dependencies · 0</p>
+                  <p class="rec-sub">Shared by every flavor</p>
+                  <p class="rec-meta">Storage drivers · 4</p>
+                  <p class="rec-meta">TiersRAM cache · storage objects</p>
+                  <p class="rec-fact">API surfacehas count iterate intersect union andNot</p>
+                  <p class="rec-fact">Chunk-skipping intersectcodec-independent</p>
+                  <p class="rec-meta">Core dependencies · 0</p>
                 </div>
               </details>
               <details class="rec-item">
@@ -2309,7 +2311,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
                     nothing to install. Neither has a page, because there is no page for a package
                     you cannot install.
                   </p>
-                  <p>Flavors · Scrolls sideways on narrow screens</p>
+                  <p class="rec-meta">Flavors · Scrolls sideways on narrow screens</p>
                   <div class="rec-table" tabindex="0" role="region" aria-label="Flavor">
                     <table>
                       <thead>
@@ -2374,7 +2376,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
                     pointer protocol, the cache and the container format around the payload all stay
                     put.
                   </p>
-                  <p>Cost</p>
+                  <p class="rec-sub">Cost</p>
                   <p>
                     $2.40 per million cold intersects of two segments sharing 100 of 1,999 chunks (6
                     GETs, measured on S3), and $11.20 per million first single-part store.load()
@@ -2382,20 +2384,20 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
                     standing for a three-node Redis-HA cluster. Billed by the request either way — a
                     codec changes bytes, not the pricing model.
                   </p>
-                  <p>The moat</p>
+                  <p class="rec-sub">The moat</p>
                   <p>
                     100 of 2,000 chunks fetched when intersecting two 2,000,000-id segments — the
                     shared keys only. Key alignment happens above the codec, so it survives every
                     flavor. Step through it.
                   </p>
-                  <p>When to walk away</p>
+                  <p class="rec-sub">When to walk away</p>
                   <p>
                     No flavor fixes this. Sub-millisecond p99 on a working set that fits a bounded
                     cache is a different machine; a membership check that misses the cache costs one
                     ranged GET against object storage, once the segment's pointer and index are
                     read, where a RAM store costs a memory read. Use Redis.
                   </p>
-                  <p>The API, whichever you pick</p>
+                  <p class="rec-sub">The API, whichever you pick</p>
                   <p>
                     has · count · iterate, and the full set algebra — intersect, union, andNot —
                     plus *Into variants that publish the result as a new generation of a destination
@@ -2418,7 +2420,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  // true</code></
                     your ids are dense. The memory drivers need no configuration, so the quickstart
                     runs before you decide anything about storage.
                   </p>
-                  <p>Install · A codec and a storage</p>
+                  <p class="rec-meta">Install · A codec and a storage</p>
                   <pre tabindex="0" class="rec-code">
 npm i @cloudbitmaps/roaring @cloudbitmaps/s3
 

@@ -281,27 +281,41 @@ await store.segment('vips').has(1_234_567_890); <span style="color: #8b95a4">// 
     </div>
   </section>
 
-<section id="full-record" class="record" aria-labelledby="full-record-h"><div class="record-inner"><h2 id="full-record-h" class="record-h2">The full record</h2><p class="record-intro">Every claim and figure behind this page, word for word, for anyone checking the work. Open any part.</p><div class="rec-group"><h3 class="rec-h3">The homepage, in full</h3><details class="rec-item"><summary>Big bitmaps on object storage.</summary><div class="rec-body"><p>Distributed, cloud-native bitmaps · roaring shipped · v0.27.0</p>
+<section id="full-record" class="record" aria-labelledby="full-record-h"><div class="record-inner"><h2 id="full-record-h" class="record-h2">The full record</h2><p class="record-intro">Every claim and figure behind this page, word for word, for anyone checking the work. Open any part.</p><div class="rec-group"><h3 class="rec-h3">The homepage, in full</h3><details class="rec-item"><summary>Big bitmaps on object storage.</summary><div class="rec-body"><p class="rec-meta">Distributed, cloud-native bitmaps · roaring shipped · v0.27.0</p>
 <p>No daemon. No second service. One bucket.</p>
 <p>CloudBitmaps keeps large id-sets as immutable objects in storage you already own, and requests only the chunks a query can match — 100 of 2,000. The reads are the calls you know: has · count · iterate · intersect · union · andNot.</p>
 <p class="rec-note">Diagram: The CloudBitmaps mark: a B with nine chunks dissolving off its edge</p>
-<p>100 chunks fetched</p>
-<p>1,900 never requested, per operand · one square is 50 chunks</p>
+<div class="rec-stats">
+<div class="rec-stat">
+<p class="rec-v">100 chunks fetched</p>
+<p class="rec-l">1,900 never requested, per operand · one square is 50 chunks</p>
+</div>
+</div>
 <p class="rec-note">Diagram: The key space of one operand, one square per 50 chunks: 40 squares, of which the first 2, the 100 chunks whose keys both operands share, are fetched.</p>
-<p>Keys compared before any chunk is requested · 403,200 chunk bytes read · 27.8 ms on the in-memory drivers · one recorded run</p>
-<p>$0.03/mo</p>
-<p>1.2 GiB at rest, no traffic</p>
-<p>$346/mo</p>
-<p>a Redis-HA cluster, standing, whether you read it or not</p>
-<p>0.008%</p>
-<p>what we cost against that line, idle</p>
-<p>329.15/s</p>
-<p>cache-miss GETs a second, above which the flat cluster is cheaper; 54.9 a second as cold A ∩ B</p>
-<p>Not a drop-in replacement</p>
+<p class="rec-meta">Keys compared before any chunk is requested · 403,200 chunk bytes read · 27.8 ms on the in-memory drivers · one recorded run</p>
+<div class="rec-stats">
+<div class="rec-stat">
+<p class="rec-v">$0.03/mo</p>
+<p class="rec-l">1.2 GiB at rest, no traffic</p>
+</div>
+<div class="rec-stat">
+<p class="rec-v">$346/mo</p>
+<p class="rec-l">a Redis-HA cluster, standing, whether you read it or not</p>
+</div>
+<div class="rec-stat">
+<p class="rec-v">0.008%</p>
+<p class="rec-l">what we cost against that line, idle</p>
+</div>
+<div class="rec-stat">
+<p class="rec-v">329.15/s</p>
+<p class="rec-l">cache-miss GETs a second, above which the flat cluster is cheaper; 54.9 a second as cold A ∩ B</p>
+</div>
+</div>
+<p class="rec-sub">Not a drop-in replacement</p>
 <p>Reaching for SETBIT on a big key? This is a durable home for set-shaped work computed in batches upstream.</p>
-<p>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</p>
-<p>A codec and a storage · memory drivers need no setup</p>
-<p>01 · What you operate</p></div></details></div></div></section>
+<p class="rec-code">npm i @cloudbitmaps/roaring @cloudbitmaps/s3</p>
+<p class="rec-meta">A codec and a storage · memory drivers need no setup</p>
+<p class="rec-sub">01 · What you operate</p></div></details></div></div></section>
 </main>
   <footer style="border-top: 1px solid var(--rule)">
     <div style="max-width: 1200px; margin: 0 auto; padding: 48px 28px 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">

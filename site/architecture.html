@@ -484,153 +484,165 @@
     </div>
   </section>
 
-<section id="full-record" class="record" aria-labelledby="full-record-h"><div class="record-inner"><h2 id="full-record-h" class="record-h2">The full record</h2><p class="record-intro">Every claim and figure behind this page, word for word, for anyone checking the work. Open any part.</p><div class="rec-group"><h3 class="rec-h3">How it works, in full</h3><details class="rec-item"><summary>Only the chunks that can possibly contribute.</summary><div class="rec-body"><p>Architecture · codec-independent</p>
+<section id="full-record" class="record" aria-labelledby="full-record-h"><div class="record-inner"><h2 id="full-record-h" class="record-h2">The full record</h2><p class="record-intro">Every claim and figure behind this page, word for word, for anyone checking the work. Open any part.</p><div class="rec-group"><h3 class="rec-h3">How it works, in full</h3><details class="rec-item"><summary>Only the chunks that can possibly contribute.</summary><div class="rec-body"><p class="rec-meta">Architecture · codec-independent</p>
 <p>Every id splits into a 16-bit chunk key and a 16-bit remainder. The key is metadata, the remainder is payload, and the two live apart — which is the whole trick. Intersecting two 2,000,000-id segments compares keys first and requests only the 100 shared chunks of 2,000. The other 1,900 are never requested by key: each object’s one opening read takes its last 256 KiB (the default), where its index of keys sits.</p>
 <p>None of this depends on the codec, so it stays true for every flavor.</p>
-<p>One measured intersection</p>
-<p>Chunks fetched · 100 / 2,000</p>
-<p>Reads skipped · 3,800</p>
-<p>Ids returned · 100,000</p>
-<p>Elapsed, in-memory drivers · 27.8 ms</p></div></details><details class="rec-item"><summary>Which chunks, decided before any is requested</summary><div class="rec-body"><p>Each segment's chunk keys come out of its index, and every key of the smallest operand is looked up in the others'. A key missing from any one of them cannot contribute to an intersection, so it is dropped without being requested — skipping is the default, not an optimisation applied after the fact.</p>
-<p>Key alignmentBoth segments, key by key</p>
-<p>Segment A</p>
-<p>Segment B</p>
+<p class="rec-sub">One measured intersection</p>
+<p class="rec-meta">Chunks fetched · 100 / 2,000</p>
+<p class="rec-meta">Reads skipped · 3,800</p>
+<p class="rec-meta">Ids returned · 100,000</p>
+<p class="rec-meta">Elapsed, in-memory drivers · 27.8 ms</p></div></details><details class="rec-item"><summary>Which chunks, decided before any is requested</summary><div class="rec-body"><p>Each segment's chunk keys come out of its index, and every key of the smallest operand is looked up in the others'. A key missing from any one of them cannot contribute to an intersection, so it is dropped without being requested — skipping is the default, not an optimisation applied after the fact.</p>
+<p class="rec-sub">Key alignmentBoth segments, key by key</p>
+<p class="rec-meta">Segment A</p>
+<p class="rec-meta">Segment B</p>
 <p>5 in both — fetched 6 in one segment only — skipped 7 in neither 18 keys, compared first</p>
 <p>A key in only one segment cannot contribute to an intersection, so it is dropped after a comparison and nothing more — no request, no transfer, no bill. Five of these eighteen are fetched; on the real segments it is 100 of 2,000.</p></div></details><details class="rec-item"><summary>The whole operation, in four steps</summary><div class="rec-body"><p>Each step names what it does and what it cost. The numbers are from the same measured run as the panel above.</p>
 <ul class="rec-list"><li>01 Resolve the generation once per operand Each segment's current generation is read from its registry row before any fan-out, and the chunks are fetched from it. Every chunk is one whole, checksum-verified chunk of one generation, never a merge of two sources, so a read cannot be torn. What a call can meet, a long one most often, is a second instant: a cache.genTtlMs refresh after a publish, the reader cache evicting the segment on a store with no timed refresh, the resolution cache letting the segment's resolution go on a store with one, a sweep of the generation it was reading, met by this read or another, or an invalidation moves the rest of its chunks to whichever generation is current then. To hold one generation for as long as a job runs, take a pin, seg.pin(): a hold, not a lease. A pinned read fails rather than read another generation once its own is collected, so keep enough generations for the job.</li><li>02 keys(A) ∩ keys(B) 100 / 2,000 Metadata only. Cardinality per chunk is stored beside the key, so this phase never opens a payload.</li><li>03 Plan the fetch 3,800 skipped Every non-aligned key in either segment. Not deferred and not cached — the request is never issued.</li><li>04 Stream the AND 100 of 2,000 chunks The payload in flight is bounded by concurrency × operands × the 1 MiB a range may be — the window, not the segment size. The store holds two more things under caps you set: up to cache.maxChunks decoded chunks in its cache (1,024 by default), and the open segments' indices, up to cache.readerMaxBytes (64 MiB by default). The call itself holds each operand's chunk keys, at most 65,536 of them. Size a function for a many-operand intersection by that window, those two caps and the keys.</li></ul>
 <p>There is deliberately no code on this page. What it owes you is the sequence and its costs; the calls that produce it are on usage, once, where they can be copied.</p></div></details><details class="rec-item"><summary>Two tiers, and the pointer that picks the generation</summary><div class="rec-body"><p>A segment is not moved between tiers — it lives in the object store, and the cache tier is a cache in front of it. Only the pointer decides what a read sees.</p>
-<p>Two tiers, one pointer · Scrolls sideways on narrow screens</p>
+<p class="rec-meta">Two tiers, one pointer · Scrolls sideways on narrow screens</p>
 <div class="rec-table" tabindex="0" role="region" aria-label="Layer"><table><thead><tr><th>Layer</th><th>Role</th><th>Cost shape</th></tr></thead><tbody><tr><td>CACHE · RAM</td><td>A bounded LRU of decoded chunks in your own process, keyed by generation. Always on, capped by cache.maxChunks, and evictable — correctness never depends on it, only latency.</td><td>your memory</td></tr><tr><td>STORAGE · .crbm</td><td>Immutable, generation-keyed objects in your bucket. Never mutated in place, so every chunk a reader fetches is whole, and a superseded generation stays readable until it is collected — which is what a rollback moves back to.</td><td>$0.03/mo · 1.2 GiB</td></tr><tr><td>GEN · REGISTRY</td><td>Not a tier: one small row per segment holding currentGen. It stores no bits — it is the compare-and-swap target a publish advances, and the thing a read resolves once, before it fetches a chunk.</td><td>one row per segment</td></tr></tbody></table></div>
-<p>Loading a generation</p>
+<p class="rec-sub">Loading a generation</p>
 <p>Data enters exactly one way: store.load streams a set of ids into one immutable object, then the publish moves the pointer to it by compare-and-swap. There is no per-id write, so there is nothing to fold back in later and no background job on the read path. On S3 a segment's first single-part store.load() costs $11.20 per million loads, pointer included — measured requests on S3, priced at list — so batch the refresh. A multipart store.load(), measured the same way, made 5 PUT-class + 3 GET, $26.20 per million.</p>
-<p>Exact counts, zero payload reads</p>
+<p class="rec-sub">Exact counts, zero payload reads</p>
 <p>The registry row records the current generation's id count, and each chunk's cardinality is stored beside its key, so count() answers from metadata, in one request when cold, and never opens a payload. It is exact, not estimated — no HyperLogLog, no error bars.</p></div></details><details class="rec-item"><summary>An erasure, and a publish</summary><div class="rec-body"><p>The two operations most systems get wrong. Both are shown rather than asserted, and in both the order of events is the point.</p>
-<p>An erasure · One bit, one rewrite</p>
-<p>Gen 6</p>
-<p>The id</p>
-<p>Gen 7</p>
+<p class="rec-meta">An erasure · One bit, one rewrite</p>
+<p class="rec-meta">Gen 6</p>
+<p class="rec-meta">The id</p>
+<p class="rec-meta">Gen 7</p>
 <p>in generation 6 the id being erased cleared in generation 7</p>
 <p>eraseSubject streams the current generation, clears one bit, verifies the result and <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#which-fence" target="_blank" rel="noopener" aria-label="Publishes it fenced on the generation it streamed (opens in a new tab)">publishes it fenced on the generation it streamed</a> — if a load or another erasure moves the pointer meanwhile, the fence refuses the rewrite and the ledger says superseded, so you re-run. Then it collects the generation that held the bit. An id found only outside the current generation (a retained older generation, one above the pointer, a first load's object on a segment with no generation yet) is deleted with those generations, and the ledger reports erased: true all the same. There is no tombstone to honour on the read path, and nothing to compact later: for every segment the ledger reports erased: true, <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#every-holder-goes" target="_blank" rel="noopener" aria-label="The bit is physically gone from the bucket when the call returns (opens in a new tab)">the bit is physically gone from the bucket when the call returns</a>. A noncurrent version, a soft-deleted copy, a replica or a backup keeps the old object until its own lifecycle removes it (<a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#erasure-is-a-rewrite" target="_blank" rel="noopener" aria-label="How an erasure stays correct (opens in a new tab)">how an erasure stays correct</a>).</p>
-<p>A publish · Never in place</p>
-<p>Load · stream</p>
-<p>Storage objects segment.6.crbmsegment.7.crbm</p>
+<p class="rec-meta">A publish · Never in place</p>
+<p class="rec-meta">Load · stream</p>
+<p class="rec-meta">Storage objects segment.6.crbmsegment.7.crbm</p>
 <p>The new generation is written beside the old one, and the pointer flips last, by compare-and-swap, and only forward. A load's swap is also fenced on what it read, the row or its absence: if another write lands in between, the load reports superseded rather than overwrite it. Until the flip, every reader still sees generation 6 — so a half-written publish cannot be observed, a crash between the two steps leaves 6 authoritative, and the superseded object stays readable for a grace window before the next load collects it. Every write of a segment's contents is this protocol; the one call that moves a pointer back is an operator's rollback, and it writes no object at all.</p></div></details><details class="rec-item"><summary>Three more that hold</summary><div class="rec-body"><p>Not intentions. Each of these has a named test or a typed guard behind it, and the right-hand column is where to look for it.</p>
 <ul class="rec-list"><li>✓ Intersect is commutative a named test a.intersect([b]) and b.intersect([a]) return the same set — asserted by a test called is commutative, not by a comment claiming it.</li><li>✓ The object ceiling is reachable 78 GiB S3 allows 10,000 multipart parts, so at the default 8 MiB part the ceiling is 78 GiB; maxObjectBytes raises it, up to S3's 5 TiB, and grows the part to match. Exceeding the ceiling raises a typed ValidationError — never a raw S3 400, and never silent truncation.</li><li>✓ All tier bytes are untrusted safe decode + cap Payloads pass a hard size cap and a structural check before the safe deserialiser sees them, and every chunk key and value coming back from storage is range-checked. A corrupt or hostile chunk is a typed error, not a crash.</li></ul>
 <p>Every hard correctness invariant carries named tests — property tests checking a loaded generation against a plain Set oracle, and crash and race tests over the write-then-publish path — and the whole suite runs on every commit. The test count is deliberately not printed here: it moves with almost every commit, and the invariants do not.</p></div></details><details class="rec-item"><summary>Errors, and which ones retry</summary><div class="rec-body"><p>Every failure is a typed error, never a thrown string, because the interesting question at a call site is not what went wrong but whether trying again could possibly help. That is a property of the error's kind, so the kind decides.</p>
-<p>What you will catch 5 of 12 error classes</p>
+<p class="rec-sub">What you will catch 5 of 12 error classes</p>
 <div class="rec-table" tabindex="0" role="region" aria-label="Error"><table><thead><tr><th>Error</th><th>What it means</th><th>Retry</th></tr></thead><tbody><tr><td>TransientError</td><td>The backend was briefly unavailable — throttled, a dropped connection, a 5xx. By default the store retries it, with jittered backoff, on a segment's reads: has, count, iterate, a combine or a pin, and the reads inside subjectReport, exportSegments and an *Into. A write — a load, an *Into's publish, an erasure, a drop — <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#sdk-retry" target="_blank" rel="noopener" aria-label="Is retried only where that is safe (opens in a new tab)">is retried only where that is safe</a>: <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#object-write-resent" target="_blank" rel="noopener" aria-label="A throttled write-once object on S3 and GCS is sent again (opens in a new tab)">a throttled write-once object on S3 and GCS is sent again</a>, and <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#row-write-settled" target="_blank" rel="noopener" aria-label="A registry write that got no answer is settled by reading the row (opens in a new tab)">a registry write that got no answer is settled by reading the row</a>. Any other transient fault on a write, and a call that goes to the drivers directly, such as exists, generations or rollback, hands it to you.</td><td>On segment reads</td></tr><tr><td>WriteConflictError</td><td>A write lost a race. An *Into write raises it when another writer took the generation number or the destination's row changed while it was in flight — another publish, a retention change, a purge — and so does a rollback whose row moved. A collection pass raises it when it cannot prove the segment is still the one it started on, which can be after a publish has landed. A load reports the same race as superseded instead, and an erasure records it in its ledger. Working, not failing.</td><td>Re-read, then decide</td></tr><tr><td>IntegrityError</td><td>Bytes came back that do not match their checksum, or a stored registry row is malformed. Something is corrupt; the same request will return the same corruption.</td><td>Never</td></tr><tr><td>KeyUnavailableError</td><td>An encrypted segment's key cannot be unwrapped — the store has no keystore, or holds none of the keys that wrapped it — or a store that requires encryption met a cleartext segment. No retry changes it; the key or the wiring has to. A destroyed segment reads as empty instead.</td><td>Never</td></tr><tr><td>ValidationError</td><td>A bad argument reached a boundary. Your bug, and it fails immediately.</td><td>Never</td></tr></tbody></table></div>
 <p>Deterministic failures are never retried. Replaying a request that failed for a reason that has not changed either cannot help or is actively wrong — and a retry loop that hides a corruption is worse than the corruption. Write conflicts are the one middle case, and they split in two: when the pointer's compare-and-swap loses, the publish re-reads the row and decides again — it advances a pointer that has moved only if its fences still hold, so a load fenced on the row it read stands down as superseded rather than overwrite what moved it — while a write-once collision on the object is never replayed: the identical PUT would fail identically, and the fix is a fresh generation number rather than another attempt at the same one. Transient faults split too, along a different line: a read of segment data retries them automatically, while a write is retried only where the retry can be told from a second write. A conditional write that lands and then loses its response would, replayed blindly, report its own write as a conflict, so on S3 and GCS the registry row is sent once, on Azure Blob the client's retry can replay it (a replay that meets a conflict is read back by its id, which is not definitive for a row), and either way it is reconciled by its effect: the load reads the row back, takes a write the row shows landed as published, and sends a row that is unchanged again as a fresh compare-and-swap, a few times and after a wait, which the fence refuses if anything moved in between. A write-once object is sent again after a throttle on S3 and GCS under a write id that tells its own replay from another writer's. Nothing is deleted after an outcome that stayed unknown. Any other fault reaches the caller, and re-running the call is the retry: a re-run load with the same ids takes a fresh generation number, so once the first attempt has settled it publishes whether or not that attempt landed, though under the default keep: 1 it can cost the generation before the load.</p></div></details><details class="rec-item"><summary>Watching it, and knowing it holds</summary><div class="rec-body"><p>The engine emits neutral domain events — no vendor, no telemetry dependency, and no emission at all when no sink is wired, so the default costs nothing on the hot path. Two sinks, wired in two places: metrics go to the one you pass the store as metrics, and audit events to the one you pass each call that takes one, as audit. A short adapter maps either to OpenTelemetry, Datadog, or a log line.</p>
 <ul class="rec-list"><li>01 The chunk-skipping is observable in production, not just in a benchmark intersect The intersect event carries fetchedChunks and skippedChunks for the real operation. The ratio the demo steps through on a recorded run is the same number you can graph off your own traffic — which is the only way to know the skipping is still working on your data.</li><li>02 Where the bytes and the milliseconds went storage.get · cache · op Every chunk a read fetches reports its payload bytes and its duration — 0 bytes, with no request behind it, for a chunk the index does not hold — the cache reports hit or miss, and op times has, count, the *Into verbs and materializeMany on the injected clock. Pointer and index reads emit no storage.get, nor do an erasure's reads, which go through the raw drivers, and a PUT emits nothing, so a bill needs the backend's own request counts. Events carry raw observations rather than dollars — turning bytes into money is the cost model's job, so rates stay yours to change.</li><li>03 Retries and state changes are events, not silence retry · audit A read's retry reports its reason with the attempt number and the delay, so backoff storms are visible rather than inferred — and there is exactly one reason, transient: the store retries a read's transient faults, and retries a write only where a replay can be told from a second write. A write-once object is sent again after a throttle on S3 and on GCS, under a write id the object carries, and on Azure Blob, and on GCS above its simple-upload threshold, the client's own retry can replay it and the driver tells that from another writer's object by reading the write id back. A registry row is sent once on S3 and GCS, and on Azure Blob the client's retry can replay it, and a replay that meets a conflict is read back by its id, which is not definitive for a row. Either way it is reconciled by its effect: a publish that gets no answer, or loses its compare-and-swap, re-reads the row and advances only if its fences still hold, and otherwise says so to its caller. Nine kinds of change are audit events beside it, on the sink the call was given: segment.publish, segment.rollback, segment.load-refused, segment.rewrite, segment.collect, segment.erase, segment.tombstone, segment.dispose, namespace.erase. A retention policy's write (setRetention, clearRetention), a collection pass and the retention sweep's purge of its own tombstones emit none. Each segment.* event carries incarnation, the id of the registry row it found or wrote (absent on a refused first load that found no row), so a purged-and-recreated segment's generation numbers are told apart.</li><li>04 And why any of this should be believed a Set oracle Every generation in the property tests is written through the real load path and then checked, read back chunk by chunk, against a plain Set — deliberately the dumbest possible model of "a segment is a set of u32", so a dropped chunk, a mis-routed remainder or a stale generation shows up as a mismatch. The write protocol gets named tests of its own for the cases that are otherwise arguments: a crash between the object write and the publish leaves the previous generation authoritative; a publish arriving out of order, or onto a destroyed segment, is refused rather than applied; and a load that lost the write-once race reports it, leaving the object that beat it intact. Time and randomness are injected rather than ambient, so a failure is reproducible instead of being a story about a flaky test.</li></ul></div></details><details class="rec-item"><summary>What this design costs you</summary><div class="rec-body"><p>Every architecture is a set of trades. These are ours — and where a figure is owed rather than measured, the row says so instead of rounding it into a claim.</p>
 <ul class="rec-list"><li>01 A miss in the cache is a trip to object storage one ranged GET Once a store has read a segment's pointer and index, a membership check the LRU cannot answer costs one ranged GET against your bucket — nothing between the reader and the bucket answers it more cheaply. The first read of a segment also reads its pointer and its index, and while its reader stays cached the pointer is read again at most once per cache.genTtlMs, 2 s by default. Object-store latency, in other words: a first read on an open segment took 27.37 ms at the median in the in-region run of 2026-11-03, and what is not yet measured is listed as owed.</li><li>02 Sustained high read rates lose to a standing cluster 329.15 reads/s Past that rate, with a cold cache, the metered bill overtakes $346/mo for a three-node Redis-HA cluster. Cache hits move it in your favour; we publish the crossover at a 0% hit rate rather than waiting to be asked. See it.</li><li>03 There is no small change a whole generation A set changes only by loading a new generation, so correcting one id costs a rewrite of the segment that holds it. Immutability is what buys the untearable read and the physical erasure; the price is that nothing is cheap to edit. A load collects its own superseded generations, and the retention sweep which retires expired segments is a job you schedule.</li></ul></div></details><details class="rec-item"><summary>See it on a real run.</summary><div class="rec-body"><p>The demo steps through the intersection above with the recorded counters, and the benchmarks carry the measured costs, the real-cloud calibration, and the rate past which a standing cluster is cheaper.</p>
-<p>Install · A codec and a storage</p>
+<p class="rec-meta">Install · A codec and a storage</p>
 <pre tabindex="0" class="rec-code">npm i @cloudbitmaps/roaring @cloudbitmaps/s3
 
 # the codec, and the storage you have —
 # or @cloudbitmaps/gcs · @cloudbitmaps/azure-blob
-# the memory and local drivers need the codec alone</pre></div></details></div><div class="rec-group"><h3 class="rec-h3">The recorded run, step by step</h3><details class="rec-item"><summary>100 of 2,000 keys. The other 1,900 in each are never requested.</summary><div class="rec-body"><p>Replay of a measured run</p>
+# the memory and local drivers need the codec alone</pre></div></details></div><div class="rec-group"><h3 class="rec-h3">The recorded run, step by step</h3><details class="rec-item"><summary>100 of 2,000 keys. The other 1,900 in each are never requested.</summary><div class="rec-body"><p class="rec-sub">Replay of a measured run</p>
 <p>Two segments of 2,000,000 ids each. Intersecting them fetches 100 chunks of each and returns 100,000 ids in 27.8 ms on the in-memory drivers — because keys are compared before any chunk is requested, and 3,800 chunk reads simply never happen. The range requests carried 403,200 bytes, about 5% of the 8.1 MB the two stored objects hold (derived). That is a floor: each reader's first read, the last 256 KiB of its object, is not in that count, and with those two reads about 927,488 bytes were read, about 11% (derived). All of it is from this in-memory run.</p>
 <p>Every measured number on this page comes from one recorded run of the benchmark SCALE_INJECT=1 pnpm bench:scale runs after its build, checked into the repository (Apple M3 Pro, Node v24.22.1, commit df765485, 2026-11-18, 1-minute load 2.1 at the start and 2.4 at the end); the rest is arithmetic on that run or on the format, and the panels below say which is which. Nothing here is simulated, and nothing is computed live — this is a replay, and it says so because the distinction is the point.</p></div></details><details class="rec-item"><summary>First, what Roaring actually does</summary><div class="rec-body"><p>A plain bitset over the 32-bit id space is 512 MiB, allocated whether you store five ids or five million. Roaring cuts every id in two and never allocates a chunk nobody has written to.</p>
-<p>One id, two halves · 32 bits, cut at 16</p>
-<p>1_234_567_890 = 0x499602D2</p>
-<p>0100 1001 1001 0110 0000 0010 1101 0010</p>
+<p class="rec-meta">One id, two halves · 32 bits, cut at 16</p>
+<p class="rec-code">1_234_567_890 = 0x499602D2</p>
+<p class="rec-code">0100 1001 1001 0110 0000 0010 1101 0010</p>
 <p>Which chunk. One of 65,536 — and the only thing compared when two segments are intersected.</p>
 <p>Which bit inside that chunk. One of 65,536 — and never looked at unless the chunk is fetched.</p>
 <p>That asymmetry is the entire trick. Keys are small and comparable; remainders are the payload. The replay below compares the two segments' 4,000 keys and fetches 200 payloads: the 100 shared chunks, from each segment.</p>
 <h4 class="rec-h4">Then each chunk picks its own shape</h4>
 <p>A chunk holds up to 65,536 remainders, and how it stores them depends on how many there are. All three shapes answer the same question — is this id present? — so nothing above the container ever knows which one it got.</p>
-<p>Array</p>
+<p class="rec-sub">Array</p>
 <p>A sorted list of 16-bit remainders. Two bytes per id and nothing wasted, so it wins while a chunk stays sparse.</p>
-<p>2 bytes × ids present</p>
-<p>Bitset</p>
+<p class="rec-val">2 bytes × ids present</p>
+<p class="rec-sub">Bitset</p>
 <p>One bit per possible remainder, 65,536 of them. Flat cost whatever the count, which is what makes it the cheaper shape once a chunk fills up.</p>
-<p>8 KiB, always</p>
-<p>Run</p>
+<p class="rec-val">8 KiB, always</p>
+<p class="rec-sub">Run</p>
 <p>Start-and-length pairs. A contiguous stretch of ids becomes a couple of numbers instead of one entry each — the shape that beats both others on ranges.</p>
-<p>4 bytes × runs</p>
+<p class="rec-val">4 bytes × runs</p>
 <p>The two costs cross at 4,096 ids, and that is arithmetic rather than a tuning choice: 4,096 × 2 bytes is 8 KiB, exactly what a bitset costs. Below it an array is smaller; above it a bitset is — unless the ids run contiguously, when runs beat both. The roaring flavor's page walks how a chunk picks among the three.</p></div></details><details class="rec-item"><summary>Step through it</summary><div class="rec-body"><p>The whole argument is in beat two: the keys are compared first, and at that moment no chunk has been requested, only each segment's pointer, and its index in one tail read. Everything after it is the consequence.</p>
-<p>01Two segments 02Compare keys 03Fetch 04Result</p>
-<p>Chunk-key space · 4,000 keys · both segments</p>
-<p>A</p>
-<p>B</p>
-<p>in both · 100 keys in one segment only · 1,900 each in neither · 100</p>
-<p>Keys 80–119, one cell per key</p>
+<p class="rec-meta">01Two segments 02Compare keys 03Fetch 04Result</p>
+<p class="rec-meta">Chunk-key space · 4,000 keys · both segments</p>
+<p class="rec-meta">A</p>
+<p class="rec-meta">B</p>
+<p class="rec-meta">in both · 100 keys in one segment only · 1,900 each in neither · 100</p>
+<p class="rec-meta">Keys 80–119, one cell per key</p>
 <p>The shared prefix ends at key 99. From 100 on, a key exists in A alone — nothing to intersect with, so nothing to fetch.</p>
-<p>Keys compared 4,000 of 4,000</p>
-<p>Aligned 100 present in both</p>
-<p>Reads skipped 3,800 never requested</p>
-<p>Chunk bytes counted 0 bytes of the range requests sent, of about 8.1 MB held (derived)</p>
-<p>01 2,000,000 ids each, 2,000 chunk keys each</p>
+<p class="rec-fact">Keys compared 4,000 of 4,000</p>
+<p class="rec-fact">Aligned 100 present in both</p>
+<p class="rec-fact">Reads skipped 3,800 never requested</p>
+<p class="rec-fact">Chunk bytes counted 0 bytes of the range requests sent, of about 8.1 MB held (derived)</p>
+<p class="rec-sub">01 2,000,000 ids each, 2,000 chunk keys each</p>
 <p>Each segment holds 2,000,000 ids over 2,000 chunk keys — 1,000 ids per key. A's keys run 0–1,999; B shares the first hundred and then diverges to 2,100–3,999. No chunk has been requested yet.</p>
-<p>02 100 of 2,000 keys align</p>
+<p class="rec-sub">02 100 of 2,000 keys align</p>
 <p>Keys are compared before any chunk is requested. One hundred appear in both segments; 1,900 in each segment appear in only one, and a key that exists in one segment alone cannot contribute to an intersection. Chunks requested at this point: none.</p>
-<p>03 100 chunks</p>
+<p class="rec-sub">03 100 chunks</p>
 <p>Only the hundred aligned keys are wanted. Each segment here is about 4 MB (the record states 4,052,112 and 4,052,113 bytes; the rounding is derived), well past what a reader keeps whole, so each of the 100 shared chunks is read by range: 403,200 bytes in all, 4,032 for each shared key across the two segments (derived, about 2 KB a chunk at 1,000 ids a chunk). That is about 5% of the 8.1 MB the two objects hold (derived), a floor: the counter leaves out each reader's one tail read of up to 256 KiB (262,144 bytes), and with those two reads the run read about 927,488 bytes, about 11% (derived). These byte figures are from this in-memory run. The other 3,800 chunk reads never happen — not deferred or cached, never issued. On object storage that is 3,800 GET requests you are not charged for.</p>
-<p>04 100,000 ids in 27.8 ms</p>
+<p class="rec-sub">04 100,000 ids in 27.8 ms</p>
 <p>One hundred shared keys times 1,000 ids per key is 100,000 ids — and 100,000 is what the run reported. The result is derivable from the setup as well as observed, which is the only reason to trust a number on a page like this one.</p></div></details><details class="rec-item"><summary>Where every number came from</summary><div class="rec-body"><p>Two kinds of number appear above and they are not equally strong. Both panels are cross-checked against each other by a build gate, so neither can quietly stop being true.</p>
 <div class="rec-table" tabindex="0" role="region" aria-label="Measured · observed by the run"><table><thead><tr><th>Measured · observed by the run</th><th>Value</th></tr></thead><tbody><tr><td>Chunk keys per segment · benchmark parameter</td><td>2,000</td></tr><tr><td>Ids per segment · benchmark parameter</td><td>2,000,000</td></tr><tr><td>Chunks fetched · metrics sink</td><td>100</td></tr><tr><td>Chunk reads skipped · metrics sink</td><td>3,800</td></tr><tr><td>Chunk payload bytes counted · metrics sink; counts the bytes of range requests sent, a floor: it leaves out each reader's one tail read of up to 256 KiB</td><td>403,200</td></tr><tr><td>Wall time · timer around the drained stream</td><td>27.8 ms</td></tr><tr><td>Ids returned · counted while draining</td><td>100,000</td></tr></tbody></table></div>
-<p>Source: bench/scale-results.json</p>
+<p class="rec-meta">Source: bench/scale-results.json</p>
 <div class="rec-table" tabindex="0" role="region" aria-label="Derived · arithmetic, not observation"><table><thead><tr><th>Derived · arithmetic, not observation</th><th>Value</th></tr></thead><tbody><tr><td>Ids per chunk key · 2,000,000 ids ÷ 2,000 keys</td><td>1,000</td></tr><tr><td>Key-space extent · B’s tail is offset past A’s range</td><td>4,000</td></tr><tr><td>Keys in neither segment · the offset leaves a gap of that width</td><td>100</td></tr></tbody></table></div>
 <p>A derived number is only as good as the construction behind it — measureIntersect in bench/scale.cjs builds both segments, and it is short enough to read.</p>
-<p>The check is a build gate rather than a promise: scripts/site-replay.cjs fails if the reads the benchmark reported stop matching what its construction implies, fails if this page drifts from either, and fails if the page states a figure written with thousands separators that the benchmark cannot account for.</p></div></details><details class="rec-item"><summary>What this does not prove</summary><div class="rec-body"><p>It is not running here</p>
+<p>The check is a build gate rather than a promise: scripts/site-replay.cjs fails if the reads the benchmark reported stop matching what its construction implies, fails if this page drifts from either, and fails if the page states a figure written with thousands separators that the benchmark cannot account for.</p></div></details><details class="rec-item"><summary>What this does not prove</summary><div class="rec-body"><p class="rec-sub">It is not running here</p>
 <p>No bitmap engine is loaded in your browser and no network request is made. Making it live would mean either real credentials on a public page, or the in-memory drivers — in which case nothing crosses a network and the demo would be testing a claim it cannot reach.</p>
-<p>One workload, not a guarantee</p>
+<p class="rec-sub">One workload, not a guarantee</p>
 <p>5% key overlap on 2,000-chunk segments. The skip rate is a property of your overlap: two segments sharing most of their keys fetch most of their chunks, and the win shrinks accordingly.</p>
 <p>The chunk count holds for any segment; the byte figure is this fixture's</p>
 <p>Key alignment does not care how ids sit inside a chunk, so 100 of 2,000 holds for any segment. The byte figure does care: here each chunk holds 1,000 ids spread across its range, about 2 KB as an array, so the 100 shared chunks are 403,200 bytes of the range requests sent. Ids packed into runs would make a chunk far smaller. The figure is of this in-memory run; what S3 sends is what the calibration runs in the benchmarks measured.</p>
-<p>Memory drivers, not S3</p>
+<p class="rec-sub">Memory drivers, not S3</p>
 <p>27.8 ms is compute, not cloud latency. It is the right number for how many requests happen and the wrong one for how long they take — the benchmarks carry the real-backend costs, and the rate past which a flat tier is cheaper.</p></div></details><details class="rec-item"><summary>Eight lines, no cloud account.</summary><div class="rec-body"><p>Everything above ran against the in-memory drivers, which ship inside the package and need no configuration at all. So the quickstart runs as-is, and you can see the shape before you point anything at a bucket.</p>
-<p>Install · A codec and a storage</p>
+<p class="rec-meta">Install · A codec and a storage</p>
 <pre tabindex="0" class="rec-code">npm i @cloudbitmaps/roaring @cloudbitmaps/s3
 
 # the memory and local drivers need nothing else
 # for a real backend, add its package:
 # @cloudbitmaps/s3 · @cloudbitmaps/gcs · @cloudbitmaps/azure-blob</pre>
-<p>Or reproduce the run above</p>
+<p class="rec-sub">Or reproduce the run above</p>
 <pre tabindex="0" class="rec-code">git clone https://github.com/cloudbitmaps/cloudbitmaps
 cd cloudbitmaps
 pnpm install
 pnpm bench:scale  # a dry run; SCALE_INJECT=1 writes scale-results.json</pre></div></details></div><div class="rec-group"><h3 class="rec-h3">Also said on the homepage</h3><details class="rec-item"><summary>Three ways to keep a big set. One has nothing to run.</summary><div class="rec-body"><p>The two columns on the left are what the alternatives ask you to keep running: a cache tier you size and keep replicated, or a tiered database that keeps a query layer, metadata and compaction jobs in front of the bucket. On the right is all of ours: one bucket, with nothing deployed beside it.</p>
-<p>Redis / ElastiCache HA</p>
+<p class="rec-sub">Redis / ElastiCache HA</p>
 <h4 class="rec-h4">Nodes that must stay up</h4>
 <ul class="rec-list"><li>primary node · Always on</li><li>replica · Always on</li><li>replica · Always on</li><li>capacity planning · Yours, forever</li></ul>
 <p>Three nodes standing, whether anything reads or not, for $346/mo, and the planning that sizes them.</p>
-<p>A tiered database on object storage</p>
+<p class="rec-sub">A tiered database on object storage</p>
 <h4 class="rec-h4">Services in front of the bucket</h4>
 <ul class="rec-list"><li>query layer · Always on</li><li>metadata store · Always on</li><li>compaction jobs · Scheduled</li><li>pointer store · Always on</li><li>object storage</li></ul>
 <p>Three services to keep up and a job to schedule, all in front of the data.</p>
-<p>CloudBitmaps v0.27.0</p>
+<p class="rec-sub">CloudBitmaps v0.27.0</p>
 <h4 class="rec-h4">Your bucket</h4>
-<p>your bucket</p>
+<p class="rec-sub">your bucket</p>
 <p>A write-once .crbm object per generation, and the pointer to the current one.</p>
 <p class="rec-note">Diagram: Chunks in the bucket, one of them the pointer to the current generation</p>
 <p>The current-generation pointer, in the same bucket. Nothing to deploy. What you schedule is housekeeping, for what you use: retiring segments whose retention you set, and collecting the generations a combine keeps.</p>
-<p>02 · The write model</p></div></details><details class="rec-item"><summary>Writes arrive as whole generations.</summary><div class="rec-body"><p>There is no per-id add or remove. A segment changes only when a whole new generation is published. If you need per-id writes, you can rule us out here.</p>
+<p class="rec-sub">02 · The write model</p></div></details><details class="rec-item"><summary>Writes arrive as whole generations.</summary><div class="rec-body"><p>There is no per-id add or remove. A segment changes only when a whole new generation is published. If you need per-id writes, you can rule us out here.</p>
 <p class="rec-note">Diagram: Redis: SETBIT per id, per call, forever; every write lands on a resident set, kept resident by something paying for it. CloudBitmaps: compute upstream, write one immutable generation, publish it by compare-and-swap; no add and no remove, and a crash before the publish leaves the previous set live.</p>
 <p class="rec-note">Its labels: REDIS / SETBIT / SETBIT / SETBIT / SETBIT / SETBIT / SETBIT / per id · per call · forever / EVERY WRITE LANDS ON A RESIDENT SET, AND THE SET IS RESIDENT BECAUSE SOMETHING IS PAYING FOR IT / CLOUDBITMAPS / compute upstream / warehouse query · nightly job · combine / one immutable generation / publish / compare-and-swap / per batch · then immutable / NO PER-ID add OR remove · A CRASH BEFORE THE PUBLISH LEAVES THE PREVIOUS SET LIVE</p>
-<p>03 · Chunk-skipping</p></div></details><details class="rec-item"><summary>100 of 2,000 chunks. The other 1,900 are never requested.</summary><div class="rec-body"><p>Keys are compared from each segment's index before any chunk is requested. Only a chunk whose key appears in every operand is requested by key — the rest are never requested.</p>
-<p>Chunk-key space · 2,000 keys · one cell per 10 chunks</p>
-<p>01 Comparing keys · no chunk requested</p>
-<p>02 Fetched 100 · 1,900 never requested</p>
-<p>100 fetched · keys 0–99</p>
-<p>1,900 never requested</p>
+<p class="rec-sub">03 · Chunk-skipping</p></div></details><details class="rec-item"><summary>100 of 2,000 chunks. The other 1,900 are never requested.</summary><div class="rec-body"><p>Keys are compared from each segment's index before any chunk is requested. Only a chunk whose key appears in every operand is requested by key — the rest are never requested.</p>
+<p class="rec-meta">Chunk-key space · 2,000 keys · one cell per 10 chunks</p>
+<p class="rec-sub">01 Comparing keys · no chunk requested</p>
+<p class="rec-sub">02 Fetched 100 · 1,900 never requested</p>
+<p class="rec-meta">100 fetched · keys 0–99</p>
+<p class="rec-meta">1,900 never requested</p>
 <p class="rec-note">Diagram: The key space of one operand, one cell per 10 chunks: 200 cells, of which the first 10, the 100 chunks whose keys both operands share, are fetched. The other 1,900 chunks are never requested.</p>
-<p>Fetched</p>
-<p>100</p>
-<p>Chunks whose key is present in both operands.</p>
-<p>Never requested</p>
-<p>1,900</p>
-<p>Per operand. Not skipped after reading — never asked for.</p>
-<p>Chunks requested while comparing</p>
-<p>0</p>
-<p>The keys come from each operand's index, in one tail read; on segments this small that read carries chunk bytes too, never decoded. Step through the recorded run →</p>
-<p>04 · What it costs, including where we lose</p></div></details><details class="rec-item"><summary>Where it fits, and where Redis is better.</summary><div class="rec-body"><p>Use this when</p>
+<p class="rec-sub">Fetched</p>
+<div class="rec-stats">
+<div class="rec-stat">
+<p class="rec-v">100</p>
+<p class="rec-l">Chunks whose key is present in both operands.</p>
+</div>
+</div>
+<p class="rec-sub">Never requested</p>
+<div class="rec-stats">
+<div class="rec-stat">
+<p class="rec-v">1,900</p>
+<p class="rec-l">Per operand. Not skipped after reading — never asked for.</p>
+</div>
+</div>
+<p class="rec-sub">Chunks requested while comparing</p>
+<div class="rec-stats">
+<div class="rec-stat">
+<p class="rec-v">0</p>
+<p class="rec-l">The keys come from each operand's index, in one tail read; on segments this small that read carries chunk bytes too, never decoded. Step through the recorded run →</p>
+</div>
+</div>
+<p class="rec-sub">04 · What it costs, including where we lose</p></div></details><details class="rec-item"><summary>Where it fits, and where Redis is better.</summary><div class="rec-body"><p class="rec-sub">Use this when</p>
 <h4 class="rec-h4">The set is large, mostly read, and computed in batches.</h4>
 <p>Audience lists, feature cohorts, permission sets — bigger than you want to keep resident, and produced by something upstream: a warehouse query, a nightly job, a combine of two other segments.</p>
 <h4 class="rec-h4">It has to survive a restart, and cost next to nothing while idle.</h4>
 <p>The corpus outlives any one process, your compute is stateless, and you would rather not run a node at all just so the set is there when something asks.</p>
 <h4 class="rec-h4">The data has to stay yours.</h4>
 <p>Segments are immutable objects in a bucket you already own.</p>
-<p>Use Redis instead when</p>
+<p class="rec-sub">Use Redis instead when</p>
 <h4 class="rec-h4">You need a sub-millisecond p99.</h4>
 <p>Our cache tier is in-process RAM, but a miss is a ranged GET against object storage. A sub-millisecond tail needs the whole set resident — that is a different machine — and a ranged chunk GET from inside the region took about 27 ms at the median in the run of 2026-11-03.</p>
 <h4 class="rec-h4">The set changes one id at a time.</h4>

@@ -446,63 +446,163 @@ table {
 .rec-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   margin-top: 14px;
 }
 .rec-h3 {
-  margin: 0 0 6px;
+  margin: 0 0 10px;
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
 }
+/* The parts of a group read as one stacked list: shared hairlines, rounded at the ends. */
 .rec-item {
   background: var(--bg);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--rule2);
+}
+.rec-item + .rec-item {
+  margin-top: -1px;
+}
+.rec-h3 + .rec-item {
+  border-radius: 14px 14px 0 0;
+}
+.rec-item:last-child {
+  border-radius: 0 0 14px 14px;
+}
+.rec-h3 + .rec-item:last-child {
   border-radius: 14px;
 }
 .rec-item summary {
   cursor: pointer;
-  padding: 16px 20px;
+  padding: 18px 22px;
   font-weight: 700;
   font-size: 17px;
+  line-height: 1.35;
+  color: var(--ink);
   list-style: none;
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 16px;
+  border-radius: inherit;
 }
 .rec-item summary::-webkit-details-marker {
   display: none;
 }
+.rec-item summary:hover {
+  background: var(--panel);
+}
+.rec-item summary:focus-visible {
+  outline: calc(2px / var(--zoom-applied)) solid var(--focus);
+  outline-offset: calc(-2px / var(--zoom-applied));
+}
 .rec-item summary::after {
-  content: '+';
+  content: '+' / '';
+  flex: none;
   color: var(--muted);
   font-weight: 600;
+  font-size: 22px;
+  line-height: 1;
 }
 .rec-item[open] summary::after {
-  content: '\2212';
+  content: '\2212' / '';
+}
+.rec-item[open] summary {
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
 }
 .rec-body {
-  padding: 0 20px 20px;
+  padding: 22px 22px 28px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   color: var(--text);
   font-size: 16px;
+  line-height: 1.6;
+}
+.rec-body > :first-child {
+  margin-top: 0;
 }
 .rec-body p {
   margin: 0;
-  max-width: 62em;
+  max-width: 68ch;
 }
 .rec-h4 {
   margin: 8px 0 0;
   font-size: 16px;
   color: var(--ink);
 }
-.rec-note {
-  font-size: 14px;
+/* A subhead: a part reads in sections. */
+.rec-body p.rec-sub {
+  margin-top: 12px;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+/* A meta line: the eyebrow of what follows. */
+.rec-body p.rec-meta {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
   color: var(--muted);
+}
+/* A caption: the figure's description, ruled in the accent. */
+.rec-body p.rec-note {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  border-left: 2px solid var(--accent);
+  padding-left: 14px;
+}
+/* A stat: the figure large, what it counts small beneath; consecutive stats sit in a grid. */
+.rec-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+}
+.rec-stat {
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.rec-body p.rec-v {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rec-body p.rec-l {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+/* A lone figure, and a fact the drawing states in a few words. */
+.rec-body p.rec-val {
+  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rec-body p.rec-fact {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--rule2);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
 }
 .rec-list {
   margin: 0;
@@ -521,6 +621,9 @@ table {
   font-family: 'Geist Mono', ui-monospace, monospace;
   font-size: 14px;
   line-height: 1.7;
+}
+.rec-body p.rec-code {
+  overflow-wrap: anywhere;
 }
 .rec-table {
   overflow-x: auto;
