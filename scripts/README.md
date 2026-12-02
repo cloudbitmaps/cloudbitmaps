@@ -90,8 +90,109 @@ Cloud Storage and Azure Blob Storage.
 | `site-links.py` | Every cross-link points at a page that exists; `robots.txt`, `sitemap.xml` and `llms.txt` are all present; every page declares a canonical URL, and the sitemap and those URLs match **in both directions**; every sitemap URL resolves to the page that claims it; every external link opens in a new tab, with `rel="noopener"` and an `aria-label`; every page carries its link-preview tags exactly once (`og:image` with its width, height and alt, `twitter:card`, `twitter:image`, `twitter:image:alt`), the two images equal and on the page's own origin (from its `og:url`, else its canonical), `twitter:card` equal to `summary_large_image`, and the image is a PNG under `site/` whose real size is the declared one; and nothing a page loads comes from another origin — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` — and no script, the pages' inline ones included, holds an absolute URL. | CI |
 | `site-classes.py` | Every class in a page's markup — nested pages included — and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. A class the sheet never defines renders as unstyled, and nothing else notices. | CI |
 | `site-replay.cjs` | Holds the worked example on `/architecture` (the `#hw-example` stepper, whose geometry is in data attributes on its root), whose figures live in its markup, to `bench/scale-results.json`, the benchmark it replays: each one is read from that file or derived from how `bench/scale.cjs` builds its segments, the two are cross-checked first, and a figure the benchmark cannot account for fails. It writes nothing. | CI — `pnpm site:replay:check` |
+| `site-layout.mjs` | Opens every page of the site in a real Chrome, over the DevTools Protocol with no browser-automation dependency, at 14 touch widths and 6 mouse windows, and fails on a box that leaves the box that draws it, text that is cut off or rendered under 9.5 px, a table or strip that scrolls sideways with no cue, and a touch target under 24 px, unless the finding is in `site-layout/baseline.json`; a baseline entry that no longer occurs fails too. It first proves the browser reports the pointer and page zoom it was asked for. Detail: [The layout check](#the-layout-check). | CI — `pnpm site:layout`, `pnpm site:layout:selftest` |
+| `site-layout/baseline.json` | The layout findings that exist today, each with the largest size seen: the ratchet `site-layout.mjs` compares a run against. A change that fixes a finding deletes its entry; it is never edited to admit a new one. | by `site-layout.mjs` |
+| `site-layout/control/clean.html` | The self-test's clean page: layouts that look like defects and are not (a one-glyph label inside a scaled box, a link inside a sentence, a `pre` that scrolls). It must report nothing. | by `site-layout.mjs --selftest` |
+| `site-layout/control/planted.html` | The self-test's planted page: one of each defect, among them a scrolling table, a 20 px standalone link and a one-glyph label at 9.4 px. It must report every kind. | by `site-layout.mjs --selftest` |
+| `site-layout/control/version6.html` | The self-test's frozen case: a copy of a drawing on How it works in which a card grows past the bottom of its fixed-height box. It must be reported. | by `site-layout.mjs --selftest` |
+| `site-layout/control/version6.css` | The frozen copy of the stylesheet `version6.html` is drawn with; not kept in step with `site/cloudbitmaps.css`. | by `site-layout/control/version6.html` |
 | `site_markup.py` | What the two site gates above read out of a page: its tags and attributes in any quoting, its inline scripts and styles, and each script's strings with its comments removed. Shared so the gates cannot read one spelling of the markup each. | by `site-links.py` and `site-classes.py` |
 | `site-screenshots.mjs` | Full-page screenshots of every page in both themes, derived from the pages on disk, for design briefs. Drives Chrome directly, with no browser-automation dependency. | by hand — `pnpm site:screenshots` |
+
+### The layout check
+
+`site-layout.mjs` renders what no gate that reads markup can see: a card 1.5 px outside its frame, a table that shows two
+of its three columns, a link 17 px tall. It needs Chrome (found by `CHROME_PATH`, else at its usual macOS and Linux paths)
+and nothing else: it serves `site/` itself from a `node:http` server on an ephemeral port, and drives Chrome over the
+DevTools Protocol like `site-screenshots.mjs`. In CI it runs on one Node leg, after printing `google-chrome --version`.
+
+```
+ pnpm site:layout
+   |  serve site/ (127.0.0.1, free port)        launch Chrome (headless, throwaway profile)
+   v                                                     |
+ for each of 25 contexts ---- Emulation: width, touch or mouse, theme, reduced motion
+   |   for each page under site/ that is not a redirect stub (all `details` opened)
+   |      1. environment proof   pointer, page zoom, currentCSSZoom      -> exit 2 on a mismatch
+   |      2. detector in the page: escape, escape-text, escape-frame, clip, overlap,
+   |         sideways-scroll, tiny-text, wide-scroll, tap-target
+   v
+ group by page + kind + width class + element + box   (one finding across widths and themes)
+   |
+   v   compare with site-layout/baseline.json
+ NEW / WORSE / STALE lines, exit 0 (equal) or 1
+```
+
+**Contexts.** Touch has page zoom 1 and a coarse pointer (a phone or tablet, landscape included): widths 320, 360, 375,
+390, 393, 414, 430, 480, 600, 768, 834, 1024, 1180 and 1366, dark, plus light at 390, 768 and 1180. Mouse has page zoom 0.75
+and a fine pointer: windows 390, 700, 1024, 1280, 1440 and 1920, dark, plus light at 1024 and 1440. A narrow mouse window
+is checked because it gets the phone layouts at the smaller zoom. Reduced motion is on, so the worked-example stepper holds
+on its last step and every run measures the same page (the other steps are not measured). A finding's width class is the
+layout width: under 600 `phone`, 600 to 1099 `tablet`, 1100 and up `wide`.
+
+**What it checks.** Sizes are CSS px, the screen size divided by the page zoom.
+
+| kind | a finding is |
+|---|---|
+| `escape` | an element whose border box leaves the padding box of its nearest ancestor that draws a boundary (a border, a background unlike its parent's, a background image, or overflow other than visible) by more than 1 px; skipped when the element's parent escapes the same box, because the parent is the culprit |
+| `escape-text` | the same for a run of text |
+| `escape-frame` | a card whose centre is inside a larger bordered sibling but whose edge is outside it; drawings place cards and frames as siblings, so the relation is found by geometry |
+| `clip` | an overflow hidden or clip box, or an ellipsis, whose content is more than 1 px larger than the box |
+| `overlap` | sibling boxes or text blocks that intersect by more than 2 px in both axes |
+| `sideways-scroll` | the document scrolls sideways |
+| `tiny-text` | text rendered under 9.5 px: the computed size times the element's `currentCSSZoom`, the product of every zoom above it (the page's and a drawing's fit) |
+| `wide-scroll` | an element with overflow-x auto or scroll whose content is more than 1 px wider than it, so a column is off the edge with no cue; a `pre` may scroll |
+| `tap-target` | touch only: a visible link, button, summary, tab, input or select under 24 by 24 px; `--info` also lists those from 24 to 43 px, which never fail |
+
+**What it skips, and why.**
+
+1. Table parts are skipped for `escape` while their computed `display` is a `table-*` value: fractional cell layout rounds
+   by 1 to 2 px.
+2. A boundary ancestor whose `display` is `inline` is not a box: a chip that wraps has one box per line.
+3. `clip` and `escape-text` ignore a box 2 px or smaller: visually hidden helper text, such as a screen-reader label.
+4. A scroll container is not an `escape` on its scroll axis; `wide-scroll` reports it instead, except a `pre`.
+5. `overlap` ignores absolutely placed elements with no text, fixed elements, `pointer-events: none`, a box wholly inside
+   another (a label on a box), svg and images.
+6. `tap-target` ignores a link inside running text (WCAG 2.5.8's inline exception: its nearest block holds text outside the
+   link) and a target that is off the screen, such as the skip link before it is focused.
+7. Fixed elements are not measured at all.
+
+Known limit: it measures one page state. A state that appears only after a click or a scroll is not measured.
+
+**The baseline.** `site-layout/baseline.json` lists the findings that exist today. Each entry has a `key` (page, kind,
+width class, and the element's selector and first words of text, with its box's when it has one) and `px`, the largest
+measure seen (the smallest size, for tiny text). A run fails on:
+
+- `NEW`: a finding with no entry;
+- `WORSE`: a finding whose size is more than 1 px past its entry's `px`;
+- `STALE`: an entry no finding matches any more.
+
+A change that fixes a finding deletes its entry (the run prints it as `STALE` until it does), so the baseline only shrinks;
+an entry is never added by hand. When a change moves markup so that an unrelated key changes, regenerate with
+`node scripts/site-layout.mjs --write-baseline`, then read the diff: it must only rename keys, never add a finding. The
+goal is an empty baseline.
+
+**Exit codes, and what a user sees.**
+
+| code | meaning | what is printed |
+|---|---|---|
+| 0 | the findings are exactly the baseline | `ok: the N findings are exactly the baseline` |
+| 1 | a `NEW`, `WORSE` or `STALE` line exists | one line each (page, kind, width class, element, box, size, and the widths and themes that show it), then a `FAILED:` count |
+| 2 | the check could not run or could not trust its environment, or the self-test failed | `site-layout: <reason>` on stderr: no Chrome found, the DevTools endpoint never came up, a page script or a protocol call failed or timed out, or `environment proof failed in touch 390 dark on <page>: (pointer: coarse) is false, wanted true` (or the page zoom, or a missing `currentCSSZoom`) |
+
+Never read a 2 as a pass: a Chrome that cannot report a coarse pointer would otherwise check the desktop layout for a phone.
+
+**The self-test.** `pnpm site:layout:selftest` runs the same detector against `site-layout/control/`:
+
+- `clean.html` must report nothing, and the run first checks that it really holds its look-alikes: a one-glyph label at
+  15 px inside a scaled box (a rendered size read from the element's width rounds this to under 9.5 px; `currentCSSZoom`
+  does not), a link inside a sentence, and a `pre` that scrolls.
+- `planted.html` must report every kind, and the specific plants: the scrolling table (`wide-scroll`), the 20 px
+  standalone link (`tap-target`, while the link in a sentence beside it is not reported) and a one-glyph label at 9.4 px.
+- `version6.html` is a frozen copy of a drawing on How it works, with its own copy of the stylesheet: a card that grows
+  past the bottom of the fixed-height box it belongs in. It must be reported, so the check keeps catching that case after
+  the live drawing is fixed.
+
+`site-layout/control/version6.css` is a frozen copy and is not kept in step with `site/cloudbitmaps.css`.
 
 ## The documentation
 
