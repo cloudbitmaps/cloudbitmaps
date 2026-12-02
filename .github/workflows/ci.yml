@@ -74,7 +74,8 @@ jobs:
       # for, and exits 2 rather than check the wrong layout. One Node leg is enough: the pages do not depend on it.
       - name: site layout check
         if: matrix.node == 24
-        timeout-minutes: 10
+        # The step took 49 s on its first run (self-test 4 s, the check 45 s): the limit is twice that.
+        timeout-minutes: 2
         run: |
           google-chrome --version
           pnpm site:layout:selftest
