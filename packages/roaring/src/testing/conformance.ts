@@ -1727,6 +1727,113 @@ function registryPointerIdRenewal(makeDriver: () => IRegistryDriver): void {
   });
 }
 
+/**
+ * A row's `sealVersion` marks an encrypted row whose wrapped keys this release minted. A registry stores it as written,
+ * returns it from `get` and `list`, keeps it across every patch that does not name it (a crypto-shred's included), and
+ * refuses the writes its rule forbids: one that carries it without the wrappings it marks, with another value, or that
+ * changes it or the wrappings a row holds. A registry that dropped it would make every encrypted segment read as one an
+ * earlier release wrote.
+ */
+function registrySealVersion(makeDriver: () => IRegistryDriver): void {
+  const wrappedDeks = [{ keyId: 'active', wrapped: 'YWN0aXZlLXdyYXBwZWQ=' }];
+  const otherDeks = [{ keyId: 'active', wrapped: 'b3RoZXItd3JhcHBlZA==' }];
+  const listed = async (d: IRegistryDriver): Promise<RegistryRecord> =>
+    (await drainRecords(d.list()))[0]!;
+
+  it('stores sealVersion with the wrappings it marks, returns it from get and list, and keeps it across every patch that does not name it', async () => {
+    const d = makeDriver();
+    const { token: t0 } = await d.create(SEG, { currentGen: 0, wrappedDeks, sealVersion: 1 });
+    expect((await d.get(SEG))!.sealVersion).toBe(1);
+    expect((await listed(d)).sealVersion).toBe(1);
+
+    const { token: t1 } = await d.compareAndSwap(SEG, t0, { currentGen: 1 });
+    const { token: t2 } = await d.compareAndSwap(SEG, t1, { residency: { region: 'eu' } });
+    const { token: t3 } = await d.compareAndSwap(SEG, t2, {
+      sealVersion: 1,
+      residency: { region: 'us' },
+    });
+    expect((await d.get(SEG))!.sealVersion).toBe(1);
+    expect((await listed(d)).sealVersion).toBe(1);
+
+    await d.compareAndSwap(SEG, t3, { wrappedDeks: undefined, status: 'destroyed' });
+    const shredded = (await d.get(SEG))!;
+    expect(shredded.wrappedDeks).toBeUndefined();
+    expect(shredded.sealVersion).toBe(1);
+  });
+
+  it('a patch that mints the wrappings onto a row with none sets sealVersion, and a cleartext row has none', async () => {
+    const d = makeDriver();
+    const { token } = await d.create(SEG, { currentGen: null });
+    expect((await d.get(SEG))!.sealVersion).toBeUndefined();
+    await d.compareAndSwap(SEG, token, { currentGen: 0, wrappedDeks, sealVersion: 1 });
+    expect(await d.get(SEG)).toMatchObject({ wrappedDeks, sealVersion: 1 });
+    expect((await listed(d)).sealVersion).toBe(1);
+  });
+
+  it('keeps a row an earlier release wrote, wrappings and no sealVersion, without one across a patch that does not name it', async () => {
+    const d = makeDriver();
+    const { token } = await d.create(SEG, { currentGen: 0, wrappedDeks });
+    await d.compareAndSwap(SEG, token, { residency: { region: 'eu' } });
+    expect((await d.get(SEG))!.sealVersion).toBeUndefined();
+    expect((await listed(d)).sealVersion).toBeUndefined();
+  });
+
+  it('refuses a write that marks wrappings it does not mint, changes the marker or replaces the wrappings, and leaves the row unchanged', async () => {
+    const refusedCreates = [
+      { currentGen: 0, sealVersion: 1 },
+      { currentGen: 0, wrappedDeks, sealVersion: 2 },
+    ];
+    for (const record of refusedCreates) {
+      const d = makeDriver();
+      await expect(d.create(SEG, record as NewRegistryRecord)).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      expect(await d.get(SEG)).toBeNull();
+    }
+
+    const refusedOnEarlier = [
+      { sealVersion: 1 },
+      { wrappedDeks, sealVersion: 1 },
+      { wrappedDeks: otherDeks, sealVersion: 1 },
+      { wrappedDeks: otherDeks },
+    ];
+    for (const patch of refusedOnEarlier) {
+      const d = makeDriver();
+      const { token } = await d.create(SEG, { currentGen: 0, wrappedDeks });
+      await expect(d.compareAndSwap(SEG, token, patch as RegistryPatch)).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      const row = (await d.get(SEG))!;
+      expect(row).toMatchObject({ token, wrappedDeks });
+      expect(row.sealVersion).toBeUndefined();
+    }
+
+    const refusedOnSealed = [
+      { sealVersion: 2 },
+      { sealVersion: undefined },
+      { wrappedDeks: otherDeks, sealVersion: 1 },
+      { wrappedDeks: otherDeks },
+    ];
+    for (const patch of refusedOnSealed) {
+      const d = makeDriver();
+      const { token } = await d.create(SEG, { currentGen: 0, wrappedDeks, sealVersion: 1 });
+      await expect(d.compareAndSwap(SEG, token, patch as RegistryPatch)).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      expect(await d.get(SEG)).toMatchObject({ token, wrappedDeks, sealVersion: 1 });
+    }
+
+    for (const patch of [{ sealVersion: 1 }, { currentGen: 0, wrappedDeks }]) {
+      const d = makeDriver();
+      const { token } = await d.create(SEG, { currentGen: null });
+      await expect(d.compareAndSwap(SEG, token, patch as RegistryPatch)).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      expect((await d.get(SEG))!.token).toBe(token);
+    }
+  });
+}
+
 function registryRefusedFields(makeDriver: () => IRegistryDriver): void {
   // A keyId a read would refuse (it must be a non-empty string) is refused at the write, so one bad write cannot
   // make a row unreadable and stop every listing that reaches it.
@@ -1955,6 +2062,7 @@ export function registryConformance(
     registryPointerId(makeDriver);
     registryPointerIdRenewal(makeDriver);
     registryRefusedFields(makeDriver);
+    registrySealVersion(makeDriver);
     registryNamespaceListing(makeDriver, options, pagedListSize);
   });
 }
