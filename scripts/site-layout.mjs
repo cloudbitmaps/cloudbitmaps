@@ -793,12 +793,16 @@ const range = (g) =>
 const describe = (g) =>
   `${g.page}  ${g.kind}  ${g.class}  ${g.el}${g.box ? `  in  ${g.box}` : ''}  (${g.kind === 'tiny-text' ? g.min : g.max} px; ${range(g)})`;
 
-/** How bad a finding is: its largest measure, or for tiny text its smallest size. */
+/** How bad a finding is: its largest measure, or for tiny text its smallest size. A target is worse when it is smaller. */
 const worst = (g) => (g.kind === 'tiny-text' ? g.min : g.max);
 /** A finding may differ from its baseline by this much (the check's own threshold) before it counts as worse. */
 const SLACK = 1;
 const isWorse = (g, e) =>
-  g.kind === 'tiny-text' ? worst(g) < e.px - SLACK : worst(g) > e.px + SLACK;
+  g.kind === 'tiny-text'
+    ? worst(g) < e.px - SLACK
+    : g.kind === 'tap-target'
+      ? worst(g) < e.px - SLACK
+      : worst(g) > e.px + SLACK;
 
 const entryOf = (g) => ({
   key: g.key,

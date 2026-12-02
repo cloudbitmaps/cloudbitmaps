@@ -244,22 +244,22 @@
       <div style="flex: 2 1 520px; display: flex; flex-direction: column; gap: 22px">
         
           <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
-            <h3 style="margin: 0; font-size: var(--t-card)">How fast is a query on S3?</h3>
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">How fast is a query on S3?</h3>
             <p style="margin: 0; color: var(--text)">A cold intersect of two segments sharing 100 chunks made 6 GETs and took 103.85 ms at the median, from inside us-east-1.</p>
           </div>
         
           <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
-            <h3 style="margin: 0; font-size: var(--t-card)">When should I just use Redis?</h3>
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">When should I just use Redis?</h3>
             <p style="margin: 0; color: var(--text)">For a sub-millisecond p99, for ids that arrive one at a time, or past 329.15 cache-miss GETs a second against the $346 cluster, sooner against a smaller one.</p>
           </div>
         
           <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
-            <h3 style="margin: 0; font-size: var(--t-card)">How do ids get in?</h3>
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">How do ids get in?</h3>
             <p style="margin: 0; color: var(--text)">store.load writes a whole set as one immutable generation, then moves the pointer by compare-and-swap. Compute the set upstream and load it on a cadence.</p>
           </div>
         
           <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
-            <h3 style="margin: 0; font-size: var(--t-card)">Which clouds does it run on?</h3>
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">Which clouds does it run on?</h3>
             <p style="margin: 0; color: var(--text)">Amazon S3, Google Cloud Storage and Azure Blob, plus the local filesystem. An S3-compatible store works through the S3 driver if it supports conditional writes; MinIO is what the integration suite runs against.</p>
           </div>
         

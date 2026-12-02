@@ -291,7 +291,7 @@ button {
   padding: 6px 10px;
   border-radius: 8px;
   color: var(--text);
-  font-size: var(--t-ui);
+  font-size: var(--t-small);
 }
 .k-side a:hover {
   background: var(--panel);
@@ -326,7 +326,7 @@ button {
   flex-wrap: wrap;
   gap: 8px 22px;
   margin-left: auto;
-  font-size: var(--t-ui);
+  font-size: var(--t-small);
   font-weight: 500;
 }
 .nav-tab {
@@ -353,6 +353,7 @@ button {
     margin-left: 0;
     justify-content: space-between;
     gap: 8px;
+    font-size: var(--t-ui);
   }
   .theme-btn {
     margin-left: auto;
@@ -444,7 +445,7 @@ button {
   padding: 0 24px;
   font-family: Manrope, system-ui, sans-serif;
   color: var(--ink);
-  font-size: var(--t-lead);
+  font-size: var(--t-card);
 }
 .moved-h {
   font-size: var(--t-h1);

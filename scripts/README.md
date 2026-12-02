@@ -163,7 +163,7 @@ width class, and the element's selector and first words of text, with its box's 
 measure seen (the smallest size, for tiny text). A run fails on:
 
 - `NEW`: a finding with no entry;
-- `WORSE`: a finding whose size is more than 1 px past its entry's `px`;
+- `WORSE`: a finding whose size is more than 1 px past its entry's `px` (text smaller than it, a box or scroll overhang larger than it, a touch target smaller than it);
 - `STALE`: an entry no finding matches any more.
 
 A change that fixes a finding deletes its entry (the run prints it as `STALE` until it does), so the baseline only shrinks;
