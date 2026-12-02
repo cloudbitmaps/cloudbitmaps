@@ -61,7 +61,9 @@ it.runIf(process.env.CB_EXPECT_CASE_INSENSITIVE === '1')(
   },
 );
 
-describe.skipIf(!INSENSITIVE)(TITLE, () => {
+// Fsyncs on a slow disk, plus cold start, can exceed vitest's 5 s default; the fsyncs are what these tests exercise,
+// so the work stays and the time allowed grows.
+describe.skipIf(!INSENSITIVE)(TITLE, { timeout: 30_000 }, () => {
   let root: string;
   let store: CloudRoaring;
   beforeEach(async () => {

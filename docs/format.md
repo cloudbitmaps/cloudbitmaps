@@ -548,7 +548,10 @@ safe integer of at least 112 and the CRC fits in 32 bits. Because the footer's c
 the same ids and metadata at the same number have different fingerprints, except for a chance of about 2^-32 (the
 checksum's 32 bits; the size adds nothing when the two objects are the same size). Two objects with the same fingerprint
 are one write as far as a CRC can tell. That holds when the writers drew their identities from a random source: two
-objects whose identity is all zero, or a repeated one, match when their other bytes match.
+objects whose identity is all zero, or a repeated one, match when their other bytes match. On a cleartext object the
+identity stays a free field and a documented limit: a reader accepts any value there, and the checksum that covers it is
+linear, so a fingerprint names a write only against honest writers ([SECURITY](../SECURITY.md#what-is-not-authenticated-by-design)).
+No keyed identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
 Because the footer is stored in the clear, a reader computes the fingerprint of an encrypted object with no key, from
 one read of a footer's worth of bytes. Compare fingerprints for equality; do not interpret them. A fingerprint read from a footer alone identifies the footer
 and proves nothing about the body ([section 6](#6-the-footer)): decide from it only whether to keep or skip an object,
