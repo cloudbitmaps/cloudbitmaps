@@ -374,11 +374,10 @@ const WRITE_1M = 'expected · 1M first store.load()';
 const PAGES = [
   // `mustState` names the latest run's figures a page quotes, so that replacing one — a load row that turns into
   // a per-PUT $5, say — fails even where the replacement is a value some source accounts for.
-  { rel: 'site/benchmarks.html', requireAll: true },
-  { rel: 'site/index.html', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
+  { rel: 'site/benchmarks.html', requireAll: true, mustState: [EXPECTED_1M, WRITE_1M] },
+  { rel: 'site/index.html', requireAll: false },
   { rel: 'site/architecture.html', requireAll: false, mustState: [WRITE_1M] },
   { rel: 'site/usage.html', requireAll: false },
-  { rel: 'site/flavors.html', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   { rel: 'site/flavors/roaring.html', requireAll: false },
   { rel: 'site/llms.txt', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   { rel: 'README.md', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
@@ -993,74 +992,35 @@ const specAnchors = [];
           'check would measure nothing',
       );
     }
-    const foot = /<p class="ba-foot">([\s\S]*?)<\/p>/.exec(homeHtml);
-    if (!foot) {
-      fail('site/index.html no longer carries the .ba-foot line that states the invariant count');
+    // The count is stated in /benchmarks' sentence on the protocol: "written down as N hard correctness invariants".
+    const benchHtml = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
+    const stated = /(\d+)\s+hard correctness invariants/.exec(benchHtml);
+    if (!stated) {
+      fail('site/benchmarks.html no longer states a count of hard correctness invariants');
+    } else if (Number(stated[1]) !== invariantCount) {
+      fail(
+        `/benchmarks says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
+      );
     } else {
-      const stated = /<strong>(\d+)\s+hard correctness invariants<\/strong>/.exec(foot[1]);
-      if (!stated) {
-        fail("Home's correctness panel no longer states an invariant count");
-      } else if (Number(stated[1]) !== invariantCount) {
-        fail(
-          `Home says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
-        );
-      } else {
-        specAnchors.push(['Home · hard invariants', String(invariantCount)]);
-      }
+      specAnchors.push(['Benchmarks · hard invariants', String(invariantCount)]);
     }
   }
 
-  const strip = /<p class="keys-stats">([\s\S]*?)<\/p>/.exec(homeHtml);
-  if (!strip) {
-    fail('site/index.html no longer carries the .keys-stats strip that states the driver count');
+  // ── the driver count in Home's fact line ───────────────────────────────────────────────────────────────
+  // Every page's footer carries "vX.Y.Z · zero-dependency core · N storage drivers". Home's is checked against
+  // the drivers that ship, both when the number drifts and when the statement is deleted outright; the same line's
+  // "zero-dependency core" is held to the core's declared dependencies above and to the badge list below.
+  const factLine = /<span>v[\d.]+ · zero-dependency core · (\d+) storage drivers<\/span>/.exec(
+    homeHtml,
+  );
+  if (!factLine) {
+    fail('site/index.html no longer carries the fact line that states the driver count');
+  } else if (Number(factLine[1]) !== backends.size) {
+    fail(
+      `Home says ${factLine[1]} storage drivers but the source has ${backends.size}: ${[...backends].sort().join(', ')}`,
+    );
   } else {
-    const stated = new Map();
-    for (const m of strip[1].matchAll(/<strong>([\d,]+)<\/strong>\s*([^<]+?)\s*<\/span>/g)) {
-      stated.set(m[2].trim(), Number(m[1].replace(/,/g, '')));
-    }
-    // Checked in BOTH directions. Comparing a derived count against a stated one fails when a driver is added and
-    // the page is not updated, AND when the page's number is edited away from the truth. `stated.has` covers the
-    // third case — the entry being deleted outright, which an equality check alone would never see because there
-    // would be nothing to compare.
-    for (const [label, want, detail] of [
-      ['drivers', backends.size, () => [...backends].sort().join(', ')],
-      ['dependencies in @cloudbitmaps/core', coreDeps.length, () => coreDeps.join(', ') || 'none'],
-    ]) {
-      if (!stated.has(label)) {
-        fail(`Home's spec strip no longer states "${label}"`);
-      } else if (stated.get(label) !== want) {
-        fail(`Home says ${stated.get(label)} ${label} but the source has ${want}: ${detail()}`);
-      } else {
-        specAnchors.push([`Home · ${label}`, String(want)]);
-      }
-    }
-  }
-
-  // ── the SAME driver count in the hero's meta line ──────────────────────────────────────────────────────
-  // The HERO states the driver count too, in prime position, as well as the spec strip.
-  //
-  // Two statements of a figure is fine where they serve different readers, and these do: at-a-glance in the
-  // hero, in context beside the tiering further down. What is not fine is one of them being ungated, which is
-  // two chances to drift and one place that notices. So both are checked.
-  const heroMeta = /<p class="meta">([\s\S]*?)<\/p>/.exec(homeHtml);
-  if (!heroMeta) {
-    fail("site/index.html no longer carries the hero's meta line");
-  } else {
-    for (const [label, want, detail] of [
-      ['storage drivers', backends.size, () => [...backends].sort().join(', ')],
-    ]) {
-      const m = new RegExp(`(\\d+)\\s+${label}`).exec(heroMeta[1]);
-      if (!m) {
-        fail(`Home's hero meta line no longer states a count for "${label}"`);
-      } else if (Number(m[1]) !== want) {
-        fail(
-          `Home's hero says ${m[1]} ${label} but the source has ${want}: ${detail()} — the spec strip and ` +
-            'the hero must agree, and both must agree with the tree',
-        );
-      } else {
-        specAnchors.push([`Home hero · ${label}`, String(want)]);
-      }
-    }
+    specAnchors.push(['Home · drivers', String(backends.size)]);
   }
 
   // ── the dependency BADGE, on every page carrying the fact strip ────────────────────────────────────────
@@ -1085,8 +1045,6 @@ const specAnchors = [];
   const MUST_CARRY_THE_BADGE = [
     'index.html',
     'architecture.html',
-    'demo.html',
-    'flavors.html',
     'usage.html',
     path.join('flavors', 'roaring.html'),
   ];

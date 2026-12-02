@@ -1,7 +1,8 @@
 # `site/` — the project site
 
-Plain HTML, one stylesheet and a little JavaScript, served as-is: there is no build step and no framework. It is
-published at **https://cloudbitmaps.pages.dev**.
+Plain HTML, one stylesheet and two small scripts, served as-is: there is no build step and no framework. It is
+published at **https://cloudbitmaps.pages.dev**. Every page opens from disk as well as from a server, because every
+link and asset path is relative.
 
 **Deployment is not in this repository.** Cloudflare Pages is connected to it and publishes `site/` from `main`,
 and builds a preview for every pull request — the `Cloudflare Pages` check on a PR links to it. There is no deploy
@@ -11,45 +12,117 @@ README included: it is reachable on the site, though nothing links to it.
 ## Contents
 
 - [The pages](#the-pages)
+- [The stylesheet and the two scripts](#the-stylesheet-and-the-two-scripts)
+- [The desktop scale](#the-desktop-scale)
+- [Fonts](#fonts)
+- [The film](#the-film)
+- [Redirects](#redirects)
 - [Everything else](#everything-else)
-- [What is generated, and must not be edited by hand](#what-is-generated-and-must-not-be-edited-by-hand)
+- [The full record](#the-full-record)
 - [How it stays true](#how-it-stays-true)
 - [Changing it](#changing-it)
+
+```
+ header (logo · How it works · Docs · Benchmarks · GitHub · theme button)
+   |
+   +-- index.html ............ what it is, the film, the cost against Redis
+   +-- architecture.html ..... how it works: the film, the drawing, a real query step by step
+   +-- usage.html ............ Docs: get started in three steps, guides, the API
+   +-- benchmarks.html ....... the measured costs, what is not measured, what does not prove
+   +-- flavors/roaring.html .. the Roaring flavor, Redis calls first
+   +-- demo.html, flavors.html  redirect stubs (see Redirects)       404.html
+```
 
 ## The pages
 
 | page | what it is |
 |---|---|
-| `index.html` | The front door: what the library is, what it costs against an always-on Redis cluster, and where that comparison stops favouring it. |
-| `demo.html` | A step-through replay of a **measured** intersection of two 2,000,000-id segments — every measured number on it comes from a recorded benchmark run, and the rest is arithmetic on that run, not code running in your browser. |
-| `demo.js` | The replay's stepper. The only substantial script on the site. |
-| `flavors.html` | The hub for codec **flavors**: what a flavor is, and how to choose one. |
-| `flavors/roaring.html` | The roaring flavor, including what carries over from Redis bitmaps and what does not. |
-| `architecture.html` | How it works: generations, the pointer, the cache, chunk-skipping, and what the design deliberately does not do. |
-| `usage.html` | Installing, wiring a storage backend, and the calls. |
-| `benchmarks.html` | The measured costs, the crossover past which a flat node is cheaper, the memory bounds, and what is still owed. |
+| `index.html` | The front door: the one-line claim, the film, four ideas, three ways to keep a big set, the cost against an always-on Redis cluster and where that comparison stops favouring it, what teams keep in it, and the quickstart. |
+| `architecture.html` | How it works, in plain words first and technical names second: the film with its controls and chapters, a drawing of the whole design (write path, the current note, one list's file, the read path, the overlap), and "A real query, request by request", a six-step walk through one intersection. This page took over the old Demo page. |
+| `usage.html` | Docs: install and a first query in three steps (the first two need no cloud account), guides, the API with what each call costs in requests, and the storage drivers. |
+| `benchmarks.html` | One question per section, losses included: what is measured, the crossover past which a flat cluster is cheaper, memory bounds, what is not measured yet, and what the run does not prove. |
+| `flavors/roaring.html` | The Roaring flavor, opening with a map from Redis bitmap calls to CloudBitmaps calls, then how ids are cut into chunks and what each encoding costs. Other flavors are listed here. This page took over the old Flavors hub. |
+| `demo.html`, `flavors.html` | Redirect stubs for the two retired pages. They carry no content and no figures. |
+| `404.html` | The not-found page, with links back to every page. |
+
+## The stylesheet and the two scripts
+
+- `cloudbitmaps.css` is the one stylesheet. It defines every class any page uses and the colour tokens for both
+  themes (dark is the default, and a visitor's stored choice wins). Wide things (tables, code, the big drawing) scroll inside a focusable frame, never the page.
+- `theme.js` is the light / dark toggle and the only client-side state on the site. The theme itself is applied by an
+  inline script in each page's `<head>`, before first paint, so a page never flashes the wrong theme; this file syncs
+  the control (`[data-theme-toggle]`), remembers a choice in `localStorage`, and keeps the button's label current.
+- `site.js` adds the behaviours below, each found by a data attribute. Nothing needs it to read a page: without it
+  every page shows its finished state (the stepper on its last step, the film on its poster, the install line for npm).
+
+| hook | what it does |
+|---|---|
+| `[data-d1-root]`, `[data-d1]`, `[data-d1-go]` | The six-step stepper on `architecture.html`: chips, Play / Pause, Previous and Next. Its markup is a template in the page (`#d1-template`) that the script expands again at each step. |
+| `[data-autoplay]`, `[data-video-progress]` | The homepage film starts muted and loops, with a progress bar. It stays on its poster under *Reduce motion* and when the browser asks to save data. |
+| `[data-sound-toggle]`, `[data-sound-label]`, `[data-sound-path]` | The film's Sound on / off button. |
+| `[data-pm]`, `[data-pm-cmd]` | The npm / pnpm / yarn tabs over an install command. |
+| `[data-copy]` | The copy buttons on code blocks; the label reads "Copied" for a moment. |
+| `[data-fit-width]` | Scales the design drawing to its frame between 1200 and 1440 px. |
+| `#full-record` | The collapsed record at the foot of a page opens from a link to an anchor inside it. |
+
+## The desktop scale
+
+On a device with a mouse or trackpad (`@media (pointer: fine)`), at any window width, the whole site renders at
+`--site-zoom` (0.75) of its CSS size, through one `html { zoom }` rule in `cloudbitmaps.css`. Narrowing a desktop window
+never makes the type larger. Phones and tablets, touch screens in landscape included, stay at 100%, so touch targets
+keep their size. `--zoom-applied` is the scale in effect: `--site-zoom` on desktop, 1 elsewhere. Change the one knob,
+`--site-zoom`, to rescale the desktop site.
+
+A size meant to render at N px on every device is written `calc(N / var(--zoom-applied))`, and never divided by
+`--site-zoom`, which is 0.75 even on a phone. That covers every size computed from the viewport (`vw`, `vh`, a `clamp()`
+using them), so it follows the window rather than the zoom, and every text size under about 12.67 px, which would render
+below the 9.5 px floor at 0.75. `tests/docs/site-zoom.test.ts` holds the pattern: exactly one `zoom:` declaration, inside
+the media block, and `--site-zoom` nowhere but its token and that rule.
+
+## Fonts
+
+Manrope (400, 500, 600, 700, 800) and Geist Mono (400, 500, 600), Latin subset, as eight WOFF2 files in
+`assets/fonts/`, both under the SIL Open Font License 1.1 (`LICENSE-Manrope.txt`, `LICENSE-GeistMono.txt` sit beside
+them). Nothing loads from another origin: no CDN, no web fonts, no analytics, no remote images.
+
+## The film
+
+`assets/video/` holds the film's files: `how-it-works-poster.png` (shown until the video plays, and always when
+there is no video), `how-it-works.chapters.vtt` and `how-it-works.descriptions.vtt` (the two caption tracks: eight
+chapters, and a text description of each scene). The video itself, `how-it-works.mp4` (under about 12 MB, H.264,
+muted loop on the homepage, controls on `architecture.html`), is added when it is exported; until the file exists
+every page shows the poster.
+
+## Redirects
+
+`_redirects` is Cloudflare Pages syntax, served from the root of `site/`:
+
+- `/flavors-roaring` goes to `/flavors/roaring` (301).
+- `/demo` and `/demo.html` go to `/architecture#hw-example` (301).
+- `/flavors` and `/flavors.html` go to `/flavors/roaring` (301).
+
+Without a rule an old address would fall through to the home page, a soft 404. The two stub pages repeat the
+demo and flavors redirects as a meta refresh, so they also work from disk and on any other host.
 
 ## Everything else
 
 | file | what it is |
 |---|---|
-| `cloudbitmaps.css` | The one stylesheet, for every page. |
-| `theme.js` | The light / dark toggle — the only client-side state on the site. The theme itself is applied by an inline script in each page's `<head>`, before first paint, so a page never flashes the wrong theme; this file syncs the control, remembers a choice, and follows the system theme for as long as no choice is stored. |
-| `assets/` | Favicons, `logo-light.png` (the logo), and the link-preview banner: `og-banner.svg` is its source and `og-banner-1200x630.png` (every page's `og:image` and `twitter:image`) and `og-banner-1280x640.png` (GitHub's social preview) are rendered from it; [regenerate them](#the-link-preview-banner). |
+| `cloudbitmaps.css` | The one stylesheet; see [the stylesheet and the two scripts](#the-stylesheet-and-the-two-scripts). |
+| `theme.js` | The light / dark toggle. |
+| `site.js` | The page behaviours found by data attribute: the stepper, the film, package-manager tabs, copy buttons, the drawing's fit-to-width. |
+| `_redirects` | Cloudflare Pages redirect rules for the old addresses; see [Redirects](#redirects). |
+| `assets/` | Favicons, `apple-touch-icon.png`, `mark.svg`, `logo-light.png` (the logo, used by the banner's source), and the link-preview banner: `og-banner.svg` is its source and `og-banner-1200x630.png` (every page's `og:image` and `twitter:image`) and `og-banner-1280x640.png` (GitHub's social preview) are rendered from it; [regenerate them](#the-link-preview-banner). |
 | `llms.txt` | A plain-text account of the library, written to be read and quoted by an AI assistant. Its version, its presence, its dollar amounts and its count of storage drivers are gated, the last two by `scripts/site-figures.cjs`, which reads a count of "backends" as well as of "drivers". |
-| `robots.txt`, `sitemap.xml` | Crawler directives, and the list of every page. |
-| `_redirects` | Cloudflare Pages redirects: keeps an old address, `/flavors-roaring`, working. |
+| `robots.txt`, `sitemap.xml` | Crawler directives, and the list of every page that has its own address. |
 
-## What is generated, and must not be edited by hand
+## The full record
 
-Hand edits here are overwritten by the next run. How much of a stale copy CI catches differs, so each says:
-
-- **The crossover chart** on `benchmarks.html`, between the `BENCH:CHART` markers — written by `bench/run.cjs`
-  (`pnpm bench`). `pnpm bench:check` fails in CI unless this copy is, byte for byte, what the shipped estimator
-  draws now, so regenerate it with `pnpm bench` rather than editing it.
-- **The at-scale table** on `benchmarks.html`, between the `BENCH:SCALE` markers — written by `bench/scale.cjs`.
-  `pnpm bench:scale:check` fails in CI if this copy, or the one in `docs/benchmarks.md`, is not what
-  `bench/scale-results.json` renders, so regenerate both with `pnpm bench:scale:render` rather than editing either.
+Each page ends with a collapsed "The full record": the exact wording and every figure of the page's claims, in
+plain text. The designed part of a page may explain a point in plainer words; the record keeps the precise claim and
+number beside it, and the figure gate reads it. Closed `<details>` content is in the page's text and in
+`textContent`, but not in a browser's rendered text until opened, so a check that reads rendered text opens
+`#full-record` first.
 
 ## How it stays true
 
@@ -103,6 +176,8 @@ repository's Settings > General > Social preview.
   `prefers-reduced-motion`.
 - **Gate any new figure.** A number added to a page needs a source, and a check in `scripts/site-figures.cjs`
   against it — otherwise nothing stops it drifting from the run that produced it.
+- **Edit the HTML and CSS directly.** There is no generator behind these files; what is in `site/` is the source. Keep the data-attribute hooks above, and run the checks below after a change.
+- **Run the checks** from the repository root: `python3 scripts/site-classes.py`, `python3 scripts/site-links.py`, `node scripts/site-figures.cjs`, `node scripts/site-replay.cjs --check`, then `pnpm bench:check` and `pnpm bench:scale:check`.
 - **Preview locally** with any static server, for example `python3 -m http.server -d site 8080`. Pages link to each
   other by `.html` file, so they work locally; the extensionless addresses in the sitemap are served by Pages.
 - **List a new page here.** `tests/docs/directory-readmes.test.ts` fails if a page or top-level file in this
