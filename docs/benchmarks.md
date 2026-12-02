@@ -49,13 +49,12 @@ see a PUT at all (it emits no `storage.put` event) and reports only chunk reads 
 come from the AWS SDK layer.
 
 How the comparison figures are derived (**derived**, by the cost estimator in
-[`packages/tools/src/cost.ts`](../packages/tools/src/cost.ts)): a month is 730 hours, AWS's own convention
-(365 days × 24 hours ÷ 12 months), which is 2,628,000 seconds. The cluster is 3 nodes × 730 hours × $0.158 an hour,
-$346.02, published as $346. The reference set at rest is $0.0276 a month, the `atRest.monthlyUSD` of
+[`packages/tools/src/cost.ts`](../packages/tools/src/cost.ts)): a month is 730 hours, AWS's own convention,
+which is 2,628,000 seconds. The cluster is the three nodes of `ONE_REDIS_HA_CLUSTER`, priced by the estimator at $346 a month. The reference set at rest is $0.0276 a month, the `atRest.monthlyUSD` of
 [`bench/results.json`](../bench/results.json), shown as $0.03: $0.0276 ÷ $346 is 0.008%. The read crossover divides the
 cluster by the metered cost of a second of reads: $346 ÷ ($0.40 per million GETs × 2,628,000 seconds a month) is
 329.15 cache-miss GETs a second. For a cold intersect of two segments that make 6 GETs ($2.40 per million
-intersects) the same division gives 54.9 a second.
+intersects) the same division gives 54.9 /s, cold intersects a second.
 
 "Redis" is the legible example of the axis, not the opponent: the axis is **reserved capacity vs metered
 requests**, and any always-on node crosses any per-request meter somewhere.
@@ -898,6 +897,23 @@ store and no network, so nothing hides a slow combine. The table is generated fr
 which commit it was taken at, on which machine; read a figure as that build on that machine, and not as a bound.
 Two methods are more than 10 times native and ship with their figures shown: the union of 64 dense bitmaps with `orMany` (about 11 times) and the first `deserialize` in a fresh process (about 14.6 times; later calls 2.2 to 5.9, both ends marked as read outside the control band).
 `pnpm bench:bitmap-api:check` and `pnpm bench:bitmap-api:table:check` hold the pages to the record.
+
+## Encoded size on four shapes of ids
+
+**Measured**, by [`bench/encoding.cjs`](../bench/encoding.cjs) into
+[`bench/encoding-results.json`](../bench/encoding-results.json): the bytes of Roaring's encoding against the best fixed
+form for the same ids (a sorted array of 32-bit ids, or a flat bitset over the ids' span), on four shapes.
+
+| Shape | Ids | Roaring | Best fixed form | Factor |
+| --- | --- | --- | --- | --- |
+| Sparse random, scattered over a wide space | 100,000 | 212,216 bytes | array, 400,000 bytes | 1.88× smaller |
+| Dense contiguous, one solid range | 1,000,000 | 230 bytes | bitset span, 125,000 bytes | 543× smaller |
+| Clustered runs, 2,000 runs of about 500 | 995,135 | 8,747 bytes | bitset span, 548,085 bytes | 63× smaller |
+| Half-dense block, every other id in a 2,000,000 block | 1,000,000 | 254,208 bytes | bitset span, 250,000 bytes | 1.02× larger |
+
+On the half-dense block, the case a flat bitset is built for, the bitset wins by about 2%; on the other three Roaring is
+smaller than the best fixed form. A plain bitset over the whole 32-bit id space, 4,294,967,296 bits, is 512 MiB however
+few ids it holds.
 
 ## Caveats
 
