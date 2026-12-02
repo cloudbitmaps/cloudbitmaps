@@ -18,7 +18,6 @@ import {
   CONTAINER_CODEC_NONE,
 } from '@/core/crbm/format';
 import { CrbmReader, footerSaysEncrypted, readFooter } from '@/core/crbm/reader';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
@@ -49,7 +48,8 @@ const CHUNKS: RawChunk[] = [
 
 const cryptoFor = (dek: Uint8Array, segment = 'seg', generation = 4): CrbmCrypto => ({
   aead: new NodeAead(dek),
-  aadFor: (scope) => aadFor({ segment }, generation, scope),
+  ref: { segment },
+  generation: generation,
 });
 
 /** `bytes` with its footer changed by `edit`, and the footer CRC computed again. */

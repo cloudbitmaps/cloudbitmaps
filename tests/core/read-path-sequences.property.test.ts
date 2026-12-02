@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import fc from 'fast-check';
-import { aadFor } from '@/core/crypto';
 import { openGenerationReader } from '@/core/crbm-open';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { loadSegment } from '@/core/load';
@@ -87,11 +86,11 @@ async function run(ops: Op[], encrypted: boolean): Promise<void> {
       iterated += 1;
     }
     const aead =
-      row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks, SEG);
     const reader = await openGenerationReader(
       storage,
       { ...SEG, generation: gen },
-      aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(SEG, gen, scope) },
+      aead === undefined ? undefined : { aead, ref: SEG, generation: gen },
     );
     let indexed = 0;
     for (const n of reader.cardinalities().values()) indexed += n;

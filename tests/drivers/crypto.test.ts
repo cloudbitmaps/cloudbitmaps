@@ -1,7 +1,12 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { InProcessKeystore, NodeAead } from '@/drivers/crypto';
-import { aadFor } from '@/core/crypto';
-import { IntegrityError, KeyUnavailableError, ValidationError } from '@/core/errors';
+import { aadFor } from '../helpers/aad';
+import {
+  IntegrityError,
+  KeyUnavailableError,
+  UnsupportedError,
+  ValidationError,
+} from '@/core/errors';
 import { errorKind, type SegmentRef } from '@/index';
 
 const key = (): Uint8Array => randomBytes(32);
@@ -70,13 +75,13 @@ describe('NodeAead (AES-256-GCM)', () => {
 describe('InProcessKeystore (envelope BYOK)', () => {
   it('createDek → openDek round-trips the same AEAD (encrypt with one, decrypt with the other)', async () => {
     const ks = new InProcessKeystore({ keys: { k1: key() }, activeKeyId: 'k1' });
-    const { wrapped, aead } = await ks.createDek();
+    const { wrapped, aead } = await ks.createDek(SEG);
     expect(wrapped).toHaveLength(1);
     expect(wrapped[0]?.keyId).toBe('k1');
 
     const aad = aadFor(SEG, 0, 9);
     const sealed = aead.seal(randomBytes(128), aad);
-    const reopened = await ks.openDek(wrapped);
+    const reopened = await ks.openDek(wrapped, SEG);
     expect(Buffer.from(reopened.open(sealed, aad))).toEqual(Buffer.from(aead.open(sealed, aad)));
   });
 
@@ -88,7 +93,7 @@ describe('InProcessKeystore (envelope BYOK)', () => {
       activeKeyId: 'active',
       recoveryKeyId: 'recovery',
     });
-    const { wrapped, aead } = await writer.createDek();
+    const { wrapped, aead } = await writer.createDek(SEG);
     expect(wrapped.map((w) => w.keyId)).toEqual(['active', 'recovery']);
     const aad = aadFor(SEG, 0, 1);
     const sealed = aead.seal(Uint8Array.of(42), aad);
@@ -98,7 +103,7 @@ describe('InProcessKeystore (envelope BYOK)', () => {
       keys: { recovery: recoveryKek },
       activeKeyId: 'recovery',
     });
-    const aeadR = await recoveryOnly.openDek(wrapped);
+    const aeadR = await recoveryOnly.openDek(wrapped, SEG);
     expect(Array.from(aeadR.open(sealed, aad))).toEqual([42]);
 
     // And the active-only operator can read too.
@@ -106,7 +111,7 @@ describe('InProcessKeystore (envelope BYOK)', () => {
       keys: { active: activeKek },
       activeKeyId: 'active',
     });
-    expect(Array.from((await activeOnly.openDek(wrapped)).open(sealed, aad))).toEqual([42]);
+    expect(Array.from((await activeOnly.openDek(wrapped, SEG)).open(sealed, aad))).toEqual([42]);
   });
 
   it('multi-wrap: a CORRUPT active-KEK wrapping falls through to the valid recovery wrapping', async () => {
@@ -120,7 +125,7 @@ describe('InProcessKeystore (envelope BYOK)', () => {
       activeKeyId: 'active',
       recoveryKeyId: 'recovery',
     });
-    const { wrapped, aead } = await writer.createDek();
+    const { wrapped, aead } = await writer.createDek(SEG);
     expect(wrapped.map((w) => w.keyId)).toEqual(['active', 'recovery']); // active is tried FIRST
     const aad = aadFor(SEG, 0, 1);
     const sealed = aead.seal(Uint8Array.of(7), aad);
@@ -136,7 +141,7 @@ describe('InProcessKeystore (envelope BYOK)', () => {
       activeKeyId: 'active',
       recoveryKeyId: 'recovery',
     });
-    const reopened = await holdsBoth.openDek(damaged);
+    const reopened = await holdsBoth.openDek(damaged, SEG);
     expect(Array.from(reopened.open(sealed, aad))).toEqual([7]);
   });
 
@@ -144,16 +149,16 @@ describe('InProcessKeystore (envelope BYOK)', () => {
     const { wrapped } = await new InProcessKeystore({
       keys: { k1: key() },
       activeKeyId: 'k1',
-    }).createDek();
+    }).createDek(SEG);
     const other = new InProcessKeystore({ keys: { k2: key() }, activeKeyId: 'k2' });
-    await expect(other.openDek(wrapped)).rejects.toBeInstanceOf(KeyUnavailableError);
+    await expect(other.openDek(wrapped, SEG)).rejects.toBeInstanceOf(KeyUnavailableError);
     // The message names the ids the wrappings reference, never the ids of the keys this process holds: it reaches the
     // erasure ledger and logs.
-    const message = String(await other.openDek(wrapped).catch((e: unknown) => e));
+    const message = String(await other.openDek(wrapped, SEG).catch((e: unknown) => e));
     expect(message).toContain('k1');
     expect(message).not.toContain('k2');
     // An empty wrapping list (a shredded segment) is likewise unrecoverable.
-    await expect(other.openDek([])).rejects.toBeInstanceOf(KeyUnavailableError);
+    await expect(other.openDek([], SEG)).rejects.toBeInstanceOf(KeyUnavailableError);
   });
 
   it('KEK rotation: a DEK wrapped under the old active KEK still opens after rotating, no re-encryption', async () => {
@@ -161,10 +166,10 @@ describe('InProcessKeystore (envelope BYOK)', () => {
     const { wrapped } = await new InProcessKeystore({
       keys: { v1: k1 },
       activeKeyId: 'v1',
-    }).createDek();
+    }).createDek(SEG);
     // Operator rotates: adds v2 as active, KEEPS v1 to read existing segments.
     const rotated = new InProcessKeystore({ keys: { v1: k1, v2: key() }, activeKeyId: 'v2' });
-    await expect(rotated.openDek(wrapped)).resolves.toBeDefined();
+    await expect(rotated.openDek(wrapped, SEG)).resolves.toBeDefined();
   });
 
   it('validates KEK sizes + activeKeyId/recoveryKeyId membership at construction', () => {
@@ -207,18 +212,18 @@ describe('InProcessKeystore (envelope BYOK)', () => {
   it('a wrapping is bound to its key id: the same KEK under another id will not open it', async () => {
     const shared = key();
     const ks = new InProcessKeystore({ keys: { k1: shared, k2: shared }, activeKeyId: 'k1' });
-    const { wrapped } = await ks.createDek();
+    const { wrapped } = await ks.createDek(SEG);
     expect(wrapped[0]?.keyId).toBe('k1');
-    await expect(ks.openDek(wrapped)).resolves.toBeDefined();
+    await expect(ks.openDek(wrapped, SEG)).resolves.toBeDefined();
     // The same bytes presented as the wrapping under the other id, which holds the very same KEK.
     const relabelled = [{ keyId: 'k2', wrapped: wrapped[0]!.wrapped }];
-    await expect(ks.openDek(relabelled)).rejects.toBeInstanceOf(IntegrityError);
+    await expect(ks.openDek(relabelled, SEG)).rejects.toBeInstanceOf(IntegrityError);
   });
 
   it('rejects a corrupt/foreign wrapped blob under a held keyId (IntegrityError)', async () => {
     const ks = new InProcessKeystore({ keys: { k1: key() }, activeKeyId: 'k1' });
     await expect(
-      ks.openDek([{ keyId: 'k1', wrapped: Buffer.from('garbage').toString('base64') }]),
+      ks.openDek([{ keyId: 'k1', wrapped: Buffer.from('garbage').toString('base64') }], SEG),
     ).rejects.toBeInstanceOf(IntegrityError);
   });
 });
@@ -240,8 +245,8 @@ describe('key material is held in buffers of its own', () => {
     const store = new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' });
     for (const kek of (store as unknown as { keys: Map<string, Uint8Array> }).keys.values())
       expect(own(kek)).toBe(32);
-    const { wrapped } = await store.createDek();
-    const aead = await store.openDek(wrapped);
+    const { wrapped } = await store.createDek(SEG);
+    const aead = await store.openDek(wrapped, SEG);
     expect(own((aead as unknown as { key: Uint8Array }).key)).toBe(32);
   });
 });
@@ -296,7 +301,57 @@ describe('InProcessKeystore refuses what it does not take', () => {
 
   it('still takes the three documented options, and wraps under both KEKs', async () => {
     const ks = build({ keys, activeKeyId: 'a', recoveryKeyId: 'rec' });
-    expect((await ks.createDek()).wrapped.map((w) => w.keyId)).toEqual(['a', 'rec']);
+    expect((await ks.createDek(SEG)).wrapped.map((w) => w.keyId)).toEqual(['a', 'rec']);
     expect(() => build({ keys, activeKeyId: 'a', recoveryKeyId: undefined })).not.toThrow();
+  });
+});
+
+describe('NodeAead.derive and newWriteId', () => {
+  const hexBytes = (h: string): Uint8Array => Uint8Array.from(Buffer.from(h, 'hex'));
+  const AAD = new TextEncoder().encode('aad');
+  const PLAIN = new TextEncoder().encode('plain');
+
+  it('matches RFC 5869 test case 1: the first 32 bytes of its output keying material are T(1)', () => {
+    const prk = hexBytes('077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5');
+    const info = hexBytes('f0f1f2f3f4f5f6f7f8f9');
+    const t1 = hexBytes('3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf');
+    const derived = new NodeAead(prk).derive(info);
+    // The derived key is T(1) exactly: what it seals, an AEAD built straight from T(1) opens.
+    expect(new NodeAead(t1).open(derived.seal(PLAIN, AAD), AAD)).toEqual(Buffer.from(PLAIN));
+  });
+
+  it("agrees with node:crypto's hkdfSync from a known key and salt", () => {
+    const ikm = Uint8Array.from({ length: 32 }, (_v, i) => i + 1);
+    const salt = Uint8Array.from({ length: 16 }, (_v, i) => 200 + i);
+    const info = new TextEncoder().encode('cb-test-info');
+    const okm = new Uint8Array(hkdfSync('sha256', ikm, salt, info, 32));
+    const prk = createHmac('sha256', salt).update(ikm).digest(); // HKDF-Extract
+    const derived = new NodeAead(prk).derive(info);
+    expect(new NodeAead(okm).open(derived.seal(PLAIN, AAD), AAD)).toEqual(Buffer.from(PLAIN));
+  });
+
+  it('seals and opens under a key that differs from its parent, and differs by info', () => {
+    const parent = new NodeAead(randomBytes(32));
+    const a = parent.derive(new TextEncoder().encode('a'));
+    const b = parent.derive(new TextEncoder().encode('b'));
+    expect(Buffer.from(a.open(a.seal(PLAIN, AAD), AAD))).toEqual(Buffer.from(PLAIN));
+    expect(() => parent.open(a.seal(PLAIN, AAD), AAD)).toThrow(IntegrityError);
+    expect(() => b.open(a.seal(PLAIN, AAD), AAD)).toThrow(IntegrityError);
+    const again = parent.derive(new TextEncoder().encode('a'));
+    expect(Buffer.from(again.open(a.seal(PLAIN, AAD), AAD))).toEqual(Buffer.from(PLAIN));
+  });
+
+  it('refuses to derive from a derived AEAD, so no chain forms', () => {
+    const child = new NodeAead(randomBytes(32)).derive(new Uint8Array([1]));
+    expect(() => child.derive(new Uint8Array([2]))).toThrow(UnsupportedError);
+  });
+
+  it('draws 16 different bytes on each newWriteId call', () => {
+    const aead = new NodeAead(randomBytes(32));
+    const a = aead.newWriteId();
+    const b = aead.newWriteId();
+    expect(a).toHaveLength(16);
+    expect(b).toHaveLength(16);
+    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(false);
   });
 });

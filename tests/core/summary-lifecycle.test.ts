@@ -119,7 +119,7 @@ describe.each([
     await setSegmentRetention(SEG, { registry: w.registry }, { expiresAt: NOW + DAY });
     const row = (await w.registry.get(SEG))!;
     const aead =
-      row.wrappedDeks === undefined ? undefined : await w.keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined ? undefined : await w.keystore!.openDek(row.wrappedDeks, SEG);
     expect(summaryAgrees(usableSummary(SEG, row, aead)!, { cardinality: 3, metadata: META })).toBe(
       true,
     );

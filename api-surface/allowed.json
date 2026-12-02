@@ -1,1 +1,38 @@
-[]
+[
+  {
+    "entry": "@cloudbitmaps/core/driver-kit Aead.derive",
+    "reason": "adds a required member `derive(info)` to `Aead`: a custom `Aead` implements it (HKDF-Expand with SHA-256, one block)"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit Aead.newWriteId",
+    "reason": "adds a required member `newWriteId()` to `Aead`: a custom `Aead` returns 16 bytes from a secure random source"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit KeyContext.segment",
+    "reason": "adds the required `segment` of the new `KeyContext` that `IKeystore.createDek` and `openDek` now take"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit IKeystore.createDek",
+    "reason": "`createDek` takes the `KeyContext` of the segment the key is for; a custom keystore adds the parameter"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit IKeystore.openDek",
+    "reason": "`openDek` takes the `KeyContext` of the segment the key belongs to as a second argument; a custom keystore adds the parameter and keys any cache on it"
+  },
+  {
+    "entry": "@cloudbitmaps/roaring InProcessKeystore.createDek",
+    "reason": "`createDek` takes the `KeyContext` of the segment the key is for; the in-process keystore accepts it and does not use it"
+  },
+  {
+    "entry": "@cloudbitmaps/roaring InProcessKeystore.openDek",
+    "reason": "`openDek` takes the `KeyContext` of the segment the key belongs to as a second argument; the in-process keystore accepts it and does not use it"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit ErrorKind",
+    "reason": "adds the kind `'SealMismatchError'`, named for an encrypted object whose index does not open under the segment's key; it is an `IntegrityError`"
+  },
+  {
+    "entry": "@cloudbitmaps/roaring ErrorKind",
+    "reason": "adds the kind `'SealMismatchError'`, named for an encrypted object whose index does not open under the segment's key; it is an `IntegrityError`"
+  }
+]

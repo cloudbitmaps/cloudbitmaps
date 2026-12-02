@@ -312,9 +312,9 @@ async function wideWorld(ids: readonly number[], options: { encrypted?: boolean 
     return getRange(key, offset, length);
   });
   const openDek = keystore.openDek.bind(keystore);
-  vi.spyOn(keystore, 'openDek').mockImplementation((wrapped) => {
+  vi.spyOn(keystore, 'openDek').mockImplementation((wrapped, ctx) => {
     seen.keystore++;
-    return openDek(wrapped);
+    return openDek(wrapped, ctx);
   });
   /** The object's size and the row's `tailBytes` (opened with the key when it is sealed), read with no counting. */
   const facts = async (): Promise<{ size: number; tailBytes: number }> => {
@@ -322,7 +322,7 @@ async function wideWorld(ids: readonly number[], options: { encrypted?: boolean 
     const aead =
       row.wrappedDeks === undefined || row.wrappedDeks.length === 0
         ? undefined
-        : await openDek(row.wrappedDeks);
+        : await openDek(row.wrappedDeks, REF);
     const described = usableSummary(REF, row, aead)!;
     return { size: Number(described.fingerprint.split(':')[0]), tailBytes: described.tailBytes };
   };

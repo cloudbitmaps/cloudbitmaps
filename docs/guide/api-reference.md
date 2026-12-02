@@ -831,7 +831,7 @@ against the on-disk format. Each section says where its names import from. The d
 the cloud drivers' option types come from `@cloudbitmaps/s3`, `/gcs` and `/azure-blob`; and the few the store's own
 signatures name (`RetryPolicy`, `EraseDeps`) come from `@cloudbitmaps/roaring`. The main entry of `@cloudbitmaps/core`
 and its `/node` subpath are internal: they are outside the stability promise and are not documented here, and neither are the `.crbm` reader, its
-crypto pair and the codec seam it exports.
+crypto data and the codec seam it exports.
 
 ### `.crbm` on-disk format
 
@@ -1000,7 +1000,7 @@ nothing can compare one. Branding them is you taking that on.
 | `Token` | the opaque compare-and-swap token (unique per write with overwhelming probability, since it carries random parts; compared by equality only; ABA-safe across delete→recreate) |
 | `RegistryRecord` · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` · `RegCaps` | the row a registry stores and returns, the row `create` takes, the patch `compareAndSwap` applies, the options both writes take (`held`, `onToken`, above), and what `capabilities()` reports; their fields' types (`RegistryStatus`, `RegistrySummary`, `KnownGeneration`, `LeaseEntry`, `GovernanceMeta`, `GenerationMetadata`, `WrappedDek`) are listed under [low-level ports](#low-level-ports--capabilities-driver-author-typing) |
 | `StorageChunkSource` | the read-source port: a store takes one of your own as its `storage`, read-only. Its methods name `ChunkRef`, `ChunkRead`, `ReadChunksOptions`, `SegmentSize` and `GenerationSummary`, all exported here |
-| `IKeystore` | the keystore port, what `encryption.keystore` takes: `createDek()` and `openDek(wrapped)`, naming `WrappedDek`, `Aead` and `AeadSealed`, all exported here |
+| `IKeystore` | the keystore port, what `encryption.keystore` takes: `createDek(ctx)` and `openDek(wrapped, ctx)`, where `ctx` is a `KeyContext` (`{ namespace?, segment }`, the segment the key is for), naming `WrappedDek`, `Aead` (`seal`, `open`, `derive(info)` and `newWriteId()`) and `AeadSealed`, all exported here; the [encryption guide](encryption.md) states what each must do |
 | `RESOLVED_FIELDS` · `renewsPointer` · `renewPointer` · `pointerIdOf` | a row's `pointerId`, the token of the last write that named a field a read resolves through, at any value. `RESOLVED_FIELDS` are the five a read resolves through (`currentGen`, `status`, `wrappedDeks`, `keyId`, `summary`); `renewsPointer(patch)` says whether a compare-and-swap of that patch sets `pointerId` to the token it returns (it names one of them, by presence, at any value); `renewPointer(row)` is the patch that renews it and changes nothing a read resolves (`{ currentGen: row.currentGen }`); `pointerIdOf(row)` reads it and throws `UnsupportedError` for a row with none. A registry that builds its own records sets `pointerId` to the token of every create, and of every compare-and-swap for which `renewsPointer` is true, and keeps it on every other write. `ObjectStoreRegistry` already does |
 | `ObjectStoreRegistry` | compare-and-swap over a plain object store. Every cloud registry driver is a thin adapter over this, which is why all three pass one conformance suite — the OCC semantics live here, not in the drivers |
 | `ObjectRegistryStore` · `ObjectRow` | the minimal store a driver hands `ObjectStoreRegistry`, and the row it persists: `read`, a conditional `write` and `listKeys`, and optionally `delete(key, { version })`, a delete the backend applies only while the object is at exactly that version, with `conditionalDelete: true` to say the backend can be relied on to. With both, `ObjectStoreRegistry` removes a row rather than tombstoning it, and reports `conditionalDelete: true` in its `capabilities()`. |
@@ -1474,7 +1474,7 @@ The registry row and its writes: `RegistryRecord` · `NewRegistryRecord` · `Reg
 The read-source port: `StorageChunkSource` · `ChunkRef` · `ChunkRead` · `ReadChunksOptions` · `SegmentSize` ·
 `GenerationSummary`
 
-The keystore port: `IKeystore` · `WrappedDek` · `Aead` · `AeadSealed`
+The keystore port: `IKeystore` · `KeyContext` · `WrappedDek` · `Aead` · `AeadSealed`
 
 Seams: `Entropy`
 

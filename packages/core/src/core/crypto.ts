@@ -33,6 +33,19 @@ export interface Aead {
    * or `aad` that doesn't match what was sealed) — never returns wrong-but-plausible plaintext.
    */
   open(sealed: AeadSealed, aad: Uint8Array): Uint8Array;
+  /**
+   * A new {@link Aead} under a key derived from this one's: HKDF-Expand with SHA-256 for one 32-byte block, so the
+   * key is `HMAC-SHA-256(key, info ‖ 0x01)`, with no extract step and no salt. `info` is the context the key is for.
+   * The same `info` always gives the same key and a different `info` a different one. An `Aead` that is itself
+   * derived throws here, so no chain of derived keys forms. An implementation must use `info`: one that ignores it
+   * gives every caller the same key.
+   */
+  derive(info: Uint8Array): Aead;
+  /**
+   * A fresh 16-byte write identity from a cryptographically secure random source. It must differ on every call: an
+   * implementation that returns a constant gives every write the same identity.
+   */
+  newWriteId(): Uint8Array;
 }
 
 /**
@@ -56,85 +69,43 @@ export interface WrappedDek {
 export interface IKeystore {
   /**
    * Mint a fresh per-segment DEK, wrapped under the active KEK (and any recovery KEK). Returns the wrapping(s)
-   * to persist in the registry plus an {@link Aead} to encrypt this segment's chunks with.
+   * to persist in the registry plus an {@link Aead} to encrypt this segment's chunks with. `ctx` names the segment the
+   * key is for.
    */
-  createDek(): Promise<{ wrapped: WrappedDek[]; aead: Aead }>;
+  createDek(ctx: KeyContext): Promise<{ wrapped: WrappedDek[]; aead: Aead }>;
   /**
-   * Reconstruct the {@link Aead} from a segment's stored wrappings by unwrapping with any KEK currently held.
+   * Reconstruct the {@link Aead} from a segment's stored wrappings by unwrapping with any KEK currently held. `ctx`
+   * names the segment the wrappings belong to; a keystore that caches unwrapped keys by wrapped blob keys its cache on
+   * `ctx` as well.
    * Throws {@link KeyUnavailableError} if it holds none of the referenced KEKs (lost key, or a shredded
    * segment whose wrappings were deleted). Throw {@link TransientError} for a fault worth riding out (a throttle, a 5xx,
    * a dropped connection, a request timeout): a rollback below a segment's pointer goes ahead without the key on that
    * error, as on `KeyUnavailableError`, an `IntegrityError` or an `Error` named `TimeoutError`, and is stopped by any
    * other error the keystore throws.
    */
-  openDek(wrapped: readonly WrappedDek[]): Promise<Aead>;
+  openDek(wrapped: readonly WrappedDek[], ctx: KeyContext): Promise<Aead>;
+}
+
+/** Which segment a key belongs to: its namespace (when it has one) and its name. */
+export interface KeyContext {
+  /** The segment's namespace, when it has one. */
+  readonly namespace?: string;
+  /** The segment's name. */
+  readonly segment: string;
 }
 
 /**
- * What the encrypting codec needs: the {@link Aead} for this segment's DEK plus a way to build the AAD for a
- * given scope (a chunkKey, `'index'`, or `'metadata'` for the generation's metadata section). Built per
- * (segment, generation) by the storage-source bridge so the codec itself stays segment-agnostic.
+ * What the encrypting codec needs: the {@link Aead} for this segment's DEK and the (segment, generation) the object
+ * belongs to. Plain data: the library derives each object's associated data from it, so a caller that reads an
+ * encrypted archive builds this from what it knows and needs no knowledge of the byte layout.
  */
 export interface CrbmCrypto {
+  /** The AEAD bound to the segment's data key. */
   readonly aead: Aead;
-  aadFor(scope: number | 'index' | 'metadata'): Uint8Array;
-}
-
-const UTF8 = new TextEncoder();
-const AAD_VERSION = 1;
-const SCOPE_CHUNK = 0;
-const SCOPE_INDEX = 1;
-const SCOPE_METADATA = 2;
-const SCOPE_SUMMARY = 3;
-
-/**
- * Build the AEAD associated-data binding a chunk, the index, the metadata section or a registry row's sealed summary
- * to its exact location:
- * `v1 ‖ len(namespace) ‖ namespace ‖ len(segment) ‖ segment ‖ generation ‖ scope ‖ chunkKey`, where scope is
- * `0` for a chunk, `1` for the index, `2` for the metadata and `3` for the row's summary, and chunkKey is `0` for
- * the last three.
- * Length-prefixed so distinct `(namespace, segment)` pairs can never collide. Pure (no crypto) — just the
- * authenticated label.
- *
- * The rule for any associated data that also binds the footer's interpretation header (footer bytes [20, 32): flags,
- * codec id, element width, container codec, version and reserved bytes): the header goes in verbatim, as the footer's
- * own bytes, and is never re-serialised from parsed fields; and the reader's version and flag gate runs before any
- * AEAD call, so an object of a newer format is refused as such and never reported as a failed decryption. This
- * construction does not bind the header, so the rule changes no code here.
- */
-export function aadFor(
-  ref: { readonly namespace?: string; readonly segment: string },
-  generation: number,
-  scope: number | 'index' | 'metadata' | 'summary',
-): Uint8Array {
-  const ns = UTF8.encode(ref.namespace ?? '');
-  const seg = UTF8.encode(ref.segment);
-  const out = new Uint8Array(1 + 2 + ns.length + 2 + seg.length + 8 + 1 + 4);
-  const view = new DataView(out.buffer);
-  let o = 0;
-  out[o] = AAD_VERSION;
-  o += 1;
-  view.setUint16(o, ns.length, true);
-  o += 2;
-  out.set(ns, o);
-  o += ns.length;
-  view.setUint16(o, seg.length, true);
-  o += 2;
-  out.set(seg, o);
-  o += seg.length;
-  view.setBigUint64(o, BigInt(generation), true);
-  o += 8;
-  out[o] =
-    scope === 'index'
-      ? SCOPE_INDEX
-      : scope === 'metadata'
-        ? SCOPE_METADATA
-        : scope === 'summary'
-          ? SCOPE_SUMMARY
-          : SCOPE_CHUNK;
-  o += 1;
-  view.setUint32(o, typeof scope === 'number' ? scope : 0, true);
-  return out;
+  /** The segment the object belongs to. */
+  readonly ref: KeyContext;
+  /** The generation number of the object. */
+  readonly generation: number;
 }
 
 /** Whether two rows carry the same wrapped keys. */

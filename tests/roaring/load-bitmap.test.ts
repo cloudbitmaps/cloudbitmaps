@@ -9,7 +9,6 @@ import { openGenerationReader } from '@/core/crbm-open';
 import { prepareLoadInput } from '@/core/load-input';
 import type { DecodedLoadInput } from '@/core/load-input';
 import { MemoryStorageDriver } from '@/drivers/memory';
-import { aadFor } from '@/core/crypto';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { SafeBitmap, roaringCodec } from '@/native-codec';
 import { storeCodec } from '../helpers/store-codec';
@@ -357,8 +356,9 @@ describe('an encrypted load from a bitmap stores what the id load stores, under 
       const row = await w.backend.registry.get(SEG);
       const aead = await new InProcessKeystore({ keys, activeKeyId: 'k1' }).openDek(
         row!.wrappedDeks!,
+        SEG,
       );
-      const crypto = { aead, aadFor: (scope: never) => aadFor(SEG, 0, scope) };
+      const crypto = { aead, ref: SEG, generation: 0 };
       const reader = await openGenerationReader(
         w.backend.storage,
         { ...SEG, generation: 0 },

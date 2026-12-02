@@ -432,7 +432,7 @@ describe('checkConsistency reports the same in every fault case', () => {
     const w = world(true);
     await w.store.load(SEG, [1, 2, 3]);
     const row = (await w.backend.registry.get(SEG))!;
-    const aead = await w.keystore.openDek(row.wrappedDeks!);
+    const aead = await w.keystore.openDek(row.wrappedDeks!, SEG);
     await w.backend.registry.compareAndSwap(SEG, row.token, {
       currentGen: 1,
       summary: sealSummary(aead, SEG, 1, 3, '4096:1', 300),
@@ -481,11 +481,11 @@ describe('the reader count is the sum of its per-chunk cardinalities', () => {
     const other: SegmentRef = { segment: 'e' };
     await w.store.load(other, [1, 2, 3, 100_000]);
     const row = (await w.backend.registry.get(other))!;
-    const aead = await w.keystore.openDek(row.wrappedDeks!);
-    const { aadFor } = await import('@/core/crypto');
+    const aead = await w.keystore.openDek(row.wrappedDeks!, SEG);
     const reader = await openGenerationReader(w.backend.storage, key(other), {
       aead,
-      aadFor: (scope) => aadFor(other, 0, scope),
+      ref: other,
+      generation: 0,
     });
     expect(reader.count()).toBe(4);
     expect([...reader.cardinalities().values()].reduce((a, b) => a + b, 0)).toBe(4);

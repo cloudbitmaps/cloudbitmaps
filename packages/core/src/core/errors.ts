@@ -21,6 +21,7 @@
  */
 const ERROR_BRAND: unique symbol = Symbol.for('cloudbitmaps.error');
 const TRANSIENT_BRAND: unique symbol = Symbol.for('cloudbitmaps.error.transient');
+const SEAL_MISMATCH_BRAND: unique symbol = Symbol.for('cloudbitmaps.error.seal-mismatch');
 
 /**
  * Each class's name as written. A minifying bundler renames the classes themselves, so the name an error carries, which
@@ -58,6 +59,29 @@ export class WriteConflictError extends CloudRoaringError {}
 
 /** Bytes from a tier are corrupt, oversized, or fail a checksum/format check. */
 export class IntegrityError extends CloudRoaringError {}
+
+/**
+ * An encrypted object's index did not open under the segment's key and the associated data its position gives it: it
+ * was not sealed for this segment and generation under this key, as opposed to being damaged after it was sealed. It
+ * is raised only when the index's authentication fails; a chunk or the metadata that fails after the index opened is
+ * a plain {@link IntegrityError}, because the object is then the segment's own and the fault is corruption.
+ *
+ * It is an {@link IntegrityError} to every check that asks: `isIntegrityError` and `instanceof` hold. `errorKind`
+ * names it `'SealMismatchError'`. It carries a registered `Symbol.for` brand, which `isSealMismatchError`
+ * reads in every copy of the package.
+ */
+export class SealMismatchError extends IntegrityError {
+  /** Cross-bundle brand — see {@link isSealMismatchError}. */
+  readonly [SEAL_MISMATCH_BRAND] = true as const;
+  /** Why the seal did not match: the index's authentication tag did not verify. */
+  readonly reason: 'index-tag';
+  /** Builds the error from `message`; `reason` is always `'index-tag'`. */
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.reason = 'index-tag';
+    if (options && 'cause' in options) this.cause = options.cause;
+  }
+}
 
 /**
  * A requested object/row does not exist. Part of the driver error vocabulary: every storage driver this
@@ -219,6 +243,7 @@ NAMES.set(CloudRoaringError, 'CloudRoaringError');
 NAMES.set(ValidationError, 'ValidationError');
 NAMES.set(WriteConflictError, 'WriteConflictError');
 NAMES.set(IntegrityError, 'IntegrityError');
+NAMES.set(SealMismatchError, 'SealMismatchError');
 NAMES.set(NotFoundError, 'NotFoundError');
 NAMES.set(LeaseExpiredError, 'LeaseExpiredError');
 NAMES.set(LeaseLimitError, 'LeaseLimitError');
@@ -315,7 +340,15 @@ export function isNotFoundError(err: unknown): err is NotFoundError {
 
 /** Corrupt/oversized/failed-checksum bytes from a tier. */
 export function isIntegrityError(err: unknown): err is IntegrityError {
-  return isCloudRoaringError(err) && err.name === 'IntegrityError';
+  return (
+    isCloudRoaringError(err) &&
+    (err.name === 'IntegrityError' || hasBrand(err, SEAL_MISMATCH_BRAND))
+  );
+}
+
+/** An encrypted object's index did not open under the segment's key: see {@link SealMismatchError}. */
+export function isSealMismatchError(err: unknown): err is SealMismatchError {
+  return hasBrand(err, SEAL_MISMATCH_BRAND);
 }
 
 /**
@@ -351,6 +384,7 @@ export type ErrorKind =
   | 'ValidationError'
   | 'WriteConflictError'
   | 'IntegrityError'
+  | 'SealMismatchError'
   | 'NotFoundError'
   | 'UnsupportedError'
   | 'CapabilityError'
@@ -370,6 +404,7 @@ const KIND_NAMES: Record<ErrorKind, true> = {
   ValidationError: true,
   WriteConflictError: true,
   IntegrityError: true,
+  SealMismatchError: true,
   NotFoundError: true,
   UnsupportedError: true,
   CapabilityError: true,

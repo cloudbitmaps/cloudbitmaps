@@ -19,7 +19,6 @@ import {
   writeEncodedChunks,
 } from '../../helpers/crbm-write';
 import type { CodecBitmap } from '@/core/codec';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError, NotFoundError } from '@/core/errors';
 import type { GenKey, IStorageDriver, TailRead } from '@/core/ports';
@@ -31,7 +30,8 @@ const SEG = { segment: 'tail-bytes' };
 const dek = new Uint8Array(randomBytes(32));
 const cryptoFor = (generation: number): CrbmCrypto => ({
   aead: new NodeAead(dek),
-  aadFor: (scope) => aadFor(SEG, generation, scope),
+  ref: SEG,
+  generation: generation,
 });
 
 /** An object of `chunks` one-byte chunks, so the index, not the payloads, is what grows. */

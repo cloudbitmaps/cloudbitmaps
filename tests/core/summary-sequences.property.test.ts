@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import fc from 'fast-check';
-import { aadFor } from '@/core/crypto';
 import { openGenerationReader } from '@/core/crbm-open';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { loadSegment } from '@/core/load';
@@ -73,12 +72,12 @@ async function run(ops: Op[], encrypted: boolean): Promise<void> {
     const held = model.get(row.currentGen);
     expect(held, `${step}: the model knows generation ${row.currentGen}`).toBeDefined();
     const aead =
-      row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks);
+      row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks, SEG);
     const gen = row.currentGen;
     const reader = await openGenerationReader(
       storage,
       { ...SEG, generation: gen },
-      aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(SEG, gen, scope) },
+      aead === undefined ? undefined : { aead, ref: SEG, generation: gen },
     );
     expect(reader.count(), `${step}: the object's count`).toBe(held!.ids.size);
     const metadata =

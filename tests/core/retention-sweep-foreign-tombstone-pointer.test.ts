@@ -42,7 +42,7 @@ for (const scan of ['fleet', 'index'] as const) {
           keys: { k1: randomBytes(32) },
           activeKeyId: 'k1',
         });
-        const minted = await keystore.createDek();
+        const minted = await keystore.createDek({ segment: 's' });
         await w.registry.create(ref, { currentGen: 0, wrappedDeks: minted.wrapped });
       }
       await w.load(other, [4]);

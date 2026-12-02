@@ -125,6 +125,7 @@ export {
   ValidationError,
   WriteConflictError,
   IntegrityError,
+  SealMismatchError,
   NotFoundError,
   UnsupportedError,
   CapabilityError,
@@ -144,16 +145,12 @@ export {
   errorKind,
 } from './core/errors';
 
-// Encryption-at-rest: the `.crbm` reader's crypto pair (`core/`, crypto-free). The default in-process AES-256-GCM
+// Encryption-at-rest: the `.crbm` reader's crypto data (`core/`, crypto-free). The default in-process AES-256-GCM
 // implementation needs `node:crypto`, so `@cloudbitmaps/core/node` exports it. The keystore port (`IKeystore`,
 // `Aead`, `AeadSealed`, `WrappedDek`) is exported from `@cloudbitmaps/core/driver-kit`; a KMS or Vault adapter would
 // implement the same `IKeystore`; none ships. See the encryption guide for key-management guidance.
 export type { CrbmCrypto } from './core/crypto';
-// The AAD builder. NOT for an `Aead` implementor — they are handed the associated data. This is for the
-// other seam: `CrbmCrypto` requires an `aadFor` member, and `CrbmReader.open` takes one, so tooling that reads an
-// ENCRYPTED archive has to construct it. Without this the only way to do that is to re-derive an undocumented
-// byte layout, where a mistake is an `IntegrityError` indistinguishable from real corruption.
-export { aadFor } from './core/crypto';
+export type { KeyContext } from './core/crypto';
 
 // Crypto-shred erasure: delete a segment's key from its current row → its encrypted Storage bytes are unrecoverable
 // once no retained copy of the row holds it. `dropSegment` is the operational sibling: it deletes the objects, so it

@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { loadSegment, type LoadOptions } from '@/core/load';
 import { openGenerationReader } from '@/core/crbm-open';
 import { publishGeneration } from '../helpers/publish';
-import { aadFor } from '@/core/crypto';
 import { destroySegment, dropSegment } from '@/core/erasure';
 import { KeyUnavailableError, TransientError, ValidationError } from '@/core/errors';
 import { setSegmentRetention } from '@/core/retention';
@@ -430,13 +429,14 @@ describe('a load reuses the row it read, and every fence on that row still holds
     const row = (await w.registry.get(SEG))!;
     expect(row.currentGen).toBe(1);
     // The new incarnation's live generation is still there, and still reads.
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
     const reader = await openGenerationReader(
       w.storage,
       { ...SEG, generation: 1 },
       {
         aead,
-        aadFor: (scope) => aadFor(SEG, 1, scope),
+        ref: SEG,
+        generation: 1,
       },
     );
     expect(reader.count()).toBe(2);
@@ -577,13 +577,14 @@ describe('a load reuses the row it read, and every fence on that row still holds
     expect(row.currentGen).toBe(0);
     // Its write read the row again after its ids and took that writer's key, so the object it leaves in the bucket is
     // sealed under the segment's own key, not under one nothing stored.
-    const aead = await keystore.openDek(row.wrappedDeks!);
+    const aead = await keystore.openDek(row.wrappedDeks!, SEG);
     const reader = await openGenerationReader(
       w.storage,
       { ...SEG, generation: 1 },
       {
         aead,
-        aadFor: (scope) => aadFor(SEG, 1, scope),
+        ref: SEG,
+        generation: 1,
       },
     );
     expect(reader.count()).toBe(3);
@@ -607,13 +608,14 @@ describe('a load reuses the row it read, and every fence on that row still holds
     const r = await loadSegment(SEG, [1, 2], deps);
     expect(r).toMatchObject({ generation: 1, published: true });
     expect((await w.registry.get(SEG))!.wrappedDeks).toEqual(wrapped); // no new key minted
-    const aead = await keystore.openDek(wrapped!);
+    const aead = await keystore.openDek(wrapped!, SEG);
     const reader = await openGenerationReader(
       w.storage,
       { ...SEG, generation: 1 },
       {
         aead,
-        aadFor: (scope) => aadFor(SEG, 1, scope),
+        ref: SEG,
+        generation: 1,
       },
     );
     expect(reader.count()).toBe(2);

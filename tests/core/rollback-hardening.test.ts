@@ -823,7 +823,7 @@ describe('a rollback above the pointer of an encrypted segment', () => {
     const before = await rowOf(w);
     const calls: Record<string, number> = {};
     const failing: IKeystore = {
-      createDek: () => real.createDek(),
+      createDek: () => real.createDek(SEG),
       openDek: () => Promise.reject(failure),
     };
     const err = await rollbackSegment(
@@ -907,7 +907,7 @@ describe('a rollback above the pointer of an encrypted segment', () => {
     expect(row.currentGen).toBe(1);
     expect(row.summary?.generation).toBe(1);
     expect(
-      openSummary(await real.openDek(row.wrappedDeks!), SEG, row.summary as never),
+      openSummary(await real.openDek(row.wrappedDeks!, SEG), SEG, row.summary as never),
     ).toMatchObject({
       cardinality: 1,
     });
@@ -951,7 +951,7 @@ describe('a keystore failure that is not a missing key', () => {
       await loads(w, 2);
       const before = await rowOf(w);
       const broken: IKeystore = {
-        createDek: () => real.createDek(),
+        createDek: () => real.createDek(SEG),
         openDek: () => Promise.reject(fault),
       };
       await expect(rollbackSegment(SEG, 0, { ...w.deps, keystore: broken })).rejects.toBe(fault);
@@ -967,7 +967,7 @@ describe('what counts as no key at hand, below the pointer', () => {
     const w = world(real);
     await loads(w, 2);
     const broken: IKeystore = {
-      createDek: () => real.createDek(),
+      createDek: () => real.createDek(SEG),
       openDek: () => Promise.reject(fault),
     };
     let caught: unknown = 'it resolved';
@@ -1010,7 +1010,7 @@ describe('what counts as no key at hand, below the pointer', () => {
       const w = world(real);
       await loads(w, 2);
       const timingOut: IKeystore = {
-        createDek: () => real.createDek(),
+        createDek: () => real.createDek(SEG),
         openDek: () => Promise.reject(fault),
       };
       await rollbackSegment(SEG, 0, { ...w.deps, keystore: timingOut });

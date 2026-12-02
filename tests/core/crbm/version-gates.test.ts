@@ -21,7 +21,6 @@ import {
   checkVersionGate,
   minimumMinor,
 } from '@/core/crbm/version';
-import { aadFor } from '@/core/crypto';
 import type { Aead, AeadSealed, CrbmCrypto } from '@/core/crypto';
 import { IntegrityError, UnsupportedError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
@@ -45,9 +44,11 @@ function spyCrypto(): { crypto: CrbmCrypto; opens: () => number } {
       opens++;
       return real.open(s, a);
     },
+    derive: (info) => real.derive(info),
+    newWriteId: () => real.newWriteId(),
   };
   return {
-    crypto: { aead, aadFor: (scope) => aadFor({ segment: 'seg' }, 4, scope) },
+    crypto: { aead, ref: { segment: 'seg' }, generation: 4 },
     opens: () => opens,
   };
 }
@@ -289,7 +290,8 @@ describe('the golden read matrix', () => {
   const goldenKey = Uint8Array.from({ length: 32 }, (_v, i) => i);
   const goldenCrypto: CrbmCrypto = {
     aead: new NodeAead(goldenKey),
-    aadFor: (scope) => aadFor({ namespace: 'golden', segment: 'metadata' }, 7, scope),
+    ref: { namespace: 'golden', segment: 'metadata' },
+    generation: 7,
   };
 
   it('has files to read', () => {

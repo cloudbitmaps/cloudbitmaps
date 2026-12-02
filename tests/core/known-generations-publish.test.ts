@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { destroySegment } from '@/core/erasure';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { openGenerationReader } from '@/core/crbm-open';
-import { aadFor } from '@/core/crypto';
 import type { Aead } from '@/core/crypto';
 import { IntegrityError, NotFoundError } from '@/core/errors';
 import { KNOWN_FILL, MAX_KNOWN_GENERATIONS, usableKnownGens } from '@/core/known-generations';
@@ -60,11 +59,11 @@ async function crcOfObject(w: World, generation: number): Promise<number> {
 async function tailOfObject(w: World, generation: number): Promise<number> {
   const key: GenKey = { ...SEG, generation };
   let aead: Aead | undefined;
-  if (w.keystore !== undefined) aead = await w.keystore.openDek((await rowOf(w)).wrappedDeks!);
+  if (w.keystore !== undefined) aead = await w.keystore.openDek((await rowOf(w)).wrappedDeks!, SEG);
   const reader = await openGenerationReader(
     w.memory,
     key,
-    aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(key, generation, scope) },
+    aead === undefined ? undefined : { aead, ref: key, generation: generation },
   );
   return reader.tailBytes;
 }
@@ -80,7 +79,8 @@ async function expectLedger(w: World, generations: number[]): Promise<void> {
 /** The tail size the row's summary records, which a reader of the current object reports. */
 async function expectSummaryTail(w: World): Promise<void> {
   const row = await rowOf(w);
-  const aead = w.keystore === undefined ? undefined : await w.keystore.openDek(row.wrappedDeks!);
+  const aead =
+    w.keystore === undefined ? undefined : await w.keystore.openDek(row.wrappedDeks!, SEG);
   const described = usableSummary(SEG, row, aead);
   expect(described, 'the row has a usable summary').toBeDefined();
   expect(described!.tailBytes).toBe(await tailOfObject(w, row.currentGen!));

@@ -15,7 +15,7 @@ export { LocalFsStorage, MemoryStorage } from './drivers/backends';
 export type { LocalFsStorageOptions, MemoryStorageOptions } from './drivers/backends';
 
 // The default in-process AES-256-GCM implementation of `Aead` and the keystore over it (`node:crypto`). The
-// crypto-free pair the `.crbm` reader takes (`CrbmCrypto`, `aadFor`) is exported by the main entry, and the keystore
+// crypto-free data the `.crbm` reader takes (`CrbmCrypto`) is exported by the main entry, and the keystore
 // port (`IKeystore`, `Aead`) by `@cloudbitmaps/core/driver-kit`.
 export { NodeAead, InProcessKeystore } from './drivers/crypto';
 export type { InProcessKeystoreOptions } from './drivers/crypto';

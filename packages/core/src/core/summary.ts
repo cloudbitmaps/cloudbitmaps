@@ -17,7 +17,7 @@
  * comparison of one with the other, and the fingerprint is what a reader holds every object it opens against.
  */
 import type { Aead } from './crypto';
-import { aadFor } from './crypto';
+import { summaryAad } from './seal-context';
 import { U32_MAX } from './bit-route';
 import { IntegrityError, isIntegrityError } from './errors';
 import { fingerprintFor, fingerprintParts } from './crbm/fingerprint';
@@ -175,7 +175,7 @@ export function sealSummary(
   view.setUint32(COUNT_BYTES + SIZE_BYTES, parts.footerCrc, true);
   view.setUint32(COUNT_BYTES + SIZE_BYTES + CRC_BYTES, tailBytes, true);
   if (meta !== undefined) plain.set(meta, FIXED_BYTES);
-  const { nonce, ciphertext, tag } = aead.seal(plain, aadFor(ref, generation, 'summary'));
+  const { nonce, ciphertext, tag } = aead.seal(plain, summaryAad(ref, generation));
   const framed = new Uint8Array(nonce.length + ciphertext.length + tag.length);
   framed.set(nonce, 0);
   framed.set(ciphertext, nonce.length);
@@ -217,7 +217,7 @@ export function openSummary(
         ciphertext: bytes.subarray(NONCE_BYTES, bytes.length - TAG_BYTES),
         tag: bytes.subarray(bytes.length - TAG_BYTES),
       },
-      aadFor(ref, summary.generation, 'summary'),
+      summaryAad(ref, summary.generation),
     );
   } catch (err) {
     if (!isIntegrityError(err)) throw err;

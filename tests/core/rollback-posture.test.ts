@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { rollbackSegment } from '@/core/rollback';
-import { aadFor } from '@/core/crypto';
 import { IntegrityError, ValidationError } from '@/core/errors';
 import { nextGeneration } from '@/core/generation-gc';
 import { InProcessKeystore, NodeAead } from '@/drivers/crypto';
@@ -53,7 +52,7 @@ describe('rollback checks its target against the row', () => {
     // An object sealed under a key no row holds, below a cleartext segment's pointer.
     const sealed = await writeCrbm([{ chunkKey: 0, payload: Uint8Array.of(1), cardinality: 1 }], {
       generation: 0,
-      crypto: { aead: new NodeAead(randomBytes(32)), aadFor: (scope) => aadFor(SEG, 0, scope) },
+      crypto: { aead: new NodeAead(randomBytes(32)), ref: SEG, generation: 0 },
     });
     await storage.putImmutable({ ...SEG, generation: 0 }, async (out) => out.write(sealed));
     const current = await load([7, 8]);

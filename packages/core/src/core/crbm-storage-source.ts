@@ -33,7 +33,7 @@ import { usableKnownGens } from './known-generations';
 import type { KnownGeneration } from './ports';
 import { BoundedLru } from './lru';
 import { KeptSegmentKeys, segmentKey } from './keys';
-import { aadFor, sameKeys } from './crypto';
+import { sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import {
   PORT_KEYS,
@@ -1916,7 +1916,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
         ? undefined
         : prior?.unwrap !== undefined && sameKeys(prior.target.wrappedDeks, keys)
           ? prior.unwrap
-          : once(() => (this.keystore as IKeystore).openDek(keys));
+          : once(() => (this.keystore as IKeystore).openDek(keys, ref));
     const crypto = once(() => this.cryptoForRead(ref, generation, keys, unwrap));
     // The same checks as a read of the object makes (`requireEncryption`, a keystore for an encrypted row) come first,
     // then the row's summary, used only if it names this generation in the shape the keys call for.
@@ -1964,8 +1964,8 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
         `segment "${ref.segment}" is encrypted, and the store reading it was built with no keystore (encryption.keystore)`,
       );
     }
-    const aead = await (unwrap ?? (() => keystore.openDek(wrappedDeks)))();
-    return { aead, aadFor: (scope) => aadFor(ref, generation, scope) };
+    const aead = await (unwrap ?? (() => keystore.openDek(wrappedDeks, ref)))();
+    return { aead, ref, generation };
   }
 
   async getChunk(ref: ChunkRef): Promise<Uint8Array | null> {

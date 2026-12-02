@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import fc from 'fast-check';
 import { openGenerationReader } from '@/core/crbm-open';
-import { aadFor } from '@/core/crypto';
 import { eraseIdFromSegment, type EraseIdResult } from '@/core/erase-id';
 import { NotFoundError, WriteConflictError } from '@/core/errors';
 import { loadSegment, type LoadResult } from '@/core/load';
@@ -178,13 +177,13 @@ async function idsServed(
   if (row === null || row.status !== 'active' || row.currentGen === null) return null;
   const generation = row.currentGen;
   const keyed = row.wrappedDeks !== undefined && row.wrappedDeks.length > 0;
-  const aead = keyed ? await keystore!.openDek(row.wrappedDeks!) : undefined;
+  const aead = keyed ? await keystore!.openDek(row.wrappedDeks!, SEG) : undefined;
   let reader: Awaited<ReturnType<typeof openGenerationReader>>;
   try {
     reader = await openGenerationReader(
       storage,
       { ...SEG, generation },
-      aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(SEG, generation, scope) },
+      aead === undefined ? undefined : { aead, ref: SEG, generation: generation },
     );
   } catch (err) {
     // A row naming a missing object serves nothing; (1) judges the row.

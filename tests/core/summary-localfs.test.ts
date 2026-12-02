@@ -63,7 +63,8 @@ type World = ReturnType<typeof world>;
 async function describedOnDisk(keystore?: InProcessKeystore) {
   const reopened = new LocalFsRegistryDriver(root, { now: () => 1_000 });
   const row = (await reopened.get(SEG))!;
-  const aead = row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks);
+  const aead =
+    row.wrappedDeks === undefined ? undefined : await keystore!.openDek(row.wrappedDeks, SEG);
   return { row, described: usableSummary(SEG, row, aead) };
 }
 

@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { CloudRoaring, InProcessKeystore, MemoryStorage } from '@/index';
 import type { SegmentRef } from '@/index';
-import { aadFor } from '@/core/crypto';
 import type { Aead, IKeystore, WrappedDek } from '@/core/crypto';
 import { writeCrbmGenerationStream } from '../helpers/crbm-write';
 import { storeCodec } from '../helpers/store-codec';
@@ -85,7 +84,7 @@ describe("a live pin holds a memoised reader to the row's fingerprint (invariant
 function gatedKeystore(inner: IKeystore) {
   let armed: { entered: () => void; release: Promise<void> } | undefined;
   const keystore: IKeystore = {
-    createDek: () => inner.createDek(),
+    createDek: () => inner.createDek(A),
     openDek: async (wrapped: readonly WrappedDek[]): Promise<Aead> => {
       const held = armed;
       armed = undefined;
@@ -93,7 +92,7 @@ function gatedKeystore(inner: IKeystore) {
         held.entered();
         await held.release;
       }
-      return inner.openDek(wrapped);
+      return inner.openDek(wrapped, A);
     },
   };
   /** Hold the next `openDek`; `entered` settles when it is called, and `release` lets it go. */
@@ -124,7 +123,7 @@ describe('a live pin that finds another reader memoised under its version while 
     await writer.load({ namespace: NS, segment: 'b' }, [1]);
     // An object under generation 0 sealed with the segment's own key, that the row does not name.
     const row = (await backend.registry.get(A))!;
-    const aead = await inner.openDek(row.wrappedDeks!);
+    const aead = await inner.openDek(row.wrappedDeks!, A);
     await backend.storage.delete({ ...A, generation: 0 });
     const stray = (
       await writeCrbmGenerationStream(
@@ -133,7 +132,7 @@ describe('a live pin that finds another reader memoised under its version while 
         (async function* () {
           yield { chunkKey: 0, bitmap: storeCodec.fromValues([MARK]) };
         })(),
-        { crypto: { aead, aadFor: (scope) => aadFor(A, 0, scope) } },
+        { crypto: { aead, ref: A, generation: 0 } },
       )
     ).fingerprint;
 
@@ -183,10 +182,10 @@ describe('a reader a live pin has held to the row is not held to it again', () =
     ).pinnedAt!;
     let unwraps = 0;
     const keystore: IKeystore = {
-      createDek: () => inner.createDek(),
+      createDek: () => inner.createDek(A),
       openDek: (wrapped) => {
         unwraps += 1;
-        return inner.openDek(wrapped);
+        return inner.openDek(wrapped, A);
       },
     };
     const store = new CloudRoaring({ storage: backend, retry: false, encryption: { keystore } });

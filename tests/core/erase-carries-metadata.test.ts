@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { aadFor } from '@/core/crypto';
 import type { Aead, CrbmCrypto } from '@/core/crypto';
 import { openGenerationReader, verifyGeneration } from '@/core/crbm-open';
 import { writeCrbmGenerationStream } from '../helpers/crbm-write';
@@ -40,13 +39,13 @@ const key = (): InProcessKeystore =>
 
 async function aeadOf(w: World): Promise<Aead | undefined> {
   const row = (await w.registry.get(SEG))!;
-  return row.wrappedDeks === undefined ? undefined : w.keystore!.openDek(row.wrappedDeks);
+  return row.wrappedDeks === undefined ? undefined : w.keystore!.openDek(row.wrappedDeks, SEG);
 }
 
 async function readerOf(w: World, generation: number) {
   const aead = await aeadOf(w);
   const crypto: CrbmCrypto | undefined =
-    aead === undefined ? undefined : { aead, aadFor: (scope) => aadFor(SEG, generation, scope) };
+    aead === undefined ? undefined : { aead, ref: SEG, generation: generation };
   return openGenerationReader(w.storage, { ...SEG, generation }, crypto);
 }
 

@@ -13,6 +13,12 @@ so, and so do the module headers in the code.
 
 ### Breaking
 
+- **A keystore now receives the segment a key is for, an encrypted object's associated data is built in one place, and an index that does not open raises a typed error.** No stored byte changes: every object and golden file written before still reads, and a write produces the same bytes it did.
+  `IKeystore.createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`, which the in-process keystore accepts and does not use; a custom keystore adds the parameter and, if it caches unwrapped keys by wrapped blob, keys the cache on the context too.
+  `Aead` has two more members: `derive(info)`, which returns an `Aead` under `HMAC-SHA-256(key, info ‖ 0x01)` (HKDF-Expand with SHA-256, one 32-byte block, no extract step and no salt) and throws on an `Aead` it returned, and `newWriteId()`, which returns 16 bytes from a cryptographically secure source; `NodeAead` implements both. A custom `Aead` implements them.
+  `CrbmCrypto` is now plain data, `{ aead, ref, generation }`, and the `aadFor` export of `@cloudbitmaps/core` is removed: a caller that reads an encrypted archive passes the key's `Aead`, the segment and the generation, and never builds associated data.
+  `SealMismatchError`, a subclass of `IntegrityError` with `reason: 'index-tag'`, is raised when an encrypted object's index does not open under the key and the segment and generation it is read as; `instanceof IntegrityError` still holds, and `errorKind` names it `'SealMismatchError'`. A chunk or the metadata that fails after the index opened stays a plain `IntegrityError`. An erasure deletes an object it cannot search only on `SealMismatchError`, as it did on an index that failed to open before; a damaged index checksum or a torn object still makes it throw.
+
 - **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** No stored byte changes: every object and golden file written before still reads, and
   the writer stamps what it stamped (minor 0). What changes is what a reader does with bytes it did not write.
   A `versionMinor` above the highest this build reads (1.0) is an `UnsupportedError`:

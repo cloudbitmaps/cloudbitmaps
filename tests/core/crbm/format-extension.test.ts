@@ -15,7 +15,7 @@ import {
   PAYLOAD_START,
   VERSION_MINOR,
 } from '@/core/crbm/format';
-import { aadFor } from '@/core/crypto';
+import { aadFor, aeadSeeing } from '../../helpers/aad';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError, ValidationError } from '@/core/errors';
 import { MAX_METADATA_BYTES } from '@/core/metadata';
@@ -49,7 +49,8 @@ const REF = { namespace: 'ns', segment: 'seg' };
 
 const cryptoFor = (dek: Uint8Array, generation = GEN): CrbmCrypto => ({
   aead: new NodeAead(dek),
-  aadFor: (scope) => aadFor(REF, generation, scope),
+  ref: REF,
+  generation: generation,
 });
 
 const open = (bytes: Uint8Array, crypto?: CrbmCrypto): Promise<CrbmReader> =>
@@ -638,13 +639,15 @@ describe('.crbm extension block, on an encrypted object', () => {
     // A hand-written CrbmCrypto from before the extension block knows chunk keys and 'index' only, and gives anything else chunk 0's
     // associated data. It still opens the index, so the failure comes at the metadata.
     const old: CrbmCrypto = {
-      aead: new NodeAead(dek),
-      aadFor: (scope) =>
-        aadFor(REF, GEN, scope === 'index' ? 'index' : typeof scope === 'number' ? scope : 0),
+      aead: aeadSeeing(new NodeAead(dek), (aad, { scope }) =>
+        scope === 2 ? aadFor(REF, GEN, 0) : aad,
+      ),
+      ref: REF,
+      generation: GEN,
     };
     await expect(open(bytes, old)).rejects.toBeInstanceOf(IntegrityError);
     await expect(open(bytes, old)).rejects.toThrow(
-      /sealed metadata does not open: .*a CrbmCrypto whose aadFor does not map the 'metadata' scope/,
+      /sealed metadata does not open: .*a context whose associated data does not map the 'metadata' scope/,
     );
   });
 

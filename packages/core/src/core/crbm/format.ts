@@ -32,12 +32,15 @@ export const FOOTER = {
   generation: 32, // u64
   indexNonce: 40, // 12 B
   indexTag: 52, // 16 B
-  keyId: 68, // 16 B
+  keyId: 68, // 16 B, written zero
   chunkCount: 84, // u32
   totalCardinality: 88, // u64
   footerCrc32c: 96, // u32 — covers footer bytes [0, 96)
   endMagic: 100, // char[4]
 } as const;
+
+/** The width of the footer's `keyId` slot, which the associated data takes as the write's identity. */
+export const WRITE_ID_BYTES = 16;
 
 /** Footer bytes covered by `footer_crc32c` (everything before the CRC field). */
 export const FOOTER_CRC_COVERAGE = FOOTER.footerCrc32c; // 96

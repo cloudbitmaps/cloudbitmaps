@@ -11,6 +11,7 @@ import {
   isCapabilityError,
   isCloudRoaringError,
   isIntegrityError,
+  isSealMismatchError,
   isKeyUnavailableError,
   isLeaseExpiredError,
   isLeaseLimitError,
@@ -93,6 +94,7 @@ const predicates: Record<ErrorKind, (e: unknown) => boolean> = {
   ValidationError: isValidationError,
   WriteConflictError: isWriteConflictError,
   IntegrityError: isIntegrityError,
+  SealMismatchError: isSealMismatchError,
   NotFoundError: isNotFoundError,
   UnsupportedError: isUnsupportedError,
   CapabilityError: isCapabilityError,
@@ -130,8 +132,12 @@ describe('errorKind', () => {
     const err = instanceOf(Class);
     for (const [kind, predicate] of Object.entries(predicates)) {
       // isCloudRoaringError is true for any of ours; every other predicate names one class.
+      // A SealMismatchError is an integrity failure too, so the integrity predicate holds for it as well.
       const expected =
-        kind === 'CloudRoaringError' ? errorKind(err) !== undefined : errorKind(err) === kind;
+        kind === 'CloudRoaringError'
+          ? errorKind(err) !== undefined
+          : errorKind(err) === kind ||
+            (kind === 'IntegrityError' && errorKind(err) === 'SealMismatchError');
       expect(predicate(err), `${kind} on ${_name}`).toBe(expected);
     }
   });

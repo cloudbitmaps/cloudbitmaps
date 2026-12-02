@@ -36,7 +36,6 @@ import { footerCrcOf } from './crbm/fingerprint';
 import { publishGenerationKept, type PublishResult } from './publish';
 import type { Clock, Entropy, Rng } from './determinism';
 import { heldGenerations, onlyLeasesDiffer } from './leases';
-import { aadFor } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import {
   KeyUnavailableError,
@@ -372,7 +371,7 @@ export async function judgeLoad(
         `segment "${ref.segment}" is encrypted but load was given no keystore`,
       );
     }
-    aead = Promise.resolve(await deps.keystore.openDek(wrapped));
+    aead = Promise.resolve(await deps.keystore.openDek(wrapped, ref));
   }
   // A load that no bound needs the size for never reads the current object, so nothing wrong with that object stops it
   // (damaged, gone, a newer format, a read that failed): the judgement reports the size it could not read as `null`
@@ -542,9 +541,9 @@ async function currentCardinality(
       );
     }
     // The load already asked the keystore for this row's key (see `loadSegment`): one unwrap serves the guard and the write.
-    aead = await (unwrapped ?? deps.keystore.openDek(wrapped));
+    aead = await (unwrapped ?? deps.keystore.openDek(wrapped, ref));
     const opened = aead;
-    crypto = { aead: opened, aadFor: (scope) => aadFor(ref, generation, scope) };
+    crypto = { aead: opened, ref, generation };
   }
   const described = usableSummary(ref, record, aead);
   if (described !== undefined) return { cardinality: described.cardinality, fromSummary: true };
@@ -600,6 +599,7 @@ export function loadSegment(
  * unwrap's round trip then overlaps the guard's read and the encoding. `undefined` when there is nothing to unwrap.
  */
 function startUnwrap(
+  ref: SegmentRef,
   row: RegistryRecord | null,
   keystore: IKeystore | undefined,
 ): { wrapped: readonly WrappedDek[]; aead: Promise<Aead> } | undefined {
@@ -609,7 +609,7 @@ function startUnwrap(
     wrappedKeys !== undefined &&
     wrappedKeys.length > 0 &&
     keystore !== undefined
-    ? { wrapped: wrappedKeys, aead: settled((async () => keystore.openDek(wrappedKeys))()) }
+    ? { wrapped: wrappedKeys, aead: settled((async () => keystore.openDek(wrappedKeys, ref))()) }
     : undefined;
 }
 
@@ -699,7 +699,7 @@ async function runLoad(
   // row it reads again (after the ids, or before sorted ones) carries these same wrappings. Nothing is cached beyond this call. A failed unwrap
   // fails the load where the guard or the write awaits it, and `settled` keeps an abandoned one from rejecting
   // unobserved.
-  const unwrapped = startUnwrap(row, deps.keystore);
+  const unwrapped = startUnwrap(ref, row, deps.keystore);
 
   // Read the "before" cardinality ONLY when a bound needs it. The empty guard needs to know whether the current
   // generation is non-empty; `minRetained` and `maxGrowth` need its size. `minCardinality` compares against the new

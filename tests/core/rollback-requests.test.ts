@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { rollbackSegment } from '@/core/rollback';
-import { aadFor } from '@/core/crypto';
 import { nextGeneration } from '@/core/generation-gc';
 import type { GenKey, IStorageDriver, TailRead } from '@/core/ports';
 import { InProcessKeystore, NodeAead } from '@/drivers/crypto';
@@ -194,7 +193,7 @@ describe('the requests and errors of a rollback, by target', () => {
     const w = world();
     const sealed = await writeCrbm([{ chunkKey: 0, payload: Uint8Array.of(1), cardinality: 1 }], {
       generation: 0,
-      crypto: { aead: new NodeAead(randomBytes(32)), aadFor: (scope) => aadFor(SEG, 0, scope) },
+      crypto: { aead: new NodeAead(randomBytes(32)), ref: SEG, generation: 0 },
     });
     await w.memory.putImmutable({ ...SEG, generation: 0 }, async (out) => out.write(sealed));
     await w.load([7]);
@@ -213,13 +212,13 @@ describe('the requests and errors of a rollback, by target', () => {
     const w = world(keystore);
     const sealed = await writeCrbm([{ chunkKey: 0, payload: Uint8Array.of(1), cardinality: 1 }], {
       generation: 0,
-      crypto: { aead: new NodeAead(randomBytes(32)), aadFor: (scope) => aadFor(SEG, 0, scope) },
+      crypto: { aead: new NodeAead(randomBytes(32)), ref: SEG, generation: 0 },
     });
     await w.memory.putImmutable({ ...SEG, generation: 0 }, async (out) => out.write(sealed));
     await w.load([7]);
     expect(await traced(w, 0, { keystore, allowUnknown: true })).toMatchInlineSnapshot(`
       {
-        "outcome": "IntegrityError: AEAD authentication failed (wrong key, tampered data, or wrong context)",
+        "outcome": "SealMismatchError: .crbm generation 0 index: AEAD authentication failed (wrong key, tampered data, or wrong context)",
         "trace": [
           "getTail g0 262144",
         ],

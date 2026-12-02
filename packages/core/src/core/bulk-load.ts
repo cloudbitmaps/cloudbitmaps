@@ -9,8 +9,8 @@ import { YIELD_EVERY_IDS, yieldEvery } from './cooperative';
 import type { Clock, Entropy } from './determinism';
 import { incarnationField } from './token';
 import { MAX_REMAINDER, isBadIdError, splitId } from './bit-route';
-import { aadFor, sameKeys } from './crypto';
-import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
+import { sameKeys } from './crypto';
+import type { Aead, CrbmCrypto, IKeystore, KeyContext, WrappedDek } from './crypto';
 import type {
   GenerationMetadata,
   GenKey,
@@ -524,6 +524,9 @@ async function rowForWrite(
   return existing;
 }
 
+/** The segment a generation key names, without its generation: what a keystore is told the key is for. */
+const segmentOf = (key: GenKey): KeyContext => ({ namespace: key.namespace, segment: key.segment });
+
 /**
  * The key the write encrypts under (opt-in): the segment's existing DEK, or a fresh one on its FIRST generation.
  *
@@ -548,8 +551,8 @@ async function keyForWrite(
     const aead =
       early !== undefined && sameKeys(early.wrapped, existing.wrappedDeks)
         ? await early.aead
-        : await options.keystore.openDek(existing.wrappedDeks);
-    return { crypto: { aead, aadFor: (scope) => aadFor(key, key.generation, scope) } };
+        : await options.keystore.openDek(existing.wrappedDeks, segmentOf(key));
+    return { crypto: { aead, ref: key, generation: key.generation } };
   }
   if (existing !== null && existing.currentGen !== null) {
     // An existing lineage with no key material on the row: the segment is cleartext, and one segment cannot be
@@ -560,9 +563,9 @@ async function keyForWrite(
     // Otherwise the segment stays what it is: cleartext.
     return {};
   }
-  const minted = await options.keystore.createDek();
+  const minted = await options.keystore.createDek(segmentOf(key));
   return {
-    crypto: { aead: minted.aead, aadFor: (scope) => aadFor(key, key.generation, scope) },
+    crypto: { aead: minted.aead, ref: key, generation: key.generation },
     newWrapped: minted.wrapped,
   };
 }

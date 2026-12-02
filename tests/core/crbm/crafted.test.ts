@@ -1,3 +1,4 @@
+import { aadFor } from '../../helpers/aad';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CountingReader } from '../../helpers/crbm-extension';
 import { BufferReader } from '@/core/blob';
@@ -19,7 +20,6 @@ import {
 } from '@/core/crbm/format';
 import { IntegrityError, UnsupportedError } from '@/core/errors';
 import { randomBytes } from 'node:crypto';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import {
@@ -69,7 +69,10 @@ function assembleCrbm(opts: {
     derivedTotal += e.cardinality;
   }
   const plainIndex = Uint8Array.from(indexArr);
-  const sealed = opts.crypto?.aead.seal(plainIndex, opts.crypto.aadFor('index'));
+  const sealed = opts.crypto?.aead.seal(
+    plainIndex,
+    aadFor(opts.crypto.ref, opts.crypto.generation, 'index'),
+  );
   const index = sealed === undefined ? plainIndex : sealed.ciphertext;
   const indexOffset = PAYLOAD_START + opts.payloadRegion.length;
   const total = new Uint8Array(indexOffset + index.length + FOOTER_BYTES);
@@ -554,7 +557,8 @@ describe('index consistency — refused at open, before any payload is read', ()
     const dek = randomBytes(32);
     const crypto: CrbmCrypto = {
       aead: new NodeAead(dek),
-      aadFor: (scope) => aadFor({ segment: 'crafted' }, 1, scope),
+      ref: { segment: 'crafted' },
+      generation: 1,
     };
     const framed = (length: number): Uint8Array => randomBytes(length);
     const FRAME = AEAD_NONCE_BYTES + AEAD_TAG_BYTES;
@@ -601,7 +605,8 @@ describe('payload cap matches the decode cap', () => {
   const dek = randomBytes(32);
   const crypto: CrbmCrypto = {
     aead: new NodeAead(dek),
-    aadFor: (scope) => aadFor({ segment: 'crafted' }, 1, scope),
+    ref: { segment: 'crafted' },
+    generation: 1,
   };
   const object = (length: number, encrypted: boolean): Uint8Array => {
     const region = new Uint8Array(length);

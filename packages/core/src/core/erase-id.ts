@@ -130,7 +130,6 @@ import { DEFAULT_MAX_BITMAP_BYTES } from './crbm/format';
 import { footerCrcOf } from './crbm/fingerprint';
 import type { CrbmReader } from './crbm/reader';
 import { mapWithConcurrency } from './concurrency';
-import { aadFor } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore } from './crypto';
 import {
   IntegrityError,
@@ -138,6 +137,7 @@ import {
   type NotFoundError,
   WriteConflictError,
   isIntegrityError,
+  isSealMismatchError,
   isNotFoundError,
   isTransientError,
   isWriteConflictError,
@@ -715,9 +715,7 @@ function refusedResult(
 /** The crypto for the object at `generation`: the segment's DEK, bound to that generation. */
 function cryptoAt(c: HoldsCall, generation: number): CrbmCrypto | undefined {
   const { ref, aead } = c;
-  return aead === undefined
-    ? undefined
-    : { aead, aadFor: (scope) => aadFor(ref, generation, scope) };
+  return aead === undefined ? undefined : { aead, ref, generation };
 }
 
 /** Whether `holds` found the id in `generation`, as opposed to counting it a holder it could not search. */
@@ -750,18 +748,12 @@ async function holds(c: HoldsCall, generation: number): Promise<boolean | null> 
   const crypto = cryptoAt(c, generation);
   try {
     let reader: CrbmReader;
-    const index = { refused: false };
     // The version the open's tail read reported, kept through a failed open: an object found sealed elsewhere is
     // deleted on that read.
     let opened: string | undefined;
     try {
       reader = await read(() =>
-        openGenerationReaderNoting(
-          deps.storage,
-          key,
-          crypto === undefined ? undefined : noticingIndex(crypto, index),
-          (version) => (opened = version),
-        ),
+        openGenerationReaderNoting(deps.storage, key, crypto, (version) => (opened = version)),
       );
     } catch (err) {
       // A cleartext object under an encrypted segment was never one of its generations, so no read believes it.
@@ -788,7 +780,7 @@ async function holds(c: HoldsCall, generation: number): Promise<boolean | null> 
         }
         throw err;
       }
-      if (isIntegrityError(err) && index.refused) {
+      if (isSealMismatchError(err)) {
         sealed.add(generation);
         versions.set(generation, opened);
         return true;
@@ -2057,7 +2049,7 @@ async function resolveDek(
           `(encryption.keystore on the store)`,
       );
     }
-    return await deps.keystore.openDek(record.wrappedDeks);
+    return await deps.keystore.openDek(record.wrappedDeks, ref);
   }
   // A row with no pointer holds no key because it holds no data yet, so it is not a cleartext segment.
   if (!row.pointerless && deps.requireEncryption === true) {
@@ -2066,34 +2058,6 @@ async function resolveDek(
     );
   }
   return undefined;
-}
-
-/**
- * `crypto`, noting in `index.refused` when the object's index fails its authentication under it: the AAD it is opened
- * with is the one `crypto` gives the index of this segment and generation. The reader authenticates the index after
- * every check of the footer and of the index's checksum, and before anything else it decrypts, so a refusal there says
- * the object was not sealed under this key for this generation, rather than that it is damaged.
- */
-function noticingIndex(crypto: CrbmCrypto, index: { refused: boolean }): CrbmCrypto {
-  const indexAad = crypto.aadFor('index');
-  return {
-    aadFor: crypto.aadFor,
-    aead: {
-      seal: (plaintext, aad) => crypto.aead.seal(plaintext, aad),
-      open: (sealed, aad) => {
-        try {
-          return crypto.aead.open(sealed, aad);
-        } catch (err) {
-          if (sameBytes(aad, indexAad)) index.refused = true;
-          throw err;
-        }
-      },
-    },
-  };
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 /**

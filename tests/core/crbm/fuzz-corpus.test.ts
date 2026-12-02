@@ -17,7 +17,7 @@ import {
 import { CloudRoaringError, IntegrityError, ValidationError } from '@/core/errors';
 import { RoaringBitmap } from '@/index';
 import type { BlobReader } from '@/core/blob';
-import type { CrbmCrypto } from '@/core/crypto';
+import type { SealContext } from '@/core/seal-context';
 
 /**
  * Deterministic replay of coverage-guided-fuzz crash reproducers. The jazzer campaign (`pnpm fuzz:*`,
@@ -67,7 +67,7 @@ function parseRawIndex(bytes: Uint8Array): void {
 }
 
 /** A key whose every open fails, as the extension-block target uses for its encrypted pass. */
-const failingCrypto: CrbmCrypto = {
+const failingCrypto: SealContext = {
   aead: {
     seal: () => {
       throw new IntegrityError('the fuzz target seals nothing');
@@ -75,6 +75,10 @@ const failingCrypto: CrbmCrypto = {
     open: () => {
       throw new IntegrityError('AEAD authentication failed');
     },
+    derive: () => {
+      throw new IntegrityError('the fuzz target derives nothing');
+    },
+    newWriteId: () => new Uint8Array(16),
   },
   aadFor: () => new Uint8Array(0),
 };

@@ -5,7 +5,6 @@ import { CrbmReader } from '@/core/crbm/reader';
 import { BufferSink, BufferReader } from '@/core/blob';
 import { crc32c } from '@/core/crbm/crc32c';
 import { FLAG_EXTENSION, FOOTER, FOOTER_BYTES, FOOTER_CRC_COVERAGE } from '@/core/crbm/format';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { ValidationError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
@@ -81,7 +80,8 @@ const KEY = Uint8Array.from({ length: 32 }, (_v, i) => i);
 const REF = { namespace: 'golden', segment: 'metadata' };
 const goldenCrypto = (aead: CrbmCrypto['aead']): CrbmCrypto => ({
   aead,
-  aadFor: (scope) => aadFor(REF, GENERATION, scope),
+  ref: REF,
+  generation: GENERATION,
 });
 
 describe('golden .crbm corpus, with the extension block', () => {

@@ -15,7 +15,6 @@ import {
   VERSION_MAJOR,
 } from '@/core/crbm/format';
 import { IntegrityError, UnsupportedError, ValidationError } from '@/core/errors';
-import { aadFor } from '@/core/crypto';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 import { zeroEntropy } from '../../helpers/entropy';
@@ -312,7 +311,8 @@ describe('reader hardening', () => {
 describe('what the writer writes always opens', () => {
   const crypto: CrbmCrypto = {
     aead: new NodeAead(randomBytes(32)),
-    aadFor: (scope) => aadFor({ segment: 'edge' }, 1, scope),
+    ref: { segment: 'edge' },
+    generation: 1,
   };
   const sealedBuild = async (chunks: Chunk[]): Promise<Uint8Array> => {
     const sink = new BufferSink();

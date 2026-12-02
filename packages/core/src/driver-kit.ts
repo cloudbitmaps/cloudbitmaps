@@ -117,7 +117,7 @@ export type {
 
 // The keystore port: what a store's `encryption.keystore` implements, the wrapped key a row stores, and the cipher a
 // keystore hands back for a segment's key.
-export type { Aead, AeadSealed, IKeystore, WrappedDek } from './core/crypto';
+export type { Aead, AeadSealed, IKeystore, KeyContext, WrappedDek } from './core/crypto';
 
 // The randomness `ObjectStoreRegistry` draws its tokens from, when a test injects it.
 export type { Entropy } from './core/determinism';
