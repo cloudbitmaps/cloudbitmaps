@@ -1,0 +1,2343 @@
+{
+  "entries": [
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 17
+    },
+    {
+      "key": "404.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "404.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 17
+    },
+    {
+      "key": "architecture.html | clip | phone | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\" | ",
+      "page": "architecture.html",
+      "kind": "clip",
+      "class": "phone",
+      "el": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
+      "px": 16
+    },
+    {
+      "key": "architecture.html | clip | wide | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\" | ",
+      "page": "architecture.html",
+      "kind": "clip",
+      "class": "wide",
+      "el": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
+      "px": 59
+    },
+    {
+      "key": "architecture.html | escape | phone | div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\" | div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
+      "px": 4.2
+    },
+    {
+      "key": "architecture.html | escape | phone | div.hw-p > div > span \"Contents page index · every chunk key, i\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div.hw-p > div > span \"Contents page index · every chunk key, i\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
+      "px": 5.2
+    },
+    {
+      "key": "architecture.html | escape | phone | div.hw-p > div > span \"Example: the note for list A List list A\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div.hw-p > div > span \"Example: the note for list A List list A\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
+      "px": 29.3
+    },
+    {
+      "key": "architecture.html | escape | phone | div.hw-p > div > span \"…\" | div.hw-frame.hw-p-frame > div.hw-p > div \"…\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div.hw-p > div > span \"…\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"…\"",
+      "px": 1.1
+    },
+    {
+      "key": "architecture.html | escape | phone | section#hw-design > div.hw-frame.hw-p-frame > div.hw-p \"The whole design, in plain words Your li\" | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "section#hw-design > div.hw-frame.hw-p-frame > div.hw-p \"The whole design, in plain words Your li\"",
+      "box": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
+      "px": 16
+    },
+    {
+      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\" | div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
+      "px": 4.2
+    },
+    {
+      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"Contents page index · every chunk key, i\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div.hw-p > div > span \"Contents page index · every chunk key, i\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
+      "px": 5.2
+    },
+    {
+      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"Example: the note for list A List list A\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div.hw-p > div > span \"Example: the note for list A List list A\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
+      "px": 29.3
+    },
+    {
+      "key": "architecture.html | escape | wide | section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\" | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
+      "page": "architecture.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\"",
+      "box": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
+      "px": 58.5
+    },
+    {
+      "key": "architecture.html | escape-frame | phone | div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\" | div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
+      "page": "architecture.html",
+      "kind": "escape-frame",
+      "class": "phone",
+      "el": "div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
+      "px": 2.2
+    },
+    {
+      "key": "architecture.html | escape-frame | tablet | div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\" | div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
+      "page": "architecture.html",
+      "kind": "escape-frame",
+      "class": "tablet",
+      "el": "div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\"",
+      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
+      "px": 2.2
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 21.7
+    },
+    {
+      "key": "architecture.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 21.7
+    },
+    {
+      "key": "architecture.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 21.7
+    },
+    {
+      "key": "architecture.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 21.7
+    },
+    {
+      "key": "architecture.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 21.7
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "architecture.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "architecture.html | wide-scroll | phone | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\" | ",
+      "page": "architecture.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
+      "px": 35
+    },
+    {
+      "key": "benchmarks.html | escape | phone | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "benchmarks.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > span \"$346\"",
+      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "benchmarks.html | escape | tablet | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "benchmarks.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > span \"$346\"",
+      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "benchmarks.html | escape | wide | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "benchmarks.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > span \"$346\"",
+      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "benchmarks.html | escape-frame | phone | div > div > span \"Use Redis here\" | div > div > div \"[frame, no text]\"",
+      "page": "benchmarks.html",
+      "kind": "escape-frame",
+      "class": "phone",
+      "el": "div > div > span \"Use Redis here\"",
+      "box": "div > div > div \"[frame, no text]\"",
+      "px": 41.1
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 21.7
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 21.7
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 21.7
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 21.7
+    },
+    {
+      "key": "benchmarks.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 21.7
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "benchmarks.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "benchmarks.html | wide-scroll | phone | section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\" | ",
+      "page": "benchmarks.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\"",
+      "px": 498
+    },
+    {
+      "key": "benchmarks.html | wide-scroll | phone | section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\" | ",
+      "page": "benchmarks.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\"",
+      "px": 338
+    },
+    {
+      "key": "benchmarks.html | wide-scroll | tablet | section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\" | ",
+      "page": "benchmarks.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\"",
+      "px": 218
+    },
+    {
+      "key": "benchmarks.html | wide-scroll | tablet | section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\" | ",
+      "page": "benchmarks.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\"",
+      "px": 58
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 21.7
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 21.7
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 21.7
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 21.7
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 21.7
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "flavors/roaring.html | wide-scroll | phone | section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\"",
+      "px": 418
+    },
+    {
+      "key": "flavors/roaring.html | wide-scroll | phone | section#r-redis > div \"In Redis Here Difference SETBIT key id 1\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#r-redis > div \"In Redis Here Difference SETBIT key id 1\"",
+      "px": 438
+    },
+    {
+      "key": "flavors/roaring.html | wide-scroll | tablet | section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\"",
+      "px": 138
+    },
+    {
+      "key": "flavors/roaring.html | wide-scroll | tablet | section#r-redis > div \"In Redis Here Difference SETBIT key id 1\" | ",
+      "page": "flavors/roaring.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#r-redis > div \"In Redis Here Difference SETBIT key id 1\"",
+      "px": 158
+    },
+    {
+      "key": "index.html | escape | phone | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "index.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > span \"$346\"",
+      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "index.html | escape | tablet | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "index.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > span \"$346\"",
+      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "index.html | escape | wide | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "page": "index.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > span \"$346\"",
+      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
+      "px": 46
+    },
+    {
+      "key": "index.html | escape-frame | phone | div > div > span \"Use Redis here\" | div > div > div \"[frame, no text]\"",
+      "page": "index.html",
+      "kind": "escape-frame",
+      "class": "phone",
+      "el": "div > div > span \"Use Redis here\"",
+      "box": "div > div > div \"[frame, no text]\"",
+      "px": 41.1
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 21.7
+    },
+    {
+      "key": "index.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 21.7
+    },
+    {
+      "key": "index.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 21.7
+    },
+    {
+      "key": "index.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 21.7
+    },
+    {
+      "key": "index.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 21.7
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "index.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "index.html | wide-scroll | phone | section > div > div \"Question Redis / ElastiCache HA A tiered\" | ",
+      "page": "index.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section > div > div \"Question Redis / ElastiCache HA A tiered\"",
+      "px": 498
+    },
+    {
+      "key": "index.html | wide-scroll | tablet | section > div > div \"Question Redis / ElastiCache HA A tiered\" | ",
+      "page": "index.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section > div > div \"Question Redis / ElastiCache HA A tiered\"",
+      "px": 218
+    },
+    {
+      "key": "usage.html | escape | phone | div > div > div \"What you should see true\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > div \"What you should see true\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | div > div > figure \"production.ts only the backend changes C\" | section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > figure \"production.ts only the backend changes C\"",
+      "box": "section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | div > div > figure \"quickstart.mjs no setup Copy import { Cl\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > figure \"quickstart.mjs no setup Copy import { Cl\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | div > div > figure \"terminal a codec and a storage Copy npm \" | section#k-start > div \"1 Install One package for the codec, one\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "div > div > figure \"terminal a codec and a storage Copy npm \"",
+      "box": "section#k-start > div \"1 Install One package for the codec, one\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\" | section#k-bill \"Before you compare it with what you run \"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\"",
+      "box": "section#k-bill \"Before you compare it with what you run \"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | section#k-combine > div > figure \"audience.ts the bytes never come to you \" | section#k-combine \"When you need the people on one list and\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "section#k-combine > div > figure \"audience.ts the bytes never come to you \"",
+      "box": "section#k-combine \"When you need the people on one list and\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \" | section#k-retention \"When eligibility resets each day, week o\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \"",
+      "box": "section#k-retention \"When eligibility resets each day, week o\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | phone | section#k-save > div > figure \"load.ts per object, not per id Copy cons\" | section#k-save \"When a query or a nightly job decides wh\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "phone",
+      "el": "section#k-save > div > figure \"load.ts per object, not per id Copy cons\"",
+      "box": "section#k-save \"When a query or a nightly job decides wh\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | div > div > div \"What you should see true\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > div \"What you should see true\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | div > div > figure \"production.ts only the backend changes C\" | section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > figure \"production.ts only the backend changes C\"",
+      "box": "section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | div > div > figure \"quickstart.mjs no setup Copy import { Cl\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > figure \"quickstart.mjs no setup Copy import { Cl\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | div > div > figure \"terminal a codec and a storage Copy npm \" | section#k-start > div \"1 Install One package for the codec, one\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "div > div > figure \"terminal a codec and a storage Copy npm \"",
+      "box": "section#k-start > div \"1 Install One package for the codec, one\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\" | section#k-bill \"Before you compare it with what you run \"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\"",
+      "box": "section#k-bill \"Before you compare it with what you run \"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | section#k-combine > div > figure \"audience.ts the bytes never come to you \" | section#k-combine \"When you need the people on one list and\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "section#k-combine > div > figure \"audience.ts the bytes never come to you \"",
+      "box": "section#k-combine \"When you need the people on one list and\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \" | section#k-retention \"When eligibility resets each day, week o\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \"",
+      "box": "section#k-retention \"When eligibility resets each day, week o\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | tablet | section#k-save > div > figure \"load.ts per object, not per id Copy cons\" | section#k-save \"When a query or a nightly job decides wh\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "tablet",
+      "el": "section#k-save > div > figure \"load.ts per object, not per id Copy cons\"",
+      "box": "section#k-save \"When a query or a nightly job decides wh\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | div > div > div \"What you should see true\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > div \"What you should see true\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | div > div > figure \"production.ts only the backend changes C\" | section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > figure \"production.ts only the backend changes C\"",
+      "box": "section#k-start > div \"3 Point the same code at your bucket Onl\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | div > div > figure \"quickstart.mjs no setup Copy import { Cl\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > figure \"quickstart.mjs no setup Copy import { Cl\"",
+      "box": "section#k-start > div \"2 Save a list, then ask it a question Th\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | div > div > figure \"terminal a codec and a storage Copy npm \" | section#k-start > div \"1 Install One package for the codec, one\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "div > div > figure \"terminal a codec and a storage Copy npm \"",
+      "box": "section#k-start > div \"1 Install One package for the codec, one\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\" | section#k-bill \"Before you compare it with what you run \"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "section#k-bill > div > figure \"estimate.ts pure: touches nothing Copy i\"",
+      "box": "section#k-bill \"Before you compare it with what you run \"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | section#k-combine > div > figure \"audience.ts the bytes never come to you \" | section#k-combine \"When you need the people on one list and\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "section#k-combine > div > figure \"audience.ts the bytes never come to you \"",
+      "box": "section#k-combine \"When you need the people on one list and\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \" | section#k-retention \"When eligibility resets each day, week o\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "section#k-retention > div > figure \"dedup.ts no per-user timers Copy // The \"",
+      "box": "section#k-retention \"When eligibility resets each day, week o\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | escape | wide | section#k-save > div > figure \"load.ts per object, not per id Copy cons\" | section#k-save \"When a query or a nightly job decides wh\"",
+      "page": "usage.html",
+      "kind": "escape",
+      "class": "wide",
+      "el": "section#k-save > div > figure \"load.ts per object, not per id Copy cons\"",
+      "box": "section#k-save \"When a query or a nightly job decides wh\"",
+      "px": 2.7
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"API\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"Drivers\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"Quickstart\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | div > div > a \"npm\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 21.7
+    },
+    {
+      "key": "usage.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 21.7
+    },
+    {
+      "key": "usage.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 21.7
+    },
+    {
+      "key": "usage.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 21.7
+    },
+    {
+      "key": "usage.html | tap-target | phone | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "phone",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 21.7
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"API\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"Drivers\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"Quickstart\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | div > div > a \"npm\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | tablet | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "tablet",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"API\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"API\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"Drivers\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Drivers\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"Quickstart\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Quickstart\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | div > div > a \"npm\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "div > div > a \"npm\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Benchmarks\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Docs\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Docs\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"GitHub\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"GitHub\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"How it works\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"How it works\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | tap-target | wide | header.site-header > nav.site-nav > a.nav-tab \"Roaring\" | ",
+      "page": "usage.html",
+      "kind": "tap-target",
+      "class": "wide",
+      "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
+      "px": 23.3
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests has(id) Is th\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-api > div > div \"Call What it does Requests has(id) Is th\"",
+      "px": 378
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests intersect(oth\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-api > div > div \"Call What it does Requests intersect(oth\"",
+      "px": 378
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests seg.stat() Th\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-api > div > div \"Call What it does Requests seg.stat() Th\"",
+      "px": 378
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests store.load(re\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-api > div > div \"Call What it does Requests store.load(re\"",
+      "px": 378
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests store.retireE\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-api > div > div \"Call What it does Requests store.retireE\"",
+      "px": 378
+    },
+    {
+      "key": "usage.html | wide-scroll | phone | section#k-drivers > div \"Where your lists live Package Cloud SDK \" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "phone",
+      "el": "section#k-drivers > div \"Where your lists live Package Cloud SDK \"",
+      "px": 338
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests has(id) Is th\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-api > div > div \"Call What it does Requests has(id) Is th\"",
+      "px": 98
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests intersect(oth\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-api > div > div \"Call What it does Requests intersect(oth\"",
+      "px": 98
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests seg.stat() Th\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-api > div > div \"Call What it does Requests seg.stat() Th\"",
+      "px": 98
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests store.load(re\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-api > div > div \"Call What it does Requests store.load(re\"",
+      "px": 98
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests store.retireE\" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-api > div > div \"Call What it does Requests store.retireE\"",
+      "px": 98
+    },
+    {
+      "key": "usage.html | wide-scroll | tablet | section#k-drivers > div \"Where your lists live Package Cloud SDK \" | ",
+      "page": "usage.html",
+      "kind": "wide-scroll",
+      "class": "tablet",
+      "el": "section#k-drivers > div \"Where your lists live Package Cloud SDK \"",
+      "px": 58
+    }
+  ]
+}
