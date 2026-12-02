@@ -14,6 +14,7 @@ README included: it is reachable on the site, though nothing links to it.
 - [The pages](#the-pages)
 - [The stylesheet and the two scripts](#the-stylesheet-and-the-two-scripts)
 - [The desktop scale](#the-desktop-scale)
+- [The type and spacing scale](#the-type-and-spacing-scale)
 - [Fonts](#fonts)
 - [The header](#the-header)
 - [The film](#the-film)
@@ -75,11 +76,49 @@ never makes the type larger. Phones and tablets, touch screens in landscape incl
 keep their size. `--zoom-applied` is the scale in effect: `--site-zoom` on desktop, 1 elsewhere. Change the one knob,
 `--site-zoom`, to rescale the desktop site.
 
-A size meant to render at N px on every device is written `calc(N / var(--zoom-applied))`, and never divided by
-`--site-zoom`, which is 0.75 even on a phone. That covers every size computed from the viewport (`vw`, `vh`, a `clamp()`
-using them), so it follows the window rather than the zoom, and every text size under about 12.67 px, which would render
-below the 9.5 px floor at 0.75. `tests/docs/site-zoom.test.ts` holds the pattern: exactly one `zoom:` declaration, inside
-the media block, and `--site-zoom` nowhere but its token and that rule.
+Sizes are not written per element: they are the tokens in the next section. A token that must hold its touch size on a
+mouse divides by `--zoom-applied`, never by `--site-zoom`, which is 0.75 even on a phone: `--t-ui`, `--t-code` and
+`--t-cap` are `max(<touch size>, <rendered floor> / var(--zoom-applied))`, so they stay 14, 14 and 13 px on a touch
+screen and render 11.25, 11.25 and 11 px on a mouse, never smaller. Every length computed from the viewport (`vw`, a
+`clamp()` using it) goes through `--vw`, one window `vw` whatever the zoom, so it follows the window rather than the
+zoom. `tests/docs/site-zoom.test.ts` holds the pattern: exactly one `zoom:` declaration, inside the media block, and
+`--site-zoom` nowhere but its token and that rule.
+
+## The type and spacing scale
+
+The `:root` block of `cloudbitmaps.css` defines the scale, and a page uses a token by name
+(`font-size: var(--t-card)`), never a literal size. Rendered sizes, measured in Chrome at the widths shown (touch is
+page zoom 1, a mouse is 0.75; on a mouse the window width does not change the sizes, because every clamp reads the
+layout width):
+
+| token | role | touch 390 | touch 768 | touch 1366 | mouse, any width |
+|---|---|---|---|---|---|
+| `--t-display` | the home page's headline | 42 | 56 | 82 | 61.5 |
+| `--t-h1` | every other page headline | 36.6 | 44.9 | 58.1 | 45 |
+| `--t-h2` | section headings | 29.4 | 36.6 | 44 | 33 |
+| `--t-h3` | sub-headings | 20 | 22.5 | 24 | 18 |
+| `--t-stat` | figures set large | 26 | 29.2 | 34 | 25.5 |
+| `--t-card` | card and step titles | 18 | 18 | 18 | 13.5 |
+| `--t-lead` | the paragraph under a heading | 17.1 | 18.6 | 19 | 14.25 |
+| `--t-body` | running text | 17 | 17 | 17 | 12.75 |
+| `--t-small` | card text, table cells, notes | 15 | 15 | 15 | 11.25 |
+| `--t-ui` | navigation, buttons, chips, tabs | 14 | 14 | 14 | 11.25 |
+| `--t-code` | code blocks and inline code | 14 | 14 | 14 | 11.25 |
+| `--t-cap` | captions, table heads, labels, tags | 13 | 13 | 13 | 11 |
+
+On a mouse no text outside a drawing renders under 11 px, and body text renders 12.75 px. Headings take their line
+height from the stylesheet (`--lh-tight` for `h1` and `h2`, `--lh-head` for `h3` and `h4`), never from a page, and the
+body sets the face, `--t-body` and `--lh-text`, so a page with no wrapper (the 404) still gets the site's type.
+
+Space follows the same pattern. `--gutter` is the side padding of every section, the header and the footer: 20 px on a
+phone, 28 px from a 1000 px window, and the frame of the How it works drawing follows it. `--sp-band`, `--sp-band-md`
+and `--sp-band-sm` are the vertical bands of a section (up to 96, 72 and 56 px on a wide screen, down to 56, 48 and
+40 px on a phone). Joins between a heading and its content (48 px and under) are written as literals.
+
+A drawing whose boxes are placed by hand and whose type is relative to them is the one exception: its root carries
+`data-drawing` (the two drawings on How it works) and its literal sizes stay. `tests/docs/site-type-scale.test.ts`
+names the allowed roots and fails on a literal size, band or gutter anywhere else, on a stray `data-drawing`, and on a
+token a page uses that the stylesheet does not define.
 
 ## Fonts
 
@@ -93,8 +132,7 @@ One header, with the same five tabs in the same order on every page: How it work
 (the last opens in a new tab), then the theme button. The markup is `<nav class="site-nav">` holding `<a
 class="nav-tab">` links, and the page you are on carries `aria-current="page"` (drawn as a 2 px accent underline).
 `cloudbitmaps.css` defines `.site-nav` and `.nav-tab`; under 640 px the nav drops to its own row and spreads its tabs
-across the width. Nav text is 15 px (14 px on a phone), so at the desktop scale of 0.75 it renders at 11.25 px and
-10.5 px, above the 9.5 px floor. A new page adds its tab to all five pages and marks its own as current.
+across the width. Nav text is `--t-small` (`--t-ui` under 640 px), which renders 11.25 px on a mouse. A new page adds its tab to all five pages and marks its own as current.
 
 ## The film
 
@@ -209,6 +247,7 @@ against the files that produced them, and the pages against each other — with 
 | `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper) still matches the benchmark it replays: the stepper's figures, data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
 | `pnpm bench:check` | The crossover chart on `benchmarks.html` (between its BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
 | `pnpm bench:scale:check` | The at-scale table in `docs/benchmarks.md` is what `bench/scale-results.json` renders, and the memory table and heap band of `benchmarks.html` (`#b-memory`) state its figures. |
+| `tests/docs/site-type-scale.test.ts` | Every size on a page is a token from the stylesheet's scale, and every band and gutter is a spacing token, outside the two named drawings; a literal, a stray `data-drawing` or an undefined token fails. |
 | `tests/docs/version-claims.test.ts` | The version the site states is the version that ships. |
 | `tests/docs/links.test.ts` | Relative links across the site and the docs resolve — and a link into a markdown file, its heading anchor too. |
 

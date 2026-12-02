@@ -193,20 +193,26 @@
             gap: 14px;
           "
         >
-          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-ui); color: var(--muted)"
+          <span
+            style="
+              font-family: 'Geist Mono', monospace;
+              font-size: var(--t-ui);
+              color: var(--muted);
+            "
             >Docs · Roaring · the codec that ships · v0.27.0</span
           >
           <h1
-            style="margin: 0;
-              font-size: var(--t-h1);letter-spacing: -0.04em;
+            style="
+              margin: 0;
+              font-size: var(--t-h1);
+              letter-spacing: -0.04em;
               font-weight: 800;
-              max-width: 20ch"
+              max-width: 20ch;
+            "
           >
             Coming from Redis bitmaps? You already know the calls.
           </h1>
-          <p
-            style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-lead)"
-          >
+          <p style="margin: 0; color: var(--text); max-width: 46em; font-size: var(--t-lead)">
             Roaring keeps the bitmap you know, but stores each chunk of ids whichever of three ways
             is smallest. Here is the map, call by call, then what is different underneath.
           </p>
@@ -252,10 +258,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               Coming from Redis bitmaps?
             </h2>
             <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
@@ -269,7 +272,12 @@
               aria-label="Redis bitmap calls and their equivalents"
             >
               <table
-                style="width: 100%; min-width: 700px; border-collapse: collapse; font-size: var(--t-small)"
+                style="
+                  width: 100%;
+                  min-width: 700px;
+                  border-collapse: collapse;
+                  font-size: var(--t-small);
+                "
               >
                 <thead>
                   <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
@@ -560,10 +568,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               Why not one big bitset?
             </h2>
             <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
@@ -583,7 +588,8 @@
                   border: 1px solid var(--rule);
                 "
               >
-                <strong style="font-size: var(--t-card)">One flat bitset over every possible id</strong
+                <strong style="font-size: var(--t-card)"
+                  >One flat bitset over every possible id</strong
                 ><span style="font-size: var(--t-small); color: var(--text)"
                   >4,294,967,296 possible ids, one bit each, is 512 MiB, allocated up front and paid
                   in full even for a list of five ids.</span
@@ -613,7 +619,7 @@
               style="
                 margin: 0;
                 color: var(--text);
-                
+
                 max-width: 46em;
                 font-size: var(--t-body);
               "
@@ -633,10 +639,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               Three shapes, picked per chunk
             </h2>
             <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
@@ -703,7 +706,11 @@
                 ><span style="color: var(--text); font-size: var(--t-small)"
                   >Few ids in the chunk: 2 bytes per id.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
                   >array</span
                 >
               </div>
@@ -1120,7 +1127,11 @@
                 ><span style="color: var(--text); font-size: var(--t-small)"
                   >A busy chunk: one bit per possible id, 8 KiB always.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
                   >bitset</span
                 >
               </div>
@@ -1157,7 +1168,11 @@
                 ><span style="color: var(--text); font-size: var(--t-small)"
                   >Long unbroken stretches: 4 bytes per run.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
                   >run</span
                 >
               </div>
@@ -1173,10 +1188,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               How a chunk picks its shape
             </h2>
             <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
@@ -1216,7 +1228,11 @@
                   "
                 >
                   <span
-                    style="font-family: 'Geist Mono', monospace; font-size: var(--t-card); font-weight: 600"
+                    style="
+                      font-family: 'Geist Mono', monospace;
+                      font-size: var(--t-card);
+                      font-weight: 600;
+                    "
                     >1_234_567_890</span
                   ><span
                     >key <code style="font-family: 'Geist Mono', monospace">0x4996</code> · rest
@@ -1379,7 +1395,7 @@
               style="
                 margin: 0;
                 color: var(--text);
-                
+
                 max-width: 46em;
                 font-size: var(--t-small);
                 color: var(--muted);
@@ -1400,10 +1416,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               How small does it get?
             </h2>
             <div
@@ -1459,7 +1472,9 @@
                   "
                   >63×</span
                 ><strong style="font-size: var(--t-small)">smaller</strong
-                ><span style="font-size: var(--t-small); color: var(--text)">a shape of 2,000 runs</span>
+                ><span style="font-size: var(--t-small); color: var(--text)"
+                  >a shape of 2,000 runs</span
+                >
               </div>
               <div
                 style="
@@ -1510,7 +1525,7 @@
               style="
                 margin: 0;
                 color: var(--text);
-                
+
                 max-width: 46em;
                 font-size: var(--t-small);
                 color: var(--muted);
@@ -1532,10 +1547,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               Where it stops paying
             </h2>
             <div
@@ -1618,10 +1630,7 @@
               border-top: 1px solid var(--rule);
             "
           >
-            <h2
-              style="margin: 0;
-                font-size: var(--t-h2);letter-spacing: -0.03em"
-            >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
               Other flavors
             </h2>
             <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
@@ -1635,7 +1644,12 @@
               aria-label="Flavors"
             >
               <table
-                style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: var(--t-small)"
+                style="
+                  width: 100%;
+                  min-width: 680px;
+                  border-collapse: collapse;
+                  font-size: var(--t-small);
+                "
               >
                 <thead>
                   <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
@@ -1731,7 +1745,7 @@
               style="
                 margin: 0;
                 color: var(--text);
-                
+
                 max-width: 46em;
                 font-size: var(--t-body);
               "
@@ -1742,7 +1756,9 @@
             </p>
           </section>
         </div>
-        <section style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) var(--sp-band)">
+        <section
+          style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) var(--sp-band)"
+        >
           <div
             style="
               border: 1px solid var(--rule2);
@@ -1755,10 +1771,7 @@
             "
           >
             <div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 12px">
-              <h2
-                style="margin: 0;
-                  font-size: var(--t-h2);letter-spacing: -0.03em"
-              >
+              <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
                 Six lines, no configuration.
               </h2>
               <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">
@@ -1904,7 +1917,9 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               font-size: var(--t-small);
             "
           >
-            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Learn</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)"
+              >Learn</span
+            >
             <a href="../architecture.html" style="color: var(--text)">How it works</a
             ><a href="../benchmarks.html" style="color: var(--text)">Benchmarks</a>
           </div>
@@ -1934,7 +1949,9 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               font-size: var(--t-small);
             "
           >
-            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Project</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)"
+              >Project</span
+            >
             <a
               href="https://github.com/cloudbitmaps/cloudbitmaps"
               target="_blank"
