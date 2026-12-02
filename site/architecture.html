@@ -41,7 +41,7 @@
 
 <div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: var(--t-body); line-height: 1.55">
 
-  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px 28px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px var(--gutter); display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
     <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: var(--t-card); text-decoration: none">
       <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>
       CloudBitmaps
@@ -51,7 +51,7 @@
   </header>
 <main id="main">
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 56px 28px 24px; display: flex; flex-direction: column; gap: 14px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-sm) var(--gutter) 24px; display: flex; flex-direction: column; gap: 14px">
     <span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">How it works</span>
     <h1 style="margin: 0; font-size: var(--t-h1);letter-spacing: -0.04em; font-weight: 800; max-width: 18ch">Your code, your bucket, and nothing in between.</h1>
     <p style="margin: 0; max-width: 640px; color: var(--text); font-size: var(--t-lead)">Watch it in a minute, read the whole design in plain words, then follow one real query on S3, request by request.</p>
@@ -62,7 +62,7 @@
     </nav>
   </section>
 
-  <section id="hw-video" style="max-width: 1200px; margin: 0 auto; padding: 24px 28px 40px; display: flex; flex-direction: column; gap: 18px">
+  <section id="hw-video" style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) 40px; display: flex; flex-direction: column; gap: 18px">
     <div style="position: relative; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; border: 1px solid var(--rule2); box-shadow: 0 30px 60px -30px rgba(0,0,0,.6); background: #06080c"><video id="how-video" data-autoplay muted loop controls playsinline preload="metadata" poster="assets/video/how-it-works-poster.jpg" style="width: 100%; height: 100%; display: block" aria-label="How CloudBitmaps works, about a minute"><source src="assets/video/how-it-works.mp4" type="video/mp4"><track kind="chapters" src="assets/video/how-it-works.chapters.vtt" srclang="en" label="Chapters" default><track kind="descriptions" src="assets/video/how-it-works.descriptions.vtt" srclang="en" label="Scene descriptions"></video></div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px">
       <button type="button" data-play-toggle="how-video" hidden style="min-height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); padding: 0 16px; font-size: var(--t-ui); font-weight: 700; display: flex; align-items: center; gap: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path data-play-path d="M9 6v12M15 6v12"></path></svg><span data-play-label>Pause</span></button>
@@ -219,7 +219,7 @@
   </section>
 
   <section id="hw-example" style="border-top: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 72px 28px 96px; display: flex; flex-direction: column; gap: 28px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-md) var(--gutter) var(--sp-band); display: flex; flex-direction: column; gap: 28px">
     <div style="display: flex; flex-direction: column; gap: 12px; max-width: 760px">
       <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">A real query, request by request.</h2>
       <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">The same question as the video, on S3. It plays by itself; tap a step to stop on it.</p>
@@ -443,7 +443,7 @@
   </section>
 
   <section id="hw-deeper" style="background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-direction: column; gap: 32px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
       <div style="display: flex; flex-direction: column; gap: 12px">
         <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Good to know before you build on it.</h2>
         <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">Three questions people ask next, answered plainly.</p>
@@ -474,7 +474,7 @@
     </div>
   </section>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 88px 28px 96px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter) var(--sp-band)">
     <div style="border: 1px solid var(--rule2); border-radius: 26px; padding: clamp(28px, calc(4vw / var(--zoom-applied)), 48px); display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: center; justify-content: space-between">
       <div style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px">
         <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.03em">Try it on your laptop.</h2>
@@ -491,7 +491,7 @@
 <p class="sr-only" role="status" data-announce></p>
 </main>
   <footer style="border-top: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 48px 28px 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 48px var(--gutter) 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
       <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: var(--t-ui)">
         <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: var(--t-body)"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
         <span>Big bitmaps on object storage. Open source, Apache-2.0, pre-1.0, single maintainer.</span>

@@ -42,7 +42,7 @@
 
 <div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: var(--t-body); line-height: 1.55">
 
-  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px 28px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px var(--gutter); display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
     <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: var(--t-card); text-decoration: none">
       <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>
       CloudBitmaps
@@ -52,7 +52,7 @@
   </header>
 <main id="main">
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 64px 28px 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-sm) var(--gutter) 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px">
     <h1 style="margin: 0; font-size: var(--t-display);letter-spacing: -0.045em; font-weight: 800; max-width: 14ch">Big bitmaps on object storage.</h1>
     <p style="margin: 0; font-size: var(--t-lead); line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; color: var(--accent); max-width: 30ch">No server, and every query skips what cannot match.</p>
     <p style="margin: 0; max-width: 600px; color: var(--text)">Keep huge id-sets as files in your own bucket and query them straight from your code. The video shows how, in about a minute.</p>
@@ -62,7 +62,7 @@
     </div>
   </section>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 24px 28px 40px; display: flex; flex-direction: column; gap: 18px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) 40px; display: flex; flex-direction: column; gap: 18px">
     <a href="architecture.html" aria-label="How CloudBitmaps works, a video of about a minute. Opens the How it works page." style="position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; border: 1px solid var(--rule2); box-shadow: 0 30px 60px -30px rgba(0,0,0,.6); container-type: inline-size; text-decoration: none">
       <video id="home-video" data-autoplay muted loop playsinline preload="metadata" poster="assets/video/how-it-works-poster.jpg" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block" aria-hidden="true"><source src="assets/video/how-it-works.mp4" type="video/mp4"></video>
       <span style="position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(243,246,250,.12)"><span class="h3-prog" data-video-progress style="display: block; width: 0; height: 100%; background: #19c5f4"></span></span>
@@ -101,7 +101,7 @@
     </ol>
   </section>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 0 28px 80px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter) var(--sp-band-md)">
     <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; font-size: var(--t-small); color: var(--muted)">
       <span>Runs in your Node process, on</span>
       <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Amazon S3</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Google Cloud Storage</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Azure Blob</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">MinIO</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">local disk</span>
@@ -110,7 +110,7 @@
 
 
   <section style="border-top: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-direction: column; gap: 32px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
       <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em; max-width: 22ch">Three ways to keep a big set. Only one has nothing to run.</h2>
       <div style="overflow-x: auto; border: 1px solid var(--rule2); border-radius: 18px" tabindex="0" role="region" aria-label="Three ways to keep a big set, compared">
         <table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--t-small)">
@@ -161,7 +161,7 @@
   </section>
 
   <section style="background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-direction: column; gap: 32px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
       <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">And there is nothing to run.</h2>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px">
         <div style="background: var(--bg); border: 1px solid var(--rule); border-radius: 18px; padding: 26px; display: flex; flex-direction: column; gap: 12px">
@@ -201,7 +201,7 @@
     </div>
   </section>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-direction: column; gap: 28px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 28px">
     <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">What teams keep in it.</h2>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px">
       
@@ -239,7 +239,7 @@
   </section>
 
   <section style="border-top: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-wrap: wrap; gap: 48px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-wrap: wrap; gap: 48px">
       <h2 style="flex: 1 1 280px; margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Before you install.</h2>
       <div style="flex: 2 1 520px; display: flex; flex-direction: column; gap: 22px">
         
@@ -267,7 +267,7 @@
     </div>
   </section>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 0 28px 96px">
+  <section style="max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter) var(--sp-band)">
     <div style="background: var(--cta); color: var(--ctaInk); border-radius: 26px; padding: clamp(28px, calc(4vw / var(--zoom-applied)), 52px); display: flex; flex-wrap: wrap; gap: 36px; align-items: center">
       <div style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 14px">
         <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.03em">Replay it on your laptop.</h2>
@@ -285,7 +285,7 @@ await store.segment('vips').has(1_234_567_890); <span style="color: #8b95a4">// 
 
 </main>
   <footer style="border-top: 1px solid var(--rule)">
-    <div style="max-width: 1200px; margin: 0 auto; padding: 48px 28px 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 48px var(--gutter) 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
       <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: var(--t-ui)">
         <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: var(--t-body)"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
         <span>Big bitmaps on object storage. Open source, Apache-2.0, pre-1.0, single maintainer.</span>
