@@ -82,7 +82,7 @@ yet, is still searched and deleted.
 `InProcessKeystore` takes `keys`, `activeKeyId`, `recoveryKeyId` and `storeId`, and refuses anything else with `ValidationError`
 naming it, so a misspelt `recoveryKeyID` fails where the keystore is built rather than leaving every segment with one
 wrapping. It also refuses no options, a `keys` that is not an object, and an `activeKeyId`, `recoveryKeyId` or `storeId` that is
-not a string.
+not a string, and a `storeId` that is not well-formed text of at most 65,535 bytes of UTF-8.
 
 **The store id.** Each wrapped data key is sealed under the key-encryption key with associated data that names the key's id,
 the store id, the segment's namespace and the segment's name. A wrapping therefore opens only for the segment it was

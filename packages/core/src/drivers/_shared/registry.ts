@@ -599,7 +599,7 @@ export interface RegistryEnvelope {
 /**
  * The current registry-row schema, the highest in {@link ROW_SCHEMAS}: the shape every row is read into. Every persistent
  * registry driver, each persisting the `{ deleted, record }` envelope, stamps its rows with the lowest schema in the table
- * that can carry them (this one, while the table has one entry), so a reader can fail closed on a layout it does not read
+ * that can carry them (5 for a row without `sealVersion`, 6 for one with it), so a reader can fail closed on a layout it does not read
  * instead of misparsing it. A stamp above the table → `UnsupportedError`; an **absent** or malformed stamp →
  * `IntegrityError`, since every row this build writes has one.
  *
@@ -607,6 +607,8 @@ export interface RegistryEnvelope {
  * checksum, in the order they were made current), and a summary that records `tailBytes`. A row stamped lower carries no
  * ledger and, below 4, no `pointerId` either, so nothing could say which generations the row published or which write set
  * what it resolves to; this build does not read one.
+ * Schema 6 is schema 5 with `sealVersion`; a row without it is written as 5, so a cleartext row stays readable by a build
+ * that reads 5 only.
  */
 export const REGISTRY_SCHEMA_VERSION = 6;
 
@@ -635,7 +637,8 @@ export type RowSchemas = Readonly<Record<number, RowSchema>>;
 /**
  * The row reader table: every schema this build reads. A row stamped with a schema in the table is read, whatever its
  * age; one above the highest entry is refused as newer ({@link UnsupportedError}); one not in the table below it is
- * refused with the steps to export and reload. Schema 5 is the current shape, so its reader changes nothing.
+ * refused with the steps to export and reload. Schemas 5 and 6 differ only in
+ * `sealVersion`, which 5 does not declare, so neither reader changes a record.
  */
 export const ROW_SCHEMAS: RowSchemas = {
   5: {
@@ -685,8 +688,8 @@ export function assertRegistrySchemaVersion(
 }
 
 /**
- * Serialize a registry envelope for persistence, stamping the lowest schema in the table that can carry the record (the
- * current one while the table has one entry).
+ * Serialize a registry envelope for persistence, stamping the lowest schema in the table that can carry the record (5 for a row
+ * without `sealVersion`, 6 for one with it).
  */
 export function serializeRegistryEnvelope(
   env: RegistryEnvelope,

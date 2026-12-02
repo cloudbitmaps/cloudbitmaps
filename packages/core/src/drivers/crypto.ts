@@ -10,6 +10,7 @@
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import type { Aead, AeadSealed, IKeystore, KeyContext, WrappedDek } from '../core/crypto';
+import { isWellFormedString } from '../core/validate';
 import { refuseUnknownOptions } from './_shared/options';
 import {
   IntegrityError,
@@ -207,7 +208,8 @@ export class InProcessKeystore implements IKeystore {
   /**
    * Builds a keystore from `options`; throws `ValidationError` for no options object, an option it does not take
    * (a misspelt `recoveryKeyId` would otherwise leave no recovery wrapping), a `keys` that is not an object, an
-   * `activeKeyId`, `recoveryKeyId` or `storeId` that is not a string, no keys, a key given as text rather than a
+   * `activeKeyId`, `recoveryKeyId` or `storeId` that is not a string, a `storeId` that is not well-formed text of at
+   * most 65,535 bytes of UTF-8, no keys, a key given as text rather than a
    * `Uint8Array`, a key that is not 32 bytes, or an `activeKeyId` or `recoveryKeyId` that is not in `keys`. A
    * `recoveryKeyId` equal to `activeKeyId` means no recovery key.
    */
@@ -243,6 +245,14 @@ export class InProcessKeystore implements IKeystore {
     if (options.storeId !== undefined && typeof options.storeId !== 'string') {
       throw new ValidationError(
         'InProcessKeystore: `storeId` must be a string naming the store, or absent for none',
+      );
+    }
+    if (
+      options.storeId !== undefined &&
+      (!isWellFormedString(options.storeId) || UTF8.encode(options.storeId).length > 0xffff)
+    ) {
+      throw new ValidationError(
+        'InProcessKeystore: `storeId` must be well-formed text of at most 65,535 bytes of UTF-8',
       );
     }
     const entries = Object.entries(keys);

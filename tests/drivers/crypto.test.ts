@@ -285,6 +285,16 @@ describe('InProcessKeystore refuses what it does not take', () => {
     ['a numeric storeId', { keys, activeKeyId: 'a', storeId: 1 }, /`storeId` must be a string/],
     ['a null storeId', { keys, activeKeyId: 'a', storeId: null }, /`storeId` must be a string/],
     [
+      'a storeId with an unpaired surrogate',
+      { keys, activeKeyId: 'a', storeId: 'store' + String.fromCharCode(0xd800) },
+      /`storeId` must be well-formed/,
+    ],
+    [
+      'a storeId over 65,535 bytes',
+      { keys, activeKeyId: 'a', storeId: 'x'.repeat(65_536) },
+      /`storeId` must be well-formed/,
+    ],
+    [
       'a null recoveryKeyId',
       { keys, activeKeyId: 'a', recoveryKeyId: null },
       /`recoveryKeyId` must be a string/,

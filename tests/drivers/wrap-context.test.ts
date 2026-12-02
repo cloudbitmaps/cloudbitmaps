@@ -15,6 +15,28 @@ const mk = (storeId?: string, keys: Record<string, Uint8Array> = { k: KEK }): In
   new InProcessKeystore({ keys, activeKeyId: 'k', ...(storeId === undefined ? {} : { storeId }) });
 const A: KeyContext = { namespace: 'ns', segment: 'a' };
 
+/** A data key wrapped under `KEK` as the documented layout says, by hand, for the key id `k`. */
+function wrapByHand(dek: Uint8Array, storeId: string, ctx: KeyContext): string {
+  const text = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(b.length);
+    return Buffer.concat([len, b]);
+  };
+  const aad = Buffer.concat([
+    Buffer.from('cb-wrap\x02', 'latin1'),
+    text('k'),
+    text(storeId),
+    text(ctx.namespace ?? ''),
+    text(ctx.segment),
+  ]);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', KEK, nonce);
+  cipher.setAAD(aad);
+  const ciphertext = Buffer.concat([cipher.update(dek), cipher.final()]);
+  return Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64');
+}
+
 describe('a wrapped key opens only for the segment it was wrapped for', () => {
   it('opens under the context it was made for', async () => {
     const ks = mk();
@@ -61,24 +83,7 @@ describe('a wrapped key opens only for the segment it was wrapped for', () => {
 
   it('wraps under the documented bytes', async () => {
     const dek = randomBytes(32);
-    const text = (s: string): Buffer => {
-      const b = Buffer.from(s, 'utf8');
-      const len = Buffer.alloc(2);
-      len.writeUInt16LE(b.length);
-      return Buffer.concat([len, b]);
-    };
-    const aad = Buffer.concat([
-      Buffer.from('cb-wrap\x02', 'latin1'),
-      text('k'),
-      text('store-1'),
-      text('ns'),
-      text('a'),
-    ]);
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', KEK, nonce);
-    cipher.setAAD(aad);
-    const ciphertext = Buffer.concat([cipher.update(dek), cipher.final()]);
-    const blob = Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64');
+    const blob = wrapByHand(dek, 'store-1', A);
     const aead = await mk('store-1').openDek([{ keyId: 'k', wrapped: blob }], A);
     const sealed = aead.seal(Uint8Array.of(1), Uint8Array.of(2));
     expect(sealed.ciphertext.length).toBe(1);
@@ -98,12 +103,29 @@ describe('the store id', () => {
     await expect(mk().openDek(wrapped, A)).rejects.toBeInstanceOf(IntegrityError);
   });
 
-  it('is in the wrapping only: the data key it opens works for sealed bytes of another store id', async () => {
-    const one = mk('one');
-    const { wrapped, aead } = await one.createDek(A);
-    const sealed = aead.seal(Uint8Array.of(7, 8), Uint8Array.of(1));
-    const reopened = await one.openDek(wrapped, A);
-    expect(Array.from(reopened.open(sealed, Uint8Array.of(1)))).toEqual([7, 8]);
+  it('is in the wrapping only: one data key wrapped under two store ids seals and opens the same bytes', async () => {
+    const dek = randomBytes(32);
+    const first = await mk('one').openDek([{ keyId: 'k', wrapped: wrapByHand(dek, 'one', A) }], A);
+    const second = await mk('two').openDek([{ keyId: 'k', wrapped: wrapByHand(dek, 'two', A) }], A);
+    const sealed = first.seal(Uint8Array.of(7, 8), Uint8Array.of(1));
+    expect(Array.from(second.open(sealed, Uint8Array.of(1)))).toEqual([7, 8]);
+  });
+
+  it('binds the recovery wrapping too: with the active key gone, it opens only for its own segment and store id', async () => {
+    const REC = randomBytes(32);
+    const { wrapped } = await new InProcessKeystore({
+      keys: { k: KEK, r: REC },
+      activeKeyId: 'k',
+      recoveryKeyId: 'r',
+      storeId: 's1',
+    }).createDek(A);
+    const only = (storeId: string): InProcessKeystore =>
+      new InProcessKeystore({ keys: { r: REC }, activeKeyId: 'r', storeId });
+    await expect(only('s1').openDek(wrapped, A)).resolves.toBeDefined();
+    await expect(
+      only('s1').openDek(wrapped, { namespace: 'ns', segment: 'b' }),
+    ).rejects.toBeInstanceOf(IntegrityError);
+    await expect(only('s2').openDek(wrapped, A)).rejects.toBeInstanceOf(IntegrityError);
   });
 });
 
