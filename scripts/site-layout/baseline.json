@@ -193,23 +193,6 @@
       "px": 17
     },
     {
-      "key": "architecture.html | clip | wide | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\" | ",
-      "page": "architecture.html",
-      "kind": "clip",
-      "class": "wide",
-      "el": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
-      "px": 59
-    },
-    {
-      "key": "architecture.html | escape | wide | section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\" | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "wide",
-      "el": "section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\"",
-      "box": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
-      "px": 58.5
-    },
-    {
       "key": "architecture.html | tap-target | phone | div > div > a \"API\" | ",
       "page": "architecture.html",
       "kind": "tap-target",

@@ -66,7 +66,7 @@ README included: it is reachable on the site, though nothing links to it.
 | `[data-announce]` | One polite status line on the usage and How it works pages: copy results, the package manager and each stepper step a reader chooses. |
 | `[data-pm]`, `[data-pm-cmd]` | The npm / pnpm / yarn tabs over an install command. |
 | `[data-copy]` | The copy buttons on code blocks; the label reads "Copied" for a moment. |
-| `[data-fit-width]` | Scales the design drawing to its frame between 1200 and 1440 px. |
+| `[data-fit-width]` | Scales the desktop drawing on How it works to its frame, which is the page's text column (up to 1200 px), centred; the drawing's own box is 1312 px wide with no empty margin, so its left and right edges are the text column's. |
 
 ## The desktop scale
 
