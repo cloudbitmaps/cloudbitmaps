@@ -54,7 +54,7 @@ which is 2,628,000 seconds. The cluster is the three nodes of `ONE_REDIS_HA_CLUS
 [`bench/results.json`](../bench/results.json), shown as $0.03: $0.0276 ÷ $346 is 0.008%. The read crossover divides the
 cluster by the metered cost of a second of reads: $346 ÷ ($0.40 per million GETs × 2,628,000 seconds a month) is
 329.15 cache-miss GETs a second. For a cold intersect of two segments that make 6 GETs ($2.40 per million
-intersects) the same division gives 54.9 /s, cold intersects a second.
+intersects) the same division gives 54.9 /s, cold intersects a second. An `andNot` of eleven operands makes 33 GETs, $13.20 per million at the same GET price (the calibration run below measures its requests).
 
 "Redis" is the legible example of the axis, not the opponent: the axis is **reserved capacity vs metered
 requests**, and any always-on node crosses any per-request meter somewhere.
@@ -130,7 +130,7 @@ chunks lie in the object, not how many there are.
   bytes a second; a multipart load of a 12.6 MB segment at 10.92 million ids a second, 10,958,768 bytes a second.
   Every load was a segment's first, and made 2 PUT + 3 GET single-part and, for a multipart load, 5 PUT-class + 3 GET.
 - **`andNot`** of a 1,999-chunk segment against ten excludes took 230.61 ms at the median and made 33 GETs: for each
-  of the eleven operands, a pointer read, a tail read and one range read. At $0.40 per million GETs those 33 requests are $13.20 per million `andNot`s (**derived**: 33 × $0.40).
+  of the eleven operands, a pointer read, a tail read and one range read.
 - **`andNotCount`, measured on S3 for the first time.** The same call as the `andNot`, returning the size of the result and not the ids, over the same operands: 3 calls, each returned 475,000, the `andNot`'s size, and each made the same 33 GETs. Its median was 124.62 ms (p95 155.73 ms), against the stream's 230.61 ms: 3 calls against 10, the stream drained by the harness one id at a time and the count not, so this sets the count method against stream-and-count, the recipe it replaces, on the same operands in the same run, and does not say how much of the gap is the bytes. It read 3,455,937 bytes a call (567,600 of chunks, 2,883,584 of tails, 4,753 of pointers), against the stream's 4,436,321: the same tails and pointers, and only the shared chunks. The measured bytes are 4,753 above the in-memory count of the same call: the pointer reads that count leaves out (**derived**). The run's [report](../bench/calibration/2026-11-03-56b81.md#the-count-stage) sets the two side by side.
 - **A steady `store.load()` at `keep: 12` is measured**, on the same run. One segment was loaded in 18 loads, and each
   load made the requests of its kind (the table below). A segment's first load made 2 PUT + 3 GET. A reload made
