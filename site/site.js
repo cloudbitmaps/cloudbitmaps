@@ -95,21 +95,67 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
 (function () {
   'use strict';
   var reduce = false;
+  var motionQuery = null;
   try {
-    reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reduce = motionQuery.matches;
   } catch (e) {}
   var saveData = false; // a reader on a metered connection keeps the poster, on Home and on How it works
   try {
     saveData = !!(window.navigator.connection && window.navigator.connection.saveData);
   } catch (e) {}
+  var reduceHooks = []; // run when the reader turns reduced motion on while a page is open
 
-  // ---- when a film cannot play (a host or browser that will not stream it), its silent animation takes its place:
+  // a polite status line for what a screen reader would not otherwise hear: a copy result, a step change
+  var live = document.querySelector('[data-announce]');
+  function announce(msg) {
+    if (!live) return;
+    live.textContent = '';
+    window.setTimeout(function () {
+      live.textContent = msg;
+    }, 50);
+  }
+
+  // films replaced by their silent animation: { pic, still, moving }, so a reader can stop it
+  var fallbacks = new WeakMap();
+  var fallbackFilms = []; // the films in `fallbacks`, which a swapped-out video can no longer be found through
+  function syncPlayToggles(v, moving) {
+    document.querySelectorAll('[data-play-toggle]').forEach(function (btn) {
+      if (btn.getAttribute('data-play-toggle') !== v.id) return;
+      var label = btn.querySelector('[data-play-label]'),
+        path = btn.querySelector('[data-play-path]');
+      if (label) label.textContent = moving ? 'Pause' : 'Play';
+      if (path) path.setAttribute('d', moving ? 'M9 6v12M15 6v12' : 'M8 5l11 7-11 7z');
+    });
+  }
+  // swap the animation for the poster as a still (Pause), or back (Play)
+  function setFallbackMoving(v, moving) {
+    var f = fallbacks.get(v);
+    if (!f || f.moving === moving) return;
+    if (!f.still) {
+      var shown = f.pic.querySelector('img');
+      f.still = document.createElement('img');
+      f.still.src = v.getAttribute('poster');
+      f.still.alt = shown.alt;
+      f.still.setAttribute('style', shown.getAttribute('style') || '');
+    }
+    var from = moving ? f.still : f.pic,
+      to = moving ? f.pic : f.still;
+    if (from.parentNode) from.parentNode.replaceChild(to, from);
+    f.moving = moving;
+    syncPlayToggles(v, moving);
+    var bar = to.parentNode && to.parentNode.querySelector('[data-video-progress]');
+    if (bar) bar.style.animationPlayState = moving ? 'running' : 'paused';
+  }
+
+  // ---- when a film cannot play (a host or browser that cannot stream it), its silent animation takes its place:
   // an animated WebP, with the GIF behind it for a browser that cannot show one. A reader who prefers reduced
   // motion or has Save-Data keeps the poster and never causes either file to be requested.
   var FILM_GIF = 'assets/video/how-it-works.gif';
   var FILM_WEBP = 'assets/video/how-it-works.webp';
   function useGif(v) {
     if (reduce || saveData || v.getAttribute('data-gif')) return;
+    if (v.getAttribute('data-playing')) return; // a film that has played is never replaced
     v.setAttribute('data-gif', 'loading');
     var pic = document.createElement('picture');
     var alt = document.createElement('source');
@@ -126,75 +172,190 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
         ? ''
         : 'How CloudBitmaps works, the film without sound';
     img.onload = function () {
+      if (v.getAttribute('data-gif') !== 'loading') return; // dropped: the film started meanwhile
       v.setAttribute('data-gif', 'done');
       if (v.parentNode) v.parentNode.replaceChild(pic, v);
       var bar = pic.parentNode && pic.parentNode.querySelector('[data-video-progress]');
       if (bar) {
         bar.style.width = '';
-        bar.style.animation = '';
+        bar.setAttribute('data-fallback', '');
       }
       document.querySelectorAll('[data-sound-toggle]').forEach(function (btn) {
-        if (btn.getAttribute('data-sound-toggle') === v.id) btn.style.display = 'none';
+        if (btn.getAttribute('data-sound-toggle') !== v.id) return;
+        btn.hidden = true;
+        var cap = btn.parentNode && btn.parentNode.querySelector('[data-film-caption]');
+        if (cap) cap.hidden = true;
       });
+      fallbacks.set(v, { pic: pic, still: null, moving: true });
+      fallbackFilms.push(v);
+      document.querySelectorAll('[data-play-toggle]').forEach(function (btn) {
+        if (btn.getAttribute('data-play-toggle') === v.id) btn.hidden = false;
+      });
+      syncPlayToggles(v, true);
     };
     img.onerror = function () {
       v.setAttribute('data-gif', 'failed');
     };
     img.src = FILM_GIF;
+    // the film started while the image was still loading: drop the image request
+    v.addEventListener(
+      'playing',
+      function () {
+        if (v.getAttribute('data-gif') === 'loading') {
+          alt.removeAttribute('srcset');
+          img.removeAttribute('src');
+          v.setAttribute('data-gif', 'abandoned');
+        }
+      },
+      { once: true },
+    );
   }
   document.querySelectorAll('video').forEach(function (v) {
+    // the capture phase also hears a <track> child's error: only the video itself or its <source> means the film cannot play
     v.addEventListener(
       'error',
-      function () {
-        useGif(v);
+      function (e) {
+        var t = e.target;
+        if (t === v || (t && t.tagName === 'SOURCE')) useGif(v);
       },
       true,
     );
     if (v.error || v.networkState === 3) useGif(v);
   });
 
-  // ---- the Home loop and the How it works film: muted, looping, playing only when motion is welcome; Home has a
-  // sound toggle beside it, the film keeps its own controls
+  // ---- the Home loop and the How it works film: muted, looping, started by script and only when motion is
+  // welcome. A browser or reader that declines autoplay keeps the poster; the stall timer counts only while the
+  // page is shown and only until the film reports playing.
   document.querySelectorAll('video[data-autoplay]').forEach(function (v) {
     var bar = v.parentNode.querySelector('[data-video-progress]');
-    if (!reduce && !saveData) {
-      var playing = false;
-      v.addEventListener('playing', function () {
-        playing = true;
-      });
-      window.setTimeout(function () {
-        if (!playing) useGif(v);
-      }, 6000);
-      var p = v.play();
-      if (p && p.catch) p.catch(function () {});
-    }
-    if (bar) {
-      bar.style.animation = 'none';
+    if (bar)
       v.addEventListener('timeupdate', function () {
         if (v.duration) bar.style.width = ((100 * v.currentTime) / v.duration).toFixed(2) + '%';
       });
-    }
+    if (reduce || saveData) return; // the poster stays: no play(), no timer
+    v.addEventListener('playing', function () {
+      v.setAttribute('data-playing', 'true');
+    });
+    var timer = null;
+    var arm = function () {
+      if (
+        timer ||
+        document.hidden ||
+        v.getAttribute('data-playing') ||
+        v.getAttribute('data-refused')
+      )
+        return;
+      timer = window.setTimeout(function () {
+        timer = null;
+        if (document.hidden) return; // re-armed when the page is shown again
+        if (!v.getAttribute('data-playing') && !v.getAttribute('data-refused')) useGif(v);
+      }, 6000);
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      } else arm();
+    });
+    var p = v.play();
+    if (p && p.catch)
+      p.catch(function (err) {
+        var name = err && err.name;
+        if (name === 'NotAllowedError') {
+          // autoplay declined by the browser or the reader: keep the poster
+          v.setAttribute('data-refused', 'true');
+          if (timer) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+        } else if (name === 'NotSupportedError') useGif(v); // this source cannot play
+        // AbortError (a load interrupted, as by pause()): nothing
+      });
+    arm();
   });
+  // Home has a sound toggle, shown only once the film is playing; its state follows the video's own muted flag
   document.querySelectorAll('[data-sound-toggle]').forEach(function (btn) {
     var v = document.getElementById(btn.getAttribute('data-sound-toggle'));
     if (!v) return;
-    var label = btn.querySelector('[data-sound-label]'),
-      path = btn.querySelector('[data-sound-path]');
-    btn.addEventListener('click', function () {
-      v.muted = !v.muted;
-      if (!v.muted && v.paused) {
-        var p = v.play();
-        if (p && p.catch) p.catch(function () {});
-      }
+    var path = btn.querySelector('[data-sound-path]');
+    var sync = function () {
       btn.setAttribute('aria-pressed', v.muted ? 'false' : 'true');
-      if (label) label.textContent = v.muted ? 'Sound off' : 'Sound on';
       if (path)
         path.setAttribute(
           'd',
           v.muted ? 'M17 9l5 6M22 9l-5 6' : 'M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
         );
+    };
+    v.addEventListener('volumechange', sync);
+    v.addEventListener('playing', function () {
+      if (v.getAttribute('data-gif') !== 'done') {
+        btn.hidden = false;
+        var cap = btn.parentNode.querySelector('[data-film-caption]');
+        if (cap) cap.hidden = false;
+      }
+    });
+    btn.addEventListener('click', function () {
+      v.muted = !v.muted; // never play(): the button exists only once the film has played
     });
   });
+
+  // ---- Pause / Play for a film that starts by itself (Home), and for the animation that replaces either film
+  document.querySelectorAll('[data-play-toggle]').forEach(function (btn) {
+    var v = document.getElementById(btn.getAttribute('data-play-toggle'));
+    if (!v) return;
+    var label = btn.querySelector('[data-play-label]'),
+      path = btn.querySelector('[data-play-path]');
+    var show = function (moving) {
+      if (label) label.textContent = moving ? 'Pause' : 'Play';
+      if (path) path.setAttribute('d', moving ? 'M9 6v12M15 6v12' : 'M8 5l11 7-11 7z');
+    };
+    // a film with its own controls already pauses; its button waits for the animation that replaces it
+    if (!v.hasAttribute('controls'))
+      v.addEventListener('playing', function () {
+        btn.hidden = false;
+      });
+    v.addEventListener('play', function () {
+      show(true);
+    });
+    v.addEventListener('pause', function () {
+      show(false);
+    });
+    btn.addEventListener('click', function () {
+      var f = fallbacks.get(v);
+      if (f) {
+        setFallbackMoving(v, !f.moving);
+        return;
+      }
+      if (v.paused) {
+        var p = v.play();
+        if (p && p.catch) p.catch(function () {});
+      } else v.pause();
+    });
+  });
+
+  // a reader who turns reduced motion on while a page is open: stop what moves (turning it off changes nothing,
+  // because the reader can press Play)
+  reduceHooks.push(function () {
+    document.querySelectorAll('video[data-autoplay]').forEach(function (v) {
+      v.pause();
+    });
+    fallbackFilms.forEach(function (v) {
+      setFallbackMoving(v, false);
+    });
+  });
+  if (motionQuery) {
+    var onMotion = function (e) {
+      if (!e.matches) return;
+      reduce = true;
+      reduceHooks.forEach(function (fn) {
+        fn();
+      });
+    };
+    if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotion);
+    else if (motionQuery.addListener) motionQuery.addListener(onMotion);
+  }
 
   // ---- the package-manager tabs on the quickstart
   document.querySelectorAll('[data-pm]').forEach(function (btn) {
@@ -208,9 +369,10 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       });
       document.querySelectorAll('[data-pm]').forEach(function (b) {
         var on = b === btn;
-        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.classList.toggle('is-on', on);
       });
+      announce('Install command: ' + cmd);
     });
   });
 
@@ -218,14 +380,23 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
   document.querySelectorAll('[data-copy]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var pre = btn.closest('figure').querySelector('pre');
-      var done = function () {
-        btn.textContent = 'Copied';
+      var done = function (ok) {
+        btn.textContent = ok ? 'Copied' : 'Copy failed';
+        announce(ok ? 'Copied' : 'Copy failed');
         window.setTimeout(function () {
           btn.textContent = 'Copy';
         }, 1600);
       };
-      if (window.navigator.clipboard)
-        window.navigator.clipboard.writeText(pre.innerText).then(done, function () {});
+      if (window.navigator.clipboard && window.navigator.clipboard.writeText)
+        window.navigator.clipboard.writeText(pre.innerText).then(
+          function () {
+            done(true);
+          },
+          function () {
+            done(false);
+          },
+        );
+      else done(false);
     });
   });
 
@@ -384,6 +555,16 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       state.step = (n + N) % N;
       state.playing = false;
       draw();
+      announce(
+        'Step ' +
+          (state.step + 1) +
+          ' of ' +
+          N +
+          ', ' +
+          titles[state.step] +
+          '. ' +
+          texts[state.step],
+      );
     };
     root.addEventListener('click', function (e) {
       var b = e.target.closest('button');
@@ -395,6 +576,10 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
         state.playing = !state.playing;
         draw();
       }
+    });
+    reduceHooks.push(function () {
+      state.playing = false;
+      draw();
     });
     window.setInterval(function () {
       if (state.playing) {

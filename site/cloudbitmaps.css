@@ -168,6 +168,20 @@ button {
   outline: calc(2px / var(--zoom-applied)) solid var(--focus);
   outline-offset: calc(2px / var(--zoom-applied));
 }
+[hidden] {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 @keyframes h3-prog {
   from {
     width: 0;
@@ -176,7 +190,7 @@ button {
     width: 100%;
   }
 }
-.h3-prog {
+.h3-prog[data-fallback] {
   animation: h3-prog 67s linear infinite;
 }
 @keyframes cb-scan {
@@ -498,6 +512,7 @@ table {
   outline-offset: calc(-2px / var(--zoom-applied));
 }
 .rec-item summary::after {
+  content: '+';
   content: '+' / '';
   flex: none;
   color: var(--muted);
@@ -506,6 +521,7 @@ table {
   line-height: 1;
 }
 .rec-item[open] summary::after {
+  content: '\2212';
   content: '\2212' / '';
 }
 .rec-item[open] summary {
