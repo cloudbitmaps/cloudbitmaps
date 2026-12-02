@@ -697,9 +697,6 @@ describe('the markup site.js depends on', () => {
     if (/(?:^|\n)\.h3-prog\s*\{[^}]*animation:\s*h3-prog/.test(sheet)) {
       out.push('css: .h3-prog animates on its own');
     }
-    if (!/\.rec-item summary::after\s*\{[^}]*content:\s*'[^']*'\s*\/\s*''/.test(sheet)) {
-      out.push('css: the record marker is read aloud');
-    }
     return out;
   }
 
@@ -745,11 +742,5 @@ describe('the markup site.js depends on', () => {
       'role="tablist" aria-label="Package manager"',
     );
     expect(problems(g, css)).not.toEqual([]);
-  });
-
-  it('refuses a record marker that is read aloud', () => {
-    const sheet = css.replace("content: '+' / '';", '');
-    expect(sheet).not.toBe(css);
-    expect(problems(files(), sheet)).not.toEqual([]);
   });
 });

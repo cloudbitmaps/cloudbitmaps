@@ -70,9 +70,8 @@ const refLine = estimateCost({
   pricing: { ...P, redis: { monthlyUSD: sizedRef.monthlyUSD } },
 }).redisCrossover.readsPerSec;
 
-// The standalone chart's axes (bench/crossover.svg, which docs/benchmarks.md embeds). Its dollar ticks are the labels the
-// benchmarks page's full record lists for that diagram, so they are written into results.json and the figure gate
-// accepts exactly these, nothing wider.
+// The standalone chart's axes (bench/crossover.svg, which docs/benchmarks.md embeds). Its dollar ticks are written into
+// results.json beside the other chart figures.
 const Y_MAX = 600; // y-axis ceiling; the ticks below must end on it
 const Y_TICKS = [0, 200, 400, 600];
 const X_MAX_READS = 500;

@@ -27,8 +27,8 @@
  * Run: `pnpm bench:scale` (builds first). HEAVY + machine-dependent (wall-clock + RSS) — so, exactly like
  * bench/run.cjs, the MEASUREMENT is not a CI gate; measured numbers live here, the deterministic claims are gated
  * in tests/bench/anchors.test.ts. What CI does check is the published table: `pnpm bench:scale:check`
- * (`SCALE_TASK=check`) re-renders it from the committed results and fails if either page's copy differs (the footnote prints the run's commit, day and load average at the start and the end, read from the results). With SCALE_INJECT=1 (publish mode) it persists bench/scale-results.json AND
- * injects the table into docs/benchmarks.md + site/benchmarks.html (between BENCH:SCALE markers); a plain run is
+ * (`SCALE_TASK=check`) re-renders it from the committed results and fails if the docs copy differs (the footnote prints the run's commit, day and load average at the start and the end, read from the results), and reads the figures of the memory table on site/benchmarks.html against the same results. With SCALE_INJECT=1 (publish mode) it persists bench/scale-results.json AND
+ * injects the table into docs/benchmarks.md (between BENCH:SCALE markers); a plain run is
  * a dry-run that only prints (so a quick small-scale validation can't clobber the committed 100K results).
  *
  * IMPORTANT on a laptop: the 100K run takes tens of minutes, and `process.hrtime` counts SUSPEND time as
@@ -389,14 +389,13 @@ async function parent() {
     fleets,
     intersect,
   };
-  const { mdTable, htmlTable, summary } = render(results);
+  const { mdTable, summary } = render(results);
   console.log('\n' + summary + '\n');
   // Persist + inject ONLY in publish mode (SCALE_INJECT=1). A plain run is a safe dry-run that just prints —
   // so a quick small-scale validation can't clobber the committed bench/scale-results.json (the 100K record).
   if (process.env.SCALE_INJECT === '1') {
     write('bench/scale-results.json', JSON.stringify(results, null, 2) + '\n');
     inject('docs/benchmarks.md', mdTable);
-    inject('site/benchmarks.html', htmlTable);
   } else {
     console.log(
       '  (dry run — set SCALE_INJECT=1 to persist bench/scale-results.json + inject the docs)',
@@ -483,30 +482,6 @@ function render(r) {
     `(isolating read-path RSS in a reader-only process is a follow-up). Fleet seeded ${seededBy} at ~${seedLo}–${seedHi} ` +
     `durable segments/s (fsync-bound); discovery is LocalFs-filesystem-bound, and its scan took ${discSteps} — ` +
     `read the milliseconds as this run's, not as a law._`;
-  // The 3.0 site's own markup for the table and the note under it: a `.rec-table` frame (the stylesheet's scrolling,
-  // focusable region for a table in the full record) holding a plain table, then one paragraph. A class the stylesheet
-  // does not define renders as a bare unstyled table, with nothing complaining. The note is plain text, with no
-  // emphasis or code spans, because the record's paragraphs carry none.
-  //
-  // The note is deliberately SHORTER than the markdown one: the record already carries a three-row list explaining what
-  // is bounded, what is not, and what degrades, so repeating those under the table would say the same thing twice in
-  // two voices. What only the run knows (the machine, the node version, the seed rate, the intersect result) stays.
-  const htmlRows = rows
-    .map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`)
-    .join('');
-  const htmlTable =
-    `<div class="rec-table" tabindex="0" role="region" aria-label="Fleet"><table><thead><tr>` +
-    header.map((h) => `<th>${esc(h)}</th>`).join('') +
-    `</tr></thead><tbody>${htmlRows}</tbody></table></div>\n` +
-    `<p>Across a ${fleetFactor}\u00d7 larger fleet, retained heap stayed ` +
-    `inside a ${heapSpread} MiB band. Intersection of two ` +
-    `${r.intersect.idsPerSegment.toLocaleString('en-US')}-id segments ` +
-    `(${r.intersect.chunksPerSegment.toLocaleString('en-US')} chunks each, ${r.intersect.sharedChunks} shared) ` +
-    `${perSeg}, in ${r.intersect.intersectMs} ms against the in-memory drivers. ${bytesSentence} Fleet seeded ` +
-    `${seededBy.replace(/`/g, '')} at ~${seedLo}\u2013${seedHi} ` +
-    `durable segments/s (fsync-bound). Measured on ${esc(r.env.cpu)} (${r.env.arch}, node ` +
-    `${r.env.node}, ${esc(provenance)}) \u2014 discovery is filesystem-bound here, and its scan took ` +
-    `${esc(discSteps)}; read the milliseconds as this run's.</p>`;
   const summary =
     `scale: ` +
     r.fleets
@@ -516,7 +491,7 @@ function render(r) {
       )
       .join(' | ') +
     ` || intersect fetched=${r.intersect.fetchedChunks}/${r.intersect.chunksPerSegment} in ${r.intersect.intersectMs}ms, ${r.intersect.storageBytesRead} bytes by range of ${heldBytes}`;
-  return { mdTable, htmlTable, summary };
+  return { mdTable, rows, heapSpread, summary };
 }
 
 // ── write / inject (same markers convention as bench/run.cjs) ─────────────────────────────────────────
@@ -562,32 +537,65 @@ function log(rel) {
 // ── inject-only: re-render + inject from an existing scale-results.json (no re-measuring) ──────────────
 function doInject() {
   const results = JSON.parse(fs.readFileSync(path.join(ROOT, 'bench/scale-results.json'), 'utf8'));
-  const { mdTable, htmlTable, summary } = render(results);
+  const { mdTable, summary } = render(results);
   console.log('\n' + summary + '\n');
   inject('docs/benchmarks.md', mdTable);
-  inject('site/benchmarks.html', htmlTable);
 }
 
-// ── check-only: the published table is exactly what the committed results render ─────────────────────
-// The at-scale table is a measured figure on two pages, and without a check nothing holds it to the file it is
-// rendered from: a hand edit to either page, or a new results file rendered into one page and not the other,
-// would ship. `pnpm bench:scale:check` re-renders both copies from bench/scale-results.json and fails on
-// any difference, the way `site-replay.cjs --check` holds the demo's figures to the same file.
+// ── check-only: the published figures are what the committed results render ─────────────────────────
+// The at-scale figures are measured numbers on two pages, and without a check nothing holds them to the file they
+// come from. `pnpm bench:scale:check` re-renders docs/benchmarks.md's table from bench/scale-results.json and fails
+// on any difference; it also reads the memory table of the designed site page (`#b-memory`: the fleet, the retained
+// heap, the peak RSS and the discovery scan of each row) and the heap band the page states, and fails when one is not
+// what the results render. The designed page is hand-written, so its figures are compared, not injected. The site's
+// "full record" (which carried a generated copy of the table) was removed on the maintainer's decision; its figures
+// are held in the repository docs.
+
+/** The cells of the designed memory table, row by row, and the "inside a N MiB band" figure of its note. */
+function siteMemory(rel) {
+  const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const i = html.indexOf('id="b-memory"');
+  const j = html.indexOf('</section>', i);
+  if (i === -1 || j === -1) throw new Error(`no #b-memory section in ${rel}`);
+  const sec = html.slice(i, j);
+  const text = (h) => h.replace(/<[^>]+>/g, '').trim();
+  const rows = [...sec.matchAll(/<tr[^>]*>((?:(?!<\/tr>)[\s\S])*?)<\/tr>/g)]
+    .map((m) => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => text(c[1])))
+    .filter((cells) => /^\d/.test(cells[0] ?? ''));
+  const band = /inside a ([\d.]+) MiB band/.exec(sec);
+  return { rows, band: band ? band[1] : undefined };
+}
+
 function doCheck() {
   const results = JSON.parse(fs.readFileSync(path.join(ROOT, 'bench/scale-results.json'), 'utf8'));
-  const { mdTable, htmlTable } = render(results);
-  const stale = [
-    ['docs/benchmarks.md', mdTable],
-    ['site/benchmarks.html', htmlTable],
-  ].filter(([rel, body]) => scaleRegion(rel).region !== '\n' + body + '\n');
-  if (stale.length > 0) {
+  const { mdTable, rows, heapSpread } = render(results);
+  const problems = [];
+  if (scaleRegion('docs/benchmarks.md').region !== '\n' + mdTable + '\n') {
+    problems.push('the at-scale table in docs/benchmarks.md is not what bench/scale-results.json renders');
+  }
+  const site = siteMemory('site/benchmarks.html');
+  const digits = (cell) => cell.replace(/[^\d]/g, '');
+  const want = rows.map((r) => [digits(r[0]), ...r.slice(1)]);
+  const got = site.rows.map((r) => [digits(r[0]), ...r.slice(1)]);
+  if (JSON.stringify(got) !== JSON.stringify(want)) {
+    problems.push(
+      'the memory table on site/benchmarks.html is not what bench/scale-results.json renders ' +
+        `(page: ${JSON.stringify(got)}; results: ${JSON.stringify(want)})`,
+    );
+  }
+  if (site.band !== String(heapSpread)) {
+    problems.push(
+      `site/benchmarks.html states a heap band of ${site.band} MiB, and the results render ${heapSpread} MiB`,
+    );
+  }
+  if (problems.length > 0) {
     console.error(
-      `bench:scale:check: the at-scale table in ${stale.map(([rel]) => rel).join(' and ')} is not what ` +
-        'bench/scale-results.json renders. Run `pnpm bench:scale:render` rather than editing it by hand.',
+      `bench:scale:check: ${problems.join('; ')}. Run \`pnpm bench:scale:render\` for the docs table; the site's ` +
+        'figures are edited by hand to match the results.',
     );
     process.exit(1);
   }
-  console.log('bench:scale:check: both at-scale tables are what bench/scale-results.json renders.');
+  console.log('bench:scale:check: the docs table and the site memory table are what bench/scale-results.json renders.');
 }
 
 // ── entry ────────────────────────────────────────────────────────────────────────────────────────────

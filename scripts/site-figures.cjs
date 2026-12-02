@@ -34,6 +34,12 @@
  *   · every package's src    — the driver classes themselves, for the backend count.
  *   · packages/roaring/…json  — its declared dependencies, for the third-party count.
  *
+ * The full record was removed on the maintainer's decision; its figures are held in the repository docs. So the
+ * single-bucket run's detail, the encoding factors and the soak's figures are held where the docs state them, and
+ * the run's #single-bucket panel, the invariant count's page sentence and the record's "Its labels:" tick
+ * acceptance are no longer checked, because the text they checked is gone. Everything still on a designed page is
+ * checked as before.
+ *
  * Usage: node scripts/site-figures.cjs        (report + exit non-zero on any mismatch)
  */
 'use strict';
@@ -369,14 +375,30 @@ const anchors = [
 // quoted verbatim by an assistant, the root and npm READMEs are the most-read pages the project has, and the roadmap
 // quotes the calibration's figures where it says what is measured; each quotes the published cost figures, and
 // nothing else checks them.
+// Anchors that only the removed full record stated on /benchmarks. They are held on the docs' benchmarks page, which
+// states them, and no longer required on the designed page.
+const DOCS_HELD = new Set([
+  'reference set · its cluster',
+  'baseline topology',
+  'baseline single-node',
+  'single-bucket run id',
+  'single-bucket · chunks fetched',
+  'single-bucket · the whole run',
+  'expected · andNot GETs',
+  'expected · 1M andNot',
+  'expected · the Redis line, in cold intersects a second',
+  'expected · iterate GETs',
+  'expected · 1M iterate',
+  'expected · 1M first store.load()',
+]);
 const EXPECTED_1M = 'expected · 1M cold intersects';
 const WRITE_1M = 'expected · 1M first store.load()';
 const PAGES = [
   // `mustState` names the latest run's figures a page quotes, so that replacing one — a load row that turns into
   // a per-PUT $5, say — fails even where the replacement is a value some source accounts for.
-  { rel: 'site/benchmarks.html', requireAll: true, mustState: [EXPECTED_1M, WRITE_1M] },
+  { rel: 'site/benchmarks.html', requireAll: true, mustState: [EXPECTED_1M] },
   { rel: 'site/index.html', requireAll: false },
-  { rel: 'site/architecture.html', requireAll: false, mustState: [WRITE_1M] },
+  { rel: 'site/architecture.html', requireAll: false },
   { rel: 'site/usage.html', requireAll: false },
   { rel: 'site/flavors/roaring.html', requireAll: false },
   { rel: 'site/llms.txt', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
@@ -388,7 +410,7 @@ const PAGES = [
   },
   { rel: 'docs/ROADMAP.md', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   // The benchmarks doc states money too, and a wrong figure in it would otherwise be the one thing nothing reads.
-  { rel: 'docs/benchmarks.md', requireAll: false },
+  { rel: 'docs/benchmarks.md', requireAll: false, requireHeld: true },
 ];
 
 /**
@@ -494,9 +516,8 @@ for (const page of PAGES) {
   //
   // The chart is not prose: bench/run.cjs generates it from the same bench/results.json this script reads, so it
   // cannot drift from the anchors independently. What it CAN do is disagree about the crossover it marks, so that is
-  // asserted directly. The dollar ticks of the standalone chart (bench/crossover.svg) are another matter: the
-  // full record lists them as that diagram's labels, in plain text. They are accepted there, and only there, and only
-  // the ticks results.json declares (see the label paragraphs below), so a tick that changes is still caught.
+  // asserted directly. The dollar ticks of the standalone chart (bench/crossover.svg) are not on a
+  // designed page: the full record that listed them as that diagram's labels was removed on the maintainer's decision.
   const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) || [];
   // An HTML page only: the repository's benchmarks doc carries the same markers around an image of the standalone chart.
   const chartRegion = page.rel.endsWith('.html')
@@ -528,15 +549,7 @@ for (const page of PAGES) {
     .join(' ');
   // A markdown or text file is not markup: stripping "tags" there would delete prose such as `<runId>`.
   const isHtml = page.rel.endsWith('.html');
-  const withoutComments = withoutCommentsOrGenerated(html, page.rel).replace(
-    /(<p class="rec-note">Its labels:)([\s\S]*?)(<\/p>)/g,
-    (_all, open, labels, close) =>
-      open +
-      labels.replace(/\$(\d+)(?![\d.,])/g, (tick, n) =>
-        (results.chartAxes?.monthlyUSDTicks ?? []).includes(Number(n)) ? '' : tick,
-      ) +
-      close,
-  );
+  const withoutComments = withoutCommentsOrGenerated(html, page.rel);
   const visible = isHtml
     ? removeAll(
         removeAll(
@@ -582,8 +595,14 @@ for (const page of PAGES) {
   }
   if (page.requireAll) {
     for (const [name, want] of anchors) {
-      if (want === null) continue;
+      if (want === null || DOCS_HELD.has(name)) continue;
       if (!visible.includes(want)) fail(`${page.rel} never states ${name} (${want})`);
+    }
+  }
+  if (page.requireHeld) {
+    for (const [name, want] of anchors) {
+      if (want === null || !DOCS_HELD.has(name)) continue;
+      if (!calibration.statesFigure(visible, want)) fail(`${page.rel} never states ${name} (${want})`);
     }
   }
 
@@ -652,75 +671,6 @@ for (const page of PAGES) {
         fail(
           `${page.rel} states "${figure}" where it quotes run ${singleBucket.runId}, and nothing accounts for it: ` +
             `"${calibration.normalize(block).slice(0, 140)}…"`,
-        );
-      }
-    }
-  }
-}
-
-// ── the benchmarks page's panel on the latest calibration run, every unit and every row ────────────────────
-// The whole-page check above reads money only. The panel is the one place the site restates the run in detail —
-// counts, shares, sizes — so inside it every figure is held to the evidence, and its rows to the derivation's.
-if (singleBucket !== null) {
-  const html = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
-  const open = html.indexOf('id="single-bucket"');
-  const close = open === -1 ? -1 : html.indexOf('</div>\n\n', open);
-  if (open === -1 || close === -1) {
-    fail('site/benchmarks.html no longer has its #single-bucket panel');
-  } else {
-    const panel = removeAll(html.slice(open, close), /<!--[\s\S]*?-->/g);
-    const text = panel.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ');
-    for (const figure of calibration.unaccounted(text, singleBucket.pageValues)) {
-      fail(
-        `site/benchmarks.html's #single-bucket panel states ${figure}, which the run does not account for`,
-      );
-    }
-    // Rows: Operation | Per million | Requests. A row that bills a GET or a PUT is one of the derivation's rows,
-    // with its cost, and says "expected" if the derivation labels it so; each derived row appears once.
-    const body = /<tbody\b[^>]*>([\s\S]*?)<\/tbody>/.exec(panel)?.[1] ?? '';
-    if (body === '') fail("site/benchmarks.html's #single-bucket panel has no table body");
-    const rows = [...body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((m) =>
-      [...m[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/g)].map((c) =>
-        calibration.normalize(removeAll(c[1], /<[^>]+>/g)).trim(),
-      ),
-    );
-    const seen = new Map();
-    for (const cells of rows) {
-      // A row of another shape is not skipped: a row the check cannot read is a row it does not check.
-      if (cells.length !== 3) {
-        fail(
-          `the #single-bucket panel has a row of ${cells.length} cells, not 3: ${cells.join(' | ')}`,
-        );
-        continue;
-      }
-      const [operation, perMillion, requests] = cells;
-      const key = requests.replace(/\b(GET|PUT)s\b/g, '$1');
-      const group = singleBucket.rows.filter((r) => r.requests === key);
-      const want = group[0];
-      // A run whose measured and expected counts are equal derives two rows with one count and one price: the panel
-      // may state them as one row or as two, and then either may say "expected".
-      const sameFigure = group.length > 1 && group.every((r) => r.perMillion === want.perMillion);
-      if (want === undefined) {
-        fail(`the #single-bucket panel bills "${requests}", which the run does not derive`);
-        continue;
-      }
-      seen.set(key, (seen.get(key) ?? 0) + 1);
-      if (perMillion !== want.perMillion) {
-        fail(
-          `the #single-bucket panel prices "${requests}" at ${perMillion}, not ${want.perMillion}`,
-        );
-      }
-      if (!sameFigure && (want.label === 'expected') !== /\bexpected\b/i.test(operation)) {
-        fail(`the #single-bucket panel's "${requests}" row must say "expected" exactly when it is`);
-      }
-    }
-    for (const key of new Set(singleBucket.rows.map((r) => r.requests))) {
-      const group = singleBucket.rows.filter((r) => r.requests === key);
-      const most = group.every((r) => r.perMillion === group[0].perMillion) ? group.length : 1;
-      const n = seen.get(key) ?? 0;
-      if (n < 1 || n > most) {
-        fail(
-          `the #single-bucket panel has the "${key}" row ${n} times, not ${most === 1 ? 'once' : 'once or twice'}`,
         );
       }
     }
@@ -839,7 +789,7 @@ const specAnchors = [];
     }
   }
 
-  // ── the encoding benchmark's factors, wherever /flavors/roaring quotes them ─────────────────────────────
+  // ── the encoding benchmark's factors, as docs/benchmarks.md states them (the Roaring page's record, which also did, was removed) ─────────────────────────────
   // That page's table argues adaptivity, and its "array, bitset and run" row is true only because the codec makes
   // roaring's run form, which takes an explicit pass. The factors are published, so they get a source like every
   // other figure here.
@@ -849,7 +799,7 @@ const specAnchors = [];
   const encoding = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'bench', 'encoding-results.json'), 'utf8'),
   );
-  const roaringPage = fs.readFileSync(path.join(ROOT, 'site', 'flavors', 'roaring.html'), 'utf8');
+  const roaringPage = fs.readFileSync(path.join(ROOT, 'docs', 'benchmarks.md'), 'utf8');
   const show = (ratio) => (ratio >= 10 ? String(Math.round(ratio)) : ratio.toFixed(2));
   for (const shape of encoding.shapes) {
     // A shape roaring LOSES is displayed as its reciprocal — the page says "1.02x larger", not "0.98x smaller",
@@ -863,7 +813,7 @@ const specAnchors = [];
     // does not have.
     if (!roaringPage.includes(want)) {
       fail(
-        `site/flavors/roaring.html does not state the measured factor for the "${shape.shape}" shape ` +
+        `docs/benchmarks.md does not state the measured factor for the "${shape.shape}" shape ` +
           `as "${want}" — re-run \`pnpm bench:encoding\` and update the page together`,
       );
     } else {
@@ -953,7 +903,7 @@ const specAnchors = [];
   }
 
   const soak = JSON.parse(fs.readFileSync(path.join(ROOT, 'bench', 'soak-results.json'), 'utf8'));
-  const benchPage = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
+  const benchPage = fs.readFileSync(path.join(ROOT, 'docs', 'benchmarks.md'), 'utf8');
   if (soak.combines === undefined) {
     fail(
       'bench/soak-results.json has no `combines` field — no combine phase wrote it. Re-run `pnpm soak` ' +
@@ -972,10 +922,11 @@ const specAnchors = [];
       ['soak · external creep limit', `${soak.externalCreepLimitMiB.toFixed(2)} MiB`],
       ['soak · re-loads', String(soak.reloads)],
     ]) {
-      if (!benchPage.includes(want)) {
+      // The docs write 11,632 where the results file holds 11632: the same figure, thousands separators aside.
+      if (!benchPage.replace(/(\d),(?=\d{3}\b)/g, '$1').includes(want)) {
         fail(
-          `site/benchmarks.html does not state "${want}" (${label}) — re-run \`pnpm soak\` with ` +
-            `SOAK_INJECT=1 and update limitation 04 together`,
+          `docs/benchmarks.md does not state "${want}" (${label}) — re-run \`pnpm soak\` with ` +
+            `SOAK_INJECT=1 and update the soak paragraph together`,
         );
       } else {
         specAnchors.push([label, want]);
@@ -1005,17 +956,17 @@ const specAnchors = [];
           'check would measure nothing',
       );
     }
-    // The count is stated in /benchmarks' sentence on the protocol: "written down as N hard correctness invariants".
-    const benchHtml = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
-    const stated = /(\d+)\s+hard correctness invariants/.exec(benchHtml);
-    if (!stated) {
-      fail('site/benchmarks.html no longer states a count of hard correctness invariants');
-    } else if (Number(stated[1]) !== invariantCount) {
-      fail(
-        `/benchmarks says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
-      );
-    } else {
-      specAnchors.push(['Benchmarks · hard invariants', String(invariantCount)]);
+    // A page that states "N hard correctness invariants" must state AGENTS.md's count. The benchmarks page's sentence
+    // lived in the removed full record, so no designed page states one now; a page that does again is held to it.
+    for (const rel of ['site/benchmarks.html', 'site/index.html', 'site/architecture.html', 'site/usage.html']) {
+      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      const stated = /(\d+)\s+hard correctness invariants/.exec(text);
+      if (!stated) continue;
+      if (Number(stated[1]) !== invariantCount) {
+        fail(`${rel} says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`);
+      } else {
+        specAnchors.push([`${rel} · hard invariants`, String(invariantCount)]);
+      }
     }
   }
 
@@ -1088,7 +1039,9 @@ const specAnchors = [];
   // and turned Home's fact strip and hero into one footer line, so the statements are fewer by structure, not by loss.
   // The floor follows the site as it is now (the footer line on each of the six pages, including the not-found page,
   // and the statements in the body copy) and still fails on any further drop.
-  const DRIVER_STATEMENT_FLOOR = 11;
+  // 11 became 7 when the full record was removed on the maintainer's decision: it carried four of the statements (its
+  // figures are held in the repository docs), and the seven that remain are the ones on the designed pages.
+  const DRIVER_STATEMENT_FLOOR = 7;
   const alsoChecked = checkDriverCountEverywhere(backends.size);
   if (alsoChecked < DRIVER_STATEMENT_FLOOR) {
     fail(

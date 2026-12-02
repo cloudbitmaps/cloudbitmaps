@@ -141,18 +141,16 @@ const axisKeys = 2 * chunks; // A occupies the low half, B's disjoint tail the h
  * `file://`. The cost is a second place a number can live, so the check covers it: if the page and the benchmark
  * disagree, the gate fails rather than the argument.
  *
- * Two parts of the page are held, found by what they are and not by position, and a part that cannot be found is a
+ * One part of the page is held, found by what it is and not by position, and a part that cannot be found is a
  * failure rather than a pass over nothing:
- *   - the stepper: the `<section id="hw-example">`;
- *   - the replay record: the full record's items from "100 of 2,000 keys. The other 1,900 in each are never
- *     requested." through "What this does not prove".
+ *   - the stepper: the `<section id="hw-example">`.
+ * The page also had a replay record (the full record's items from "100 of 2,000 keys" through "What this does not
+ * prove") whose figures and provenance line were held to the benchmark too. The full record was removed on the
+ * maintainer's decision; its figures are held in the repository docs, so those checks are gone and the stepper is
+ * held as before.
  * The rest of the page (the film, the format's drawings, the errors and the costs) states figures that belong to other
  * gates, so this one reads neither side of them.
  */
-const REPLAY_FIRST =
-  '<summary>100 of 2,000 keys. The other 1,900 in each are never requested.</summary>';
-const REPLAY_LAST = '<summary>What this does not prove</summary>';
-
 function checkPage() {
   const PAGE = path.join(ROOT, 'site', 'architecture.html');
   let html;
@@ -165,77 +163,22 @@ function checkPage() {
 
   const sectionAt = html.indexOf('<section id="hw-example"');
   const sectionEnd = sectionAt === -1 ? -1 : html.indexOf('</section>', sectionAt);
-  const recordAt = html.indexOf(REPLAY_FIRST);
-  const lastAt = recordAt === -1 ? -1 : html.indexOf(REPLAY_LAST, recordAt);
-  const recordEnd = lastAt === -1 ? -1 : html.indexOf('</details>', lastAt);
   if (sectionEnd === -1)
     problems.push('architecture.html has no <section id="hw-example"> (the stepper)');
-  if (recordEnd === -1) {
-    problems.push(
-      'architecture.html has no replay record: the items from the one headed "100 of 2,000 keys" ' +
-        'through the one headed "What this does not prove"',
-    );
-  }
   if (problems.length) return problems;
   const stepper = html.slice(sectionAt, sectionEnd);
-  const record = html.slice(recordAt, recordEnd);
-  const held = stepper + '\n' + record;
+  const held = stepper;
 
   // Rendered form, as a reader sees it — a page that says 403200 where the benchmark says 403,200 is still
   // consistent, but a page that says 41,208 where the benchmark says 100,000 is exactly what this catches.
   const grouped = (n) => n.toLocaleString('en-US');
-  const mustAppear = [
-    ['chunksPerSegment', grouped(chunks)],
-    ['idsPerSegment', grouped(m.idsPerSegment)],
-    ['skippedChunks', grouped(m.skippedChunks)],
-    ['storageBytesRead', grouped(m.storageBytesRead)],
-    ['resultCount', grouped(m.resultCount)],
-    ['intersectMs', String(m.intersectMs)],
-    ['bytesPerFetchedChunk', grouped(bytesPerChunk)],
-    ['density', grouped(density)],
-  ];
-  for (const [name, text] of mustAppear) {
-    if (!record.includes(text)) {
-      problems.push(`architecture.html's replay record never states ${name} (${text})`);
-    }
-  }
+  // Only the chunk count is stated in the stepper itself. The other figures (ids, skipped chunks, bytes read, ids
+  // returned, milliseconds, bytes a chunk, density) were stated by the removed record and are held in the docs.
+  const mustAppear = [['chunksPerSegment', grouped(chunks)]];
 
-  // The run's provenance line: the machine, Node, commit, day and loads the record carries. Compared as the page
-  // states them, with the whitespace of the markup folded; the loads as numbers, so 2.0 on the page is 2 in the record.
-  const text = record.replace(/\s+/g, ' ');
-  const env = raw.env || {};
-  // The sentence that holds it: the text after "checked into the repository (", of which the record has exactly one.
-  const opener = 'checked into the repository (';
-  const sentences = text.split(opener).length - 1;
-  const sentence = sentences === 1 ? text.slice(text.indexOf(opener) + opener.length) : '';
-  const provenance =
-    /^([^()]+), Node (v[\d.]+), commit ([0-9a-f]{8}), (\d{4}-\d{2}-\d{2}), 1-minute load ([\d.]+) at the start and ([\d.]+) at the end\)/.exec(
-      sentence,
-    );
-  if (sentences !== 1) {
-    problems.push(
-      `architecture.html has ${sentences} sentences that open with "${opener}", not exactly one`,
-    );
-  } else if (!provenance) {
-    problems.push(
-      'architecture.html has no provenance line of the form "(machine, Node vX, commit, day, 1-minute load N at the start and N at the end)"',
-    );
-  } else {
-    const [, cpu, node, commit, day, loadStart, loadEnd] = provenance;
-    const stated = [
-      ['machine', cpu, env.cpu],
-      ['Node version', node, env.node],
-      ['commit', commit, typeof env.commit === 'string' ? env.commit.slice(0, 8) : undefined],
-      ['day', day, raw.measuredOn],
-      ['load at the start', Number(loadStart), env.loadavgStart && env.loadavgStart[0]],
-      ['load at the end', Number(loadEnd), env.loadavgEnd && env.loadavgEnd[0]],
-    ];
-    for (const [name, onPage, recorded] of stated) {
-      if (recorded === undefined) {
-        problems.push(`the record carries no ${name}, which architecture.html states (${onPage})`);
-      } else if (onPage !== recorded) {
-        problems.push(`architecture.html states ${name} ${onPage}, but the record has ${recorded}`);
-      }
+  for (const [name, text] of mustAppear) {
+    if (!stepper.includes(text)) {
+      problems.push(`architecture.html's stepper never states ${name} (${text})`);
     }
   }
 
