@@ -512,6 +512,47 @@ button {
     display: block;
   }
 }
+/* The worked example's six step tabs sit three by three on a phone and in one row from 600 px of the panel's width. */
+[data-d1-root] {
+  container-type: inline-size;
+}
+.d1-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.d1-tabs > button {
+  padding: 6px 12px;
+}
+@container (min-width: 600px) {
+  .d1-tabs {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@container (max-width: 420px) {
+  .d1-tabs > button {
+    padding: 6px 8px;
+  }
+}
+/* The film's caption row wraps; on a phone the skip link takes its own line, left-aligned, under the caption. */
+#hw-video {
+  container-type: inline-size;
+}
+.hw-video-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.hw-video-skip {
+  margin-left: auto;
+}
+@container (max-width: 599px) {
+  .hw-video-skip {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
 .moved {
   max-width: 640px;
   margin: calc(15vh / var(--zoom-applied)) auto;
