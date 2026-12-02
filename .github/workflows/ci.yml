@@ -67,6 +67,18 @@ jobs:
       # Markup must not reference a class the stylesheet never declares, and no internal link may 404.
       - run: python3 scripts/site-classes.py
       - run: python3 scripts/site-links.py
+      # The pages are laid out in a real Chrome at phone, tablet and desktop widths, with touch and with a mouse: a
+      # box outside its frame, cut or tiny text, a table that scrolls with nothing to say so and a touch target
+      # under 24 px each fail, unless they are in the baseline of known findings (and a baseline entry that no
+      # longer occurs fails too). The run first proves the browser reports the pointer and page zoom it was asked
+      # for, and exits 2 rather than check the wrong layout. One Node leg is enough: the pages do not depend on it.
+      - name: site layout check
+        if: matrix.node == 24
+        timeout-minutes: 10
+        run: |
+          google-chrome --version
+          pnpm site:layout:selftest
+          pnpm site:layout
       - run: pnpm typecheck
       # The reporter records every test's duration and budget in this one run (no second run).
       - run: pnpm test --reporter=default --reporter=./scripts/test-budget-reporter.mjs
