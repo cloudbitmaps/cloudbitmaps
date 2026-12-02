@@ -74,7 +74,7 @@
         background: var(--bg);
         color: var(--ink);
         font-family: Manrope, system-ui, sans-serif;
-        font-size: 17px;
+        font-size: var(--t-body);
         line-height: 1.55;
       "
     >
@@ -98,7 +98,7 @@
             gap: 10px;
             color: var(--ink);
             font-weight: 800;
-            font-size: 18px;
+            font-size: var(--t-card);
             text-decoration: none;
           "
         >
@@ -193,23 +193,19 @@
             gap: 14px;
           "
         >
-          <span style="font-family: 'Geist Mono', monospace; font-size: 14px; color: var(--muted)"
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-ui); color: var(--muted)"
             >Docs · Roaring · the codec that ships · v0.27.0</span
           >
           <h1
-            style="
-              margin: 0;
-              font-size: clamp(36px, calc(4.6vw / var(--zoom-applied)), 60px);
-              line-height: 1.03;
-              letter-spacing: -0.04em;
+            style="margin: 0;
+              font-size: var(--t-h1);letter-spacing: -0.04em;
               font-weight: 800;
-              max-width: 20ch;
-            "
+              max-width: 20ch"
           >
             Coming from Redis bitmaps? You already know the calls.
           </h1>
           <p
-            style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em; font-size: 19px"
+            style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-lead)"
           >
             Roaring keeps the bitmap you know, but stores each chunk of ids whichever of three ways
             is smallest. Here is the map, call by call, then what is different underneath.
@@ -221,7 +217,7 @@
               gap: 8px;
               margin-top: 6px;
               font-family: 'Geist Mono', monospace;
-              font-size: 13px;
+              font-size: var(--t-cap);
               color: var(--muted);
             "
           >
@@ -257,16 +253,12 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               Coming from Redis bitmaps?
             </h2>
-            <p style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em">
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
               Then you already use the shape this is built for. Here is exactly what carries over,
               call by call.
             </p>
@@ -277,10 +269,10 @@
               aria-label="Redis bitmap calls and their equivalents"
             >
               <table
-                style="width: 100%; min-width: 700px; border-collapse: collapse; font-size: 15px"
+                style="width: 100%; min-width: 700px; border-collapse: collapse; font-size: var(--t-small)"
               >
                 <thead>
-                  <tr style="text-align: left; font-size: 13px; color: var(--muted)">
+                  <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
                     <th style="padding: 12px 16px; font-weight: 600">In Redis</th>
                     <th style="padding: 12px 16px; font-weight: 600; color: var(--ink)">Here</th>
                     <th style="padding: 12px 16px; font-weight: 600">Difference</th>
@@ -292,7 +284,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -302,7 +294,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -319,7 +311,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -329,7 +321,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -344,7 +336,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -354,7 +346,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -371,7 +363,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -381,7 +373,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -398,7 +390,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -408,7 +400,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -423,7 +415,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -433,7 +425,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -450,7 +442,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -460,7 +452,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -478,7 +470,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         color: var(--text);
                       "
                     >
@@ -488,7 +480,7 @@
                       style="
                         padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
-                        font-size: 14px;
+                        font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
@@ -519,8 +511,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">No per-id loop</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">No per-id loop</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >SETBIT in a loop has nothing to port to. Decide where ids collect as they arrive,
                   and how often you save the list. A save is billed per file, not per id.</span
                 >
@@ -534,8 +526,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">Not covered</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Not covered</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >BITFIELD, BITPOS, BITOP NOT and byte-range BITCOUNT have no equivalent: this is a
                   set of ids, not a bit buffer.</span
                 >
@@ -549,8 +541,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">The bytes don&#8217;t carry over</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">The bytes don&#8217;t carry over</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >A .crbm file isn&#8217;t a flat bit array, so anything that reads your Redis
                   string&#8217;s raw bytes won&#8217;t read ours. Everything reached through bitmap
                   operations transfers.</span
@@ -569,16 +561,12 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               Why not one big bitset?
             </h2>
-            <p style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em">
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
               Because almost every possible id is never used, and a flat bitset costs the same
               whether you store five ids or five million.
             </p>
@@ -595,8 +583,8 @@
                   border: 1px solid var(--rule);
                 "
               >
-                <strong style="font-size: 20px">One flat bitset over every possible id</strong
-                ><span style="font-size: 16px; color: var(--text)"
+                <strong style="font-size: var(--t-card)">One flat bitset over every possible id</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
                   >4,294,967,296 possible ids, one bit each, is 512 MiB, allocated up front and paid
                   in full even for a list of five ids.</span
                 >
@@ -614,8 +602,8 @@
                   color: var(--hiInk);
                 "
               >
-                <strong style="font-size: 20px">Roaring, over the same ids</strong
-                ><span style="font-size: 16px; opacity: 0.85"
+                <strong style="font-size: var(--t-card)">Roaring, over the same ids</strong
+                ><span style="font-size: var(--t-small); opacity: 0.85"
                   >The ids are cut into 65,536 chunks of 65,536. A chunk nobody wrote to does not
                   exist, and each chunk that does is stored in its own smallest shape.</span
                 >
@@ -625,9 +613,9 @@
               style="
                 margin: 0;
                 color: var(--text);
-                font-size: 17px;
+                
                 max-width: 46em;
-                font-size: 16px;
+                font-size: var(--t-body);
               "
             >
               When a chunk really is dense, Roaring stores it as a flat bitset. The flat shape
@@ -646,16 +634,12 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               Three shapes, picked per chunk
             </h2>
-            <p style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em">
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
               Each chunk of ids is written whichever of these three ways is smallest, when it is
               written. There is no setting and nothing to tune, and one list usually holds all
               three.
@@ -715,11 +699,11 @@
                     ><span style="color: var(--muted)">…</span>
                   </div>
                 </div>
-                <strong style="font-size: 19px">A short list</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">A short list</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >Few ids in the chunk: 2 bytes per id.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: 13px; color: var(--muted)"
+                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
                   >array</span
                 >
               </div>
@@ -1132,11 +1116,11 @@
                     ></span>
                   </div>
                 </div>
-                <strong style="font-size: 19px">Tick boxes</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Tick boxes</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >A busy chunk: one bit per possible id, 8 KiB always.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: 13px; color: var(--muted)"
+                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
                   >bitset</span
                 >
               </div>
@@ -1169,11 +1153,11 @@
                     ><span style="flex: 8"></span>
                   </div>
                 </div>
-                <strong style="font-size: 19px">Start and end points</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Start and end points</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >Long unbroken stretches: 4 bytes per run.</span
                 ><span
-                  style="font-family: 'Geist Mono', monospace; font-size: 13px; color: var(--muted)"
+                  style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)"
                   >run</span
                 >
               </div>
@@ -1190,16 +1174,12 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               How a chunk picks its shape
             </h2>
-            <p style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em">
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
               Four stages on the way in. Stage 3 is the whole mechanism: all three shapes are costed
               for the same chunk, and the smallest is stored.
             </p>
@@ -1219,24 +1199,24 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     color: var(--chipInk);
                     font-weight: 600;
                   "
                   >01</span
-                ><strong style="font-size: 19px">Split</strong>
+                ><strong style="font-size: var(--t-card)">Split</strong>
                 <div
                   style="
                     display: flex;
                     flex-direction: column;
                     gap: 6px;
-                    font-size: 15px;
+                    font-size: var(--t-small);
                     color: var(--ink);
                   "
                 >
                   <span
-                    style="font-family: 'Geist Mono', monospace; font-size: 20px; font-weight: 600"
+                    style="font-family: 'Geist Mono', monospace; font-size: var(--t-card); font-weight: 600"
                     >1_234_567_890</span
                   ><span
                     >key <code style="font-family: 'Geist Mono', monospace">0x4996</code> · rest
@@ -1246,7 +1226,7 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     margin-top: auto;
                   "
@@ -1268,19 +1248,19 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     color: var(--chipInk);
                     font-weight: 600;
                   "
                   >02</span
-                ><strong style="font-size: 19px">Group</strong>
+                ><strong style="font-size: var(--t-card)">Group</strong>
                 <div
                   style="
                     display: flex;
                     flex-direction: column;
                     gap: 6px;
-                    font-size: 15px;
+                    font-size: var(--t-small);
                     color: var(--ink);
                   "
                 >
@@ -1291,7 +1271,7 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     margin-top: auto;
                   "
@@ -1313,19 +1293,19 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     color: var(--chipInk);
                     font-weight: 600;
                   "
                   >03</span
-                ><strong style="font-size: 19px">Choose</strong>
+                ><strong style="font-size: var(--t-card)">Choose</strong>
                 <div
                   style="
                     display: flex;
                     flex-direction: column;
                     gap: 6px;
-                    font-size: 15px;
+                    font-size: var(--t-small);
                     color: var(--ink);
                   "
                 >
@@ -1342,7 +1322,7 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     margin-top: auto;
                   "
@@ -1364,19 +1344,19 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     color: var(--chipInk);
                     font-weight: 600;
                   "
                   >04</span
-                ><strong style="font-size: 19px">Store</strong>
+                ><strong style="font-size: var(--t-card)">Store</strong>
                 <div
                   style="
                     display: flex;
                     flex-direction: column;
                     gap: 6px;
-                    font-size: 15px;
+                    font-size: var(--t-small);
                     color: var(--ink);
                   "
                 >
@@ -1387,7 +1367,7 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: var(--muted);
                     margin-top: auto;
                   "
@@ -1399,9 +1379,9 @@
               style="
                 margin: 0;
                 color: var(--text);
-                font-size: 17px;
+                
                 max-width: 46em;
-                font-size: 15px;
+                font-size: var(--t-small);
                 color: var(--muted);
               "
             >
@@ -1421,12 +1401,8 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               How small does it get?
             </h2>
@@ -1453,14 +1429,14 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 34px;
+                    font-size: var(--t-stat);
                     font-weight: 600;
                     letter-spacing: -0.03em;
                     color: var(--link);
                   "
                   >543×</span
-                ><strong style="font-size: 15px">smaller</strong
-                ><span style="font-size: 15px; color: var(--text)"
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
                   >a contiguous 1,000,000-id range</span
                 >
               </div>
@@ -1476,14 +1452,14 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 34px;
+                    font-size: var(--t-stat);
                     font-weight: 600;
                     letter-spacing: -0.03em;
                     color: var(--link);
                   "
                   >63×</span
-                ><strong style="font-size: 15px">smaller</strong
-                ><span style="font-size: 15px; color: var(--text)">a shape of 2,000 runs</span>
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)">a shape of 2,000 runs</span>
               </div>
               <div
                 style="
@@ -1497,14 +1473,14 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 34px;
+                    font-size: var(--t-stat);
                     font-weight: 600;
                     letter-spacing: -0.03em;
                     color: var(--link);
                   "
                   >1.88×</span
-                ><strong style="font-size: 15px">smaller</strong
-                ><span style="font-size: 15px; color: var(--text)">scattered ids</span>
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)">scattered ids</span>
               </div>
               <div
                 style="
@@ -1518,14 +1494,14 @@
                 <span
                   style="
                     font-family: 'Geist Mono', monospace;
-                    font-size: 34px;
+                    font-size: var(--t-stat);
                     font-weight: 600;
                     letter-spacing: -0.03em;
                     color: var(--ink);
                   "
                   >1.02×</span
-                ><strong style="font-size: 15px">larger</strong
-                ><span style="font-size: 15px; color: var(--text)"
+                ><strong style="font-size: var(--t-small)">larger</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
                   >a half-dense block, where Roaring becomes a bitset</span
                 >
               </div>
@@ -1534,9 +1510,9 @@
               style="
                 margin: 0;
                 color: var(--text);
-                font-size: 17px;
+                
                 max-width: 46em;
-                font-size: 15px;
+                font-size: var(--t-small);
                 color: var(--muted);
               "
             >
@@ -1557,12 +1533,8 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               Where it stops paying
             </h2>
@@ -1582,8 +1554,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">Uniformly dense ids</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Uniformly dense ids</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >Every chunk picks tick boxes, so the choice does no work. A plain-bitset flavor
                   was measured first: just 2% ahead on the one shape built to favour it, so it was
                   decided against.</span
@@ -1598,8 +1570,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">Pure TypeScript</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Pure TypeScript</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >No native addon, no install script, no platform matrix: it loads where Node does.
                   Edge runtimes are not supported until CI runs the suite inside one.</span
                 >
@@ -1613,8 +1585,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">Sub-millisecond p99</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Sub-millisecond p99</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >No codec fixes this. A read that misses the cache is a trip to object storage.
                   Use Redis.</span
                 >
@@ -1628,8 +1600,8 @@
                   border-top: 2px solid var(--ink);
                 "
               >
-                <strong style="font-size: 18px">Very small lists</strong
-                ><span style="color: var(--text); font-size: 15px"
+                <strong style="font-size: var(--t-card)">Very small lists</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
                   >A few thousand ids fit in memory anywhere. You don&#8217;t need any of this until
                   a list stops fitting.</span
                 >
@@ -1647,16 +1619,12 @@
             "
           >
             <h2
-              style="
-                margin: 0;
-                font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                line-height: 1.08;
-                letter-spacing: -0.03em;
-              "
+              style="margin: 0;
+                font-size: var(--t-h2);letter-spacing: -0.03em"
             >
               Other flavors
             </h2>
-            <p style="margin: 0; color: var(--text); font-size: 17px; max-width: 46em">
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
               One ships. The other two are here so the choice is visible, and so is why there is
               only one.
             </p>
@@ -1667,10 +1635,10 @@
               aria-label="Flavors"
             >
               <table
-                style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: 15px"
+                style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: var(--t-small)"
               >
                 <thead>
-                  <tr style="text-align: left; font-size: 13px; color: var(--muted)">
+                  <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
                     <th style="padding: 12px 16px; font-weight: 600">Flavor</th>
                     <th style="padding: 12px 16px; font-weight: 600">Status</th>
                     <th style="padding: 12px 16px; font-weight: 600">Take it when</th>
@@ -1679,7 +1647,7 @@
                 <tbody>
                   <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
                     <th scope="row" style="padding: 14px 16px; text-align: left">
-                      <code style="font-family: 'Geist Mono', monospace; font-size: 14px"
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/roaring</code
                       >
                     </th>
@@ -1688,7 +1656,7 @@
                         style="
                           display: inline-block;
                           white-space: nowrap;
-                          font-size: 13px;
+                          font-size: var(--t-cap);
                           font-weight: 800;
                           padding: 4px 10px;
                           border-radius: 999px;
@@ -1706,7 +1674,7 @@
                   </tr>
                   <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
                     <th scope="row" style="padding: 14px 16px; text-align: left">
-                      <code style="font-family: 'Geist Mono', monospace; font-size: 14px"
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/bitset</code
                       >
                     </th>
@@ -1715,7 +1683,7 @@
                         style="
                           display: inline-block;
                           white-space: nowrap;
-                          font-size: 13px;
+                          font-size: var(--t-cap);
                           font-weight: 800;
                           padding: 4px 10px;
                           border-radius: 999px;
@@ -1732,7 +1700,7 @@
                   </tr>
                   <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
                     <th scope="row" style="padding: 14px 16px; text-align: left">
-                      <code style="font-family: 'Geist Mono', monospace; font-size: 14px"
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/soaring</code
                       >
                     </th>
@@ -1741,7 +1709,7 @@
                         style="
                           display: inline-block;
                           white-space: nowrap;
-                          font-size: 13px;
+                          font-size: var(--t-cap);
                           font-weight: 800;
                           padding: 4px 10px;
                           border-radius: 999px;
@@ -1763,9 +1731,9 @@
               style="
                 margin: 0;
                 color: var(--text);
-                font-size: 17px;
+                
                 max-width: 46em;
-                font-size: 16px;
+                font-size: var(--t-body);
               "
             >
               A flavor only decides how a chunk&#8217;s bytes are written. Swapping one is an import
@@ -1788,16 +1756,12 @@
           >
             <div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 12px">
               <h2
-                style="
-                  margin: 0;
-                  font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px);
-                  line-height: 1.08;
-                  letter-spacing: -0.03em;
-                "
+                style="margin: 0;
+                  font-size: var(--t-h2);letter-spacing: -0.03em"
               >
                 Six lines, no configuration.
               </h2>
-              <p style="margin: 0; color: var(--text); font-size: 17px">
+              <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">
                 The shape choice needs nothing from you, and neither do the memory drivers. This
                 runs as written.
               </p>
@@ -1847,7 +1811,7 @@
                     padding: 10px 16px;
                     border-bottom: 1px solid #1c222c;
                     font-family: 'Geist Mono', monospace;
-                    font-size: 13px;
+                    font-size: var(--t-cap);
                     color: #8b95a4;
                   "
                 >
@@ -1860,7 +1824,7 @@
                     padding: 18px 20px;
                     overflow-x: auto;
                     font-family: 'Geist Mono', monospace;
-                    font-size: 14px;
+                    font-size: var(--t-code);
                     line-height: 1.7;
                     color: #e8edf5;
                   "
@@ -1896,7 +1860,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               flex-direction: column;
               gap: 10px;
               color: var(--muted);
-              font-size: 14px;
+              font-size: var(--t-ui);
             "
           >
             <span
@@ -1906,7 +1870,7 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
                 gap: 14px;
                 color: var(--ink);
                 font-weight: 800;
-                font-size: 17px;
+                font-size: var(--t-body);
               "
               ><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true">
                 <path
@@ -1937,10 +1901,10 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               display: flex;
               flex-direction: column;
               gap: 8px;
-              font-size: 15px;
+              font-size: var(--t-small);
             "
           >
-            <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Learn</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Learn</span>
             <a href="../architecture.html" style="color: var(--text)">How it works</a
             ><a href="../benchmarks.html" style="color: var(--text)">Benchmarks</a>
           </div>
@@ -1951,10 +1915,10 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               display: flex;
               flex-direction: column;
               gap: 8px;
-              font-size: 15px;
+              font-size: var(--t-small);
             "
           >
-            <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Docs</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Docs</span>
             <a href="../usage.html#k-start" style="color: var(--text)">Quickstart</a
             ><a href="../usage.html#k-api" style="color: var(--text)">API</a
             ><a href="../usage.html#k-drivers" style="color: var(--text)">Drivers</a
@@ -1967,10 +1931,10 @@ await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="col
               display: flex;
               flex-direction: column;
               gap: 8px;
-              font-size: 15px;
+              font-size: var(--t-small);
             "
           >
-            <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Project</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Project</span>
             <a
               href="https://github.com/cloudbitmaps/cloudbitmaps"
               target="_blank"

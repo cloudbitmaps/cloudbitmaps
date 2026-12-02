@@ -39,10 +39,10 @@
 <a class="skip" href="#main">Skip to content</a>
 
 
-<div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: 17px; line-height: 1.55">
+<div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: var(--t-body); line-height: 1.55">
 
   <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px 28px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
-    <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: 18px; text-decoration: none">
+    <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: var(--t-card); text-decoration: none">
       <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>
       CloudBitmaps
     </a>
@@ -52,50 +52,50 @@
 <main id="main">
 
   <section style="max-width: 1200px; margin: 0 auto; padding: 56px 28px 24px; display: flex; flex-direction: column; gap: 14px">
-    <span style="font-size: 14px; font-weight: 700; color: var(--accent)">How it works</span>
-    <h1 style="margin: 0; font-size: clamp(38px, calc(5vw / var(--zoom-applied)), 66px); line-height: 1.02; letter-spacing: -0.04em; font-weight: 800; max-width: 18ch">Your code, your bucket, and nothing in between.</h1>
-    <p style="margin: 0; max-width: 640px; color: var(--text); font-size: 19px">Watch it in a minute, read the whole design in plain words, then follow one real query on S3, request by request.</p>
+    <span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">How it works</span>
+    <h1 style="margin: 0; font-size: var(--t-h1);letter-spacing: -0.04em; font-weight: 800; max-width: 18ch">Your code, your bucket, and nothing in between.</h1>
+    <p style="margin: 0; max-width: 640px; color: var(--text); font-size: var(--t-lead)">Watch it in a minute, read the whole design in plain words, then follow one real query on S3, request by request.</p>
     <nav aria-label="On this page" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px">
-      <a href="#hw-video" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: 14px; font-weight: 600">The video</a>
-      <a href="#hw-design" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: 14px; font-weight: 600">The design in plain words</a>
-      <a href="#hw-example" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: 14px; font-weight: 600">A real query</a>
+      <a href="#hw-video" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: var(--t-ui); font-weight: 600">The video</a>
+      <a href="#hw-design" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: var(--t-ui); font-weight: 600">The design in plain words</a>
+      <a href="#hw-example" style="border: 1px solid var(--rule2); border-radius: 999px; padding: 8px 14px; color: var(--ink); font-size: var(--t-ui); font-weight: 600">A real query</a>
     </nav>
   </section>
 
   <section id="hw-video" style="max-width: 1200px; margin: 0 auto; padding: 24px 28px 40px; display: flex; flex-direction: column; gap: 18px">
     <div style="position: relative; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; border: 1px solid var(--rule2); box-shadow: 0 30px 60px -30px rgba(0,0,0,.6); background: #06080c"><video id="how-video" data-autoplay muted loop controls playsinline preload="metadata" poster="assets/video/how-it-works-poster.jpg" style="width: 100%; height: 100%; display: block" aria-label="How CloudBitmaps works, about a minute"><source src="assets/video/how-it-works.mp4" type="video/mp4"><track kind="chapters" src="assets/video/how-it-works.chapters.vtt" srclang="en" label="Chapters" default><track kind="descriptions" src="assets/video/how-it-works.descriptions.vtt" srclang="en" label="Scene descriptions"></video></div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px">
-      <button type="button" data-play-toggle="how-video" hidden style="min-height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); padding: 0 16px; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path data-play-path d="M9 6v12M15 6v12"></path></svg><span data-play-label>Pause</span></button>
-      <span style="font-size: 14px; color: var(--muted)">About a minute · the same example runs through this page</span>
+      <button type="button" data-play-toggle="how-video" hidden style="min-height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); padding: 0 16px; font-size: var(--t-ui); font-weight: 700; display: flex; align-items: center; gap: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path data-play-path d="M9 6v12M15 6v12"></path></svg><span data-play-label>Pause</span></button>
+      <span style="font-size: var(--t-ui); color: var(--muted)">About a minute · the same example runs through this page</span>
       <a href="#hw-example" style="margin-left: auto; font-weight: 700">Skip to the real query ↓</a>
     </div>
     <ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px">
       
         <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; font-weight: 600; color: var(--chipInk)">01</span>
-          <span style="font-size: 15px; color: var(--text)"><strong style="color: var(--ink)">Each list is one file.</strong> Chunks of ids, then a contents page at the end.</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">01</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Each list is one file.</strong> Chunks of ids, then a contents page at the end.</span>
         </li>
       
         <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; font-weight: 600; color: var(--chipInk)">02</span>
-          <span style="font-size: 15px; color: var(--text)"><strong style="color: var(--ink)">A tiny note names the current file.</strong> It flips only once a new file is whole.</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">02</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">A tiny note names the current file.</strong> It flips only once a new file is whole.</span>
         </li>
       
         <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; font-weight: 600; color: var(--chipInk)">03</span>
-          <span style="font-size: 15px; color: var(--text)"><strong style="color: var(--ink)">Only the overlap is requested.</strong> Lay two contents pages together: 100 of 2,000 chunks.</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">03</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Only the overlap is requested.</strong> Lay two contents pages together: 100 of 2,000 chunks.</span>
         </li>
       
         <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; font-weight: 600; color: var(--chipInk)">04</span>
-          <span style="font-size: 15px; color: var(--text)"><strong style="color: var(--ink)">Inside every chunk: Roaring.</strong> Each chunk stored whichever way is smallest.</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">04</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Inside every chunk: Roaring.</strong> Each chunk stored whichever way is smallest.</span>
         </li>
       
     </ol>
   </section>
 
   <section id="hw-design" style="border-top: 1px solid var(--rule); padding: 24px 0">
-    <div class="hw-frame hw-d-frame" tabindex="0" role="region" aria-label="The design in plain words"><div class="hw-d" data-fit-width="1312" data-fit-inset="64" style="position: relative; width: 1440px; height: 2717px; margin: 0 auto">
+    <div class="hw-frame hw-d-frame" tabindex="0" role="region" aria-label="The design in plain words"><div class="hw-d" data-drawing data-fit-width="1312" data-fit-inset="64" style="position: relative; width: 1440px; height: 2717px; margin: 0 auto">
 <div style="position: absolute; left: 64px; top: 256px; width: 1312px; height: 348px; background: var(--band); border-radius: 20px"></div>
 <div style="position: absolute; left: 64px; top: 636px; width: 1312px; height: 485px; background: var(--band); border-radius: 20px"></div>
 <div style="position: absolute; left: 64px; top: 1153px; width: 1312px; height: 321px; background: var(--band); border-radius: 20px"></div>
@@ -156,7 +156,7 @@
 <div style="position: absolute; left: 1098px; top: 2258px; width: 253px; height: 306px; box-sizing: border-box; padding: 16px; display: flex; align-items: flex-start; border-radius: 14px; background: var(--card); border: 1px solid var(--cardBorder)"><span style="display: block; width: 100%"><span style="display: flex; height: 18px; margin: 9px 0 21px; border-radius: 6px; overflow: hidden; box-sizing: border-box; border: 1px solid var(--cardBorder)"><span style="flex: 10; "></span><span style="flex: 42; background: var(--chunk)"></span><span style="flex: 14; "></span><span style="flex: 26; background: var(--chunk)"></span><span style="flex: 8; "></span></span><b style="display: block; font-size: 16px; line-height: 1.3; color: var(--ink)">Start and end points</b><span style="display: block; margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--text)">Ids in long unbroken stretches? Store where each stretch starts and ends.</span><span style="display: block; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--cardBorder); font-family: 'Geist Mono', monospace; font-size: calc(12px / var(--zoom-applied)); line-height: 1.4; color: var(--muted)">run container · 4 bytes per run</span></span></div>
 <div style="position: absolute; left: 88px; top: 2584px; width: 1264px; font-size: 15px; line-height: 1.35; font-weight: 500; color: var(--text)">CloudBitmaps picks the smallest shape for each chunk by itself. A list is smaller below 4,096 ids and tick boxes are smaller above it, since 4,096 × 2 bytes = 8 KiB. One file can mix all three. This scheme is called Roaring.</div>
 </div>
-    </div><div class="hw-frame hw-p-frame" tabindex="0" role="region" aria-label="The design in plain words"><div class="hw-p" data-fit-width="358" data-fit-inset="16" data-fit-min="0.8" style="position: relative; width: 390px; height: 5448px; margin: 0 auto">
+    </div><div class="hw-frame hw-p-frame" tabindex="0" role="region" aria-label="The design in plain words"><div class="hw-p" data-drawing data-fit-width="358" data-fit-inset="16" data-fit-min="0.8" style="position: relative; width: 390px; height: 5448px; margin: 0 auto">
 <div style="position: absolute; left: 16px; top: 268px; width: 358px; height: 883px; background: var(--band); border-radius: 20px"></div>
 <div style="position: absolute; left: 16px; top: 1175px; width: 358px; height: 848px; background: var(--band); border-radius: 20px"></div>
 <div style="position: absolute; left: 16px; top: 2047px; width: 358px; height: 567px; background: var(--band); border-radius: 20px"></div>
@@ -221,48 +221,48 @@
   <section id="hw-example" style="border-top: 1px solid var(--rule)">
     <div style="max-width: 1200px; margin: 0 auto; padding: 72px 28px 96px; display: flex; flex-direction: column; gap: 28px">
     <div style="display: flex; flex-direction: column; gap: 12px; max-width: 760px">
-      <h2 style="margin: 0; font-size: clamp(32px, calc(3.6vw / var(--zoom-applied)), 50px); line-height: 1.05; letter-spacing: -0.035em">A real query, request by request.</h2>
-      <p style="margin: 0; color: var(--text); font-size: 18px">The same question as the video, on S3. It plays by itself; tap a step to stop on it.</p>
+      <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">A real query, request by request.</h2>
+      <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">The same question as the video, on S3. It plays by itself; tap a step to stop on it.</p>
     </div>
     <div data-d1-root data-chunks-per-list="2000" data-shared-chunks="100" data-chunks-per-square="50"><div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 24px; padding: clamp(16px, calc(3vw / var(--zoom-applied)), 32px); display: flex; flex-direction: column; gap: 22px">
 
       <div style="display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between">
         <div style="display: flex; flex-direction: column; gap: 6px; max-width: 640px">
-          <span style="font-size: 14px; font-weight: 700; color: var(--accent)">Follow one query</span>
-          <span style="font-size: clamp(22px, calc(2.2vw / var(--zoom-applied)), 28px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2">Who is high-value and lives in the EU?</span>
+          <span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">Follow one query</span>
+          <span style="font-size: var(--t-h3); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2">Who is high-value and lives in the EU?</span>
         </div>
-        <code style="font-family: 'Geist Mono', monospace; font-size: 14px; background: var(--bg); border: 1px solid var(--rule2); border-radius: 10px; padding: 10px 14px; color: var(--ink); overflow-wrap: anywhere">for await (const id of highValue.intersect([euResidents]))</code>
+        <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); background: var(--bg); border: 1px solid var(--rule2); border-radius: 10px; padding: 10px 14px; color: var(--ink); overflow-wrap: anywhere">for await (const id of highValue.intersect([euResidents]))</code>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
         <div style="flex: 1 1 560px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); gap: 6px">
           
-            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               1  Ask
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
           
-            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               2  Notes
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
           
-            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               3  Contents
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
           
-            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               4  Compare
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
           
-            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <button type="button" aria-pressed="false" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               5  Fetch
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
           
-            <button type="button" aria-pressed="true" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--ink); color: var(--bg); border: 1px solid var(--ink)">
+            <button type="button" aria-pressed="true" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; background: var(--ink); color: var(--bg); border: 1px solid var(--ink)">
               6  Answer
               <span class="" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: 100%; animation-play-state: paused"></span>
             </button>
@@ -270,43 +270,43 @@
         </div>
         <div style="display: flex; gap: 6px">
           <button type="button" aria-label="Previous step" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink)">←</button>
-          <button type="button" style="min-width: 84px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700">Play</button>
+          <button type="button" style="min-width: 84px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink); font-size: var(--t-ui); font-weight: 700">Play</button>
           <button type="button" aria-label="Next step" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink)">→</button>
         </div>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
         <div style="flex: 1 1 240px; background: var(--bg); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 10px; transition: box-shadow .3s; box-shadow: inset 0 0 0 2px var(--chunk)">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Your code</span>
-          <span style="font-size: 18px; font-weight: 800">A Lambda, a script or a cron job</span>
-          <span style="font-size: 14px; color: var(--text)">The library runs inside it. This is where the contents pages are compared and the ids matched.</span>
-          <span style="margin-top: auto; font-family: 'Geist Mono', monospace; font-size: 13px; color: var(--muted)">matching chunks → ids</span>
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Your code</span>
+          <span style="font-size: var(--t-card); font-weight: 800">A Lambda, a script or a cron job</span>
+          <span style="font-size: var(--t-ui); color: var(--text)">The library runs inside it. This is where the contents pages are compared and the ids matched.</span>
+          <span style="margin-top: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">matching chunks → ids</span>
         </div>
 
         <div style="flex: 1.2 1 300px; display: flex; flex-direction: column; gap: 6px; justify-content: center">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Requests, straight to the bucket</span>
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Requests, straight to the bucket</span>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET note</span><span style="margin-left: auto; color: var(--muted)">high-value</span>
             </div>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET note</span><span style="margin-left: auto; color: var(--muted)">eu-residents</span>
             </div>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET contents page</span><span style="margin-left: auto; color: var(--muted)">high-value</span>
             </div>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET contents page</span><span style="margin-left: auto; color: var(--muted)">eu-residents</span>
             </div>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET range, 100 chunks</span><span style="margin-left: auto; color: var(--muted)">high-value</span>
             </div>
           
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>GET range, 100 chunks</span><span style="margin-left: auto; color: var(--muted)">eu-residents</span>
             </div>
           
@@ -314,12 +314,12 @@
 
         <div style="flex: 1.6 1 360px; background: var(--bg); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
           <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap">
-            <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Your bucket</span>
-            <span style="font-size: 13px; color: var(--muted)">one square = 50 chunks</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Your bucket</span>
+            <span style="font-size: var(--t-cap); color: var(--muted)">one square = 50 chunks</span>
           </div>
           
             <div style="display: flex; flex-direction: column; gap: 8px">
-              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 13px">
+              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap)">
                 <span style="font-weight: 600">high-value</span>
                 <span style="padding: 1px 8px; border-radius: 6px; transition: background .3s; background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--rule2)">note → current</span>
               </div>
@@ -327,11 +327,11 @@
                 <span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--chunk); box-shadow: 0 0 10px rgba(23,111,255,.5)"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--chunk); box-shadow: 0 0 10px rgba(23,111,255,.5)"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span>
               </div>
               <div style="height: 10px; border-radius: 3px; transition: background .35s; background: var(--rule2)"></div>
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
             </div>
           
             <div style="display: flex; flex-direction: column; gap: 8px">
-              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 13px">
+              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap)">
                 <span style="font-weight: 600">eu-residents</span>
                 <span style="padding: 1px 8px; border-radius: 6px; transition: background .3s; background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--rule2)">note → current</span>
               </div>
@@ -339,43 +339,43 @@
                 <span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--chunk); box-shadow: 0 0 10px rgba(23,111,255,.5)"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--chunk); box-shadow: 0 0 10px rgba(23,111,255,.5)"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; background: var(--cell); opacity: 0.3"></span>
               </div>
               <div style="height: 10px; border-radius: 3px; transition: background .35s; background: var(--rule2)"></div>
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
             </div>
           
         </div>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start">
-        <p style="flex: 2 1 480px; margin: 0; font-size: 17px; color: var(--text); min-height: 78px"><strong style="color: var(--ink)">6 · Answer.</strong> The chunks are matched in memory and the ids stream back: the high-value customers in the EU. No server, nothing left running.</p>
+        <p style="flex: 2 1 480px; margin: 0; font-size: var(--t-body); color: var(--text); min-height: 78px"><strong style="color: var(--ink)">6 · Answer.</strong> The chunks are matched in memory and the ids stream back: the high-value customers in the EU. No server, nothing left running.</p>
         <div style="flex: 1 1 260px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden">
           
             <div style="background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px">
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">Requests</span>
-              <span style="font-family: 'Geist Mono', monospace; font-size: 20px; font-weight: 600; letter-spacing: -0.02em">6 GETs</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">Requests</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-card); font-weight: 600; letter-spacing: -0.02em">6 GETs</span>
             </div>
           
             <div style="background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px">
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">Median time on S3</span>
-              <span style="font-family: 'Geist Mono', monospace; font-size: 20px; font-weight: 600; letter-spacing: -0.02em">103.85 ms</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">Median time on S3</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-card); font-weight: 600; letter-spacing: -0.02em">103.85 ms</span>
             </div>
           
         </div>
       </div>
-      <span style="font-size: 13px; color: var(--muted)">The shop’s list names are an example. Requests and time are from a recorded run on S3 in us-east-1: two lists of about 2,000 chunks each, sharing 100.</span>
+      <span style="font-size: var(--t-cap); color: var(--muted)">The shop’s list names are an example. Requests and time are from a recorded run on S3 in us-east-1: two lists of about 2,000 chunks each, sharing 100.</span>
     </div></div><script type="text/x-template" id="d1-template"><div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 24px; padding: clamp(16px, calc(3vw / var(--zoom-applied)), 32px); display: flex; flex-direction: column; gap: 22px">
 
       <div style="display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between">
         <div style="display: flex; flex-direction: column; gap: 6px; max-width: 640px">
-          <span style="font-size: 14px; font-weight: 700; color: var(--accent)">Follow one query</span>
-          <span style="font-size: clamp(22px, calc(2.2vw / var(--zoom-applied)), 28px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2">Who is high-value and lives in the EU?</span>
+          <span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">Follow one query</span>
+          <span style="font-size: var(--t-h3); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2">Who is high-value and lives in the EU?</span>
         </div>
-        <code style="font-family: 'Geist Mono', monospace; font-size: 14px; background: var(--bg); border: 1px solid var(--rule2); border-radius: 10px; padding: 10px 14px; color: var(--ink); overflow-wrap: anywhere">for await (const id of highValue.intersect([euResidents]))</code>
+        <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); background: var(--bg); border: 1px solid var(--rule2); border-radius: 10px; padding: 10px 14px; color: var(--ink); overflow-wrap: anywhere">for await (const id of highValue.intersect([euResidents]))</code>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
         <div style="flex: 1 1 560px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); gap: 6px">
           <sc-for list="{{ chips }}" as="c" hint-placeholder-count="6">
-            <button type="button" data-d1-go="{{ c.i }}" aria-pressed="{{ c.on }}" style="min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; {{ c.style }}">
+            <button type="button" data-d1-go="{{ c.i }}" aria-pressed="{{ c.on }}" style="min-height: 44px; border-radius: 12px; font-size: var(--t-cap); font-weight: 700; text-align: left; padding: 6px 12px; position: relative; overflow: hidden; {{ c.style }}">
               {{ c.label }}
               <span data-prog="{{ c.prog }}" style="position: absolute; left: 0; bottom: 0; height: 3px; background: var(--chunk); width: {{ c.width }}; animation-play-state: {{ playState }}"></span>
             </button>
@@ -383,23 +383,23 @@
         </div>
         <div style="display: flex; gap: 6px">
           <button type="button" data-d1="back" aria-label="Previous step" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink)">←</button>
-          <button type="button" data-d1="play" style="min-width: 84px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700">{{ playLabel }}</button>
+          <button type="button" data-d1="play" style="min-width: 84px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink); font-size: var(--t-ui); font-weight: 700">{{ playLabel }}</button>
           <button type="button" data-d1="next" aria-label="Next step" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--bg); color: var(--ink)">→</button>
         </div>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
         <div style="flex: 1 1 240px; background: var(--bg); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 10px; transition: box-shadow .3s; {{ codeRing }}">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Your code</span>
-          <span style="font-size: 18px; font-weight: 800">A Lambda, a script or a cron job</span>
-          <span style="font-size: 14px; color: var(--text)">The library runs inside it. This is where the contents pages are compared and the ids matched.</span>
-          <span style="margin-top: auto; font-family: 'Geist Mono', monospace; font-size: 13px; color: var(--muted)">{{ codeState }}</span>
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Your code</span>
+          <span style="font-size: var(--t-card); font-weight: 800">A Lambda, a script or a cron job</span>
+          <span style="font-size: var(--t-ui); color: var(--text)">The library runs inside it. This is where the contents pages are compared and the ids matched.</span>
+          <span style="margin-top: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">{{ codeState }}</span>
         </div>
 
         <div style="flex: 1.2 1 300px; display: flex; flex-direction: column; gap: 6px; justify-content: center">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Requests, straight to the bucket</span>
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Requests, straight to the bucket</span>
           <sc-for list="{{ reqs }}" as="r" hint-placeholder-count="6">
-            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: 13px; transition: opacity .3s, background .3s; {{ r.style }}">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); transition: opacity .3s, background .3s; {{ r.style }}">
               <span style="color: var(--chunkText); font-weight: 700">→</span><span>{{ r.t }}</span><span style="margin-left: auto; color: var(--muted)">{{ r.n }}</span>
             </div>
           </sc-for>
@@ -407,12 +407,12 @@
 
         <div style="flex: 1.6 1 360px; background: var(--bg); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
           <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap">
-            <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Your bucket</span>
-            <span style="font-size: 13px; color: var(--muted)">one square = 50 chunks</span>
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Your bucket</span>
+            <span style="font-size: var(--t-cap); color: var(--muted)">one square = 50 chunks</span>
           </div>
           <sc-for list="{{ files }}" as="f" hint-placeholder-count="2">
             <div style="display: flex; flex-direction: column; gap: 8px">
-              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 13px">
+              <div style="display: flex; justify-content: space-between; gap: 10px; font-family: 'Geist Mono', monospace; font-size: var(--t-cap)">
                 <span style="font-weight: 600">{{ f.name }}</span>
                 <span style="padding: 1px 8px; border-radius: 6px; transition: background .3s; {{ f.ptrStyle }}">note → current</span>
               </div>
@@ -420,24 +420,24 @@
                 <sc-for list="{{ f.cells }}" as="x" hint-placeholder-count="40"><span style="aspect-ratio: 1; border-radius: 2px; transition: background .35s, opacity .35s, box-shadow .35s; {{ x }}"></span></sc-for>
               </div>
               <div style="height: 10px; border-radius: 3px; transition: background .35s; {{ f.indexStyle }}"></div>
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">chunks first, then the contents page at the end of the file</span>
             </div>
           </sc-for>
         </div>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start">
-        <p style="flex: 2 1 480px; margin: 0; font-size: 17px; color: var(--text); min-height: 78px"><strong style="color: var(--ink)">{{ stepNo }} · {{ stepTitle }}.</strong> {{ stepText }}</p>
+        <p style="flex: 2 1 480px; margin: 0; font-size: var(--t-body); color: var(--text); min-height: 78px"><strong style="color: var(--ink)">{{ stepNo }} · {{ stepTitle }}.</strong> {{ stepText }}</p>
         <div style="flex: 1 1 260px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden">
           <sc-for list="{{ totals }}" as="k" hint-placeholder-count="2">
             <div style="background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px">
-              <span style="font-size: calc(12.5px / var(--zoom-applied)); color: var(--muted)">{{ k.l }}</span>
-              <span style="font-family: 'Geist Mono', monospace; font-size: 20px; font-weight: 600; letter-spacing: -0.02em">{{ k.v }}</span>
+              <span style="font-size: var(--t-cap); color: var(--muted)">{{ k.l }}</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-card); font-weight: 600; letter-spacing: -0.02em">{{ k.v }}</span>
             </div>
           </sc-for>
         </div>
       </div>
-      <span style="font-size: 13px; color: var(--muted)">The shop’s list names are an example. Requests and time are from a recorded run on S3 in us-east-1: two lists of about 2,000 chunks each, sharing 100.</span>
+      <span style="font-size: var(--t-cap); color: var(--muted)">The shop’s list names are an example. Requests and time are from a recorded run on S3 in us-east-1: two lists of about 2,000 chunks each, sharing 100.</span>
     </div></script>
   </div>
   </section>
@@ -445,30 +445,30 @@
   <section id="hw-deeper" style="background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule)">
     <div style="max-width: 1200px; margin: 0 auto; padding: 96px 28px; display: flex; flex-direction: column; gap: 32px">
       <div style="display: flex; flex-direction: column; gap: 12px">
-        <h2 style="margin: 0; font-size: clamp(30px, calc(3.4vw / var(--zoom-applied)), 48px); line-height: 1.05; letter-spacing: -0.035em">Good to know before you build on it.</h2>
-        <p style="margin: 0; color: var(--text); font-size: 18px">Three questions people ask next, answered plainly.</p>
+        <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Good to know before you build on it.</h2>
+        <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">Three questions people ask next, answered plainly.</p>
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 32px 36px; align-items: start">
         <div style="display: flex; flex-direction: column; gap: 12px; padding-top: 22px; border-top: 2px solid var(--ink)">
-          <h3 style="margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.015em">Is it fast?</h3>
-          <p style="margin: 0; color: var(--text); font-size: 16px">Usually, yes. Your app keeps the chunks it has read recently in its own memory, so asking again costs nothing. You choose how many it keeps: 1,024 by default.</p>
-          <p style="margin: 0; color: var(--text); font-size: 16px">When a chunk isn&#8217;t in memory, it is fetched from your bucket in one request. Measured on S3 from the same region, that took 27.37 ms at the median.</p>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; line-height: 1.5; color: var(--muted); margin-top: 2px">LRU cache · cache.maxChunks · one ranged GET</span>
+          <h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.015em">Is it fast?</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-body)">Usually, yes. Your app keeps the chunks it has read recently in its own memory, so asking again costs nothing. You choose how many it keeps: 1,024 by default.</p>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-body)">When a chunk isn&#8217;t in memory, it is fetched from your bucket in one request. Measured on S3 from the same region, that took 27.37 ms at the median.</p>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); line-height: 1.5; color: var(--muted); margin-top: 2px">LRU cache · cache.maxChunks · one ranged GET</span>
         </div>
         <div style="display: flex; flex-direction: column; gap: 12px; padding-top: 22px; border-top: 2px solid var(--ink)">
-          <h3 style="margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.015em">Can a read ever see a half-finished list?</h3>
-          <p style="margin: 0; color: var(--text); font-size: 16px">No. A new version is always written as a new file, and the note only moves to it once the file is complete. Old versions are cleaned up only after the note has moved off them.</p>
-          <p style="margin: 0; color: var(--text); font-size: 16px">Every chunk is checked for damage before it is used, and seven rules like these are tested on every change to the code.</p>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; line-height: 1.5; color: var(--muted); margin-top: 2px">compare-and-swap pointer · CRC32C per chunk · 7 invariants</span>
+          <h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.015em">Can a read ever see a half-finished list?</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-body)">No. A new version is always written as a new file, and the note only moves to it once the file is complete. Old versions are cleaned up only after the note has moved off them.</p>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-body)">Every chunk is checked for damage before it is used, and seven rules like these are tested on every change to the code.</p>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); line-height: 1.5; color: var(--muted); margin-top: 2px">compare-and-swap pointer · CRC32C per chunk · 7 invariants</span>
         </div>
         <div style="display: flex; flex-direction: column; gap: 12px; padding-top: 22px; border-top: 2px solid var(--ink)">
-          <h3 style="margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.015em">When is it the wrong tool?</h3>
-          <ul style="margin: 0; padding-left: 20px; color: var(--text); font-size: 16px; display: flex; flex-direction: column; gap: 10px">
+          <h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.015em">When is it the wrong tool?</h3>
+          <ul style="margin: 0; padding-left: 20px; color: var(--text); font-size: var(--t-small); display: flex; flex-direction: column; gap: 10px">
             <li><strong style="color: var(--ink)">Every answer must come back in under a millisecond.</strong> Keep that set in RAM, in Redis.</li>
             <li><strong style="color: var(--ink)">You read hundreds of times a second with nothing cached.</strong> Past 329.15 reads a second, a $346/mo Redis cluster costs less.</li>
             <li><strong style="color: var(--ink)">Your ids change one at a time.</strong> Every change means saving a new version of the whole list.</li>
           </ul>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 13px; line-height: 1.5; color: var(--muted); margin-top: 2px">sub-millisecond p99 · cold-cache crossover · no per-id writes</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); line-height: 1.5; color: var(--muted); margin-top: 2px">sub-millisecond p99 · cold-cache crossover · no per-id writes</span>
         </div>
       </div>
     </div>
@@ -477,8 +477,8 @@
   <section style="max-width: 1200px; margin: 0 auto; padding: 88px 28px 96px">
     <div style="border: 1px solid var(--rule2); border-radius: 26px; padding: clamp(28px, calc(4vw / var(--zoom-applied)), 48px); display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: center; justify-content: space-between">
       <div style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px">
-        <h2 style="margin: 0; font-size: clamp(28px, calc(3vw / var(--zoom-applied)), 40px); line-height: 1.08; letter-spacing: -0.03em">Try it on your laptop.</h2>
-        <p style="margin: 0; color: var(--text); font-size: 17px">The quickstart runs on the memory drivers: no bucket, no credentials. Or see every price and limit first.</p>
+        <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.03em">Try it on your laptop.</h2>
+        <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">The quickstart runs on the memory drivers: no bucket, no credentials. Or see every price and limit first.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 12px">
         <a href="usage.html#k-start" style="background: var(--btn); color: var(--btnInk); padding: 14px 22px; border-radius: 12px; font-weight: 700; text-decoration: none">Read the quickstart →</a>
@@ -492,24 +492,24 @@
 </main>
   <footer style="border-top: 1px solid var(--rule)">
     <div style="max-width: 1200px; margin: 0 auto; padding: 48px 28px 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
-      <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: 14px">
-        <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: 17px"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
+      <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: var(--t-ui)">
+        <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: var(--t-body)"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
         <span>Big bitmaps on object storage. Open source, Apache-2.0, pre-1.0, single maintainer.</span>
         <span>v0.27.0 · zero-dependency core · 4 storage drivers</span>
       </div>
       
-        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: 15px">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Learn</span>
+        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: var(--t-small)">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Learn</span>
           <a href="architecture.html" style="color: var(--text)">How it works</a><a href="benchmarks.html" style="color: var(--text)">Benchmarks</a>
         </div>
       
-        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: 15px">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Docs</span>
+        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: var(--t-small)">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Docs</span>
           <a href="usage.html#k-start" style="color: var(--text)">Quickstart</a><a href="usage.html#k-api" style="color: var(--text)">API</a><a href="usage.html#k-drivers" style="color: var(--text)">Drivers</a><a href="flavors/roaring.html" style="color: var(--text)">Roaring</a>
         </div>
       
-        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: 15px">
-          <span style="font-size: 13px; font-weight: 700; color: var(--muted)">Project</span>
+        <div style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 8px; font-size: var(--t-small)">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Project</span>
           <a href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)" style="color: var(--text)">GitHub</a><a href="https://www.npmjs.com/package/@cloudbitmaps/roaring" target="_blank" rel="noopener" aria-label="npm (opens in a new tab)" style="color: var(--text)">npm</a>
         </div>
       
