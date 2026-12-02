@@ -193,92 +193,12 @@
       "px": 17
     },
     {
-      "key": "architecture.html | clip | phone | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\" | ",
-      "page": "architecture.html",
-      "kind": "clip",
-      "class": "phone",
-      "el": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
-      "px": 16
-    },
-    {
       "key": "architecture.html | clip | wide | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\" | ",
       "page": "architecture.html",
       "kind": "clip",
       "class": "wide",
       "el": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
       "px": 59
-    },
-    {
-      "key": "architecture.html | escape | phone | div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\" | div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
-      "px": 4.2
-    },
-    {
-      "key": "architecture.html | escape | phone | div.hw-p > div > span \"Contents page index · every chunk key, i\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div.hw-p > div > span \"Contents page index · every chunk key, i\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
-      "px": 5.2
-    },
-    {
-      "key": "architecture.html | escape | phone | div.hw-p > div > span \"Example: the note for list A List list A\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div.hw-p > div > span \"Example: the note for list A List list A\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
-      "px": 29.3
-    },
-    {
-      "key": "architecture.html | escape | phone | div.hw-p > div > span \"…\" | div.hw-frame.hw-p-frame > div.hw-p > div \"…\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div.hw-p > div > span \"…\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"…\"",
-      "px": 1.1
-    },
-    {
-      "key": "architecture.html | escape | phone | section#hw-design > div.hw-frame.hw-p-frame > div.hw-p \"The whole design, in plain words Your li\" | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "section#hw-design > div.hw-frame.hw-p-frame > div.hw-p \"The whole design, in plain words Your li\"",
-      "box": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
-      "px": 16
-    },
-    {
-      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\" | div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "tablet",
-      "el": "div.hw-p > div > span \"A sheet of tick boxes A busy chunk? Keep\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"A sheet of tick boxes A busy chunk? Keep\"",
-      "px": 4.2
-    },
-    {
-      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"Contents page index · every chunk key, i\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "tablet",
-      "el": "div.hw-p > div > span \"Contents page index · every chunk key, i\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Contents page index · every chunk key, i\"",
-      "px": 5.2
-    },
-    {
-      "key": "architecture.html | escape | tablet | div.hw-p > div > span \"Example: the note for list A List list A\" | div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
-      "page": "architecture.html",
-      "kind": "escape",
-      "class": "tablet",
-      "el": "div.hw-p > div > span \"Example: the note for list A List list A\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"Example: the note for list A List list A\"",
-      "px": 29.3
     },
     {
       "key": "architecture.html | escape | wide | section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\" | section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
@@ -288,24 +208,6 @@
       "el": "section#hw-design > div.hw-frame.hw-d-frame > div.hw-d \"The whole design, in plain words Your li\"",
       "box": "section#hw-design > div.hw-frame.hw-d-frame \"The whole design, in plain words Your li\"",
       "px": 58.5
-    },
-    {
-      "key": "architecture.html | escape-frame | phone | div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\" | div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
-      "page": "architecture.html",
-      "kind": "escape-frame",
-      "class": "phone",
-      "el": "div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
-      "px": 2.2
-    },
-    {
-      "key": "architecture.html | escape-frame | tablet | div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\" | div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
-      "page": "architecture.html",
-      "kind": "escape-frame",
-      "class": "tablet",
-      "el": "div.hw-frame.hw-p-frame > div.hw-p > div \"version 6 old, kept for a while\"",
-      "box": "div.hw-frame.hw-p-frame > div.hw-p > div \"[frame titled] In your bucket\"",
-      "px": 2.2
     },
     {
       "key": "architecture.html | tap-target | phone | div > div > a \"API\" | ",
@@ -618,14 +520,6 @@
       "class": "wide",
       "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
       "px": 23.3
-    },
-    {
-      "key": "architecture.html | wide-scroll | phone | section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\" | ",
-      "page": "architecture.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#hw-design > div.hw-frame.hw-p-frame \"The whole design, in plain words Your li\"",
-      "px": 35
     },
     {
       "key": "benchmarks.html | escape | phone | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",

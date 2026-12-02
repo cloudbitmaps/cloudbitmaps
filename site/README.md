@@ -117,7 +117,7 @@ and `--sp-band-sm` are the vertical bands of a section (up to 96, 72 and 56 px o
 40 px on a phone). Joins between a heading and its content (48 px and under) are written as literals.
 
 A drawing whose boxes are placed by hand and whose type is relative to them is the one exception: its root carries
-`data-drawing` (the two drawings on How it works) and its literal sizes stay. `tests/docs/site-type-scale.test.ts`
+`data-drawing` (the desktop drawing on How it works) and its literal sizes stay. The phone drawing on the same page is flowing markup on the scale: bands that stack, cards that grow with their words and rows of cards that wrap. `tests/docs/site-type-scale.test.ts`
 names the allowed roots and fails on a literal size, band or gutter anywhere else, on a stray `data-drawing`, and on a
 token a page uses that the stylesheet does not define.
 
@@ -248,7 +248,7 @@ against the files that produced them, and the pages against each other — with 
 | `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper) still matches the benchmark it replays: the stepper's figures, data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
 | `pnpm bench:check` | The crossover chart on `benchmarks.html` (between its BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
 | `pnpm bench:scale:check` | The at-scale table in `docs/benchmarks.md` is what `bench/scale-results.json` renders, and the memory table and heap band of `benchmarks.html` (`#b-memory`) state its figures. |
-| `tests/docs/site-type-scale.test.ts` | Every size on a page is a token from the stylesheet's scale, and every band and gutter is a spacing token, outside the two named drawings; a literal, a stray `data-drawing` or an undefined token fails. |
+| `tests/docs/site-type-scale.test.ts` | Every size on a page is a token from the stylesheet's scale, and every band and gutter is a spacing token, outside the one named drawing; a literal, a stray `data-drawing` or an undefined token fails. |
 | `tests/docs/version-claims.test.ts` | The version the site states is the version that ships. |
 | `tests/docs/links.test.ts` | Relative links across the site and the docs resolve — and a link into a markdown file, its heading anchor too. |
 

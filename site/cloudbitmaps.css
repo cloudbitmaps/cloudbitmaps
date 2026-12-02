@@ -146,7 +146,11 @@
   --t-stat: clamp(26px, calc(20px + 1.2 * var(--vw)), 34px); /* figures set large */
   --t-card: 18px; /* card and step titles */
   --t-lead: clamp(17px, calc(15.5px + 0.4 * var(--vw)), 19px); /* the paragraph under a heading */
-  --t-tagline: clamp(20px, calc(2.1 * var(--vw)), 28px); /* the home page's one-line promise under the headline */
+  --t-tagline: clamp(
+    20px,
+    calc(2.1 * var(--vw)),
+    28px
+  ); /* the home page's one-line promise under the headline */
   --t-body: 17px; /* running text */
   --t-small: 15px; /* card text, table cells, notes */
   --t-ui: max(14px, calc(11.25px / var(--zoom-applied))); /* navigation, buttons, chips, tabs */
@@ -414,9 +418,76 @@ button {
 #hw-design {
   container-type: inline-size;
 }
-.hw-d,
-.hw-p {
+.hw-d {
   display: block;
+}
+/* The phone drawing is ordinary flowing markup: bands that stack, cards that grow with their words, and rows of
+   cards that wrap, so nothing is placed by hand and nothing can leave its box. */
+.hw-p {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 760px;
+  margin-inline: auto;
+}
+.hwp-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 8px 0;
+}
+.hwp-band {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px;
+  border-radius: 20px;
+  background: var(--band);
+}
+.hwp-arrow {
+  display: block;
+  flex: none;
+  margin: -14px auto;
+}
+.hwp-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hwp-gap {
+  margin-top: 12px;
+}
+.hwp-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 12px 18px 18px;
+  border: 1.5px solid var(--bucketBorder);
+  border-radius: 14px;
+  background: var(--bucket);
+}
+.hwp-box > div:first-child {
+  margin-bottom: -4px;
+}
+.hwp-box > div:nth-child(2) {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.hwp-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 16px;
+  align-items: end;
+}
+.hwp-cur {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hwp-arrow-in {
+  margin: 0 auto;
 }
 .hw-frame {
   width: min(1200px, calc(100% - 2 * var(--gutter)));
@@ -431,6 +502,7 @@ button {
 }
 .hw-p-frame {
   display: none;
+  width: min(760px, calc(100% - 2 * var(--gutter)));
 }
 @container (max-width: 1099px) {
   .hw-d-frame {

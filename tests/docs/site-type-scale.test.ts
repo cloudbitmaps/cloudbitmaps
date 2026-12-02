@@ -18,8 +18,6 @@ const SITE = resolve(ROOT, 'site');
 /** The only elements that may carry `data-drawing`, each with why its type is not on the scale. */
 const DRAWING_ROOTS: Readonly<Record<string, string>> = {
   'hw-d': 'a scaled picture whose type is relative to its own geometry',
-  'hw-p':
-    'a fixed-geometry picture whose boxes are placed by hand and whose type is relative to them',
 };
 
 const VOID = new Set([
@@ -307,8 +305,14 @@ describe('site type and spacing scale', () => {
         ),
       ).toEqual([]);
       expect(
-        ok('<div class="hw-p" data-drawing><svg><text font-size="12">x</text></svg></div>'),
+        ok('<div class="hw-d" data-drawing><svg><text font-size="12">x</text></svg></div>'),
       ).toEqual([]);
+    });
+    it('the phone drawing is on the scale like any other markup', () => {
+      const bad = (html: string): string[] => markupProblems(html, defined);
+      expect(bad('<div class="hw-p" data-drawing>x</div>')).not.toEqual([]);
+      expect(bad('<div class="hw-p"><b style="font-size: 15px">x</b></div>')).not.toEqual([]);
+      expect(bad('<div class="hw-p"><b style="font-size: var(--t-small)">x</b></div>')).toEqual([]);
     });
     it('the size ends with the drawing', () => {
       const bad = (html: string): string[] => markupProblems(html, defined);
