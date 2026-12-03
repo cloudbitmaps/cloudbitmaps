@@ -345,9 +345,9 @@ export function summaryAgrees(
 
 /**
  * The metadata an erasure carries into its rewrite of a generation: the object's own, except that an object with none
- * whose row's authenticated summary of the same generation has some gets the row's. Whether an encrypted object has a
- * metadata block is not authenticated, so a block stripped from one reads as none, and the sealed summary on the row is
- * the one copy that says there was a block; carrying it keeps the rewrite from erasing the record of what it dropped.
+ * whose row's authenticated summary of the same generation has some gets the row's. A cleartext object's metadata
+ * block is not authenticated, so a block stripped from one reads as none, and the row's summary is the copy that says
+ * there was a block; carrying it keeps the rewrite from erasing the record of what it dropped.
  * Pass `authenticated` only for a summary that was opened (a clear one has no more authority than the block it sits
  * beside). Never refuses. The erasure reaches this with a stripped block only past a fingerprint forged to match the
  * row's, since stripping the block changes the object's size and the open is held to the row's fingerprint.

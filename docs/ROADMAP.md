@@ -411,7 +411,7 @@ between here and there:
      derived for that write from the segment's data key (which seals nothing itself), and has its whole interpretation
      header and the write id in its associated data. The fingerprint, the sealed summary, the ledger, a pin, a rollback and
      an erasure's receipt all hold an encrypted object to its write id, so an old object put back under a number taken again
-     is refused, and a key's seal count is bounded to one object, which ends the old "about 65,500 loads" limit. Encrypted
+     is refused wherever the row records the write (its summary or its `knownGens`), and a key's seal count is bounded to one object, which ends the old "about 65,500 loads" limit. Encrypted
      objects are format 1.1; cleartext objects stay 1.0, byte for byte
      ([the format reference](format.md#8-encryption-at-rest)).
 8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.

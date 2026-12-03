@@ -575,7 +575,7 @@ it can finish only after the rollback's move, so the call's next read of the row
   one generation number in two incarnations of its name, and a pin beside a live handle of the same segment.
   Materialize one side first into a segment of its own, with `materializeMany` and that segment as its one operand (`expr: { or: ['src'] }`). Two pins of one object combine freely, and an `*Into` of a
   combine that is refused throws before it reads anything.
-- <a id="pin-safe-across-re-creation"></a>**A pin is safe across a re-creation.** `pin()` records the pinned object's size and footer checksum. If the segment
+- <a id="pin-safe-across-re-creation"></a>**A pin is safe across a re-creation.** `pin()` records the pinned object's size, footer checksum and, for an encrypted object, its write id. If the segment
   is purged and loaded again, which starts the new segment at generation 0 again, the pin never reads the new
   segment. On a store with a timed refresh the pin fails with `NotFoundError` at its next check, within
   `cache.genTtlMs`, what it had already read included, since its row is another incarnation. On a store with none, what

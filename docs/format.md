@@ -262,10 +262,11 @@ section type is a generation's metadata.
   reads the block together with the index, from the tail read or from the same range read, and makes one more request
   only when the tail ends inside the block.
 - **What the block does not carry.** In a cleartext object the footer's CRC does not cover the block's bytes
-  ([section 7](#7-checksums)), and the encrypted metadata's authentication does not stop whoever can write the object
-  from removing the block and clearing the flag: the object then reads as one with no metadata. Removing the block
-  changes the object's size and footer, so its fingerprint changes too, and a row's summary records the generation's
-  metadata (sealed, when the row is encrypted), so a row with a usable summary refuses the edited object.
+  ([section 7](#7-checksums)), and on a cleartext object nothing stops whoever can write the object from removing the
+  block and clearing the flag: the object then reads as one with no metadata. Removing the block changes the object's size
+  and footer, so its fingerprint changes too, and a row's summary records the generation's metadata, so a row with a
+  usable summary refuses the edited object. An encrypted object cannot be edited so: its sealed-metadata flag is in the
+  authenticated header ([section 8](#8-encryption-at-rest)).
 
 **Section type 1: the generation's metadata.** A flat record of string and finite-number values, at most 1 KiB, stored
 as its **canonical JSON** in UTF-8.
@@ -417,13 +418,7 @@ The reader therefore refuses the ignorable bytes no writer writes: `reserved2`, 
 does not end at the footer, and, in the object, the preamble's bytes 6 and 7 (when the first read covers them), a payload
 gap and bytes after a bitmap. Two different readings follow, by what the reader does with the footer.
 
-- **At an open.** On an encrypted object, what stays free after those checks is the extension flag, which an object with
-  no block does not have to set: a flagged block pads the object by exactly 12 bytes (a block with no section: the trailer
-  alone) or by 17 to 4,108 bytes (any section adds at least 5, and the block is capped at 4,096 + 12). The nonce and
-  tag are the index's AEAD inputs, `chunkCount` and `totalCardinality` must be zero, the CRC of the index is the
-  ciphertext's, `indexOffset` and `indexLength` are fixed by the object's size (only their sum is checked), and `generation` must equal the key's.
-  So a chosen CRC is matched by chance, about 2^-31, where before it could be matched by calculation. A cleartext
-  object also leaves its 12-byte `indexNonce` free, by design, since it is the write's identity.
+- **At an open.** On an encrypted object nothing in the footer is free after those checks: the interpretation header and the write id are authenticated, the nonce and tag are the index's AEAD inputs, `chunkCount` and `totalCardinality` must be zero, the CRC of the index is the ciphertext's, `indexOffset` and `indexLength` are fixed by the object's size, and `generation` must equal the key's. An open does not authenticate the bodies of extension sections of types 2 to 255; adding or changing one changes the object's size, and so its fingerprint. A cleartext object also leaves its 12-byte `indexNonce` free, by design, since it is the write's identity.
 - **Footer only.** A comparison that reads only the footer (a fingerprint compare) runs the same footer checks as the
   open's first steps, and no more: the version and flag gate, then `reserved2`, the `writeId` rule, a cleartext `indexTag` and the index geometry (the index
   region ends where the footer begins), after the end magic and the CRC. It reads no
@@ -512,12 +507,7 @@ A summary's `generation` is its own generation; the other scopes use the object'
 
 **What the associated data binds, and what it does not.** It binds the generation number, the whole interpretation header
 (`header12`, the footer's bytes 20 to 32 exactly as stored: the flags, the codec ids, the element width, the version stamp
-and the reserved bytes) and the write id, so an object of the same segment and number but another write fails to open: an
-earlier object put back under a number taken again does not open, with or without a summary, and the header cannot be
-changed by someone who repairs the footer's CRC. The wrapped key is bound separately (below). What
-stays outside it: the preamble (its version bytes are compared with the footer's when the first read covers them), the
-footer's `indexNonce` and `indexTag` (the index's own AEAD inputs), and the fields that are zero or derived (`chunkCount`,
-`totalCardinality`, `reserved2`). Someone who can write both the row and the bucket can still put back an old row (summary
+and the reserved bytes) and the write id, so no chunk, index or metadata section moves between writes, and the header cannot be changed by someone who repairs the footer's CRC. An earlier object put back under a number taken again is a genuine write and opens under its own key: a read refuses it by the write id the row's summary or `knownGens` records for the generation ([section 9](#9-identity-fingerprint-pins-and-the-known-generations-ledger)), and a row that records neither does not refuse it. The wrapped key is bound separately (below). What stays outside it: the preamble (its version bytes are compared with the footer's when the first read covers them); the footer's `indexNonce` and `indexTag` (the index's own AEAD inputs); its `generation` field (the associated data carries the generation the object is opened as, and a footer that says another is refused once the index opens); the zero or derived fields (`chunkCount`, `totalCardinality`, the index offset, length and checksum, the footer checksum); and the bodies of extension sections of types 2 to 255, which a reader skips and no key covers. An encrypted header may set the extension flag without the sealed-metadata flag only when its block holds no metadata section; no 1.1 writer writes that, and it is the shape a later minor's optional section takes on an object without metadata. Someone who can write both the row and the bucket can still put back an old row (summary
 and ledger) together with its old object, because both are genuine: the row's own history is not authenticated.
 
 **Wrapping the key.** The row's `wrappedDeks` ([section 10](#10-the-registry-row-schemas-5-and-6)) holds the data key wrapped
