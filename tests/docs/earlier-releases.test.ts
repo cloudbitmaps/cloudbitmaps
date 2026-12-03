@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { lineOf, unwrap } from '../helpers/prose';
+import { createRequire } from 'node:module';
+import { pageText } from './page-text';
 
 /**
  * The public repo describes the library from `0.10.0` on. No file in it names an earlier CloudBitmaps release: not
@@ -120,14 +122,30 @@ export function earlierReleases(text: string): Array<{ line: number; version: st
 // The planted versions are built, not written, so this file holds none of the spellings it refuses.
 const v = (minor: number, rest: string): string => `0.${minor}${rest}`;
 
+const colourer = createRequire(import.meta.url)(join(ROOT, 'scripts/site-code-colors.cjs')) as {
+  colourPage(html: string): string;
+};
+
 describe('no file names a CloudBitmaps release before 0.10.0', () => {
+  // A page's code samples are coloured with a span around each token, so a command can hold a word and a version in
+  // two tokens. The page is read with the colour spans taken out.
+  it('finds a version in a coloured sample', () => {
+    const page = colourer.colourPage(
+      `<pre data-code="sh"><code>npm i x --since ${v(9, '')};</code></pre>`,
+    );
+    expect(earlierReleases(page)).toEqual([]);
+    expect(earlierReleases(pageText('site/planted.html', page)).map((h) => h.version)).toEqual([
+      `since ${v(9, '')}`,
+    ]);
+  });
+
   // Budget 11 s: it scans the whole tree. Measured: 1.5 s on a developer machine, 2.9 s on the release job's runner in a
   // single full run, 3.5 s on a CI runner (Node 22) of the budget check's own run. Rule: the slowest measured time (release runner or developer machine) times three, rounded up to
   // the next whole second.
   it('the repo', () => {
     const offenders: string[] = [];
     for (const file of trackedFiles()) {
-      const text = readFileSync(join(ROOT, file), 'utf8');
+      const text = pageText(file, readFileSync(join(ROOT, file), 'utf8'));
       if (text.includes('\0')) continue;
       for (const { line, version } of earlierReleases(text)) {
         offenders.push(`${file}:${line} ${version}`);

@@ -1,7 +1,9 @@
 import { validateSegmentRef } from '@/core/validate';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { pageText } from './page-text';
 
 // What a name may be is written down in prose in several places, and prose does not compile. This gate makes
 // every restatement of it agree with the code.
@@ -18,6 +20,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 const SKIP = new Set(['node_modules', 'dist', 'coverage', '.git', 'build', '.worktrees', 'golden']);
 const DOC_EXTS = ['.md', '.html'];
+
+const colourer = createRequire(import.meta.url)(join(ROOT, 'scripts/site-code-colors.cjs')) as {
+  colourPage(html: string): string;
+};
+
+/** The names a text shows in `segment('...')` and `namespace: '...'` examples. */
+function namesIn(text: string): string[] {
+  return [
+    ...[...text.matchAll(/\b(?:store\.)?segment\(\s*'([^']+)'/g)].map((m) => m[1]!),
+    ...[...text.matchAll(/\bnamespace:\s*'([^']+)'/g)].map((m) => m[1]!),
+  ];
+}
 
 function docFiles(): string[] {
   const out: string[] = [];
@@ -42,7 +56,7 @@ describe('documented name rules match the code', () => {
   it('no doc or site page publishes a name grammar', () => {
     const stale: string[] = [];
     for (const file of docFiles()) {
-      const text = readFileSync(join(ROOT, file), 'utf8');
+      const text = pageText(file, readFileSync(join(ROOT, file), 'utf8'));
       for (const [found] of text.matchAll(GRAMMAR_SHAPED)) stale.push(`${file}: ${found}`);
     }
     expect(
@@ -58,7 +72,7 @@ describe('documented name rules match the code', () => {
     const NS = /\bnamespace:\s*'([^']+)'/g;
     const bad: string[] = [];
     for (const file of docFiles()) {
-      const text = readFileSync(join(ROOT, file), 'utf8');
+      const text = pageText(file, readFileSync(join(ROOT, file), 'utf8'));
       for (const [, name] of text.matchAll(CALL)) {
         if (name === undefined) continue;
         try {
@@ -81,5 +95,15 @@ describe('documented name rules match the code', () => {
 
   it('is not vacuous — it really reads the doc tree', () => {
     expect(docFiles().length).toBeGreaterThan(5);
+  });
+
+  // A page's code samples are coloured with a span around each token, which puts markup between `segment(` and the
+  // name; the example is read after the colour spans are taken out.
+  it('reads a name out of a coloured sample', () => {
+    const page = colourer.colourPage(
+      `<pre data-code="js"><code>const s = store.segment('shoppers');\nconst t = { namespace: 'acme' };</code></pre>`,
+    );
+    expect(namesIn(page)).toEqual([]);
+    expect(namesIn(pageText('site/planted.html', page))).toEqual(['shoppers', 'acme']);
   });
 });

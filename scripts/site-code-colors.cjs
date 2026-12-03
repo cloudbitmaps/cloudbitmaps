@@ -77,6 +77,26 @@ function decode(body) {
   return plain.replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
 }
 
+/**
+ * A page with only this script's colour spans removed: every other tag, entity and character stays, at the same
+ * line, so a check that reads code text out of a page reads what it read before the colours were written. A
+ * `<span>` that is not a colour span keeps its own closing tag.
+ */
+function uncolour(html) {
+  let out = '';
+  let last = 0;
+  const colour = [];
+  for (const m of html.matchAll(/<span\b[^>]*>|<\/span\s*>/gi)) {
+    const open = m[0][1] !== '/';
+    const isColour = open ? /^<span class="tok-[a-z]+">$/.test(m[0]) : colour.pop() === true;
+    if (open) colour.push(isColour);
+    if (!isColour) continue;
+    out += html.slice(last, m.index);
+    last = m.index + m[0].length;
+  }
+  return out + html.slice(last);
+}
+
 function encode(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -349,6 +369,15 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { colourPage, findings, coloured, jsTokens, shellTokens, pages, PM_COMMANDS };
+module.exports = {
+  colourPage,
+  findings,
+  coloured,
+  jsTokens,
+  shellTokens,
+  pages,
+  uncolour,
+  PM_COMMANDS,
+};
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
