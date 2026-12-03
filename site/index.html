@@ -112,46 +112,46 @@
   <section style="border-top: 1px solid var(--rule)">
     <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
       <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em; max-width: 22ch">Three ways to keep a big set. Only one has nothing to run.</h2>
-      <div style="overflow-x: auto; border: 1px solid var(--rule2); border-radius: 18px" tabindex="0" role="region" aria-label="Three ways to keep a big set, compared">
-        <table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--t-small)">
-          <thead>
-            <tr style="text-align: left; color: var(--muted); font-size: var(--t-ui)"><th style="padding: 18px 20px; font-weight: 600"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Question</span></th><th style="padding: 18px 20px; font-weight: 600">Redis / ElastiCache HA</th><th style="padding: 18px 20px; font-weight: 600">A tiered database on object storage</th><th style="padding: 18px 20px; font-weight: 800; color: var(--accent)">CloudBitmaps</th></tr>
+      <div class="tbl" style="border-radius: 18px" tabindex="0" role="region" aria-label="Three ways to keep a big set, compared">
+        <table class="tbl-top" role="table" style="--tbl-min: 760px; --tbl-pad: 16px 20px; --tbl-head-pad: 18px 20px; font-size: var(--t-small)">
+          <thead role="rowgroup">
+            <tr style="text-align: left; color: var(--muted); font-size: var(--t-ui)" role="row"><th style="font-weight: 600" role="columnheader"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Question</span></th><th style="font-weight: 600" role="columnheader">Redis / ElastiCache HA</th><th style="font-weight: 600" role="columnheader">A tiered database on object storage</th><th style="font-weight: 800; color: var(--accent)" role="columnheader">CloudBitmaps</th></tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             
-              <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                <th scope="row" style="padding: 16px 20px; text-align: left; font-weight: 700; width: 18%">What you run</th>
-                <td style="padding: 16px 20px; color: var(--text)">A primary and two replicas, always on, plus capacity planning</td>
-                <td style="padding: 16px 20px; color: var(--text)">A query layer, a metadata store, compaction jobs and a pointer store</td>
-                <td style="padding: 16px 20px; color: var(--ink); font-weight: 600; background: var(--panel)">Nothing. Your code and your bucket.</td>
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">What you run</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">A primary and two replicas, always on, plus capacity planning</td>
+                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">A query layer, a metadata store, compaction jobs and a pointer store</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Nothing. Your code and your bucket.</td>
               </tr>
             
-              <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                <th scope="row" style="padding: 16px 20px; text-align: left; font-weight: 700; width: 18%">Idle cost</th>
-                <td style="padding: 16px 20px; color: var(--text)">$346/mo, read or not</td>
-                <td style="padding: 16px 20px; color: var(--text)">Its services, standing</td>
-                <td style="padding: 16px 20px; color: var(--ink); font-weight: 600; background: var(--panel)">$0.03/mo for 1.2 GiB</td>
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Idle cost</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">$346/mo, read or not</td>
+                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Its services, standing</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">$0.03/mo for 1.2 GiB</td>
               </tr>
             
-              <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                <th scope="row" style="padding: 16px 20px; text-align: left; font-weight: 700; width: 18%">A read</th>
-                <td style="padding: 16px 20px; color: var(--text)">From RAM: the sub-millisecond choice</td>
-                <td style="padding: 16px 20px; color: var(--text)">Through its query layer</td>
-                <td style="padding: 16px 20px; color: var(--ink); font-weight: 600; background: var(--panel)">Keys first, then only matching chunks: 100 of 2,000</td>
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">A read</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">From RAM: the sub-millisecond choice</td>
+                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Through its query layer</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Keys first, then only matching chunks: 100 of 2,000</td>
               </tr>
             
-              <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                <th scope="row" style="padding: 16px 20px; text-align: left; font-weight: 700; width: 18%">Writes</th>
-                <td style="padding: 16px 20px; color: var(--text)">Per id, per call (SETBIT)</td>
-                <td style="padding: 16px 20px; color: var(--text)">Its own write path, plus scheduled compaction jobs</td>
-                <td style="padding: 16px 20px; color: var(--ink); font-weight: 600; background: var(--panel)">Whole generations, computed upstream</td>
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Writes</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">Per id, per call (SETBIT)</td>
+                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Its own write path, plus scheduled compaction jobs</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Whole generations, computed upstream</td>
               </tr>
             
-              <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                <th scope="row" style="padding: 16px 20px; text-align: left; font-weight: 700; width: 18%">Where data lives</th>
-                <td style="padding: 16px 20px; color: var(--text)">In the cluster</td>
-                <td style="padding: 16px 20px; color: var(--text)">Behind its services</td>
-                <td style="padding: 16px 20px; color: var(--ink); font-weight: 600; background: var(--panel)">In your own bucket</td>
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Where data lives</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">In the cluster</td>
+                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Behind its services</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">In your own bucket</td>
               </tr>
             
           </tbody>

@@ -50,7 +50,7 @@ README included: it is reachable on the site, though nothing links to it.
 ## The stylesheet and the two scripts
 
 - `cloudbitmaps.css` is the one stylesheet. It defines every class any page uses and the colour tokens for both
-  themes (dark is the default, and a visitor's stored choice wins). Wide things (tables, code, the big drawing) scroll inside a focusable frame, never the page.
+  themes (dark is the default, and a visitor's stored choice wins). Wide things (tables, code, the big drawing) never scroll the page: a table turns into cards when it is narrow, code scrolls inside its frame, and the big drawing is swapped for a flowing one on a phone.
 - `theme.js` is the light / dark toggle and the only client-side state on the site. The theme itself is applied by an
   inline script in each page's `<head>`, before first paint, so a page never flashes the wrong theme; this file syncs
   the control (`[data-theme-toggle]`), remembers a choice in `localStorage`, and keeps the button's label current.
@@ -120,6 +120,38 @@ A drawing whose boxes are placed by hand and whose type is relative to them is t
 `data-drawing` (the desktop drawing on How it works) and its literal sizes stay. The phone drawing on the same page is flowing markup on the scale: bands that stack, cards that grow with their words and rows of cards that wrap. `tests/docs/site-type-scale.test.ts`
 names the allowed roots and fails on a literal size, band or gutter anywhere else, on a stray `data-drawing`, and on a
 token a page uses that the stylesheet does not define.
+
+## Tables
+
+All eleven tables (Home's comparison, Docs' five call tables and driver table, Benchmarks' cost and memory tables, Roaring's
+Redis map and flavors) share one pattern in `cloudbitmaps.css`: a frame `div.tbl` (focusable, `role="region"`, labelled)
+that is a container, holding the `table`. The frame keeps its columns from 760 px of its own width and scrolls sideways
+down to the table's `--tbl-min`; below 760 px every row becomes a card.
+
+```
+ frame >= 760 px                         frame < 760 px
+ +-----------+--------+-----------+      +----------------------------+
+ | Question  | Redis  | CloudBit  |      | What you run               |   the row's heading first
+ +-----------+--------+-----------+      |  Redis / ElastiCache HA    |   each cell under its column's name
+ | What you  | ...    | Nothing.  |      |  A primary and two ...     |   (the cell's data-label)
+ +-----------+--------+-----------+      |  [CloudBitmaps  Nothing.]  |   the tinted cell stays tinted
+                                         +----------------------------+
+```
+
+Per table, inline custom properties hold what differs: `--tbl-min` (the width the columns need), `--tbl-pad` and
+`--tbl-head-pad` (cell padding), and `--tbl-w` on a cell (its column's width). Cells carry classes for the rest:
+`tbl-end` (right-aligned), `tbl-nw` (no wrap), `tbl-hi` (the tinted cell, padded as a block in card form), and a table
+whose rows align to the top carries `tbl-top`. Colours, fonts and weights stay inline.
+
+Rules for a new table:
+
+- Give every cell an explicit role (`table`, `rowgroup`, `row`, `columnheader`, `rowheader` for `th scope="row"`,
+  `cell`): a table whose `display` is block loses its table semantics in some engines.
+- Give each `td` a `data-label` holding its column header's words exactly. It is drawn by the stylesheet as a label
+  above the cell and is not page text (the label is declared as empty alternative text, so a screen reader reads the
+  header once, from the roles).
+- The header row is hidden in card form by shrinking each header cell to one clipped pixel, not by hiding the row, so
+  assistive technology keeps the headers.
 
 ## Fonts
 

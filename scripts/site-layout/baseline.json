@@ -853,38 +853,6 @@
       "px": 23.3
     },
     {
-      "key": "benchmarks.html | wide-scroll | phone | section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\" | ",
-      "page": "benchmarks.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\"",
-      "px": 498
-    },
-    {
-      "key": "benchmarks.html | wide-scroll | phone | section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\" | ",
-      "page": "benchmarks.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\"",
-      "px": 338
-    },
-    {
-      "key": "benchmarks.html | wide-scroll | tablet | section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\" | ",
-      "page": "benchmarks.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#b-cost > div \"Scenario Cost How we know Verdict Keep 1\"",
-      "px": 218
-    },
-    {
-      "key": "benchmarks.html | wide-scroll | tablet | section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\" | ",
-      "page": "benchmarks.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#b-memory > div \"Fleet Memory kept (cap 1024) Peak RSS Di\"",
-      "px": 58
-    },
-    {
       "key": "flavors/roaring.html | tap-target | phone | div > div > a \"API\" | ",
       "page": "flavors/roaring.html",
       "kind": "tap-target",
@@ -1195,38 +1163,6 @@
       "class": "wide",
       "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
       "px": 23.3
-    },
-    {
-      "key": "flavors/roaring.html | wide-scroll | phone | section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\" | ",
-      "page": "flavors/roaring.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\"",
-      "px": 418
-    },
-    {
-      "key": "flavors/roaring.html | wide-scroll | phone | section#r-redis > div \"In Redis Here Difference SETBIT key id 1\" | ",
-      "page": "flavors/roaring.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#r-redis > div \"In Redis Here Difference SETBIT key id 1\"",
-      "px": 438
-    },
-    {
-      "key": "flavors/roaring.html | wide-scroll | tablet | section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\" | ",
-      "page": "flavors/roaring.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#r-flavors > div \"Flavor Status Take it when @cloudbitmaps\"",
-      "px": 138
-    },
-    {
-      "key": "flavors/roaring.html | wide-scroll | tablet | section#r-redis > div \"In Redis Here Difference SETBIT key id 1\" | ",
-      "page": "flavors/roaring.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#r-redis > div \"In Redis Here Difference SETBIT key id 1\"",
-      "px": 158
     },
     {
       "key": "index.html | escape | phone | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
@@ -1575,22 +1511,6 @@
       "class": "wide",
       "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
       "px": 23.3
-    },
-    {
-      "key": "index.html | wide-scroll | phone | section > div > div \"Question Redis / ElastiCache HA A tiered\" | ",
-      "page": "index.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section > div > div \"Question Redis / ElastiCache HA A tiered\"",
-      "px": 498
-    },
-    {
-      "key": "index.html | wide-scroll | tablet | section > div > div \"Question Redis / ElastiCache HA A tiered\" | ",
-      "page": "index.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section > div > div \"Question Redis / ElastiCache HA A tiered\"",
-      "px": 218
     },
     {
       "key": "usage.html | escape | phone | div > div > div \"What you should see true\" | section#k-start > div \"2 Save a list, then ask it a question Th\"",
@@ -2119,102 +2039,6 @@
       "class": "wide",
       "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
       "px": 23.3
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests has(id) Is th\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-api > div > div \"Call What it does Requests has(id) Is th\"",
-      "px": 378
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests intersect(oth\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-api > div > div \"Call What it does Requests intersect(oth\"",
-      "px": 378
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests seg.stat() Th\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-api > div > div \"Call What it does Requests seg.stat() Th\"",
-      "px": 378
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests store.load(re\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-api > div > div \"Call What it does Requests store.load(re\"",
-      "px": 378
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-api > div > div \"Call What it does Requests store.retireE\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-api > div > div \"Call What it does Requests store.retireE\"",
-      "px": 378
-    },
-    {
-      "key": "usage.html | wide-scroll | phone | section#k-drivers > div \"Where your lists live Package Cloud SDK \" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "phone",
-      "el": "section#k-drivers > div \"Where your lists live Package Cloud SDK \"",
-      "px": 338
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests has(id) Is th\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-api > div > div \"Call What it does Requests has(id) Is th\"",
-      "px": 98
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests intersect(oth\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-api > div > div \"Call What it does Requests intersect(oth\"",
-      "px": 98
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests seg.stat() Th\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-api > div > div \"Call What it does Requests seg.stat() Th\"",
-      "px": 98
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests store.load(re\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-api > div > div \"Call What it does Requests store.load(re\"",
-      "px": 98
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-api > div > div \"Call What it does Requests store.retireE\" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-api > div > div \"Call What it does Requests store.retireE\"",
-      "px": 98
-    },
-    {
-      "key": "usage.html | wide-scroll | tablet | section#k-drivers > div \"Where your lists live Package Cloud SDK \" | ",
-      "page": "usage.html",
-      "kind": "wide-scroll",
-      "class": "tablet",
-      "el": "section#k-drivers > div \"Where your lists live Package Cloud SDK \"",
-      "px": 58
     }
   ]
 }

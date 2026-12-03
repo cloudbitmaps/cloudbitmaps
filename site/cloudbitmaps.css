@@ -604,3 +604,101 @@ pre code {
   font: inherit;
   color: inherit;
 }
+
+/* Tables. A table keeps its columns from 760 px of its own width and up, and scrolls sideways in its frame from there
+   to its minimum width. Narrower than that each row becomes a card: the row's heading first, then each cell under its
+   column's name (data-label), so no column is ever off the edge. The roles are written out because a table whose
+   display is block loses its table semantics in some engines. Per table, inline custom properties hold what differs:
+   --tbl-min (the width the columns need), --tbl-pad and --tbl-head-pad (cell padding), --tbl-w (a cell's column width). */
+.tbl {
+  position: relative;
+  container-type: inline-size;
+  overflow-x: auto;
+  border: 1px solid var(--rule2);
+}
+.tbl > table {
+  width: 100%;
+  min-width: var(--tbl-min, 0);
+  border-collapse: collapse;
+}
+.tbl th,
+.tbl td {
+  padding: var(--tbl-pad);
+  width: var(--tbl-w, auto);
+}
+.tbl thead th {
+  padding: var(--tbl-head-pad);
+  width: auto;
+}
+.tbl tbody tr {
+  border-top: 1px solid var(--rule2);
+}
+.tbl-top > tbody > tr {
+  vertical-align: top;
+}
+.tbl tbody th {
+  text-align: left;
+}
+.tbl .tbl-end {
+  text-align: right;
+}
+.tbl .tbl-nw {
+  white-space: nowrap;
+}
+@container (max-width: 759px) {
+  .tbl > table,
+  .tbl thead,
+  .tbl tbody,
+  .tbl tr,
+  .tbl th,
+  .tbl td {
+    display: block;
+    min-width: 0;
+  }
+  .tbl thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tbl tbody tr {
+    padding: 14px 16px;
+  }
+  .tbl tbody tr:first-child {
+    border-top: 0;
+  }
+  .tbl th,
+  .tbl td {
+    padding: 6px 0;
+    width: auto;
+    text-align: left;
+    white-space: normal;
+  }
+  .tbl tbody th {
+    padding: 0 0 4px;
+  }
+  .tbl .tbl-end {
+    text-align: left;
+  }
+  .tbl .tbl-nw {
+    white-space: normal;
+  }
+  .tbl .tbl-hi {
+    padding: 8px 12px;
+    margin: 4px 0;
+    border-radius: 8px;
+  }
+  .tbl td::before {
+    content: attr(data-label);
+    content: attr(data-label) / '';
+    display: block;
+    margin-bottom: 2px;
+    font-family: Manrope, system-ui, sans-serif;
+    font-size: var(--t-cap);
+    font-weight: 700;
+    color: var(--muted);
+  }
+}

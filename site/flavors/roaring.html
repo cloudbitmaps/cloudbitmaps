@@ -266,237 +266,271 @@
               call by call.
             </p>
             <div
-              style="overflow-x: auto; border: 1px solid var(--rule2); border-radius: 16px"
+              class="tbl"
+              style="border-radius: 16px"
               tabindex="0"
               role="region"
               aria-label="Redis bitmap calls and their equivalents"
             >
               <table
+                class="tbl-top"
+                role="table"
                 style="
-                  width: 100%;
-                  min-width: 700px;
-                  border-collapse: collapse;
+                  --tbl-min: 700px;
+                  --tbl-pad: 13px 16px;
+                  --tbl-head-pad: 12px 16px;
                   font-size: var(--t-small);
                 "
               >
-                <thead>
-                  <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
-                    <th style="padding: 12px 16px; font-weight: 600">In Redis</th>
-                    <th style="padding: 12px 16px; font-weight: 600; color: var(--ink)">Here</th>
-                    <th style="padding: 12px 16px; font-weight: 600">Difference</th>
+                <thead role="rowgroup">
+                  <tr
+                    style="text-align: left; font-size: var(--t-cap); color: var(--muted)"
+                    role="row"
+                  >
+                    <th style="font-weight: 600" role="columnheader">In Redis</th>
+                    <th style="font-weight: 600; color: var(--ink)" role="columnheader">Here</th>
+                    <th style="font-weight: 600" role="columnheader">Difference</th>
                   </tr>
                 </thead>
-                <tbody>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                <tbody role="rowgroup">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       SETBIT key id 1
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       —
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       No per-id write. Compute the set upstream and save it as a whole new version.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       GETBIT key id
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       has
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">Same meaning.</td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Same meaning.
+                    </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       BITCOUNT key
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       count
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       Exact, read from the note, without fetching chunks.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       BITOP AND
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       intersect
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       Streams, and never fetches a chunk that can&#8217;t contribute.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       BITOP OR
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       union
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">Same meaning.</td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Same meaning.
+                    </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       BITOP DIFF (Redis 8.2+)
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       andNot
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       Same meaning. Reads each suppression list only where it overlaps.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       BITOP AND dest a b
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       intersectInto
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       Saves the result as a new version of dest. An empty result over a non-empty
                       dest is refused, so a mistyped list can&#8217;t wipe it.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
+                  <tr role="row">
                     <td
+                      data-label="In Redis"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         color: var(--text);
                       "
+                      role="cell"
                     >
                       EXPIRE key ttl
                     </td>
                     <td
+                      class="tbl-hi"
+                      data-label="Here"
                       style="
-                        padding: 13px 16px;
                         font-family: 'Geist Mono', monospace;
                         font-size: var(--t-ui);
                         font-weight: 700;
                         color: var(--ink);
                         background: var(--panel);
                       "
+                      role="cell"
                     >
                       setRetention + retireExpired
                     </td>
-                    <td style="padding: 13px 16px; color: var(--text)">
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
                       Per list, not per id. The sweep is a call you schedule.
                     </td>
                   </tr>
@@ -1638,34 +1672,40 @@
               only one.
             </p>
             <div
-              style="overflow-x: auto; border: 1px solid var(--rule2); border-radius: 16px"
+              class="tbl"
+              style="border-radius: 16px"
               tabindex="0"
               role="region"
               aria-label="Flavors"
             >
               <table
+                class="tbl-top"
+                role="table"
                 style="
-                  width: 100%;
-                  min-width: 680px;
-                  border-collapse: collapse;
+                  --tbl-min: 680px;
+                  --tbl-pad: 14px 16px;
+                  --tbl-head-pad: 12px 16px;
                   font-size: var(--t-small);
                 "
               >
-                <thead>
-                  <tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)">
-                    <th style="padding: 12px 16px; font-weight: 600">Flavor</th>
-                    <th style="padding: 12px 16px; font-weight: 600">Status</th>
-                    <th style="padding: 12px 16px; font-weight: 600">Take it when</th>
+                <thead role="rowgroup">
+                  <tr
+                    style="text-align: left; font-size: var(--t-cap); color: var(--muted)"
+                    role="row"
+                  >
+                    <th style="font-weight: 600" role="columnheader">Flavor</th>
+                    <th style="font-weight: 600" role="columnheader">Status</th>
+                    <th style="font-weight: 600" role="columnheader">Take it when</th>
                   </tr>
                 </thead>
-                <tbody>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                    <th scope="row" style="padding: 14px 16px; text-align: left">
+                <tbody role="rowgroup">
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
                       <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/roaring</code
                       >
                     </th>
-                    <td style="padding: 14px 16px">
+                    <td data-label="Status" role="cell">
                       <span
                         style="
                           display: inline-block;
@@ -1681,18 +1721,18 @@
                         >Shipped · v0.27.0</span
                       >
                     </td>
-                    <td style="padding: 14px 16px; color: var(--text)">
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
                       Ids are sparse or clustered. The default; if you are moving off Redis sets,
                       start here.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                    <th scope="row" style="padding: 14px 16px; text-align: left">
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
                       <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/bitset</code
                       >
                     </th>
-                    <td style="padding: 14px 16px">
+                    <td data-label="Status" role="cell">
                       <span
                         style="
                           display: inline-block;
@@ -1707,18 +1747,18 @@
                         >Not planned</span
                       >
                     </td>
-                    <td style="padding: 14px 16px; color: var(--text)">
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
                       Measured instead of built: above about 6% density a Roaring chunk already is a
                       bitset, so there is no size to win.
                     </td>
                   </tr>
-                  <tr style="border-top: 1px solid var(--rule2); vertical-align: top">
-                    <th scope="row" style="padding: 14px 16px; text-align: left">
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
                       <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
                         >@cloudbitmaps/soaring</code
                       >
                     </th>
-                    <td style="padding: 14px 16px">
+                    <td data-label="Status" role="cell">
                       <span
                         style="
                           display: inline-block;
@@ -1733,7 +1773,7 @@
                         >Research</span
                       >
                     </td>
-                    <td style="padding: 14px 16px; color: var(--text)">
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
                       Nothing to install. It ships only if it proves out against Roaring on real
                       workloads; if not, this row goes away.
                     </td>
