@@ -75,7 +75,19 @@ so, and so do the module headers in the code.
   What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0
   in the preamble and the footer.
 
+- **A storage driver that reports `conditionalDelete: true` must now report each object's `version` in `list`, and the collection passes delete what they listed under it.** `IStorageDriver.list` yields
+  `GenKey & { version?: string }`: the string a `getTail` of the same object reports, read from the listing itself (an S3 `ETag`, a GCS object generation, an Azure Blob ETag, a counter in memory), so it costs no
+  request. The generation collection a load runs, the collection under a tombstone (the retention sweep's) and the one an erasure runs on an active row each take the versions from their one listing, before they
+  re-prove the row, and pass each to its delete as `ifVersion`; `dropSegment`'s sweep passes each pass's listed versions the same way (it re-proves the row only before each pass after the first, and stops when the row's token changed, leaving what remains in `generationsRemaining`). That is one registry read more per drop whose first pass deleted something, so a sweep's retirement is 8 reads (7 where the registry only tombstones) and `estimateCost` prices it so. On a driver that applies the condition (in-memory, Azure Blob, S3 on an AWS host, GCS when set) an object put under a number after the listing, by
+  a name purged and loaded again inside the pass, makes that delete throw `WriteConflictError` and stays where it is, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load; a drop's sweep leaves that object and reports it in `generationsRemaining`). Before, such a
+  delete removed the new object. A driver that ignores the condition (the local-filesystem driver, an S3-compatible store, GCS by default) keeps that window, as the guides say. Who is affected: an author of a
+  storage driver that reports `conditionalDelete: true` (the `conditional delete` case of `storageDriverConformance` now fails one whose `list` omits `version`), and a wrapper that rebuilds listing entries
+  without it, which leaves those deletes unconditional. Nothing changes for a driver that reports `false` or omits it.
+
 ### Added
+
+- **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
+  is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
 
 - **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`), the S3 registry from a `HeadObject` (`Last-Modified` against the response's `Date`) and the GCS registry from an object-metadata request (`updated` against the response's `Date`).
   The retention sweep asks it before a purge, whether the purge removes the row for good or leaves a tombstone, and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before. A registry wrapper forwards `rowAgeMs`, or the sweep judges the grace by its own clock.

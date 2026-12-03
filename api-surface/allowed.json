@@ -52,6 +52,10 @@
     "reason": "a patch may now name `sealVersion`, only together with the new `wrappedDeks` it marks (the write that mints them); a registry refuses any other use"
   },
   {
+    "entry": "@cloudbitmaps/core/driver-kit IStorageDriver.list",
+    "reason": "`list` yields `GenKey & { version? }`, the version a `getTail` of the same object reports; a storage driver that reports `conditionalDelete: true` fills it on every entry, and the collection passes hold each delete to it. An optional field, so a driver that omits it still compiles"
+  },
+  {
     "entry": "@cloudbitmaps/azure-blob AzureBlobStorageOptions.removeRows",
     "reason": "adds the `removeRows` option (default false): whether the registry removes a purged row for good, apart from `conditionalDelete`, which now means the storage half alone; the Azure registry keeps a deleted tombstone by default so a replayed create cannot restore a purged row"
   },

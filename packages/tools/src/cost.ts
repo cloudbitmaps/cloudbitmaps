@@ -294,8 +294,8 @@ export interface Workload {
    */
   readonly genTtlMs?: number;
   /**
-   * Segments the retention sweep (`retireExpired`) retires a month. Each costs 7 registry reads, 2 writes and a
-   * delete with {@link Workload.conditionalDelete} on, and 6 reads and 2 writes with it off, priced at the GET and PUT
+   * Segments the retention sweep (`retireExpired`) retires a month. Each costs 8 registry reads, 2 writes and a
+   * delete with {@link Workload.conditionalDelete} on, and 7 reads and 2 writes with it off, priced at the GET and PUT
    * rates, a delete unbilled, as S3 leaves it. Default
    * **0**.
    */
@@ -470,11 +470,11 @@ interface SweepRequests {
  */
 export const RETENTION_SWEEP_REQUESTS = deepFreeze({
   conditionalDelete: {
-    retirement: { reads: 7, writes: 2, deletes: 1 },
+    retirement: { reads: 8, writes: 2, deletes: 1 },
     purge: { reads: 5, writes: 0, deletes: 2 },
   },
   tombstoning: {
-    retirement: { reads: 6, writes: 2, deletes: 0 },
+    retirement: { reads: 7, writes: 2, deletes: 0 },
     purge: { reads: 4, writes: 1, deletes: 0 },
   },
 }) satisfies Readonly<Record<string, Readonly<Record<string, SweepRequests>>>>;

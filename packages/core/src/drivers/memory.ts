@@ -228,17 +228,19 @@ export class MemoryStorageDriver implements IStorageDriver {
     this.objects.delete(k); // idempotent
   }
 
-  async *list(ref: SegmentRef): AsyncIterable<GenKey> {
+  async *list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string }> {
     validateSegmentRef(ref);
     const prefix = `${segmentKey(ref)} `;
-    // The keys as they stand now: an object written during the listing is not yielded, and one deleted during it
-    // still is, as the local-files driver's directory read and a single page of an S3 or Azure listing answer.
-    for (const k of [...this.objects.keys()]) {
+    // The entries as they stand now, each with the version it holds: an object written during the listing is not
+    // yielded, and one deleted during it still is, as the local-files driver's directory read and a single page of an
+    // S3 or Azure listing answer.
+    for (const [k, stored] of [...this.objects.entries()]) {
       if (k.startsWith(prefix)) {
         yield {
           namespace: ref.namespace,
           segment: ref.segment,
           generation: Number(k.slice(prefix.length)),
+          version: stored.version,
         };
       }
     }

@@ -76,7 +76,7 @@ export class OpenChargingStorage implements IStorageDriver {
     return this.inner.delete(key, options);
   }
 
-  list(ref: SegmentRef): AsyncIterable<GenKey> {
+  list(ref: SegmentRef): ReturnType<IStorageDriver['list']> {
     return this.inner.list(ref);
   }
 }
