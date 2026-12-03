@@ -191,10 +191,11 @@ function byteCases() {
   return cases.filter(([name], i) => cases.findIndex(([other]) => other === name) === i);
 }
 
+/** The 25 bytes the format specification's README lists for its worked example, in the order it lists them. */
 const SPEC_WORKED_EXAMPLE = Uint8Array.from(
-  '3b300100 02 0000 0200 0200 6300 05000a00e803 010000006300'
-    .replace(/ /g, '')
-    .match(/../g)
+  ['3b 30 01 00', '02', '00 00 02 00', '02 00 63 00', '05 00 0a 00 e8 03', '01 00 00 00 63 00']
+    .join(' ')
+    .split(' ')
     .map((h) => parseInt(h, 16)),
 );
 
