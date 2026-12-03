@@ -3974,7 +3974,7 @@ export class Segment {
       !Number.isSafeInteger(generation) ||
       generation < 0 ||
       typeof fingerprint !== 'string' ||
-      !/^\d+:\d+$/.test(fingerprint)
+      !/^\d+:\d+(:[0-9a-f]{32})?$/.test(fingerprint)
     ) {
       throw new ValidationError(
         'pinAt: pass { generation, fingerprint } as recorded by an earlier pin (its pinnedAt); a generation number ' +

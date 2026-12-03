@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forWrite, summaryAad } from '@/core/seal-context';
+import { forWrite, summarySeal } from '@/core/seal-context';
 import type { CrbmCrypto } from '@/core/crypto';
 import { NodeAead } from '@/drivers/crypto';
 
@@ -13,7 +13,8 @@ const aead = new NodeAead(new Uint8Array(32));
  */
 const REF = { namespace: 'ns-é', segment: 'seg/one' };
 const crypto: CrbmCrypto = { aead, ref: REF, generation: 258 };
-const PREFIX = '0105006e732dc3a907007365672f6f6e650201000000000000';
+const ZEROS = '00'.repeat(28); // header12 and write id
+const PREFIX = `0205006e732dc3a907007365672f6f6e650201000000000000${ZEROS}`;
 
 describe('the associated data builder', () => {
   it.each([
@@ -23,43 +24,45 @@ describe('the associated data builder', () => {
     [7, `${PREFIX}0007000000`],
     [65535, `${PREFIX}00ffff0000`],
     [4294967295, `${PREFIX}00ffffffff`],
-  ] as const)('gives the v1 bytes for scope %s', (scope, expected) => {
+  ] as const)('gives the v2 bytes for scope %s', (scope, expected) => {
     expect(hex(forWrite(crypto, zeros).aadFor(scope))).toBe(expected);
   });
 
-  it('gives the v1 bytes for the summary scope', () => {
-    expect(hex(summaryAad(REF, 258))).toBe(`${PREFIX}0300000000`);
+  it('gives the v2 bytes for the summary scope', () => {
+    expect(hex(summarySeal(aead, REF, 258).aad)).toBe(`${PREFIX}0300000000`);
   });
 
-  it('gives the v1 bytes for a segment with no namespace', () => {
+  it('gives the v2 bytes for a segment with no namespace', () => {
     const bare = forWrite({ aead, ref: { segment: 's' }, generation: 0 }, zeros);
-    expect(hex(bare.aadFor('index'))).toBe('01000001007300000000000000000100000000');
+    expect(hex(bare.aadFor('index'))).toBe(`0200000100730000000000000000${ZEROS}0100000000`);
   });
 
-  it('gives the v1 bytes for a 256-byte segment at generation 2^40 + 5', () => {
+  it('gives the v2 bytes for a 256-byte segment at generation 2^40 + 5', () => {
     // u16 length 0x0100 and u64 generation 0x0000010000000005, both little-endian.
     const long = forWrite(
       { aead, ref: { segment: 'a'.repeat(256) }, generation: 2 ** 40 + 5 },
       zeros,
     );
     expect(hex(long.aadFor('index'))).toBe(
-      `0100000001${'61'.repeat(256)}05000000000100000100000000`,
+      `0200000001${'61'.repeat(256)}0500000000010000${ZEROS}0100000000`,
     );
   });
 
-  it('ignores the write id and header it is given, and hands back the same AEAD', () => {
+  it('puts the header and the write id in the associated data, and derives a key from the write id', () => {
     const other = forWrite(crypto, {
       header12: new Uint8Array(12).fill(9),
       writeId: new Uint8Array(16).fill(7),
     });
-    expect(hex(other.aadFor(3))).toBe(hex(forWrite(crypto, zeros).aadFor(3)));
-    expect(other.aead).toBe(aead);
+    expect(hex(other.aadFor(3))).toBe(
+      `${PREFIX.slice(0, PREFIX.length - ZEROS.length)}${'09'.repeat(12)}${'07'.repeat(16)}0003000000`,
+    );
+    expect(other.aead).not.toBe(aead);
   });
 
   it('returns a fresh array each call', () => {
     const built = forWrite(crypto, zeros);
     const a = built.aadFor(1);
     a[0] = 99;
-    expect(built.aadFor(1)[0]).toBe(1);
+    expect(built.aadFor(1)[0]).toBe(2);
   });
 });

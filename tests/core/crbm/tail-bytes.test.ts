@@ -8,11 +8,16 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { BufferReader, BufferSink } from '@/core/blob';
 import type { BlobReader } from '@/core/blob';
-import { footerCrcUnder, openRollbackTargetFrom, readRollbackTargetFooter } from '@/core/crbm-open';
+import {
+  footerIdentityUnder,
+  openRollbackTargetFrom,
+  readRollbackTargetFooter,
+} from '@/core/crbm-open';
+import { footerCrcUnder } from '../../helpers/fingerprint';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { DEFAULT_TAIL_BYTES, FOOTER_BYTES } from '@/core/crbm/format';
-import { fingerprintFor } from '@/core/crbm/fingerprint';
+import { fingerprintFor, writeIdBytes } from '@/core/crbm/fingerprint';
 import {
   writeCrbmGeneration,
   writeCrbmGenerationStream,
@@ -308,9 +313,15 @@ describe('the footer step of a rollback, and footerCrcUnder', () => {
       const reader = await CrbmReader.open(new BufferReader(bytes), {
         ...(encrypted ? { crypto: cryptoFor(6) } : {}),
       });
-      expect(fingerprintFor(reader.sizeBytes, await footerCrcUnder(memory, key))).toBe(
-        reader.fingerprint,
-      );
+      const found = await footerIdentityUnder(memory, key);
+      expect(
+        fingerprintFor(
+          reader.sizeBytes,
+          found.footerCrc,
+          found.writeId === undefined ? undefined : writeIdBytes(found.writeId),
+        ),
+      ).toBe(reader.fingerprint);
+      expect(await footerCrcUnder(memory, key)).toBe(found.footerCrc);
     },
   );
 

@@ -4,12 +4,12 @@
  * own handed back, so the two cannot part on what a ledger is. Pure: no I/O, time or randomness.
  */
 
-const ENTRY_KEYS: readonly string[] = ['generation', 'footerCrc'];
+const ENTRY_KEYS: readonly string[] = ['generation', 'footerCrc', 'writeId'];
 
 /**
  * Why `value` is not a ledger, or `undefined` when it is one (an absent ledger, `undefined`, passes: whether a row
- * without one is usable is another rule). A ledger is an array of at most `max` entries, each exactly `{ generation,
- * footerCrc }`, the generation a non-negative safe integer and unique, the checksum an integer from 0 to 2^32 - 1. The
+ * without one is usable is another rule). A ledger is an array of at most `max` entries, each `{ generation,
+ * footerCrc }` and, for an encrypted object, a `writeId` too, the generation a non-negative safe integer and unique, the checksum an integer from 0 to 2^32 - 1. The
  * order is not checked: it is not derivable from the numbers. `show` renders a value for the description, which a
  * caller can truncate.
  */
@@ -41,6 +41,13 @@ export function knownGensShapeFault(
       (footerCrc as number) > 0xffff_ffff
     ) {
       return `a footerCrc must be an integer from 0 to 2^32 - 1 (got ${show(footerCrc)})`;
+    }
+    const { writeId } = entry;
+    if (
+      writeId !== undefined &&
+      (typeof writeId !== 'string' || !/^[0-9a-f]{32}$/.test(writeId) || /^0+$/.test(writeId))
+    ) {
+      return `a writeId must be 32 lower-case hex digits, not all zero (got ${show(writeId)})`;
     }
     if (seen.has(generation as number)) return `generation ${String(generation)} is repeated`;
     seen.add(generation as number);

@@ -729,7 +729,8 @@ const clearSummary: RegistrySummary = Object.freeze({
 });
 const sealedSummary: RegistrySummary = Object.freeze({
   generation: 4,
-  sealed: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMw==',
+  sealed:
+    'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkM=',
 });
 
 const crc = (g: number): number => 1000 + g;
@@ -1308,7 +1309,15 @@ function registrySummaryValidation(makeDriver: () => IRegistryDriver): void {
     await expectValidationReject(d.create(SEG, { currentGen: 3, summary: bad }));
     expect(await d.get(SEG)).toBeNull();
     // A summary names the object it describes: one without a fingerprint, or with one no object can have, is malformed.
-    for (const fingerprint of [undefined, '', '7', '0:1', '4096:4294967296']) {
+    // A clear summary's object is cleartext, so a three-part fingerprint (an encrypted object's) names no object it can have.
+    for (const fingerprint of [
+      undefined,
+      '',
+      '7',
+      '0:1',
+      '4096:4294967296',
+      `4096:7:${'ab'.repeat(16)}`,
+    ]) {
       const unnamed = {
         generation: 3,
         cardinality: 5,
@@ -1349,16 +1358,16 @@ function registrySummaryValidation(makeDriver: () => IRegistryDriver): void {
     await expectValidationReject(
       d.create(SEG, { currentGen: 3, summary: { ...big, tailBytes: 8_392_821 } }),
     );
-    // A sealed blob of 51 bytes is a nonce, a tag and 23 bytes: one short of the count, the fingerprint and the tail size.
+    // A sealed blob of 67 bytes is a nonce, a tag and 39 bytes: one short of the count, the fingerprint, the tail size and the write id.
     const wrappedDeks = [{ keyId: 'active', wrapped: 'YWN0aXZlLXdyYXBwZWQ=' }];
     const sealed = (bytes: number): RegistrySummary => ({
       generation: 3,
       sealed: Buffer.alloc(bytes, 7).toString('base64'),
     });
     await expectValidationReject(
-      d.create(SEG, { currentGen: 3, wrappedDeks, summary: sealed(51) }),
+      d.create(SEG, { currentGen: 3, wrappedDeks, summary: sealed(67) }),
     );
-    await d.create(SEG, { currentGen: 3, wrappedDeks, summary: sealed(52) });
+    await d.create(SEG, { currentGen: 3, wrappedDeks, summary: sealed(68) });
     expect(await d.get(SEG)).toMatchObject({ currentGen: 3 });
   });
 }
@@ -1408,6 +1417,79 @@ function registryKnownGens(makeDriver: () => IRegistryDriver): void {
     mine[0]!.footerCrc = 5;
     await created;
     expect((await d.get(SEG))!.knownGens).toEqual(ledger(1, 5));
+  });
+}
+
+function registryKnownGensWriteIds(makeDriver: () => IRegistryDriver): void {
+  // A segment is never half-encrypted: a row with wrapped keys records the write id of every object it knows, and a row
+  // without wrapped keys records none. A registry that dropped the field would refuse every live open of an encrypted
+  // segment that has no usable summary.
+  const encryptedRow = {
+    wrappedDeks: [{ keyId: 'active', wrapped: 'YWN0aXZlLXdyYXBwZWQ=' }],
+    sealVersion: 1,
+  };
+  it('keeps the writeId of every ledger entry of an encrypted row, exactly, through create, get, list and compare-and-swap', async () => {
+    const d = makeDriver();
+    const withIds = [
+      { generation: 4, footerCrc: crc(4), writeId: '0123456789abcdef0123456789abcdef' },
+      { generation: 5, footerCrc: crc(5), writeId: '00000000000000000000000000000001' },
+    ];
+    const { token } = await d.create(SEG, { currentGen: 5, knownGens: withIds, ...encryptedRow });
+    expect((await d.get(SEG))!.knownGens).toEqual(withIds);
+    expect((await drainRecords(d.list()))[0]!.knownGens).toEqual(withIds);
+    const next = [
+      { generation: 5, footerCrc: crc(5), writeId: 'fedcba9876543210fedcba9876543210' },
+      { generation: 6, footerCrc: crc(6), writeId: 'ffffffffffffffffffffffffffffffff' },
+    ];
+    await d.compareAndSwap(SEG, token, { currentGen: 6, knownGens: next });
+    expect((await d.get(SEG))!.knownGens).toEqual(next);
+  });
+
+  it('refuses a ledger entry with no writeId on an encrypted row, and one with a writeId on a cleartext row', async () => {
+    const d = makeDriver();
+    await expectValidationReject(
+      d.create(SEG, { currentGen: 5, knownGens: ledger(4, 5), ...encryptedRow }),
+      'an encrypted row with entries that have no writeId',
+    );
+    await expectValidationReject(
+      d.create(SEG, {
+        currentGen: 5,
+        knownGens: [{ generation: 5, footerCrc: crc(5), writeId: 'ab'.repeat(16) }],
+      }),
+      'a cleartext row with an entry that has a writeId',
+    );
+    expect(await d.get(SEG)).toBeNull();
+    const { token } = await d.create(SEG, {
+      currentGen: 5,
+      knownGens: [{ generation: 5, footerCrc: crc(5), writeId: 'ab'.repeat(16) }],
+      ...encryptedRow,
+    });
+    await expectValidationReject(
+      d.compareAndSwap(SEG, token, { knownGens: [{ generation: 5, footerCrc: crc(5) }] }),
+      'a patch that drops the writeId',
+    );
+    expect((await d.get(SEG))!.knownGens![0]).toHaveProperty('writeId', 'ab'.repeat(16));
+  });
+
+  it('refuses a writeId that is not 32 lower-case hex digits, or is all zero, or is not a string', async () => {
+    const d = makeDriver();
+    const bad: Array<[string, unknown]> = [
+      ['a writeId of 31 digits', 'a'.repeat(31)],
+      ['a writeId in upper case', 'A'.repeat(32)],
+      ['an all-zero writeId', '0'.repeat(32)],
+      ['a writeId that is not a string', 7],
+    ];
+    for (const [what, writeId] of bad) {
+      await expectValidationReject(
+        d.create(SEG, {
+          currentGen: 5,
+          knownGens: [{ generation: 5, footerCrc: crc(5), writeId } as never],
+          ...encryptedRow,
+        }),
+        what,
+      );
+      expect(await d.get(SEG), what).toBeNull();
+    }
   });
 }
 
@@ -2079,6 +2161,7 @@ export function registryConformance(
     registrySummaryValidation(makeDriver);
     registryKnownGens(makeDriver);
     registryKnownGensValidation(makeDriver);
+    registryKnownGensWriteIds(makeDriver);
     registryLeases(makeDriver);
     registryRefusals(makeDriver);
     // ── a write's token, reported before it is sent ────────────────────────────────────────────────────────────────

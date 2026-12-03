@@ -88,6 +88,7 @@
     "@cloudbitmaps/core/driver-kit KnownGeneration": "interface KnownGeneration",
     "@cloudbitmaps/core/driver-kit KnownGeneration.footerCrc": "readonly footerCrc: number;",
     "@cloudbitmaps/core/driver-kit KnownGeneration.generation": "readonly generation: number;",
+    "@cloudbitmaps/core/driver-kit KnownGeneration.writeId": "readonly writeId?: string;",
     "@cloudbitmaps/core/driver-kit LeaseEntry": "interface LeaseEntry",
     "@cloudbitmaps/core/driver-kit LeaseEntry.generation": "readonly generation: number;",
     "@cloudbitmaps/core/driver-kit LeaseEntry.holder": "readonly holder: string;",

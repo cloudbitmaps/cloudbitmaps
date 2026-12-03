@@ -675,8 +675,8 @@ describe('an envelope tombstone keeps only what a re-create needs', () => {
       keyId: 'kms-key',
       retention: { expiresAt: 9_999_999 },
       residency: { region: 'eu' },
-      summary: { generation: 3, sealed: Buffer.alloc(52).toString('base64') },
-      knownGens: [{ generation: 3, footerCrc: 30 }],
+      summary: { generation: 3, sealed: Buffer.alloc(68).toString('base64') },
+      knownGens: [{ generation: 3, footerCrc: 30, writeId: 'cd'.repeat(16) }],
     });
 
   it('writes a tombstone with none of the deleted row optional fields', async () => {

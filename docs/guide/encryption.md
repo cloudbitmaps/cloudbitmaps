@@ -214,22 +214,21 @@ authenticated data, so a blob cannot be moved to another segment, another genera
 | the ids: each chunk's payload | the generation's object | sealed |
 | the chunk index, and with it the id count and chunk count | the generation's object | sealed. The footer's count fields are zero, but the index's length is in the clear and bounds the chunk count (8 to 13 bytes an entry as written today), and the payload sizes still bound the id count |
 | your metadata for the generation | the object's extension block | sealed, bound to its own purpose |
-| the current generation's id count, object size, footer checksum, tail size and metadata | the registry row's summary | sealed: fixed-width numbers, then the metadata, so the length reveals only the metadata's size, never how many digits the count has |
+| the current generation's id count, object size, footer checksum, write id, tail size and metadata | the registry row's summary | sealed: fixed-width numbers, then the metadata, so the length reveals only the metadata's size, never how many digits the count has |
 | the data key | the registry row, wrapped under each KEK | wrapped; removed by a crypto-shred |
 | the namespace and segment name | the object's key and the registry row | clear |
 | the random write id (`cbwid`) | each generation object's metadata, and an Azure Blob registry row's | clear |
-| the pointer, status, retention and residency policy, timestamps, token and `pointerId`, any key id, leases, and the ledger of known generations (each generation's number and its object's footer checksum) | the registry row | clear |
-| the object's footer (format version, flags, generation, index offset and length, checksum) | the generation's object | clear |
+| the pointer, status, retention and residency policy, timestamps, token and `pointerId`, any key id, leases, and the ledger of known generations (each generation's number, its object's footer checksum and, for an encrypted object, its write id) | the registry row | clear |
+| the object's footer (format version, flags, generation, index offset and length, checksum, and an encrypted object's write id) | the generation's object | clear |
 
 On a **cleartext** segment the object's metadata and the row's summary are in the clear, like everything else in that
 object and row.
 
 Three things follow:
 
-- **Whether an encrypted object has a metadata block is not authenticated.** Removing the block takes no key, because
-  the block is an optional region before the index, and a reader that finds none reads none. The block's content is
-  authenticated, and so is the row's sealed summary, which says there was metadata. An object that disagrees with the
-  row about it is one someone with write access to the bucket changed.
+- **An encrypted object's header says whether it has sealed metadata.** The sealed-metadata flag is in the authenticated
+  header, so removing the block, or hiding the section under another type with the block's checksum repaired, is refused
+  (`IntegrityError`). A cleartext object's block is not authenticated; a row's summary catches its removal.
 - **A sealed summary moved to another generation's row does not open.** The summary names its generation and is sealed
   for it, so a copy placed on a row that names another generation fails its authentication.
 - **A crypto-shred removes the summary with the key.** It could not be opened again, and a clear copy would outlive the
@@ -268,8 +267,7 @@ release that wrote it, or shred the whole segment.
 ## How it stays correct
 
 [Each chunk is sealed with a fresh random 96-bit nonce](correctness.md#seal-count), and a repeated nonce stays
-negligibly likely below about 2³² seals under one key, a limit nothing counts: a segment at the 65,536-chunk maximum reaches it after about 65,500 loads or erasure rewrites,
-230 days at one every 5 minutes. A
+negligible; each object is sealed under a key derived for that one write, so a key seals at most one object's chunks, index and metadata and the number of loads does not use a key up. A
 segment's encryption [is decided at its first generation, so a segment is never
 half-encrypted](correctness.md#never-half-encrypted): a load onto a cleartext segment stays cleartext, or is refused
 with `encryption: { required: true }`, and an encrypted generation is never published onto a row with no key material.

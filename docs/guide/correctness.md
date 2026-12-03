@@ -575,7 +575,7 @@ it can finish only after the rollback's move, so the call's next read of the row
   one generation number in two incarnations of its name, and a pin beside a live handle of the same segment.
   Materialize one side first into a segment of its own, with `materializeMany` and that segment as its one operand (`expr: { or: ['src'] }`). Two pins of one object combine freely, and an `*Into` of a
   combine that is refused throws before it reads anything.
-- <a id="pin-safe-across-re-creation"></a>**A pin is safe across a re-creation.** `pin()` records the pinned object's size and footer checksum. If the segment
+- <a id="pin-safe-across-re-creation"></a>**A pin is safe across a re-creation.** `pin()` records the pinned object's size, footer checksum and, for an encrypted object, its write id. If the segment
   is purged and loaded again, which starts the new segment at generation 0 again, the pin never reads the new
   segment. On a store with a timed refresh the pin fails with `NotFoundError` at its next check, within
   `cache.genTtlMs`, what it had already read included, since its row is another incarnation. On a store with none, what
@@ -1162,7 +1162,7 @@ call caught. A ledger entry carries `note`, never `reason`.
 ## How encryption stays correct
 
 <a id="seal-count"></a>**How many seals one key takes.** A segment has one data key for its whole life, drawn at its
-first encrypted generation, and every write seals under it: a load, an `*Into` or `materializeMany` output and an
+first encrypted generation, which seals nothing itself: every write seals under a key derived from it for that write (and the row's summary under another), so a key seals at most one object's chunks, index and metadata, and the limit below applies to a key a custom `Aead` is given directly. The paragraph that follows describes the count for such a key. Every write seals: a load, an `*Into` or `materializeMany` output and an
 erasure rewrite each seal every chunk of the generation they write, its index, its summary and its metadata when it
 has any. Each seal draws a fresh random 96-bit nonce, and two seals under one key sharing a nonce stays negligibly
 likely below about 2³² seals (about one in 10¹⁰ at 2³², and growing with the square of the count); 2³² is also NIST
@@ -1173,8 +1173,7 @@ ids) reaches it after about 65,500 writes: about 7.5 years of hourly loads, 230 
 months of hourly loads with 1,000 erasure rewrites a day. Past it a repeated nonce, still unlikely, would give whoever
 can read both objects the XOR of two chunks, and whoever can write the bucket a way to forge objects under that key.
 Before a segment reaches it, load into a new segment, which draws a new key (dated names, as [retention](retention.md)
-uses, do this anyway), and drop the old one; or load it less often. A data key per generation is planned, to be decided
-at the 1.0 format freeze ([roadmap](../ROADMAP.md#planned--exploring)).
+uses, do this anyway), and drop the old one; or load it less often.
 
 <a id="never-half-encrypted"></a>**A segment is never half-encrypted.** A segment's encryption is decided at its first generation. Wiring a keystore
 does not retroactively encrypt a segment that already has a cleartext generation: that load stays cleartext, and

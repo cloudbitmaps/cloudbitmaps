@@ -1,4 +1,4 @@
-import { aadFor } from '../../helpers/aad';
+import { forWrite } from '@/core/seal-context';
 import { CrbmReader } from '@/core/crbm/reader';
 import { CountingReader } from '../../helpers/crbm-extension';
 import { BufferReader } from '@/core/blob';
@@ -16,7 +16,7 @@ import {
   KNOWN_PAYLOAD_CODEC_IDS,
   PAYLOAD_CODEC_ROARING_PORTABLE,
   VERSION_MAJOR,
-  VERSION_MINOR,
+  CLEARTEXT_VERSION_MINOR,
 } from '@/core/crbm/format';
 import { IntegrityError, UnsupportedError } from '@/core/errors';
 import { randomBytes } from 'node:crypto';
@@ -30,6 +30,9 @@ import {
   FLAG_ENCRYPTED,
   MAX_CHUNK_CARDINALITY,
 } from '@/core/crbm/format';
+
+/** The write id every encrypted object this file assembles carries. */
+const CRAFTED_WRITE_ID = Uint8Array.from({ length: 16 }, (_, i) => 0xc0 + i);
 
 interface RawEntry {
   keyDelta: number;
@@ -69,34 +72,21 @@ function assembleCrbm(opts: {
     derivedTotal += e.cardinality;
   }
   const plainIndex = Uint8Array.from(indexArr);
-  const sealed = opts.crypto?.aead.seal(
-    plainIndex,
-    aadFor(opts.crypto.ref, opts.crypto.generation, 'index'),
-  );
-  const index = sealed === undefined ? plainIndex : sealed.ciphertext;
+  const encrypted = opts.crypto !== undefined;
+  // An AEAD message is as long as its plaintext, so the index region's size is known before it is sealed.
   const indexOffset = PAYLOAD_START + opts.payloadRegion.length;
-  const total = new Uint8Array(indexOffset + index.length + FOOTER_BYTES);
+  const total = new Uint8Array(indexOffset + plainIndex.length + FOOTER_BYTES);
 
   total.set(MAGIC, 0);
   total[4] = VERSION_MAJOR;
-  total[5] = VERSION_MINOR;
+  total[5] = encrypted ? 1 : CLEARTEXT_VERSION_MINOR;
   total.set(opts.payloadRegion, PAYLOAD_START);
-  total.set(index, indexOffset);
 
   const footer = total.subarray(total.length - FOOTER_BYTES);
   const view = new DataView(footer.buffer, footer.byteOffset, FOOTER_BYTES);
   view.setBigUint64(FOOTER.indexOffset, BigInt(indexOffset), true);
-  view.setBigUint64(FOOTER.indexLength, BigInt(index.length), true);
-  view.setUint32(FOOTER.indexCrc32c, crc32c(index), true);
-  view.setUint32(
-    FOOTER.flags,
-    FLAG_LITTLE_ENDIAN | (sealed === undefined ? 0 : FLAG_ENCRYPTED),
-    true,
-  );
-  if (sealed !== undefined) {
-    footer.set(sealed.nonce, FOOTER.indexNonce);
-    footer.set(sealed.tag, FOOTER.indexTag);
-  }
+  view.setBigUint64(FOOTER.indexLength, BigInt(plainIndex.length), true);
+  view.setUint32(FOOTER.flags, FLAG_LITTLE_ENDIAN | (encrypted ? FLAG_ENCRYPTED : 0), true);
   view.setUint16(
     FOOTER.payloadCodecId,
     opts.payloadCodecId ?? PAYLOAD_CODEC_ROARING_PORTABLE,
@@ -105,9 +95,22 @@ function assembleCrbm(opts: {
   footer[FOOTER.elementWidth] = opts.elementWidth ?? ELEMENT_WIDTH_32;
   footer[FOOTER.containerCodec] = opts.containerCodec ?? CONTAINER_CODEC_NONE;
   footer[FOOTER.versionMajor] = VERSION_MAJOR;
-  footer[FOOTER.versionMinor] = VERSION_MINOR;
+  footer[FOOTER.versionMinor] = encrypted ? 1 : CLEARTEXT_VERSION_MINOR;
   view.setBigUint64(FOOTER.generation, BigInt(opts.generation ?? 1), true);
-  const hidden = sealed !== undefined; // an encrypted footer zeroes both
+  let index: Uint8Array = plainIndex;
+  if (opts.crypto !== undefined) {
+    // The index is sealed under the key and associated data the finished header and write id give.
+    footer.set(CRAFTED_WRITE_ID, FOOTER.writeId);
+    const header12 = footer.slice(FOOTER.flags, FOOTER.flags + 12);
+    const seal = forWrite(opts.crypto, { header12, writeId: CRAFTED_WRITE_ID });
+    const sealed = seal.aead.seal(plainIndex, seal.aadFor('index'));
+    index = sealed.ciphertext;
+    footer.set(sealed.nonce, FOOTER.indexNonce);
+    footer.set(sealed.tag, FOOTER.indexTag);
+  }
+  total.set(index, indexOffset);
+  view.setUint32(FOOTER.indexCrc32c, crc32c(index), true);
+  const hidden = encrypted; // an encrypted footer zeroes both
   view.setUint32(FOOTER.chunkCount, opts.chunkCount ?? (hidden ? 0 : opts.rawEntries.length), true);
   view.setBigUint64(
     FOOTER.totalCardinality,

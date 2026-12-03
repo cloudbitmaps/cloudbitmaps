@@ -7,8 +7,9 @@ vi.mock('@/core/crbm/reader', async (original) =>
  * that numbers past the pointer again. Every write on the way renews the row's `pointerId`, so once the reader's refresh
  * lapses it opens the new object and never returns a chunk it cached from the old one under that number.
  *
- * Two controls show what holds this: a registry that kept `pointerId` across those writes would leave the reader on the
- * old object, unless the row's summary named the new one, which the reader also checks before it keeps a reader.
+ * Three controls show what holds this: a registry that kept `pointerId` across those writes would leave the reader on the
+ * old object, unless the row's summary named the new one, or, with no summary, the ledger entry of the current
+ * generation did, which the reader also checks before it keeps a reader.
  */
 import type { IRegistryDriver, RegistryRecord, SegmentRef } from '@/core/ports';
 import { brandAsBackend } from '@/core/ports';
@@ -35,7 +36,11 @@ function manualClock(): Clock & { advance(ms: number): void } {
  */
 function seenThrough(
   base: IRegistryDriver,
-  control: 'none' | 'frozen pointerId' | 'frozen pointerId, no summary',
+  control:
+    | 'none'
+    | 'frozen pointerId'
+    | 'frozen pointerId, no summary'
+    | 'frozen pointerId, no summary and no ledger',
 ): IRegistryDriver {
   if (control === 'none') return base;
   let first: string | undefined;
@@ -43,7 +48,9 @@ function seenThrough(
     if (r === null) return null;
     first ??= r.pointerId;
     const frozen = { ...r, pointerId: first };
-    return control === 'frozen pointerId' ? frozen : { ...frozen, summary: undefined };
+    if (control === 'frozen pointerId') return frozen;
+    if (control === 'frozen pointerId, no summary') return { ...frozen, summary: undefined };
+    return { ...frozen, summary: undefined, knownGens: undefined };
   };
   return {
     capabilities: () => base.capabilities(),
@@ -105,8 +112,15 @@ describe('a number taken again under a warm reader (invariant 2)', () => {
     expect(await a.has(20)).toBe(false);
   });
 
-  it('control: a registry that kept pointerId, with no summary to name the object, leaves the reader on the old one', async () => {
+  it('control: a registry that kept pointerId and dropped the summary is still caught by the ledger entry naming the new object', async () => {
     const { a, clock } = await world('frozen pointerId, no summary');
+    clock.advance(TTL + 1);
+    expect(await ids(a)).toEqual(NEW);
+    expect(await a.has(20)).toBe(false);
+  });
+
+  it('control: a registry that kept pointerId, with neither a summary nor a ledger to name the object, leaves the reader on the old one', async () => {
+    const { a, clock } = await world('frozen pointerId, no summary and no ledger');
     clock.advance(TTL + 1);
     // What renewing pointerId prevents: the erased id, served from chunks cached from an object that is gone.
     expect(await a.has(20)).toBe(true);

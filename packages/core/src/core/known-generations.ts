@@ -14,7 +14,7 @@
  * them together can make the row vouch for what it likes. Pure: no I/O, time or randomness.
  */
 import { ascending } from './order';
-import { fingerprintParts } from './crbm/fingerprint';
+import { fingerprintParts, sameIdentity } from './crbm/fingerprint';
 import type { KnownGeneration, RegistryRecord } from './ports';
 
 /**
@@ -58,10 +58,10 @@ export function usableKnownGens(
   if (
     summary !== undefined &&
     summary.generation === record.currentGen &&
-    'fingerprint' in summary &&
-    fingerprintParts(summary.fingerprint)?.footerCrc !== last.footerCrc
+    'fingerprint' in summary
   ) {
-    return undefined;
+    const parts = fingerprintParts(summary.fingerprint);
+    if (parts === undefined || !sameIdentity(parts, last)) return undefined;
   }
   return known;
 }
@@ -238,7 +238,7 @@ export interface KnownAfter {
 export function nextKnown(
   prev: RegistryRecord | null,
   generation: number,
-  footerCrc: number,
+  identity: { readonly footerCrc: number; readonly writeId?: string },
   keep: number | undefined,
   options: {
     readonly clearsLeases?: boolean;
@@ -246,7 +246,7 @@ export function nextKnown(
     readonly leased?: ReadonlySet<number>;
   } = {},
 ): KnownAfter {
-  const self: KnownGeneration = { generation, footerCrc };
+  const self = knownEntry(generation, identity);
   const clears = options.clearsLeases === true;
   const byName = keep !== undefined && keep <= MAX_KEPT_GENERATIONS;
   if (options.seed !== undefined && !clears) {
@@ -300,6 +300,16 @@ export function nextKnown(
   };
 }
 
+/** A ledger entry for `generation`: the identity of its object (footer checksum, and write id when it is encrypted). */
+export function knownEntry(
+  generation: number,
+  identity: { readonly footerCrc: number; readonly writeId?: string | undefined },
+): KnownGeneration {
+  return identity.writeId === undefined
+    ? { generation, footerCrc: identity.footerCrc }
+    : { generation, footerCrc: identity.footerCrc, writeId: identity.writeId };
+}
+
 /**
  * The ledger a rollback onto `target` writes over `prev`: the ledger it found with the target moved to the end, as the
  * most recently current. A rollback never starts a ledger: over a row with no usable ledger it writes none, and the
@@ -327,7 +337,7 @@ export function sameKnownGens(
   if (a === undefined || b === undefined) return a === b;
   return (
     a.length === b.length &&
-    a.every((e, i) => e.generation === b[i]!.generation && e.footerCrc === b[i]!.footerCrc)
+    a.every((e, i) => e.generation === b[i]!.generation && sameIdentity(e, b[i]!))
   );
 }
 

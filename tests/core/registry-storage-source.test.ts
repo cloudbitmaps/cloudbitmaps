@@ -66,7 +66,7 @@ describe('registry-aware CrbmStorageChunkSource', () => {
     await bulkLoadCrbmGeneration(storage, { ...SEG, generation: 1 }, [1, 2, 3, 4, 5]);
     expect(await count(new CrbmStorageChunkSource(storage, { registry }))).toBe(3); // reads published gen 0
     // Now publish gen 1; a FRESH source picks it up (no clock, so nothing refreshes an old one on a timer).
-    await publishGeneration(registry, { ...SEG, generation: 1 });
+    await publishGeneration(registry, { ...SEG, generation: 1 }, { storage });
     expect(await count(new CrbmStorageChunkSource(storage, { registry }))).toBe(5);
   });
 

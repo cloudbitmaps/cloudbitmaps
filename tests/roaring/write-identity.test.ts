@@ -99,12 +99,13 @@ describe('an encrypted generation', () => {
   const encrypted = () =>
     world({ encryption: { keystore: new InProcessKeystore({ keys, activeKeyId: 'k1' }) } });
 
-  it('keeps its index nonce in the slot, draws nothing from the store source, and decrypts', async () => {
+  it('keeps its index nonce in the slot, draws the 16 bytes of its write id from the store source once per load, and decrypts', async () => {
     const w = encrypted();
     const ref = { segment: 'e' };
     await w.store.load(ref, IDS);
     await w.store.load(ref, [...IDS, 9]);
-    expect(w.draws).toEqual([]);
+    // The write id is the AEAD's own random id mixed with 16 bytes from the store's source; the index nonce is the AEAD's.
+    expect(w.draws).toEqual([16, 16]);
     const first = nonceOf(await objectOf(w, ref, 0));
     const second = nonceOf(await objectOf(w, ref, 1));
     expect(first).not.toEqual(new Uint8Array(12));

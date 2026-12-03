@@ -216,9 +216,9 @@ describe('an object replaced under the same generation and pointerId, under read
     },
   );
 
-  it('a row with no summary names no object: the reopen names the object it opened, so no chunk of the first answers for it', async () => {
+  it('a row with neither a summary nor a ledger names no object: the reopen names the object it opened, so no chunk of the first answers for it', async () => {
     const w = await world();
-    w.tamper.row = (row) => ({ ...row, summary: undefined });
+    w.tamper.row = (row) => ({ ...row, summary: undefined, knownGens: undefined });
     await w.writer.load(A, OLD);
     await w.writer.load(B, [2]);
     expect(await w.a.has(20)).toBe(true);

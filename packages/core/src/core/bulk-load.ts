@@ -33,7 +33,7 @@ import {
   writeEncodedChunks,
 } from './crbm-write';
 import { provesOwnObject } from './crbm-open';
-import { footerCrcOf } from './crbm/fingerprint';
+import { identityOf } from './crbm/fingerprint';
 import { publishGenerationKept } from './publish';
 
 /**
@@ -433,7 +433,7 @@ export async function bulkLoadAhead(
   const published = await publishGenerationKept(options.registry, key, {
     wrappedDeks: newWrapped,
     summary,
-    footerCrc: footerCrcOf(fingerprint),
+    ...identityOf(fingerprint),
     cleartext: crypto === undefined,
     holdsOwnObject: () => provesOwnObject(driver, key, fingerprint),
     clock: options.clock,

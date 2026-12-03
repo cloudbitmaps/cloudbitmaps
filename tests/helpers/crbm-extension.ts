@@ -1,4 +1,4 @@
-import { createCipheriv } from 'node:crypto';
+import { createCipheriv, createHmac } from 'node:crypto';
 import { BufferReader, BufferSink } from '@/core/blob';
 import type { BlobReader } from '@/core/blob';
 import { crc32c } from '@/core/crbm/crc32c';
@@ -48,7 +48,15 @@ export class CounterNonceAead implements Aead {
   private counter = 0;
   private readonly open_: NodeAead;
 
-  constructor(private readonly key: Uint8Array) {
+  /**
+   * `writeId` is what `newWriteId` answers every time, so an object written through this `Aead` is the same on every run
+   * (a real write id is random). `derived` marks an `Aead` that `derive` returned: it derives no further.
+   */
+  constructor(
+    private readonly key: Uint8Array,
+    private readonly writeId: Uint8Array = GOLDEN_WRITE_ID,
+    private readonly derived = false,
+  ) {
     this.open_ = new NodeAead(key);
   }
 
@@ -69,14 +77,23 @@ export class CounterNonceAead implements Aead {
     return this.open_.open(sealed, aad);
   }
 
+  /** The key `HMAC-SHA-256(key, info ‖ 0x01)`, sealing with a counter nonce of its own. */
   derive(info: Uint8Array): Aead {
-    return this.open_.derive(info);
+    if (this.derived) throw new Error('an Aead that was derived does not derive again');
+    const key = createHmac('sha256', this.key)
+      .update(info)
+      .update(Buffer.from([1]))
+      .digest();
+    return new CounterNonceAead(new Uint8Array(key), this.writeId, true);
   }
 
   newWriteId(): Uint8Array {
-    return this.open_.newWriteId();
+    return Uint8Array.from(this.writeId);
   }
 }
+
+/** The write id of the encrypted golden objects: sixteen distinct bytes, `e0` to `ef`. */
+export const GOLDEN_WRITE_ID: Uint8Array = Uint8Array.from({ length: 16 }, (_v, i) => 0xe0 + i);
 
 /** Where a written object's parts sit: its footer view, its index offset, its minor and whether it flags a block. */
 export function layoutOf(bytes: Uint8Array): {
@@ -154,6 +171,29 @@ export function spliceBlock(base: Uint8Array, block: Uint8Array): Uint8Array {
   return out;
 }
 
+/**
+ * `object`, which already holds an extension block, with that block replaced by `block`: the index moves by the
+ * difference in length and the footer's CRC is re-stamped. The footer's flags, and so an encrypted object's associated
+ * data, are unchanged: for a test that swaps what a sealed block holds in an object whose index is still authentic.
+ */
+export function replaceBlock(object: Uint8Array, block: Uint8Array): Uint8Array {
+  const { indexOffset } = layoutOf(object);
+  const sectionsLength = new DataView(object.buffer, object.byteOffset).getUint32(
+    indexOffset - EXT_TRAILER_BYTES,
+    true,
+  );
+  const blockStart = indexOffset - EXT_TRAILER_BYTES - sectionsLength;
+  const out = new Uint8Array(blockStart + block.length + (object.length - indexOffset));
+  out.set(object.subarray(0, blockStart), 0);
+  out.set(block, blockStart);
+  out.set(object.subarray(indexOffset), blockStart + block.length);
+  const footer = out.subarray(out.length - FOOTER_BYTES);
+  const view = new DataView(footer.buffer, footer.byteOffset, FOOTER_BYTES);
+  view.setBigUint64(FOOTER.indexOffset, BigInt(blockStart + block.length), true);
+  view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
+  return out;
+}
+
 /** A `BufferReader` that counts the reads made of it. */
 export class CountingReader implements BlobReader {
   tails = 0;
@@ -196,7 +236,7 @@ export function plant(bytes: Uint8Array, p: Plant): Uint8Array {
   if (p.flags !== undefined)
     view.setUint32(FOOTER.flags, view.getUint32(FOOTER.flags, true) | p.flags, true);
   if (p.reserved2 !== undefined) view.setUint16(FOOTER.reserved2, p.reserved2, true);
-  if (p.keyIdByte !== undefined) footer[FOOTER.keyId] = p.keyIdByte;
+  if (p.keyIdByte !== undefined) footer[FOOTER.writeId] = p.keyIdByte;
   view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
   return out;
 }

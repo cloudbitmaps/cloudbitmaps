@@ -5,8 +5,9 @@ import type { GenKey, IStorageDriver, SegmentRef } from '@/core/ports';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { storeCodec } from '../helpers/store-codec';
+import { plant } from '../helpers/crbm-extension';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
-import { objectFingerprint } from '../helpers/fingerprint';
+import { objectFingerprint, crcOfFingerprint } from '../helpers/fingerprint';
 import { testEntropy } from '../helpers/entropy';
 
 /**
@@ -43,7 +44,7 @@ async function gens(w: W): Promise<number[]> {
 }
 const crcOf = async (w: W, generation: number): Promise<number> => {
   const f = await objectFingerprint(w.storage, { ...SEG, generation });
-  return Number(f.slice(f.indexOf(':') + 1));
+  return crcOfFingerprint(f);
 };
 /** Two loads, then the ledger dropped as a registry of your own that does not store it would: pointer at 1. */
 async function twoLoadsNoLedger(w: W): Promise<void> {
@@ -209,5 +210,54 @@ describe('a seed over a row with no ledger and a large keep', () => {
     expect(numbers).toHaveLength(128);
     expect(numbers.slice(0, 126)).toEqual(Array.from({ length: 126 }, (_, i) => 73 + i));
     expect(numbers.slice(126)).toEqual([199, 200]);
+  });
+});
+
+describe('a seed over a row with no ledger and an object of the other posture inside the keep window', () => {
+  /** Generation 0 replaced by `put`'s object, then the next load publishes with the ledger the seed builds. */
+  async function loadOver(
+    w: W,
+    put: (w: W) => Promise<void>,
+  ): Promise<{ readonly published: boolean; readonly named: number[] }> {
+    await twoLoadsNoLedger(w);
+    await w.storage.delete({ ...SEG, generation: 0 });
+    await put(w);
+    const r = await loadSegment(SEG, [7, 8], w.deps, { keep: 3 });
+    return {
+      published: r.published,
+      named: (await w.registry.get(SEG))!.knownGens!.map((e) => e.generation),
+    };
+  }
+  const encryptedLeftover = async (w: W, minor?: number): Promise<void> => {
+    const away = new MemoryStorageDriver();
+    await bulkLoadCrbmGeneration(away, { ...SEG, generation: 0 }, [9], {
+      registry: new MemoryRegistryDriver(),
+      keystore: new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' }),
+      publish: false,
+    });
+    const key = { ...SEG, generation: 0 };
+    let bytes: Uint8Array = Uint8Array.from((await away.getTail(key, 1 << 30)).bytes);
+    if (minor !== undefined) bytes = plant(bytes, { minor });
+    await w.storage.putImmutable(key, async (out) => out.write(bytes));
+  };
+
+  it('a cleartext row skips an encrypted object, which carries a write id the row cannot record', async () => {
+    const out = await loadOver(world(false), (w) => encryptedLeftover(w));
+    expect(out).toEqual({ published: true, named: [1, 2] });
+  });
+
+  it('a cleartext row skips an encrypted object of the earlier format', async () => {
+    const out = await loadOver(world(false), (w) => encryptedLeftover(w, 0));
+    expect(out).toEqual({ published: true, named: [1, 2] });
+  });
+
+  it('an encrypted row skips a cleartext object, which has no write id for the entry it would be', async () => {
+    const out = await loadOver(world(true), async (w) => {
+      await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [9], {
+        registry: new MemoryRegistryDriver(),
+        publish: false,
+      });
+    });
+    expect(out).toEqual({ published: true, named: [1, 2] });
   });
 });

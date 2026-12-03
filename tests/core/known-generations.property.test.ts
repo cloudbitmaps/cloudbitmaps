@@ -6,7 +6,7 @@ import { eraseIdFromSegment } from '@/core/erase-id';
 import { LIST_COLLECTION_CADENCE } from '@/core/generation-gc';
 import { MAX_KNOWN_GENERATIONS, usableKnownGens, windowOf } from '@/core/known-generations';
 import { IntegrityError, LeaseLimitError, TransientError, ValidationError } from '@/core/errors';
-import { footerCrcUnder } from '@/core/crbm-open';
+import { footerCrcUnder } from '../helpers/fingerprint';
 import { LEASE_SKEW_MS, MAX_LEASE_MS, releaseLease, takeLease } from '@/core/leases';
 import { loadSegment } from '@/core/load';
 import type { IRegistryDriver, IStorageDriver, RegistryRecord, SegmentRef } from '@/core/ports';
