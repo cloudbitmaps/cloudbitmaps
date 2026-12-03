@@ -153,6 +153,15 @@ Rules for a new table:
 - The header row is hidden in card form by shrinking each header cell to one clipped pixel, not by hiding the row, so
   assistive technology keeps the headers.
 
+## Code blocks
+
+A code sample is a `figure.code-card` (a caption bar with the file name, a short right-hand caption `span.code-cap` and
+usually the Copy button, over a `pre`), or a `div.code-card` around a bare `pre` where there is no caption (Home's
+replay block). The card is a container, and the `pre` scrolls sideways inside it with its last 20 px (its own right
+padding) faded out through a mask, so a block that fits loses nothing and a block that scrolls shows that it has more.
+Under 600 px of the card's width the right-hand caption takes a line of its own under the file name and the Copy button
+stays at the right of the first line. Code stays at `--t-code`; a line that is too long scrolls, it is not shrunk.
+
 ## Fonts
 
 Manrope (400, 500, 600, 700, 800) and Geist Mono (400, 500, 600), Latin subset, as eight WOFF2 files in

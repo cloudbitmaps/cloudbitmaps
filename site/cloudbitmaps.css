@@ -417,6 +417,41 @@ video:focus-visible {
   color: #ffffff;
   border-color: #4a596c;
 }
+/* A code figure: a dark card (a bordered, rounded box that clips) with a caption bar over a block that scrolls
+   sideways. The block's last 20 px (its own right padding) fade out, so a block that fits loses nothing and one that
+   scrolls shows it has more. The card is a container: under 600 px of its width the caption's right half takes a line
+   of its own under the file name, clear of the Copy button. */
+.code-card {
+  box-sizing: border-box;
+  container-type: inline-size;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--rule2);
+  border-radius: 16px;
+  overflow: hidden;
+  background: #0b0e13;
+}
+.code-card > figcaption {
+  flex-wrap: wrap;
+}
+.code-cap {
+  margin-left: auto;
+}
+.code-card pre {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+@container (max-width: 599px) {
+  .code-card .code-cap {
+    flex-basis: 100%;
+    order: 3;
+    margin-left: 0;
+  }
+  .code-card .copy-btn {
+    margin-left: auto;
+  }
+}
 /* The design in plain words follows the page's 1200 px column and its side gutters at every width: the container
    picks the desktop or the phone drawing by the layout width (a mouse scales the page, so the window is not the
    measure), and site.js scales the drawing so its content fills the column. */

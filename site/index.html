@@ -275,11 +275,11 @@
         <p style="margin: 0; color: var(--ctaText)">The memory drivers ship in the package. No bucket, no credentials.</p>
         <a href="usage.html#k-start" style="align-self: flex-start; background: var(--ctaBtn); color: var(--ctaBtnInk); padding: 14px 22px; border-radius: 12px; font-weight: 700; text-decoration: none">Read the quickstart →</a>
       </div>
-      <pre tabindex="0" style="flex: 1 1 460px; min-width: 0; margin: 0; background: #0b0e13; color: #e8edf5; border-radius: 16px; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span style="color: #8b95a4">$ npm i @cloudbitmaps/roaring</span>
+      <div class="code-card" style="flex: 1 1 460px; border: 0"><pre tabindex="0" style="margin: 0; color: #e8edf5; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span style="color: #8b95a4">$ npm i @cloudbitmaps/roaring</span>
 
 const store = new CloudRoaring({ storage: new MemoryStorage() });
 await store.load({ segment: 'vips' }, [75, 99_999, 1_234_567_890]);
-await store.segment('vips').has(1_234_567_890); <span style="color: #8b95a4">// true</span></code></pre>
+await store.segment('vips').has(1_234_567_890); <span style="color: #8b95a4">// true</span></code></pre></div>
     </div>
   </section>
 
