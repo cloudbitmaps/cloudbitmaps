@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // `pnpm bench:scale:check` re-renders the at-scale table, footnote included, from the committed results and compares it
-// with both pages. Each case plants a defect in a copy of the files it reads and expects the check to fail; the
+// with the docs page, and reads the memory table and heap band of the site's benchmarks page against the same results.
+// The site's full record, which carried a generated copy, was removed on the maintainer's decision. Each case plants a defect in a copy of the files it reads and expects the check to fail; the
 // unmodified copy must pass. The footnote prints the run's commit, day and load average, so a page quoting a different
 // one is what the provenance cases plant.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const FILES = ['bench/scale-results.json', 'docs/benchmarks.md', 'site/benchmarks.html'];
-const PAGES = ['docs/benchmarks.md', 'site/benchmarks.html'];
+const PAGES = ['docs/benchmarks.md'];
 const PROVENANCE =
   /commit [0-9a-f]{8}, \d{4}-\d{2}-\d{2}, load [\d.]+ at the start and [\d.]+ at the end/;
 type Results = {
@@ -62,7 +63,7 @@ describe('bench:scale:check', () => {
     expect(check(copy()).status).toBe(0);
   });
 
-  it('quotes the record on both pages, in the footnote', () => {
+  it('quotes the record on the docs page, in the footnote', () => {
     const d = copy();
     for (const page of PAGES) {
       expect(readFileSync(join(d, page), 'utf8')).toMatch(PROVENANCE);
@@ -94,6 +95,21 @@ describe('bench:scale:check', () => {
       expect(check(d).status).toBe(1);
     });
   }
+
+  it('fails when the site memory table states another figure, or another heap band', () => {
+    for (const [from, to] of [
+      [/13\.0 MiB/, '13.1 MiB'],
+      [/83\.7 MiB/, '83.8 MiB'],
+      [/21,825\.6 ms/, '21,825.7 ms'],
+      [/inside a 0\.7 MiB band/, 'inside a 0.8 MiB band'],
+    ] as const) {
+      const d = copy();
+      edit(d, 'site/benchmarks.html', from, () => to);
+      const r = check(d);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain('site/benchmarks.html');
+    }
+  });
 
   it('fails when the record changes its commit, day or load and the pages are not re-rendered', () => {
     for (const change of [

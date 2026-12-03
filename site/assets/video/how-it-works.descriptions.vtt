@@ -1,0 +1,33 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:06.500
+A shop keeps its customer lists in its own bucket: high-value, eu-residents and opted-out. Its code talks to the bucket directly, with nothing in between.
+
+2
+00:00:06.500 --> 00:00:15.500
+Each list is one file: chunks of customer ids, then a contents page at the end. For every chunk the contents page lists its key, how many ids it holds, and where it starts. No ids on this page, so one small read from the end of the file gets all of it.
+
+3
+00:00:15.500 --> 00:00:22.500
+A tiny note names the current file. Version 7 is written beside version 6, and the note flips from 6 to 7 only once version 7 is whole.
+
+4
+00:00:22.500 --> 00:00:35.500
+Who is high-value and lives in the EU? The two lists’ contents pages are laid on top of each other. An id can only be in both lists where both pages have a key, so only those chunks are downloaded here: 100 of 2,000.
+
+5
+00:00:35.500 --> 00:00:45.000
+What’s in the overlap? The high-value customers who live in the EU. The shop’s code gets their ids back, and can email them the EU offer or save them as a new list, eu-vips.
+
+6
+00:00:45.000 --> 00:00:53.500
+Inside every chunk: Roaring. Each chunk is stored whichever way is smallest: a short list, tick boxes, or start and end points.
+
+7
+00:00:53.500 --> 00:01:02.500
+No server to run: just your code and your bucket. Only the overlap is read: 100 of 2,000 chunks here. $0.03 a month to keep 1.2 GiB at rest.
+
+8
+00:01:02.500 --> 00:01:07.000
+The CloudBitmaps logo. Big bitmaps on object storage. No daemon. No second service. One bucket.

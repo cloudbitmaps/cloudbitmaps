@@ -64,10 +64,18 @@ function docImportPages(root) {
  * An HTML page's text as a reader sees it: without its tags, and with its quotes, its brackets and every numeric
  * character reference (`&#39;`, `&#x27;`) decoded. A tag that spans lines (a comment, an attribute list) leaves its line
  * breaks, so a line number still points into the page. `&amp;` is decoded last, so `&amp;#39;` reads as `&#39;`.
+ *
+ * A button's label ("Copy") is not part of a sample, so a button is dropped with its text. A `<pre>` that starts in
+ * the middle of a line (a code figure's caption and its code share one line in the built pages) starts a line of its
+ * own, so the sample's first line is read as the sample's first line and not as the tail of the caption's text; that
+ * one added line break moves the page's later lines, in the text this returns, down by one.
  */
 function stripMarkup(html) {
+  const lineBreaksOf = (text) => text.replace(/[^\n]/g, '');
   return html
-    .replace(/<[^>]*>/g, (tag) => tag.replace(/[^\n]/g, ''))
+    .replace(/<button\b[^>]*>[\s\S]*?<\/button\s*>/gi, lineBreaksOf)
+    .replace(/<pre\b[^>]*>/gi, (tag, at) => (at === 0 || html[at - 1] === '\n' ? tag : `\n${tag}`))
+    .replace(/<[^>]*>/g, lineBreaksOf)
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
     .replace(/&apos;/g, "'")
