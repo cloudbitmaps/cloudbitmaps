@@ -46,6 +46,9 @@
  * that sentence, every copy of it in that file, for that claim, and nothing in a summary region. Editing the sentence
  * changes its hash, so it fails as new: touching it means tying it. `--update` drops the rows that excuse nothing,
  * never adds one, and exits non-zero while the gate still fails.
+ * The site's full record was removed on the maintainer's decision; its figures are held in the repository docs, so
+ * the seven baseline rows that excused its restatements (six on site/architecture.html, one on site/usage.html) are
+ * gone with it.
  *
  * SCOPE. Every tracked .md file and every .html and .txt page under site/, but the exclusions in EXCLUDED, each with its
  * reason. A new page is read by default.

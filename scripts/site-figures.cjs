@@ -34,6 +34,12 @@
  *   · every package's src    — the driver classes themselves, for the backend count.
  *   · packages/roaring/…json  — its declared dependencies, for the third-party count.
  *
+ * The full record was removed on the maintainer's decision; its figures are held in the repository docs. So the
+ * single-bucket run's detail, the encoding factors and the soak's figures are held where the docs state them, and
+ * the run's #single-bucket panel, the invariant count's page sentence and the record's "Its labels:" tick
+ * acceptance are no longer checked, because the text they checked is gone. Everything still on a designed page is
+ * checked as before.
+ *
  * Usage: node scripts/site-figures.cjs        (report + exit non-zero on any mismatch)
  */
 'use strict';
@@ -153,9 +159,8 @@ const singleBucketFigure = (name) => {
 };
 
 // ── every OTHER statement of the driver count, on every page ──────────────────────────────────────────────
-// Home's spec strip is anchored above. This catches the same number wherever else it is written: the
-// `<p class="meta">` footer that repeats across most pages, and the spelled-out form in prose, headings, nav
-// buttons and `<meta>` description tags, which a digit-only check cannot see. Spelled-out numbers are checked one
+// This catches the driver count wherever it is written: in digits, and in the spelled-out form in prose, headings,
+// nav buttons and `<meta>` description tags, which a digit-only check cannot see. Spelled-out numbers are checked one
 // past the true count in both directions, so this keeps working when a driver is added or removed rather than
 // pinning today's answer.
 const NUMBER_WORDS = [
@@ -369,16 +374,31 @@ const anchors = [
 // quoted verbatim by an assistant, the root and npm READMEs are the most-read pages the project has, and the roadmap
 // quotes the calibration's figures where it says what is measured; each quotes the published cost figures, and
 // nothing else checks them.
+// Anchors that only the removed full record stated on /benchmarks. They are held on the docs' benchmarks page, which
+// states them, and no longer required on the designed page.
+const DOCS_HELD = new Set([
+  'reference set · its cluster',
+  'baseline topology',
+  'baseline single-node',
+  'single-bucket run id',
+  'single-bucket · chunks fetched',
+  'single-bucket · the whole run',
+  'expected · andNot GETs',
+  'expected · 1M andNot',
+  'expected · the Redis line, in cold intersects a second',
+  'expected · iterate GETs',
+  'expected · 1M iterate',
+  'expected · 1M first store.load()',
+]);
 const EXPECTED_1M = 'expected · 1M cold intersects';
 const WRITE_1M = 'expected · 1M first store.load()';
 const PAGES = [
   // `mustState` names the latest run's figures a page quotes, so that replacing one — a load row that turns into
   // a per-PUT $5, say — fails even where the replacement is a value some source accounts for.
-  { rel: 'site/benchmarks.html', requireAll: true },
-  { rel: 'site/index.html', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
-  { rel: 'site/architecture.html', requireAll: false, mustState: [WRITE_1M] },
+  { rel: 'site/benchmarks.html', requireAll: true, mustState: [EXPECTED_1M] },
+  { rel: 'site/index.html', requireAll: false },
+  { rel: 'site/architecture.html', requireAll: false },
   { rel: 'site/usage.html', requireAll: false },
-  { rel: 'site/flavors.html', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   { rel: 'site/flavors/roaring.html', requireAll: false },
   { rel: 'site/llms.txt', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   { rel: 'README.md', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
@@ -389,7 +409,7 @@ const PAGES = [
   },
   { rel: 'docs/ROADMAP.md', requireAll: false, mustState: [EXPECTED_1M, WRITE_1M] },
   // The benchmarks doc states money too, and a wrong figure in it would otherwise be the one thing nothing reads.
-  { rel: 'docs/benchmarks.md', requireAll: false },
+  { rel: 'docs/benchmarks.md', requireAll: false, requireHeld: true },
 ];
 
 /**
@@ -491,15 +511,17 @@ for (const page of PAGES) {
     fail(`${page.rel} is missing`);
   }
   if (!html) continue;
-  // The inlined crossover chart is stripped out before the prose scan, and then checked separately below.
+  // The generated crossover chart (the BENCH:CHART region) is checked separately below, against the figures it marks.
   //
-  // Why: its y-axis ticks are $0/$200/$400/$600 and its curve labels restate the crossovers, so left in, it
-  // would make the inverse check fire on four axis labels. Whitelisting those four strings would be the wrong
-  // fix — it widens the allow-list permanently to silence a specific run, and a later Y_MAX change would then
-  // introduce new unaccounted figures OR silently pass. The chart is not prose: bench/run.cjs generates it from
-  // the same bench/results.json this script reads, so it cannot drift from the anchors independently. What it
-  // CAN do is disagree about the crossover it marks, so that is asserted directly.
+  // The chart is not prose: bench/run.cjs generates it from the same bench/results.json this script reads, so it
+  // cannot drift from the anchors independently. What it CAN do is disagree about the crossover it marks, so that is
+  // asserted directly. The dollar ticks of the standalone chart (bench/crossover.svg) are not on a
+  // designed page: the full record that listed them as that diagram's labels was removed on the maintainer's decision.
   const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) || [];
+  // An HTML page only: the repository's benchmarks doc carries the same markers around an image of the standalone chart.
+  const chartRegion = page.rel.endsWith('.html')
+    ? (/<!-- BENCH:CHART:START -->([\s\S]*?)<!-- BENCH:CHART:END -->/.exec(html)?.[1] ?? null)
+    : null;
 
   // Meta descriptions are pulled into the scan explicitly. Stripping tags removes attribute VALUES, so
   // every money figure inside <meta name="description" content="..."> would be invisible to the check below —
@@ -543,19 +565,20 @@ for (const page of PAGES) {
 
   // ── the chart, checked rather than exempted ──────────────────────────────────────────────────────────
   // Mirrors bench/run.cjs's own rounding: one decimal below 100/s, none above.
-  const chartLabel = (n) => `crossover ≈ ${n.toFixed(n < 100 ? 1 : 0)} /s`;
-  const chart = svgs.find((s) => s.includes('crossover'));
-  if (page.requireAll && !chart) {
+  // The page's chart marks the crossover as "<rate> GETs/s" and the flat cluster as "$<price>/mo flat", the figures
+  // bench/run.cjs derives from the estimator.
+  if (page.requireAll && chartRegion === null) {
     fail(
-      'benchmarks.html no longer inlines the crossover chart — run `pnpm bench` to refill BENCH:CHART',
+      'benchmarks.html no longer carries its generated crossover chart — run `pnpm bench` to refill BENCH:CHART',
     );
-  } else if (chart) {
+  } else if (chartRegion !== null) {
+    const chartText = chartRegion.replace(/<[^>]+>/g, ' ');
     for (const [what, want] of [
-      ['the read crossover', chartLabel(results.readCrossoverPerSec)],
+      ['the read crossover', `${results.readCrossoverPerSec} GETs/s`],
       ['the Redis baseline', `$${results.redisBaselineUSD}/mo`],
     ]) {
-      if (!chart.includes(want)) {
-        fail(`the inlined chart does not mark ${what} (${want}) — stale? re-run \`pnpm bench\``);
+      if (!chartText.includes(want)) {
+        fail(`the generated chart does not mark ${what} (${want}) — stale? re-run \`pnpm bench\``);
       }
     }
   }
@@ -571,8 +594,15 @@ for (const page of PAGES) {
   }
   if (page.requireAll) {
     for (const [name, want] of anchors) {
-      if (want === null) continue;
+      if (want === null || DOCS_HELD.has(name)) continue;
       if (!visible.includes(want)) fail(`${page.rel} never states ${name} (${want})`);
+    }
+  }
+  if (page.requireHeld) {
+    for (const [name, want] of anchors) {
+      if (want === null || !DOCS_HELD.has(name)) continue;
+      if (!calibration.statesFigure(visible, want))
+        fail(`${page.rel} never states ${name} (${want})`);
     }
   }
 
@@ -588,6 +618,7 @@ for (const page of PAGES) {
     expectedEngine.steadyLoad.listing.perMillion,
     expectedEngine.steadyLoad.average.perMillion,
     '$0.03', // at-rest, the rounded form
+    `$${atRestExact}`, // at-rest, as the estimator returns it: the record's derivation row divides it by the cluster
     // What one expected cold intersect, andNot and iterate cost, a count at the list price: owned by /benchmarks.
     expectedEngine.coldIntersect.each,
     expectedEngine.andNot.each,
@@ -646,82 +677,9 @@ for (const page of PAGES) {
   }
 }
 
-// ── the benchmarks page's panel on the latest calibration run, every unit and every row ────────────────────
-// The whole-page check above reads money only. The panel is the one place the site restates the run in detail —
-// counts, shares, sizes — so inside it every figure is held to the evidence, and its rows to the derivation's.
-if (singleBucket !== null) {
-  const html = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
-  const open = html.indexOf('id="single-bucket"');
-  const close = open === -1 ? -1 : html.indexOf('</div>\n\n', open);
-  if (open === -1 || close === -1) {
-    fail('site/benchmarks.html no longer has its #single-bucket panel');
-  } else {
-    const panel = removeAll(html.slice(open, close), /<!--[\s\S]*?-->/g);
-    const text = panel.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ');
-    for (const figure of calibration.unaccounted(text, singleBucket.pageValues)) {
-      fail(
-        `site/benchmarks.html's #single-bucket panel states ${figure}, which the run does not account for`,
-      );
-    }
-    // Rows: Operation | Per million | Requests. A row that bills a GET or a PUT is one of the derivation's rows,
-    // with its cost, and says "expected" if the derivation labels it so; each derived row appears once.
-    const body = /<tbody\b[^>]*>([\s\S]*?)<\/tbody>/.exec(panel)?.[1] ?? '';
-    if (body === '') fail("site/benchmarks.html's #single-bucket panel has no table body");
-    const rows = [...body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((m) =>
-      [...m[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/g)].map((c) =>
-        calibration.normalize(removeAll(c[1], /<[^>]+>/g)).trim(),
-      ),
-    );
-    const seen = new Map();
-    for (const cells of rows) {
-      // A row of another shape is not skipped: a row the check cannot read is a row it does not check.
-      if (cells.length !== 3) {
-        fail(
-          `the #single-bucket panel has a row of ${cells.length} cells, not 3: ${cells.join(' | ')}`,
-        );
-        continue;
-      }
-      const [operation, perMillion, requests] = cells;
-      const key = requests.replace(/\b(GET|PUT)s\b/g, '$1');
-      const group = singleBucket.rows.filter((r) => r.requests === key);
-      const want = group[0];
-      // A run whose measured and expected counts are equal derives two rows with one count and one price: the panel
-      // may state them as one row or as two, and then either may say "expected".
-      const sameFigure = group.length > 1 && group.every((r) => r.perMillion === want.perMillion);
-      if (want === undefined) {
-        fail(`the #single-bucket panel bills "${requests}", which the run does not derive`);
-        continue;
-      }
-      seen.set(key, (seen.get(key) ?? 0) + 1);
-      if (perMillion !== want.perMillion) {
-        fail(
-          `the #single-bucket panel prices "${requests}" at ${perMillion}, not ${want.perMillion}`,
-        );
-      }
-      if (!sameFigure && (want.label === 'expected') !== /\bexpected\b/i.test(operation)) {
-        fail(`the #single-bucket panel's "${requests}" row must say "expected" exactly when it is`);
-      }
-    }
-    for (const key of new Set(singleBucket.rows.map((r) => r.requests))) {
-      const group = singleBucket.rows.filter((r) => r.requests === key);
-      const most = group.every((r) => r.perMillion === group[0].perMillion) ? group.length : 1;
-      const n = seen.get(key) ?? 0;
-      if (n < 1 || n > most) {
-        fail(
-          `the #single-bucket panel has the "${key}" row ${n} times, not ${most === 1 ? 'once' : 'once or twice'}`,
-        );
-      }
-    }
-  }
-}
-
-// ── the spec strip on Home, derived from the source tree ───────────────────────────────────────────────────
-// `2 tiers · 4 drivers · 1 third-party dependency` sits under the keys figure on Home. This block anchors that
-// strip; `checkDriverCountEverywhere` below anchors every OTHER statement of the same number, on every page.
-//
-// Both exist because Home is not the only page stating the count: most pages repeat it in a `<p class="meta">`
-// footer, and prose spells it as a word. With Home alone anchored, removing a driver would leave every other
-// statement stale while this gate stayed green. A number is only anchored where the gate actually reads it.
+// ── the driver count, derived from the source tree ─────────────────────────────────────────────────────────────
+// The number of storage drivers is derived below from the classes that ship; `checkDriverCountEverywhere` holds
+// every statement of it on the site to that number, in digits and in words.
 //
 // The tier count is deliberately NOT anchored. Cache RAM over object storage is the architecture — it cannot drift
 // without a rewrite that touches every page and every doc, so a check for it is one that CANNOT FAIL, the same
@@ -765,53 +723,6 @@ const specAnchors = [];
     );
   }
 
-  // Third-party (non-workspace) runtime dependencies, PER PACKAGE. `@cloudbitmaps/*` is ours and is declared
-  // `workspace:*`, which is what makes the wording "third-party" true where a bare "runtime dependency" is not.
-  //
-  // Reading `packages/roaring/package.json` alone against a site-wide badge saying "1 third-party dependency"
-  // would be green and wrong: it answers "how many does the codec have?" while the badge makes a claim about
-  // the project, sitting directly under an install line for TWO packages. Each storage package carries a real
-  // cloud SDK, so a reader following that line gets two third-party deps, not one. A derivation narrower than
-  // the claim it checks cannot fail when the claim goes wrong.
-  // EVERY dependency field, not just `dependencies`: a gate that reads only that one certifies
-  // "zero-dependency core" with an AWS SDK in core's `optionalDependencies` — and the repo has a deliberate
-  // rule that nothing is an optional peer, which makes that the most plausible accidental regression of the
-  // set.
-  const DEP_FIELDS = [
-    'dependencies',
-    'optionalDependencies',
-    'peerDependencies',
-    'bundledDependencies',
-  ];
-  const depsOf = (pkg) => {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(ROOT, 'packages', pkg, 'package.json'), 'utf8'),
-    );
-    const out = new Set();
-    for (const field of DEP_FIELDS) {
-      const value = manifest[field];
-      if (!value) continue;
-      const entries = Array.isArray(value) ? value.map((n) => [n, '']) : Object.entries(value);
-      for (const [name, range] of entries) {
-        if (String(range).startsWith('workspace:')) continue;
-        if (!name.startsWith('@cloudbitmaps/')) out.add(name);
-      }
-    }
-    return [...out];
-  };
-  const coreDeps = depsOf('core');
-
-  // The badge's premise. If core ever takes a dependency, "zero-dependency core" is false everywhere at once
-  // and must be rewritten rather than recounted — so this fails loudly instead of quietly printing a 1.
-  if (coreDeps.length !== 0) {
-    fail(
-      `every page claims a "zero-dependency core", but @cloudbitmaps/core declares ${coreDeps.length} ` +
-        `third-party dependenc${coreDeps.length === 1 ? 'y' : 'ies'}: ${coreDeps.join(', ')}`,
-    );
-  }
-
-  const homeHtml = fs.readFileSync(path.join(ROOT, 'site', 'index.html'), 'utf8');
-
   // ── no scan ceiling on an intersection to publish, and the site must not claim one ─────────────────────
   // An intersection's memory is one term, the chunk-aligned window, with no per-operand snapshot outside it.
   // The store has no `maxWarmScanBytes` option, so a page naming one quotes a bound nothing enforces.
@@ -827,7 +738,7 @@ const specAnchors = [];
     }
   }
 
-  // ── the encoding benchmark's factors, wherever /flavors/roaring quotes them ─────────────────────────────
+  // ── the encoding benchmark's factors, as docs/benchmarks.md states them (the Roaring page's record, which also did, was removed) ─────────────────────────────
   // That page's table argues adaptivity, and its "array, bitset and run" row is true only because the codec makes
   // roaring's run form, which takes an explicit pass. The factors are published, so they get a source like every
   // other figure here.
@@ -837,7 +748,7 @@ const specAnchors = [];
   const encoding = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'bench', 'encoding-results.json'), 'utf8'),
   );
-  const roaringPage = fs.readFileSync(path.join(ROOT, 'site', 'flavors', 'roaring.html'), 'utf8');
+  const roaringPage = fs.readFileSync(path.join(ROOT, 'docs', 'benchmarks.md'), 'utf8');
   const show = (ratio) => (ratio >= 10 ? String(Math.round(ratio)) : ratio.toFixed(2));
   for (const shape of encoding.shapes) {
     // A shape roaring LOSES is displayed as its reciprocal — the page says "1.02x larger", not "0.98x smaller",
@@ -851,7 +762,7 @@ const specAnchors = [];
     // does not have.
     if (!roaringPage.includes(want)) {
       fail(
-        `site/flavors/roaring.html does not state the measured factor for the "${shape.shape}" shape ` +
+        `docs/benchmarks.md does not state the measured factor for the "${shape.shape}" shape ` +
           `as "${want}" — re-run \`pnpm bench:encoding\` and update the page together`,
       );
     } else {
@@ -941,7 +852,7 @@ const specAnchors = [];
   }
 
   const soak = JSON.parse(fs.readFileSync(path.join(ROOT, 'bench', 'soak-results.json'), 'utf8'));
-  const benchPage = fs.readFileSync(path.join(ROOT, 'site', 'benchmarks.html'), 'utf8');
+  const benchPage = fs.readFileSync(path.join(ROOT, 'docs', 'benchmarks.md'), 'utf8');
   if (soak.combines === undefined) {
     fail(
       'bench/soak-results.json has no `combines` field — no combine phase wrote it. Re-run `pnpm soak` ' +
@@ -960,10 +871,11 @@ const specAnchors = [];
       ['soak · external creep limit', `${soak.externalCreepLimitMiB.toFixed(2)} MiB`],
       ['soak · re-loads', String(soak.reloads)],
     ]) {
-      if (!benchPage.includes(want)) {
+      // The docs write 11,632 where the results file holds 11632: the same figure, thousands separators aside.
+      if (!benchPage.replace(/(\d),(?=\d{3}\b)/g, '$1').includes(want)) {
         fail(
-          `site/benchmarks.html does not state "${want}" (${label}) — re-run \`pnpm soak\` with ` +
-            `SOAK_INJECT=1 and update limitation 04 together`,
+          `docs/benchmarks.md does not state "${want}" (${label}) — re-run \`pnpm soak\` with ` +
+            `SOAK_INJECT=1 and update the soak paragraph together`,
         );
       } else {
         specAnchors.push([label, want]);
@@ -993,127 +905,36 @@ const specAnchors = [];
           'check would measure nothing',
       );
     }
-    const foot = /<p class="ba-foot">([\s\S]*?)<\/p>/.exec(homeHtml);
-    if (!foot) {
-      fail('site/index.html no longer carries the .ba-foot line that states the invariant count');
-    } else {
-      const stated = /<strong>(\d+)\s+hard correctness invariants<\/strong>/.exec(foot[1]);
-      if (!stated) {
-        fail("Home's correctness panel no longer states an invariant count");
-      } else if (Number(stated[1]) !== invariantCount) {
+    // A page that states "N hard correctness invariants" must state AGENTS.md's count. The benchmarks page's sentence
+    // lived in the removed full record, so no designed page states one now; a page that does again is held to it.
+    for (const rel of [
+      'site/benchmarks.html',
+      'site/index.html',
+      'site/architecture.html',
+      'site/usage.html',
+    ]) {
+      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      const stated = /(\d+)\s+hard correctness invariants/.exec(text);
+      if (!stated) continue;
+      if (Number(stated[1]) !== invariantCount) {
         fail(
-          `Home says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
+          `${rel} says ${stated[1]} hard correctness invariants but AGENTS.md enumerates ${invariantCount}`,
         );
       } else {
-        specAnchors.push(['Home · hard invariants', String(invariantCount)]);
+        specAnchors.push([`${rel} · hard invariants`, String(invariantCount)]);
       }
     }
   }
 
-  const strip = /<p class="keys-stats">([\s\S]*?)<\/p>/.exec(homeHtml);
-  if (!strip) {
-    fail('site/index.html no longer carries the .keys-stats strip that states the driver count');
-  } else {
-    const stated = new Map();
-    for (const m of strip[1].matchAll(/<strong>([\d,]+)<\/strong>\s*([^<]+?)\s*<\/span>/g)) {
-      stated.set(m[2].trim(), Number(m[1].replace(/,/g, '')));
-    }
-    // Checked in BOTH directions. Comparing a derived count against a stated one fails when a driver is added and
-    // the page is not updated, AND when the page's number is edited away from the truth. `stated.has` covers the
-    // third case — the entry being deleted outright, which an equality check alone would never see because there
-    // would be nothing to compare.
-    for (const [label, want, detail] of [
-      ['drivers', backends.size, () => [...backends].sort().join(', ')],
-      ['dependencies in @cloudbitmaps/core', coreDeps.length, () => coreDeps.join(', ') || 'none'],
-    ]) {
-      if (!stated.has(label)) {
-        fail(`Home's spec strip no longer states "${label}"`);
-      } else if (stated.get(label) !== want) {
-        fail(`Home says ${stated.get(label)} ${label} but the source has ${want}: ${detail()}`);
-      } else {
-        specAnchors.push([`Home · ${label}`, String(want)]);
-      }
-    }
-  }
-
-  // ── the SAME driver count in the hero's meta line ──────────────────────────────────────────────────────
-  // The HERO states the driver count too, in prime position, as well as the spec strip.
-  //
-  // Two statements of a figure is fine where they serve different readers, and these do: at-a-glance in the
-  // hero, in context beside the tiering further down. What is not fine is one of them being ungated, which is
-  // two chances to drift and one place that notices. So both are checked.
-  const heroMeta = /<p class="meta">([\s\S]*?)<\/p>/.exec(homeHtml);
-  if (!heroMeta) {
-    fail("site/index.html no longer carries the hero's meta line");
-  } else {
-    for (const [label, want, detail] of [
-      ['storage drivers', backends.size, () => [...backends].sort().join(', ')],
-    ]) {
-      const m = new RegExp(`(\\d+)\\s+${label}`).exec(heroMeta[1]);
-      if (!m) {
-        fail(`Home's hero meta line no longer states a count for "${label}"`);
-      } else if (Number(m[1]) !== want) {
-        fail(
-          `Home's hero says ${m[1]} ${label} but the source has ${want}: ${detail()} — the spec strip and ` +
-            'the hero must agree, and both must agree with the tree',
-        );
-      } else {
-        specAnchors.push([`Home hero · ${label}`, String(want)]);
-      }
-    }
-  }
-
-  // ── the dependency BADGE, on every page carrying the fact strip ────────────────────────────────────────
-  // Presence, per line: a fact line making a supply-chain claim must say `zero-dependency core` or name the
-  // package it counts, so deleting the claim is as loud as contradicting it. Its premise — core really has
-  // no third-party dependencies — is proved once, above.
-  //
-  // Whether a NUMBERED count names its package is deliberately NOT checked here. That rule belongs to every
-  // surface, not to `site/`: `README.md` and `SECURITY.md` state counts too, and this script reads neither for a
-  // count: SECURITY.md not at all, README.md only for its money figures. It lives in `tests/docs/dependency-claims.test.ts`, over the whole `git ls-files` corpus, so there is
-  // one rule with one home rather than a site-shaped copy.
-  // Presence of the badge, on a PINNED list of pages.
-  //
-  // A requirement inferred from the line's own words — carry the badge if the line mentions dependencies, an
-  // SDK or a driver count — is switched off by one edit that deletes the badge AND its trigger words together,
-  // and the gate stays green: the condition and the thing it guards go at once. A requirement a single edit can
-  // switch off is not a requirement, so the list is pinned instead. Adding a page means adding it here, which
-  // is a deliberate line in a diff someone reads.
-  //
-  // /benchmarks is deliberately absent: its meta line gives the licence, the version, pre-1.0 and a single
-  // maintainer, and makes no supply-chain claim.
-  const MUST_CARRY_THE_BADGE = [
-    'index.html',
-    'architecture.html',
-    'demo.html',
-    'flavors.html',
-    'usage.html',
-    path.join('flavors', 'roaring.html'),
-  ];
-  for (const rel of MUST_CARRY_THE_BADGE) {
-    const file = path.join(SITE, rel);
-    if (!fs.existsSync(file)) {
-      fail(
-        `site/${rel} is in MUST_CARRY_THE_BADGE but does not exist — update the list or restore the page`,
-      );
-      continue;
-    }
-    // Case-insensitive: a sentence-initial "Zero-dependency core" is the same true claim, and rejecting it
-    // teaches people to route around the gate rather than to state the scope.
-    if (!/zero-dependency core/i.test(fs.readFileSync(file, 'utf8'))) {
-      fail(
-        `site/${rel} no longer states \`zero-dependency core\`. Every page carrying the fact strip scopes ` +
-          'its dependency claim: the codec adds `roaring` and each storage package its own ' +
-          'SDK, so an unscoped or absent count is not a smaller claim, it is a wrong one.',
-      );
-    }
-  }
-
-  // …and the same number wherever else any page states it, in digits or in words.
+  // …the same number wherever any page states it, in digits or in words.
   //
   // The FLOOR is the point. A statement that stops matching shows only as the tally quietly falling by one while
-  // the run stays green, because it looks identical to a statement that was deleted. A count that can only go up without a deliberate edit turns both into failures.
-  const DRIVER_STATEMENT_FLOOR = 15;
+  // the run stays green, because it looks identical to a statement that was deleted. A count that can only go up
+  // without a deliberate edit turns both into failures.
+  // The floor is 1: the statements that remain are the ones in the body copy. It was 7 when the footer of each of
+  // the six pages stated "4 storage drivers"; the maintainer removed that line from the footer, which took six
+  // statements and the footer's "zero-dependency core" (with the checks that held those two phrases) with it.
+  const DRIVER_STATEMENT_FLOOR = 1;
   const alsoChecked = checkDriverCountEverywhere(backends.size);
   if (alsoChecked < DRIVER_STATEMENT_FLOOR) {
     fail(

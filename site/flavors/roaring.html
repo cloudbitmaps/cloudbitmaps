@@ -1,35 +1,20 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script>
-      (function () {
-        try {
-          var stored = localStorage.getItem('cb-theme');
-          var theme =
-            stored ||
-            (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'dark');
-        }
-      })();
-    </script>
     <title>The roaring flavor — containers that pick themselves</title>
     <meta
       name="description"
-      content="How a chunk picks its representation: array, bitset or run, decided per chunk by whichever encoding measures smallest. No configuration, no hint, no tuning knob — and one segment routinely holds all three at once."
+      content="Roaring, the codec CloudBitmaps ships: what carries over from Redis bitmaps call by call, how each chunk picks the smallest of three shapes, how small it gets, and where it stops paying."
     />
-    <link rel="stylesheet" href="../cloudbitmaps.css" />
-    <meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE" />
     <link rel="canonical" href="https://cloudbitmaps.pages.dev/flavors/roaring" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CloudBitmaps" />
     <meta property="og:title" content="The roaring flavor — containers that pick themselves" />
     <meta
       property="og:description"
-      content="Array, bitset or run, decided per chunk by whichever encoding measures smallest. No tuning knob, and one segment holds all three at once."
+      content="Coming from Redis bitmaps? The call map, and why each chunk picks its own shape."
     />
     <meta property="og:url" content="https://cloudbitmaps.pages.dev/flavors/roaring" />
     <meta
@@ -40,13 +25,13 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”."
+      content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="The roaring flavor — containers that pick themselves" />
     <meta
       name="twitter:description"
-      content="Array, bitset or run, decided per chunk by whichever encoding measures smallest."
+      content="Coming from Redis bitmaps? The call map, and why each chunk picks its own shape."
     />
     <meta
       name="twitter:image"
@@ -54,49 +39,93 @@
     />
     <meta
       name="twitter:image:alt"
-      content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”."
+      content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev"
     />
     <link rel="icon" href="../assets/favicon-16.svg" sizes="16x16" type="image/svg+xml" />
     <link rel="icon" href="../assets/favicon-32.svg" sizes="32x32" type="image/svg+xml" />
     <link rel="icon" href="../assets/favicon.svg" sizes="any" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="../assets/icon-maskable-180.svg" />
+    <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="../assets/fonts/manrope-latin-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="../cloudbitmaps.css" />
+    <script>
+      // Before first paint, so the dark default never flashes over a stored light choice (or the reverse).
+      (function () {
+        var t = 'dark';
+        try {
+          var s = localStorage.getItem('cb-theme');
+          if (s === 'light' || s === 'dark') t = s;
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
   </head>
   <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="brand" href="../index.html">
-          <svg
-            class="mark"
-            viewBox="253 210 798 798"
-            width="24"
-            height="24"
-            role="img"
-            aria-label="CloudBitmaps"
-          >
+    <a class="skip" href="#main">Skip to content</a>
+
+    <div
+      class="page"
+      style="
+        background: var(--bg);
+        color: var(--ink);
+        font-family: Manrope, system-ui, sans-serif;
+        font-size: var(--t-body);
+        line-height: 1.55;
+      "
+    >
+      <header
+        class="site-header"
+        style="
+          max-width: 1200px;
+          margin: 0 auto;
+          padding: 16px var(--gutter);
+          display: flex;
+          align-items: center;
+          gap: 20px;
+          flex-wrap: wrap;
+        "
+      >
+        <a
+          href="../index.html"
+          style="
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--ink);
+            font-weight: 800;
+            font-size: var(--t-card);
+            text-decoration: none;
+          "
+        >
+          <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true">
             <path
               fill="currentColor"
               d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"
-            />
-            <rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF" />
-            <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF" />
-            <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF" />
-            <rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF" />
-            <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF" />
-            <rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF" />
-            <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4" />
-            <rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF" />
-            <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF" />
+            ></path>
+            <rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect>
+            <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect>
+            <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect>
+            <rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect>
+            <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect>
+            <rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect>
+            <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect>
+            <rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect>
+            <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect>
           </svg>
           CloudBitmaps
         </a>
-        <nav class="nav" aria-label="Pages">
-          <a href="../index.html">Overview</a>
-          <a href="../demo.html">Demo</a>
-          <a class="active" href="../flavors.html">Flavors</a>
-          <a href="../architecture.html">Architecture</a>
-          <a href="../usage.html">Usage</a>
-          <a href="../benchmarks.html">Benchmarks</a>
-          <a
+        <nav class="site-nav" aria-label="Main">
+          <a class="nav-tab" href="../architecture.html">How it works</a
+          ><a class="nav-tab" href="../usage.html">Docs</a
+          ><a class="nav-tab" href="../benchmarks.html">Benchmarks</a
+          ><a class="nav-tab" href="../flavors/roaring.html" aria-current="page">Roaring</a
+          ><a
+            class="nav-tab"
             href="https://github.com/cloudbitmaps/cloudbitmaps"
             target="_blank"
             rel="noopener"
@@ -104,582 +133,1816 @@
             >GitHub</a
           >
         </nav>
-        <div class="theme-toggle" role="group" aria-label="Colour theme">
-          <input type="radio" name="cb-theme" id="cb-theme-dark" value="dark" />
-          <label for="cb-theme-dark">Dark</label>
-          <input type="radio" name="cb-theme" id="cb-theme-light" value="light" />
-          <label for="cb-theme-light">Light</label>
-        </div>
-      </div>
-    </header>
-
-    <main class="wrap">
-      <!-- ── HERO ─────────────────────────────────────────────────────────── -->
-      <section class="hero">
-        <div class="hero-grid">
-          <div class="hero-copy">
-            <p class="eyebrow">
-              <a href="../flavors.html">Flavors</a> · roaring · shipped · v0.27.0
-            </p>
-            <h1>Containers that pick themselves.</h1>
-            <p class="hero-lede">
-              Every chunk of ids is stored in whichever of three encodings measures smallest — and
-              that is measured on write, per chunk, with no configuration and no tuning knob. A real
-              segment routinely holds all three at once.
-            </p>
-            <p class="actions">
-              <a class="btn btn-primary" href="../usage.html">Zero-setup quickstart →</a>
-              <a class="btn" href="../demo.html">See the intersection</a>
-            </p>
-            <p class="meta">
-              npm i @cloudbitmaps/roaring · no third-party dependency · Roaring in TypeScript, no
-              native addon
-            </p>
-          </div>
-
-          <aside class="panel">
-            <div class="panel-head label">This flavor decides</div>
-            <p class="panel-row is-pair">
-              <span>Bytes inside a chunk</span><span class="is-live">yes</span>
-            </p>
-            <p class="panel-row is-pair"><span>Chunk keys</span><span>engine, not codec</span></p>
-            <p class="panel-row is-pair"><span>Tiering</span><span>engine, not codec</span></p>
-            <p class="panel-row is-pair"><span>Intersection</span><span>engine, not codec</span></p>
-            <p class="panel-row is-pair">
-              <span>Storage drivers</span><span>engine, not codec</span>
-            </p>
-            <p class="link-row"><a href="../architecture.html">What the engine does →</a></p>
-          </aside>
-        </div>
-      </section>
-
-      <!-- ── WHY NOT ONE BIG BITSET ─────────────────────────────────────────
-           The baseline question, first. A reader who has not had it answered spends the whole codec figure
-           wondering why any of this is necessary. Two numbers settle it. -->
-      <section>
-        <h2>Why not one big bitset?</h2>
-        <p class="lede">
-          Because the id space is 2<sup>32</sup> wide and almost all of it is empty. The bitset does
-          not care: it costs the same whether you store five ids or five million.
-        </p>
-        <div class="matters">
-          <div class="limit">
-            <p class="label">One flat bitset over all 32 bits</p>
-            <p>
-              4,294,967,296 possible ids, one bit each, is <strong>512 MiB</strong> — allocated up
-              front and paid in full for a segment holding five ids. Nothing about it scales with
-              what you actually stored.
-            </p>
-          </div>
-          <div class="limit">
-            <p class="label">Roaring, same id space</p>
-            <p>
-              The space is cut into 65,536 chunks of 65,536 ids. A chunk nobody has written to
-              <strong>does not exist</strong>, and a chunk that does exist is stored in whichever
-              encoding is smallest for its own contents.
-            </p>
-          </div>
-        </div>
-        <p class="note" style="max-width: 82ch">
-          That is the entire idea, and everything below is how the second half of it works. And note
-          what Roaring does when a chunk really is dense: it stores that chunk <em>as</em> a flat
-          bitset. The flat shape is not an alternative to this design, it is one of the three things
-          this design picks between — which is why
-          <a href="../flavors.html">a separate plain-bitset flavor</a> is not planned.
-        </p>
-
-        <!-- A Redis bitmap IS one big bitset — a String with SETBIT/BITCOUNT/BITOP over it. Naming that turns
-             an abstract argument against "one big bitset" into a concrete comparison, and it is the answer to
-             the question every reader arrives with: "why not just use Redis for this?"
-
-             DELIBERATELY NO BYTE COMPARISON. Everything here is either a documented property of Redis's data
-             types or a fact about our own codec. A bytes-per-id figure against a Redis Set or Bitmap would be
-             a measurement, we do not own one, and this project does not publish numbers it has not measured.
-             When that benchmark exists, its figures belong here. -->
-        <div class="tpanel">
-          <div class="tpanel-head">
-            <span class="label">And this is why “just use Redis” is a different question</span>
-            <span class="label">Structure, not price</span>
-          </div>
-          <div class="tscroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>If your set lives in</th>
-                  <th>You get</th>
-                  <th>Which is</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Redis <span class="m">SETBIT</span> / <span class="m">BITOP</span></td>
-                  <td class="from">
-                    A String treated as a bit array. That is all a Redis “bitmap” is.
-                  </td>
-                  <td class="from">
-                    <strong>One big bitset</strong> — the shape this section just argued against.
-                    Always the bitset container, for every chunk, dense or nearly empty.
-                  </td>
-                </tr>
-                <tr>
-                  <td>Redis <span class="m">SADD</span> / <span class="m">SINTER</span></td>
-                  <td class="from">
-                    A hash table of members. Small all-integer sets get a packed encoding, but that
-                    converts away as the set grows.
-                  </td>
-                  <td class="from">
-                    Per-member overhead rather than packed bits — the cost scales with cardinality,
-                    with no encoding decision anywhere.
-                  </td>
-                </tr>
-                <tr>
-                  <td>Roaring</td>
-                  <td class="from">
-                    A per-chunk decision between array, bitset and run — the figure below.
-                  </td>
-                  <td class="from">
-                    <strong>Adaptive.</strong> The two rows above are each <em>one</em> of these
-                    three, chosen permanently and in advance.
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <!-- This table argues adaptivity, and each factor in it is checked against the encoding benchmark. The
-               "and run" in the row above holds because the codec makes roaring's run form, which is never
-               selected automatically and takes an explicit pass. The figures below are the benchmark's, from
-               `pnpm bench:encoding`, gated against bench/encoding-results.json.
-
-               Sibling of the band below, deliberately OUTSIDE .tscroll: that div is `overflow-x: auto` around a
-               `min-width: 420px` table, so prose placed inside it inherits the table's scroll width and has to
-               be dragged sideways to read on a narrow screen. Bands belong to the panel, not to the scroller. -->
-          <p class="tpanel-foot">
-            <span class="label">Measured</span> One id set, encoded four ways by
-            <span class="m">pnpm bench:encoding</span>. Against the <em>best</em> fixed
-            representation for each shape, at its own theoretical floor: a contiguous 1,000,000-id
-            range is <strong>543× smaller</strong> as roaring, a 2,000-run shape
-            <strong>63× smaller</strong>, scattered ids <strong>1.88× smaller</strong> — and a
-            half-dense block is <strong>1.02× larger</strong>. Read that last one carefully, because
-            it is not a shape where a flat bitset is the better idea: it is the shape where roaring
-            <em>becomes</em> one. Every chunk there is past the array/bitset threshold, so each is
-            stored as a flat 8 KiB bitset, and the 2% is almost all edge padding: the block starts
-            and ends part-way through a chunk, and a bitset covers its whole chunk, with a few bytes
-            of per-chunk bookkeeping on top. The floor of the adaptive choice is the fixed choice
-            plus a rounding error. Encoded bytes, not Redis process memory: a real Set carries
-            per-member overhead above the packed figure, so every alternative here is quoted at its
-            best case.
+        <button
+          type="button"
+          class="theme-btn"
+          data-theme-toggle
+          aria-label="Switch to light mode"
+          title="Switch to light mode"
+          style="
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            border: 1px solid var(--rule2);
+            background: var(--panel);
+            color: var(--ink);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          "
+        >
+          <svg
+            class="theme-icon-sun"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="4.2"></circle>
+            <path
+              d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"
+            ></path></svg
+          ><svg
+            class="theme-icon-moon"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path>
+          </svg>
+        </button>
+      </header>
+      <main id="main">
+        <section
+          style="
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: var(--sp-band-sm) var(--gutter) 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+          "
+        >
+          <span
+            style="
+              font-family: 'Geist Mono', monospace;
+              font-size: var(--t-ui);
+              color: var(--muted);
+            "
+            >Docs · Roaring · the codec that ships · v0.27.0</span
+          >
+          <h1
+            style="
+              margin: 0;
+              font-size: var(--t-h1);
+              letter-spacing: -0.04em;
+              font-weight: 800;
+              max-width: 20ch;
+            "
+          >
+            Coming from Redis bitmaps? You already know the calls.
+          </h1>
+          <p style="margin: 0; color: var(--text); max-width: 46em; font-size: var(--t-lead)">
+            Roaring keeps the bitmap you know, but stores each chunk of ids whichever of three ways
+            is smallest. Here is the map, call by call, then what is different underneath.
           </p>
-          <p class="tpanel-foot">
-            Redis has no Roaring type of its own — there is a third-party module that wraps
-            CRoaring, but a managed Redis service generally will not load arbitrary modules. So the
-            honest comparison is not
-            <em>us versus Redis</em>: it is Roaring versus a fixed representation. And the two are
-            not exclusive. Redis is not one of our drivers — the storage here is
-            <a href="../usage.html#drivers">your own bucket</a> — but it is the easiest place to
-            collect ids as events arrive one at a time, and a
-            <a href="../usage.html#api">load</a> is what turns what collected there into a single
-            immutable object your intersections can skip through.
-          </p>
-        </div>
-      </section>
-
-      <!-- ── COMING FROM REDIS BITMAPS ──────────────────────────────────────
-           The section above answers "why not one big bitset" and "why not just use Redis" — both structural
-           questions about the design. Neither answers the one a reader actually arrives with, which is
-           practical: "I already run Redis bitmaps. What happens to MY workload?" The /flavors table's
-           `Not planned` row against a plain-bitset flavor makes that question louder rather than quieter — a
-           bitmap-literate reader reads that row and reasonably wonders what they lose.
-
-           The third block is the load-bearing one. Two paragraphs saying "everything transfers" are worth
-           nothing without the paragraph that names what does not, and raw byte-level compatibility genuinely
-           does not exist today. Saying so is what makes the first two believable. -->
-      <section id="coming-from-redis-bitmaps">
-        <h2>Coming from Redis bitmaps?</h2>
-        <p class="lede">
-          Then you are already using the shape this is built for. Here is exactly what carries over,
-          and what does not.
-        </p>
-
-        <div class="tpanel">
-          <div class="tpanel-head">
-            <span class="label">The calls you already make</span>
-            <span class="label">Same operations · different storage</span>
+          <div
+            style="
+              display: flex;
+              flex-wrap: wrap;
+              gap: 8px;
+              margin-top: 6px;
+              font-family: 'Geist Mono', monospace;
+              font-size: var(--t-cap);
+              color: var(--muted);
+            "
+          >
+            <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 12px"
+              >npm i @cloudbitmaps/roaring</span
+            >
+            <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 12px"
+              >no third-party dependency</span
+            >
+            <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 12px"
+              >TypeScript, no native addon</span
+            >
           </div>
-          <div class="tscroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>In Redis</th>
-                  <th>Here</th>
-                  <th>Difference</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><span class="m">SETBIT key id 1</span></td>
-                  <td class="from"><strong>No equivalent</strong> — no per-id write exists.</td>
-                  <td class="from">
-                    Ids are u32, same as a bit offset, but a segment changes only by getting a new
-                    generation. Compute the set upstream and
-                    <span class="call">store.load</span> writes it as one object.
-                  </td>
-                </tr>
-                <tr>
-                  <td><span class="m">GETBIT key id</span></td>
-                  <td><span class="call">has</span></td>
-                  <td class="from">None in meaning.</td>
-                </tr>
-                <tr>
-                  <td><span class="m">BITCOUNT key</span></td>
-                  <td><span class="call">count</span></td>
-                  <td class="from">
-                    Exact, and read from the registry row's summary, or the index, without fetching
-                    payloads.
-                  </td>
-                </tr>
-                <tr>
-                  <td><span class="m">BITOP AND</span></td>
-                  <td><span class="call is-key">intersect</span></td>
-                  <td class="from">Streams, and never fetches a chunk that cannot contribute.</td>
-                </tr>
-                <tr>
-                  <td><span class="m">BITOP OR</span></td>
-                  <td><span class="call">union</span></td>
-                  <td class="from">None in meaning.</td>
-                </tr>
-                <tr>
-                  <td><span class="m">BITOP DIFF</span> <span class="from">(Redis 8.2+)</span></td>
-                  <td><span class="call">andNot</span></td>
-                  <td class="from">
-                    None in meaning. Reads each suppression list only where it overlaps.
-                  </td>
-                </tr>
-                <tr>
-                  <td><span class="m">BITOP AND dest a b</span></td>
-                  <td><span class="call is-key">intersectInto</span></td>
-                  <td class="from">
-                    The destination form, which is the only form Redis has. The result becomes a
-                    <strong>new generation</strong> of <span class="m">dest</span> — superseded, not
-                    added to — published the way a load is, and you get back what it wrote. A
-                    combine that comes out <strong>empty is refused</strong>, not published over a
-                    non-empty destination, so a mistyped operand cannot wipe it.
-                    <span class="call">unionInto</span> and <span class="call">andNotInto</span> are
-                    the same for OR and DIFF.
-                  </td>
-                </tr>
-                <tr>
-                  <td><span class="m">EXPIRE key ttl</span></td>
-                  <td>
-                    <span class="call">setRetention</span> +
-                    <span class="call">retireExpired</span>
-                  </td>
-                  <td class="from">
-                    Per <em>segment</em>, not per id: the writer records an absolute
-                    <span class="m">expiresAt</span> and the sweep is a call you schedule — nothing
-                    here starts a timer. For the lazy half of Redis's expiry, check the deadline
-                    where you read. Never point an object-lifecycle rule at the bucket on its own;
-                    it deletes bytes the pointer still names.
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="tpanel-foot">
-            <span class="label">Not covered</span> <span class="m">BITFIELD</span>,
-            <span class="m">BITPOS</span>, <span class="m">BITOP NOT</span>, and byte-range forms of
-            <span class="m">BITCOUNT</span> have no equivalent: this is a set of ids, not an
-            addressable bit buffer, and there is no bounded universe to complement against.
-            <span class="m">XOR</span> and <span class="m">ANDOR</span> have no single call but
-            compose from the rows above. An id range is the nearest thing to a byte range:
-            <span class="call">iterate</span> and every combine read the ids in
-            <span class="m">(after, through]</span> and fetch only the chunks it overlaps — but
-            nothing counts a range without reading it.
-          </p>
-          <p class="tpanel-foot">
-            <span class="label">Read this twice</span> <span class="m">SETBIT</span> flips one bit
-            in place and is genuinely O(1), so a per-recipient loop is the natural Redis shape — and
-            here it has nothing to port to. The loop becomes two decisions instead:
-            <strong>where the ids collect as they arrive, and how often you load the set.</strong>
-            If the set is defined by a query, run the query and load its result; if it is defined by
-            events, accumulate them where they land and load on a cadence. A load bills per
-            <em>object</em>, not per id — ten million ids are a handful of PUTs — so what you are
-            paying for is the cadence, not the id count.
-          </p>
-          <p class="tpanel-foot">
-            <span class="label">What that costs</span> Three line items. A
-            <strong>read</strong> that misses the cache is one ranged GET, once the segment's
-            pointer and index are read; a <strong>load</strong> is one object PUT plus the pointer's
-            own PUT and reads, and <span class="m">store.load()</span> adds the check that numbers
-            the generation and the delete that collects what it supersedes; and
-            <strong>storage</strong> is the segment sitting there, which is the cheap part. Nothing
-            bills per id, and an idle segment bills its storage alone &mdash; which is the whole
-            difference from a node you keep standing. Rates are region-specific and the vendor's to
-            change; every figure we publish uses the default
-            <span class="m">aws-us-east-1-ondemand</span> rates, and
-            <span class="call">estimateCost</span>, in <span class="m">@cloudbitmaps/tools</span>,
-            accepts your own.
-          </p>
-          <p class="tpanel-foot">
-            <span class="label">One way in, and nothing to run</span> A segment exists once you have
-            loaded a generation into it; before that a direct read (<span class="call">has</span>,
-            <span class="call">count</span>, <span class="call">iterate</span>) answers empty rather
-            than erroring, and a combine that names it as an operand refuses with a
-            <span class="m">ValidationError</span> unless you pass
-            <span class="m">allowAbsentOperands: true</span>. There is no daemon and no lifecycle
-            worker &mdash; the only scheduled work is the retention sweep you trigger yourself
-            (<span class="call">retireExpired</span>). A load collects the generations it supersedes
-            itself, and an <span class="m">*Into</span> does when you pass
-            <span class="m">keep</span>.
-          </p>
-        </div>
-
-        <div class="matters">
-          <div class="limit">
-            <p class="label">You are not giving up the bitmap</p>
-            <p>
-              A Redis bitmap is one flat bit array. Roaring stores each 65,536-id chunk as
-              <em>whichever of three encodings is smallest for that chunk</em> — and past
-              <strong>4,096 ids</strong> in a chunk, <strong>6.25%</strong> of it, the winner is a
-              flat bit array, unless the ids run contiguously, when runs are smaller still. The same
-              idea as the bitmap you have now, one bit per possible id, though not the same bytes:
-              Redis numbers a byte's bits from the most significant, and Roaring packs a chunk's
-              bits into 64-bit words from the least. The flat representation is not the alternative
-              we rejected; it is the one this codec picks whenever it is the right answer. The
-              figure below is that choice being made.
+        </section>
+        <div
+          style="
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 32px var(--gutter) var(--sp-band);
+            display: flex;
+            flex-direction: column;
+            gap: 28px;
+          "
+        >
+          <section
+            id="r-redis"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              Coming from Redis bitmaps?
+            </h2>
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
+              Then you already use the shape this is built for. Here is exactly what carries over,
+              call by call.
             </p>
-          </div>
-          <div class="limit">
-            <p class="label">You stop paying where it is wrong</p>
-            <p>
-              A sparse cohort in Redis still costs the whole span. Here a chunk nobody wrote to does
-              not exist, and a thinly-populated one is stored as a list instead. Measured against
-              the best fixed representation: <strong>543× smaller</strong> on a contiguous range,
-              <strong>63× smaller</strong> on clustered runs, <strong>1.88× smaller</strong> on
-              scattered ids — and <strong>1.02× larger</strong> on the one shape built to favour a
-              flat array.
-            </p>
-          </div>
-        </div>
-
-        <p class="note" style="max-width: 82ch">
-          <strong>What genuinely does not carry over: the bytes.</strong> A
-          <span class="m">.crbm</span> object is not a flat bit array, so anything that reads your
-          Redis bitmap's raw string — a job that <span class="m">GET</span>s the key and indexes
-          into it, a byte-for-byte backup, another service that already understands that layout —
-          will not read ours. Raw bit-position import and export is a credible feature and is not
-          built; if you need it, that is worth telling us, because it decides whether it gets built.
-          Everything reached through bitmap <em>operations</em> transfers today; everything reached
-          through the bytes does not.
-        </p>
-      </section>
-
-      <!-- ── THE CODEC FIGURE ───────────────────────────────────────────────
-           The only animation on this page, and it explains only the codec. The tiering and chunk-skipping
-           story lives once, on /architecture, because it is codec-independent — which is also why a second
-           flavor drops its own version of THIS figure into THIS slot and changes nothing else.
-
-           All four stages stay fully legible at all times and only a marker moves. None is dimmed to cycle
-           attention: body text dimmed to .34 opacity stops clearing AA, and a figure has no business hiding
-           information to direct attention. -->
-      <section>
-        <h2>How a chunk picks its representation</h2>
-        <p class="lede">
-          Four stages on the write path. The measurement in stage 03 is the whole mechanism: three
-          encodings are costed for the same chunk and the smallest one is what gets stored.
-        </p>
-
-        <figure class="codec">
-          <div class="codec-head">
-            <span class="label">Encode · write path</span
-            ><span class="label">Worked example, not a measurement</span>
-          </div>
-          <div class="codec-stages">
-            <div class="cstage">
-              <p class="cstage-label"><span class="cstage-n">01</span> Split</p>
-              <div class="cstage-body">
-                <p class="cstage-fig">1_234_567_890</p>
-                <ul class="cpair">
-                  <li><span>key</span><b>0x4996</b></li>
-                  <li><span>rem</span><b>0x02D2</b></li>
-                </ul>
-                <p class="cstage-note">16 bits + 16 bits</p>
-              </div>
-            </div>
-
-            <div class="cstage">
-              <p class="cstage-label"><span class="cstage-n">02</span> Group</p>
-              <div class="cstage-body">
-                <ul class="cpair">
-                  <li><span>0x0000</span><b>2 ids</b></li>
-                  <li><span>0x0001</span><b>61,904 ids</b></li>
-                  <li><span>0x4996</span><b>9,001 ids</b></li>
-                </ul>
-                <p class="cstage-note">one chunk holds up to 65,536 ids</p>
-              </div>
-            </div>
-
-            <div class="cstage is-focus">
-              <p class="cstage-label"><span class="cstage-n">03</span> Choose</p>
-              <div class="cstage-body">
-                <!-- Chunk 0x4996, the 9,001-id one. Bars are proportional to the cost, so the winner is the
-                     shortest bar rather than only the labelled one — the ranking is visible before it is
-                     read. scaleX from the left, which is composited. -->
-                <ul class="cmeasure">
-                  <li>
-                    <span class="cm-name">array</span>
-                    <span class="cm-cost">17.6 KiB</span>
-                    <span class="cm-track"><i class="cm-bar" style="--cm: 0.74"></i></span>
-                    <span class="cm-how">2 B × 9,001 ids</span>
-                  </li>
-                  <li class="is-win">
-                    <span class="cm-name">bitset</span>
-                    <span class="cm-cost">8.0 KiB</span>
-                    <span class="cm-track"><i class="cm-bar" style="--cm: 0.34"></i></span>
-                    <span class="cm-how">65,536 bits, flat</span>
-                  </li>
-                  <li>
-                    <span class="cm-name">run</span>
-                    <span class="cm-cost">23.8 KiB</span>
-                    <span class="cm-track"><i class="cm-bar" style="--cm: 1"></i></span>
-                    <span class="cm-how">4 B × 6,102 runs</span>
-                  </li>
-                </ul>
-                <p class="cstage-note">smallest encoding wins, per chunk, on write</p>
-              </div>
-            </div>
-
-            <div class="cstage">
-              <p class="cstage-label"><span class="cstage-n">04</span> Store</p>
-              <div class="cstage-body">
-                <ul class="cstore">
-                  <li><span>0x0000</span><b class="c-arr">array</b></li>
-                  <li><span>0x0001</span><b class="c-bit">bitset</b></li>
-                  <li><span>0x4996</span><b class="c-bit">bitset</b></li>
-                </ul>
-                <p class="cstage-note">one segment, mixed containers</p>
-              </div>
-            </div>
-          </div>
-          <figcaption class="codec-foot">
-            No configuration, no hint, no tuning knob — and nothing above the container ever learns
-            which one it got. All three answer <span class="m">has(id)</span> identically.
-          </figcaption>
-        </figure>
-
-        <p class="note" style="max-width: 82ch">
-          The numbers above are a <strong>worked example</strong> on a stated premise — a chunk
-          holding 9,001 ids across 6,102 runs — not a measurement of your data. Every cost is the
-          arithmetic beside it, so you can check all three. The <a href="../demo.html">demo</a> is
-          where the measured figures live.
-        </p>
-      </section>
-
-      <!-- ── WHERE IT STOPS PAYING ─────────────────────────────────────────── -->
-      <section>
-        <h2>Where it stops paying</h2>
-        <p class="lede">
-          Adaptive containers do real work on sparse or clustered ids. They do nothing for you in
-          two cases, and one of them is a reason to pick a different flavor rather than a different
-          library.
-        </p>
-        <div class="matters">
-          <div class="limit">
-            <p class="label">Uniformly dense ids</p>
-            <p>
-              If nearly every chunk is dense, every chunk picks bitset and you have paid for a
-              decision engine that always returns the same answer. A plain-bitset flavor is the
-              obvious answer, and it was measured before anything was built: past roughly
-              <strong>6%</strong> density a Roaring chunk of scattered ids already <em>is</em> an
-              uncompressed bitset, so on the workload built to favour it a flat bitset comes out
-              <strong>2%</strong> ahead — while Roaring wins the other shapes by 543×, 63× and
-              1.88×. It is <a href="../flavors.html">decided against</a>, not queued.
-            </p>
-          </div>
-          <div class="limit">
-            <p class="label">Pure TypeScript, no edge claim</p>
-            <p>
-              This flavor implements the Roaring format and algorithms in TypeScript, so it has no
-              native addon, no install script and no platform matrix. It loads where Node does. Edge
-              runtimes are not supported, and none will be claimed until CI runs the suite inside
-              one.
-              <a
-                href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/roaring-codec.md"
-                target="_blank"
-                rel="noopener"
-                aria-label="Our own Roaring (opens in a new tab)"
-                >Our own Roaring</a
+            <div
+              class="tbl"
+              style="border-radius: 16px"
+              tabindex="0"
+              role="region"
+              aria-label="Redis bitmap calls and their equivalents"
+            >
+              <table
+                class="tbl-top"
+                role="table"
+                style="
+                  --tbl-min: 700px;
+                  --tbl-pad: 13px 16px;
+                  --tbl-head-pad: 12px 16px;
+                  font-size: var(--t-small);
+                "
               >
-              says what it guarantees (the same portable bytes as CRoaring), what it costs and how
-              to use it on its own: a <code>RoaringBitmap</code> in TypeScript you can import from
-              <code>@cloudbitmaps/roaring</code>, with no native code.
-            </p>
-          </div>
-          <div class="limit">
-            <p class="label">Sub-millisecond p99</p>
-            <p>
-              No codec fixes this. A membership check that misses the cache costs one ranged GET
-              against object storage, once the segment's pointer and index are read, where a RAM
-              store costs a memory read.
-              <strong>Use Redis.</strong>
-            </p>
-          </div>
-          <div class="limit">
-            <p class="label">Very small segments</p>
-            <p>
-              A few thousand ids fit in a single cache entry anywhere. The tiering, the generation
-              bookkeeping and the key alignment are all overhead you do not need until a segment
-              stops fitting in memory.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── THE CLOSE ──────────────────────────────────────────────────── -->
-      <section>
-        <div class="close-grid">
-          <div class="close-copy">
-            <h2>Six lines, no configuration.</h2>
-            <p class="lede" style="margin: 0">
-              The container choice needs nothing from you, and neither do the memory drivers. This
-              runs as written.
-            </p>
-            <div class="actions">
-              <a class="btn btn-primary" href="../usage.html">Full usage and API →</a>
-              <a class="btn" href="../demo.html">Step through an intersection</a>
-              <a class="btn" href="../flavors.html">Compare flavors</a>
+                <thead role="rowgroup">
+                  <tr
+                    style="text-align: left; font-size: var(--t-cap); color: var(--muted)"
+                    role="row"
+                  >
+                    <th style="font-weight: 600" role="columnheader">In Redis</th>
+                    <th style="font-weight: 600; color: var(--ink)" role="columnheader">Here</th>
+                    <th style="font-weight: 600" role="columnheader">Difference</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      SETBIT key id 1
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      —
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      No per-id write. Compute the set upstream and save it as a whole new version.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      GETBIT key id
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      has
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Same meaning.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      BITCOUNT key
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      count
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Exact, read from the note, without fetching chunks.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      BITOP AND
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      intersect
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Streams, and skips every chunk that can&#8217;t contribute.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      BITOP OR
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      union
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Same meaning.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      BITOP DIFF (Redis 8.2+)
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      andNot
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Same meaning. Reads each suppression list only where it overlaps.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      BITOP AND dest a b
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      intersectInto
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Saves the result as a new version of dest. An empty result over a non-empty
+                      dest is refused, so a mistyped list can&#8217;t wipe it.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <td
+                      data-label="In Redis"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        color: var(--text);
+                      "
+                      role="cell"
+                    >
+                      EXPIRE key ttl
+                    </td>
+                    <td
+                      class="tbl-hi"
+                      data-label="Here"
+                      style="
+                        font-family: 'Geist Mono', monospace;
+                        font-size: var(--t-ui);
+                        font-weight: 700;
+                        color: var(--ink);
+                        background: var(--panel);
+                      "
+                      role="cell"
+                    >
+                      setRetention + retireExpired
+                    </td>
+                    <td data-label="Difference" style="color: var(--text)" role="cell">
+                      Per list, not per id. The sweep is a call you schedule.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <p class="meta">Apache-2.0 · v0.27.0 · zero-dependency core · 4 storage drivers</p>
+            <div
+              style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+                gap: 24px;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">No per-id loop</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >SETBIT in a loop has nothing to port to. Decide where ids collect as they arrive,
+                  and how often you save the list. A save is billed per file, not per id.</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Not covered</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >BITFIELD, BITPOS, BITOP NOT and byte-range BITCOUNT have no equivalent: this is a
+                  set of ids, not a bit buffer. A count over a range of ids is unionCount([], {
+                  after, through }), and the first id after a point is iterate({ after }).</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">The bytes don&#8217;t carry over</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >A .crbm file isn&#8217;t a flat bit array, so anything that reads your Redis
+                  string&#8217;s raw bytes won&#8217;t read ours. Everything reached through bitmap
+                  operations transfers.</span
+                >
+              </div>
+            </div>
+          </section>
+          <section
+            id="r-why"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              Why not one big bitset?
+            </h2>
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
+              Because almost every possible id is never used, and a flat bitset costs the same
+              whether you store five ids or five million.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 14px">
+              <div
+                style="
+                  flex: 1 1 300px;
+                  border-radius: 18px;
+                  padding: 26px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                "
+              >
+                <strong style="font-size: var(--t-card)"
+                  >One flat bitset over every possible id</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
+                  >4,294,967,296 possible ids, one bit each, is 512 MiB, allocated up front and paid
+                  in full even for a list of five ids.</span
+                >
+              </div>
+              <div
+                style="
+                  flex: 1 1 300px;
+                  border-radius: 18px;
+                  padding: 26px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                  background: var(--hi);
+                  border: 1px solid var(--hiBorder);
+                  color: var(--hiInk);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Roaring, over the same ids</strong
+                ><span style="font-size: var(--t-small); opacity: 0.85"
+                  >The ids are cut into 65,536 chunks of 65,536. A chunk nobody wrote to does not
+                  exist, and each chunk that does is stored in its own smallest shape.</span
+                >
+              </div>
+            </div>
+            <p
+              style="
+                margin: 0;
+                color: var(--text);
+
+                max-width: 46em;
+                font-size: var(--t-body);
+              "
+            >
+              When a chunk really is dense, Roaring stores it as a flat bitset. The flat shape
+              isn&#8217;t the alternative to this design; it&#8217;s one of the three things it
+              picks between.
+            </p>
+          </section>
+          <section
+            id="r-shapes"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              Three shapes, picked per chunk
+            </h2>
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
+              Each chunk of ids is written whichever of these three ways is smallest, when it is
+              written. There is no setting and nothing to tune, and one list can hold all three.
+            </p>
+            <div
+              style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+                gap: 14px;
+              "
+            >
+              <div
+                style="
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <div style="min-height: 48px; display: flex; align-items: center">
+                  <div style="display: flex; gap: 6px; height: 40px; align-items: center">
+                    <span
+                      style="
+                        width: 34px;
+                        height: 20px;
+                        border-radius: 6px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 34px;
+                        height: 20px;
+                        border-radius: 6px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 34px;
+                        height: 20px;
+                        border-radius: 6px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 34px;
+                        height: 20px;
+                        border-radius: 6px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span style="color: var(--muted)">…</span>
+                  </div>
+                </div>
+                <strong style="font-size: var(--t-card)">A short list</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >Few ids in the chunk: 2 bytes per id.</span
+                ><span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
+                  >array</span
+                >
+              </div>
+              <div
+                style="
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <div style="min-height: 48px; display: flex; align-items: center">
+                  <div style="display: grid; grid-template-columns: repeat(16, 10px); gap: 3px">
+                    <span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        box-sizing: border-box;
+                        border: 1px solid var(--rule2);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span
+                    ><span
+                      style="
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: var(--chunk);
+                      "
+                    ></span>
+                  </div>
+                </div>
+                <strong style="font-size: var(--t-card)">Tick boxes</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >A busy chunk: one bit per possible id, 8 KiB always.</span
+                ><span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
+                  >bitset</span
+                >
+              </div>
+              <div
+                style="
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <div style="min-height: 48px; display: flex; align-items: center">
+                  <div
+                    style="
+                      display: flex;
+                      width: 100%;
+                      height: 20px;
+                      margin: 10px 0;
+                      border-radius: 6px;
+                      overflow: hidden;
+                      border: 1px solid var(--rule2);
+                    "
+                  >
+                    <span style="flex: 10"></span
+                    ><span style="flex: 42; background: var(--chunk)"></span
+                    ><span style="flex: 14"></span
+                    ><span style="flex: 26; background: var(--chunk)"></span
+                    ><span style="flex: 8"></span>
+                  </div>
+                </div>
+                <strong style="font-size: var(--t-card)">Start and end points</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >Long unbroken stretches: 4 bytes per run.</span
+                ><span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                  "
+                  >run</span
+                >
+              </div>
+            </div>
+          </section>
+          <section
+            id="r-pick"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              How a chunk picks its shape
+            </h2>
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
+              Four stages on the way in. Stage 3 is the whole mechanism: all three shapes are costed
+              for the same chunk, and the smallest is stored.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 12px">
+              <div
+                style="
+                  flex: 1 1 220px;
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 20px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    color: var(--chipInk);
+                    font-weight: 600;
+                  "
+                  >01</span
+                ><strong style="font-size: var(--t-card)">Split</strong>
+                <div
+                  style="
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                    font-size: var(--t-small);
+                    color: var(--ink);
+                  "
+                >
+                  <span
+                    style="
+                      font-family: 'Geist Mono', monospace;
+                      font-size: var(--t-card);
+                      font-weight: 600;
+                    "
+                    >1_234_567_890</span
+                  ><span
+                    >key <code style="font-family: 'Geist Mono', monospace">0x4996</code> · rest
+                    <code style="font-family: 'Geist Mono', monospace">0x02D2</code></span
+                  >
+                </div>
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    margin-top: auto;
+                  "
+                  >16 bits + 16 bits</span
+                >
+              </div>
+              <div
+                style="
+                  flex: 1 1 220px;
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 20px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    color: var(--chipInk);
+                    font-weight: 600;
+                  "
+                  >02</span
+                ><strong style="font-size: var(--t-card)">Group</strong>
+                <div
+                  style="
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                    font-size: var(--t-small);
+                    color: var(--ink);
+                  "
+                >
+                  <span style="font-family: 'Geist Mono', monospace">0x0000 · 2 ids</span
+                  ><span style="font-family: 'Geist Mono', monospace">0x0001 · 61,904 ids</span
+                  ><span style="font-family: 'Geist Mono', monospace">0x4996 · 9,001 ids</span>
+                </div>
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    margin-top: auto;
+                  "
+                  >one chunk holds up to 65,536 ids</span
+                >
+              </div>
+              <div
+                style="
+                  flex: 1 1 220px;
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 20px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    color: var(--chipInk);
+                    font-weight: 600;
+                  "
+                  >03</span
+                ><strong style="font-size: var(--t-card)">Choose</strong>
+                <div
+                  style="
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                    font-size: var(--t-small);
+                    color: var(--ink);
+                  "
+                >
+                  <span style="font-family: 'Geist Mono', monospace">list 17.6 KiB</span
+                  ><span
+                    style="
+                      font-family: 'Geist Mono', monospace;
+                      color: var(--chipInk);
+                      font-weight: 700;
+                    "
+                    >tick boxes 8.0 KiB ✓</span
+                  ><span style="font-family: 'Geist Mono', monospace">runs 23.8 KiB</span>
+                </div>
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    margin-top: auto;
+                  "
+                  >for chunk 0x4996: smallest wins</span
+                >
+              </div>
+              <div
+                style="
+                  flex: 1 1 220px;
+                  background: var(--panel);
+                  border: 1px solid var(--rule);
+                  border-radius: 16px;
+                  padding: 20px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    color: var(--chipInk);
+                    font-weight: 600;
+                  "
+                  >04</span
+                ><strong style="font-size: var(--t-card)">Store</strong>
+                <div
+                  style="
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                    font-size: var(--t-small);
+                    color: var(--ink);
+                  "
+                >
+                  <span style="font-family: 'Geist Mono', monospace">0x0000 · list</span
+                  ><span style="font-family: 'Geist Mono', monospace">0x0001 · tick boxes</span
+                  ><span style="font-family: 'Geist Mono', monospace">0x4996 · tick boxes</span>
+                </div>
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: var(--muted);
+                    margin-top: auto;
+                  "
+                  >one list, mixed shapes</span
+                >
+              </div>
+            </div>
+            <p
+              style="
+                margin: 0;
+                color: var(--text);
+
+                max-width: 46em;
+                font-size: var(--t-small);
+                color: var(--muted);
+              "
+            >
+              A worked example, not a measurement: chunk 0x4996 holds 9,001 ids in 6,102 runs. A
+              list costs 2 B × 9,001, tick boxes 65,536 bits, runs 4 B × 6,102, so you can check all
+              three. Nothing above the chunk ever learns which shape it got.
+            </p>
+          </section>
+          <section
+            id="r-small"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              How small does it get?
+            </h2>
+            <div
+              style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+                gap: 1px;
+                background: var(--rule);
+                border: 1px solid var(--rule);
+                border-radius: 18px;
+                overflow: hidden;
+              "
+            >
+              <div
+                style="
+                  background: var(--bg);
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 4px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-stat);
+                    font-weight: 600;
+                    letter-spacing: -0.03em;
+                    color: var(--link);
+                  "
+                  >543×</span
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
+                  >a contiguous 1,000,000-id range</span
+                >
+              </div>
+              <div
+                style="
+                  background: var(--bg);
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 4px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-stat);
+                    font-weight: 600;
+                    letter-spacing: -0.03em;
+                    color: var(--link);
+                  "
+                  >63×</span
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
+                  >a shape of 2,000 runs</span
+                >
+              </div>
+              <div
+                style="
+                  background: var(--bg);
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 4px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-stat);
+                    font-weight: 600;
+                    letter-spacing: -0.03em;
+                    color: var(--link);
+                  "
+                  >1.88×</span
+                ><strong style="font-size: var(--t-small)">smaller</strong
+                ><span style="font-size: var(--t-small); color: var(--text)">scattered ids</span>
+              </div>
+              <div
+                style="
+                  background: var(--bg);
+                  padding: 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 4px;
+                "
+              >
+                <span
+                  style="
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-stat);
+                    font-weight: 600;
+                    letter-spacing: -0.03em;
+                    color: var(--ink);
+                  "
+                  >1.02×</span
+                ><strong style="font-size: var(--t-small)">larger</strong
+                ><span style="font-size: var(--t-small); color: var(--text)"
+                  >a half-dense block, where Roaring becomes a bitset</span
+                >
+              </div>
+            </div>
+            <p
+              style="
+                margin: 0;
+                color: var(--text);
+
+                max-width: 46em;
+                font-size: var(--t-small);
+                color: var(--muted);
+              "
+            >
+              Measured by
+              <code style="font-family: 'Geist Mono', monospace">pnpm bench:encoding</code>, against
+              the best fixed shape for each case. The one loss is edge padding: that block starts
+              and ends part-way through a chunk. Encoded bytes, not Redis process memory.
+            </p>
+          </section>
+          <section
+            id="r-stops"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              Where it stops paying
+            </h2>
+            <div
+              style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+                gap: 24px;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Uniformly dense ids</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >Every chunk picks tick boxes, so the choice does no work. A plain-bitset flavor
+                  was measured first: just 2% ahead on the one shape built to favour it, so it was
+                  decided against.</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Pure TypeScript</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >No native addon, no install script, no platform matrix: it loads where Node does.
+                  Edge runtimes are not supported until CI runs the suite inside one.</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Sub-millisecond p99</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >No codec fixes this. A read that misses the cache is a trip to object storage.
+                  Use Redis.</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 8px;
+                  padding-top: 18px;
+                  border-top: 2px solid var(--ink);
+                "
+              >
+                <strong style="font-size: var(--t-card)">Very small lists</strong
+                ><span style="color: var(--text); font-size: var(--t-small)"
+                  >A few thousand ids fit in memory anywhere. You don&#8217;t need any of this until
+                  a list stops fitting.</span
+                >
+              </div>
+            </div>
+          </section>
+          <section
+            id="r-flavors"
+            style="
+              display: flex;
+              flex-direction: column;
+              gap: 18px;
+              padding: var(--sp-band-sm) 0 8px;
+              border-top: 1px solid var(--rule);
+            "
+          >
+            <h2 style="margin: 0; font-size: var(--t-h2); letter-spacing: -0.03em">
+              Other flavors
+            </h2>
+            <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">
+              One ships. The other two are here so the choice is visible, and so is why there is
+              only one.
+            </p>
+            <div
+              class="tbl"
+              style="border-radius: 16px"
+              tabindex="0"
+              role="region"
+              aria-label="Flavors"
+            >
+              <table
+                class="tbl-top"
+                role="table"
+                style="
+                  --tbl-min: 680px;
+                  --tbl-pad: 14px 16px;
+                  --tbl-head-pad: 12px 16px;
+                  font-size: var(--t-small);
+                "
+              >
+                <thead role="rowgroup">
+                  <tr
+                    style="text-align: left; font-size: var(--t-cap); color: var(--muted)"
+                    role="row"
+                  >
+                    <th style="font-weight: 600" role="columnheader">Flavor</th>
+                    <th style="font-weight: 600" role="columnheader">Status</th>
+                    <th style="font-weight: 600" role="columnheader">Take it when</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
+                        >@cloudbitmaps/roaring</code
+                      >
+                    </th>
+                    <td data-label="Status" role="cell">
+                      <span
+                        style="
+                          display: inline-block;
+                          white-space: nowrap;
+                          font-size: var(--t-cap);
+                          font-weight: 800;
+                          padding: 4px 10px;
+                          border-radius: 999px;
+                          background: transparent;
+                          color: var(--ink);
+                          border: 1px solid var(--rule2);
+                        "
+                        >Shipped · v0.27.0</span
+                      >
+                    </td>
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
+                      Ids are sparse or clustered. The default; if you are moving off Redis sets,
+                      start here.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
+                        >@cloudbitmaps/bitset</code
+                      >
+                    </th>
+                    <td data-label="Status" role="cell">
+                      <span
+                        style="
+                          display: inline-block;
+                          white-space: nowrap;
+                          font-size: var(--t-cap);
+                          font-weight: 800;
+                          padding: 4px 10px;
+                          border-radius: 999px;
+                          border: 1px solid var(--rule2);
+                          color: var(--muted);
+                        "
+                        >Not planned</span
+                      >
+                    </td>
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
+                      Measured instead of built: above about 6% density a Roaring chunk already is a
+                      bitset, so there is no size to win.
+                    </td>
+                  </tr>
+                  <tr role="row">
+                    <th scope="row" role="rowheader">
+                      <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)"
+                        >@cloudbitmaps/soaring</code
+                      >
+                    </th>
+                    <td data-label="Status" role="cell">
+                      <span
+                        style="
+                          display: inline-block;
+                          white-space: nowrap;
+                          font-size: var(--t-cap);
+                          font-weight: 800;
+                          padding: 4px 10px;
+                          border-radius: 999px;
+                          border: 1px solid var(--rule2);
+                          color: var(--muted);
+                        "
+                        >Research</span
+                      >
+                    </td>
+                    <td data-label="Take it when" style="color: var(--text)" role="cell">
+                      Nothing to install. It ships only if it proves out against Roaring on real
+                      workloads; if not, this row goes away.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p
+              style="
+                margin: 0;
+                color: var(--text);
+
+                max-width: 46em;
+                font-size: var(--t-body);
+              "
+            >
+              A flavor only decides how a chunk&#8217;s bytes are written. Swapping one is an import
+              change and a re-load; the drivers, the note, the cache, the API and the file around
+              the chunks all stay put.
+            </p>
+          </section>
+        </div>
+        <section class="next">
+          <div class="next-card">
+            <div class="next-text">
+              <h2>Six lines, no configuration.</h2>
+              <p>
+                The shape choice needs nothing from you, and neither do the memory drivers. This
+                runs as written.
+              </p>
+              <div class="next-actions">
+                <a href="../usage.html#k-start" class="btn-primary">Get started →</a>
+                <a href="../architecture.html" class="btn-secondary">How it works</a>
+              </div>
+            </div>
+            <div class="next-code">
+              <figure class="code-card">
+                <figcaption
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 12px;
+                    padding: 10px 16px;
+                    border-bottom: 1px solid #5a6677;
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-cap);
+                    color: #9ca6b4;
+                  "
+                >
+                  <span style="color: #e8edf5">quickstart.mjs</span
+                  ><span class="code-cap">no setup</span>
+                </figcaption>
+                <pre
+                  tabindex="0"
+                  style="
+                    margin: 0;
+                    padding: 18px 20px;
+                    overflow-x: auto;
+                    font-family: 'Geist Mono', monospace;
+                    font-size: var(--t-code);
+                    line-height: 1.7;
+                    color: #e8edf5;
+                  "
+                ><code>import { CloudRoaring, MemoryStorage }
+  from '@cloudbitmaps/roaring';
+
+const store = new CloudRoaring({ storage: new MemoryStorage() });
+
+<span style="color: #9ca6b4">// the whole set, as one immutable generation</span>
+await store.load({ segment: 'high-value-shoppers' },
+  [75, 99_999, 1_234_567_890]);
+await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="color: #9ca6b4">// true</span></code></pre>
+              </figure>
+            </div>
           </div>
-          <div class="install">
-            <div class="install-head label"><span>quickstart.ts</span><span>No setup</span></div>
-            <pre><code><span class="k">import</span> { CloudRoaring, MemoryStorage }
-  <span class="k">from</span> <span class="s">'@cloudbitmaps/roaring'</span>;
+        </section>
+      </main>
+      <footer style="border-top: 1px solid var(--rule)">
+        <div
+          style="
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 48px var(--gutter) 32px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 32px 56px;
+          "
+        >
+          <div
+            style="
+              flex: 2 1 300px;
+              display: flex;
+              flex-direction: column;
+              gap: 10px;
+              color: var(--muted);
+              font-size: var(--t-ui);
+            "
+          >
+            <span
+              style="
+                display: flex;
+                align-items: center;
+                gap: 14px;
+                color: var(--ink);
+                font-weight: 800;
+                font-size: var(--t-body);
+              "
+              ><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"
+                ></path>
+                <rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect>
+                <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect>
+                <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect>
+                <rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect>
+                <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect>
+                <rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect>
+                <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect>
+                <rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect>
+                <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg
+              >CloudBitmaps</span
+            >
+            <span>Big bitmaps on object storage. Open source, Apache-2.0.</span>
+            <span>v0.27.0</span>
+          </div>
 
-<span class="k">const</span> store = <span class="k">new</span> CloudRoaring({ storage: <span class="k">new</span> MemoryStorage() });
+          <div class="foot-col">
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)"
+              >Learn</span
+            >
+            <a href="../architecture.html" style="color: var(--text)">How it works</a
+            ><a href="../benchmarks.html" style="color: var(--text)">Benchmarks</a>
+          </div>
 
-<span class="c">// the whole set, as one immutable generation</span>
-<span class="k">await</span> store.load({ segment: <span class="s">'high-value-shoppers'</span> },
-  [<span class="n">75</span>, <span class="n">99_999</span>, <span class="n">1_234_567_890</span>]);
-<span class="k">await</span> store.segment(<span class="s">'high-value-shoppers'</span>).has(<span class="n">1_234_567_890</span>);  <span class="c">// true</span></code></pre>
-            <p class="link-row"><a href="../usage.html">Every driver package →</a></p>
+          <div class="foot-col">
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Docs</span>
+            <a href="../usage.html#k-start" style="color: var(--text)">Quickstart</a
+            ><a href="../usage.html#k-api" style="color: var(--text)">API</a
+            ><a href="../usage.html#k-drivers" style="color: var(--text)">Drivers</a
+            ><a href="../flavors/roaring.html" style="color: var(--text)">Roaring</a>
+          </div>
+
+          <div class="foot-col">
+            <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)"
+              >Project</span
+            >
+            <a
+              href="https://github.com/cloudbitmaps/cloudbitmaps"
+              target="_blank"
+              rel="noopener"
+              aria-label="GitHub (opens in a new tab)"
+              style="color: var(--text)"
+              >GitHub</a
+            ><a
+              href="https://www.npmjs.com/package/@cloudbitmaps/roaring"
+              target="_blank"
+              rel="noopener"
+              aria-label="npm (opens in a new tab)"
+              style="color: var(--text)"
+              >npm</a
+            >
           </div>
         </div>
-      </section>
-    </main>
+      </footer>
+    </div>
 
-    <footer class="foot">
-      <div class="foot-inner">
-        <p class="meta">
-          CloudBitmaps · v0.27.0 · Apache-2.0 <a href="../flavors.html">Flavors</a>
-          <a href="../demo.html">Demo</a> <a href="../architecture.html">Architecture</a>
-          <a href="../usage.html">Usage</a>
-        </p>
-        <p class="meta">
-          Pre-1.0 · single maintainer · <a href="../benchmarks.html">read the caveats</a>
-        </p>
-      </div>
-    </footer>
-
-    <script src="../theme.js"></script>
+    <script src="../theme.js" defer></script>
+    <script src="../site.js" defer></script>
   </body>
 </html>

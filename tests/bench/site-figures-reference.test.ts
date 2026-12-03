@@ -56,19 +56,21 @@ function siteFigures(files: Record<string, string> = {}): { code: number; out: s
 }
 
 describe("site:figures holds the reference set's Redis to bench/results.json", () => {
-  const html = readFileSync(join(ROOT, PAGE), 'utf8');
-
   it('passes the page as committed', () => {
     const r = siteFigures();
     expect(r.code, r.out).toBe(0);
   });
 
+  // The cluster is stated on the docs' benchmarks page: the designed page's only statement of it lived in the full
+  // record, removed on the maintainer's decision, so that is where the figure is held now.
   it.each([
-    ['its cluster', '3 × cache.t4g.medium', '3 × cache.t4g.small'],
-    ['the line against it', '<strong>135.42</strong>', '<strong>135.4</strong>'],
-  ])('fails the page when it misstates %s', (name, right, wrong) => {
-    expect(html).toContain(right);
-    const r = siteFigures({ [PAGE]: html.replace(right, wrong) });
+    ['its cluster', '3 × cache.t4g.medium', '3 × cache.t4g.small', 'docs/benchmarks.md'],
+    ['the line against it', '135.42', '135.4', PAGE],
+  ])('fails the page when it misstates %s', (name, right, wrong, file) => {
+    const text = readFileSync(join(ROOT, file), 'utf8');
+    expect(text).toContain(right);
+    // Every statement of the figure goes, so the page as a whole stops naming it.
+    const r = siteFigures({ [file]: text.replaceAll(right, wrong) });
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain(`never states reference set · ${name}`);
   });

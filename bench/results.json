@@ -6,6 +6,10 @@
     "cacheHitRate": 0
   },
   "readCrossoverPerSec": 329.15,
+  "chartAxes": {
+    "monthlyUSDTicks": [0, 200, 400, 600],
+    "readsPerSecTicks": [0, 100, 200, 300, 400, 500]
+  },
   "atRest": {
     "sizeGiB": 1.2,
     "monthlyUSD": 0.0276,
