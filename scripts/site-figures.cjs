@@ -159,9 +159,8 @@ const singleBucketFigure = (name) => {
 };
 
 // ── every OTHER statement of the driver count, on every page ──────────────────────────────────────────────
-// Home's spec strip is anchored above. This catches the same number wherever else it is written: the
-// `<p class="meta">` footer that repeats across most pages, and the spelled-out form in prose, headings, nav
-// buttons and `<meta>` description tags, which a digit-only check cannot see. Spelled-out numbers are checked one
+// This catches the driver count wherever it is written: in digits, and in the spelled-out form in prose, headings,
+// nav buttons and `<meta>` description tags, which a digit-only check cannot see. Spelled-out numbers are checked one
 // past the true count in both directions, so this keeps working when a driver is added or removed rather than
 // pinning today's answer.
 const NUMBER_WORDS = [
@@ -678,13 +677,9 @@ for (const page of PAGES) {
   }
 }
 
-// ── the spec strip on Home, derived from the source tree ───────────────────────────────────────────────────
-// `2 tiers · 4 drivers · 1 third-party dependency` sits under the keys figure on Home. This block anchors that
-// strip; `checkDriverCountEverywhere` below anchors every OTHER statement of the same number, on every page.
-//
-// Both exist because Home is not the only page stating the count: most pages repeat it in a `<p class="meta">`
-// footer, and prose spells it as a word. With Home alone anchored, removing a driver would leave every other
-// statement stale while this gate stayed green. A number is only anchored where the gate actually reads it.
+// ── the driver count, derived from the source tree ─────────────────────────────────────────────────────────────
+// The number of storage drivers is derived below from the classes that ship; `checkDriverCountEverywhere` holds
+// every statement of it on the site to that number, in digits and in words.
 //
 // The tier count is deliberately NOT anchored. Cache RAM over object storage is the architecture — it cannot drift
 // without a rewrite that touches every page and every doc, so a check for it is one that CANNOT FAIL, the same
@@ -727,53 +722,6 @@ const specAnchors = [];
         'the classes moved or their names changed, so this check is not measuring anything',
     );
   }
-
-  // Third-party (non-workspace) runtime dependencies, PER PACKAGE. `@cloudbitmaps/*` is ours and is declared
-  // `workspace:*`, which is what makes the wording "third-party" true where a bare "runtime dependency" is not.
-  //
-  // Reading `packages/roaring/package.json` alone against a site-wide badge saying "1 third-party dependency"
-  // would be green and wrong: it answers "how many does the codec have?" while the badge makes a claim about
-  // the project, sitting directly under an install line for TWO packages. Each storage package carries a real
-  // cloud SDK, so a reader following that line gets two third-party deps, not one. A derivation narrower than
-  // the claim it checks cannot fail when the claim goes wrong.
-  // EVERY dependency field, not just `dependencies`: a gate that reads only that one certifies
-  // "zero-dependency core" with an AWS SDK in core's `optionalDependencies` — and the repo has a deliberate
-  // rule that nothing is an optional peer, which makes that the most plausible accidental regression of the
-  // set.
-  const DEP_FIELDS = [
-    'dependencies',
-    'optionalDependencies',
-    'peerDependencies',
-    'bundledDependencies',
-  ];
-  const depsOf = (pkg) => {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(ROOT, 'packages', pkg, 'package.json'), 'utf8'),
-    );
-    const out = new Set();
-    for (const field of DEP_FIELDS) {
-      const value = manifest[field];
-      if (!value) continue;
-      const entries = Array.isArray(value) ? value.map((n) => [n, '']) : Object.entries(value);
-      for (const [name, range] of entries) {
-        if (String(range).startsWith('workspace:')) continue;
-        if (!name.startsWith('@cloudbitmaps/')) out.add(name);
-      }
-    }
-    return [...out];
-  };
-  const coreDeps = depsOf('core');
-
-  // The badge's premise. If core ever takes a dependency, "zero-dependency core" is false everywhere at once
-  // and must be rewritten rather than recounted — so this fails loudly instead of quietly printing a 1.
-  if (coreDeps.length !== 0) {
-    fail(
-      `every page claims a "zero-dependency core", but @cloudbitmaps/core declares ${coreDeps.length} ` +
-        `third-party dependenc${coreDeps.length === 1 ? 'y' : 'ies'}: ${coreDeps.join(', ')}`,
-    );
-  }
-
-  const homeHtml = fs.readFileSync(path.join(ROOT, 'site', 'index.html'), 'utf8');
 
   // ── no scan ceiling on an intersection to publish, and the site must not claim one ─────────────────────
   // An intersection's memory is one term, the chunk-aligned window, with no per-operand snapshot outside it.
@@ -978,78 +926,15 @@ const specAnchors = [];
     }
   }
 
-  // ── the driver count in Home's fact line ───────────────────────────────────────────────────────────────
-  // Every page's footer carries "vX.Y.Z · zero-dependency core · N storage drivers". Home's is checked against
-  // the drivers that ship, both when the number drifts and when the statement is deleted outright; the same line's
-  // "zero-dependency core" is held to the core's declared dependencies above and to the badge list below.
-  const factLine = /<span>v[\d.]+ · zero-dependency core · (\d+) storage drivers<\/span>/.exec(
-    homeHtml,
-  );
-  if (!factLine) {
-    fail('site/index.html no longer carries the fact line that states the driver count');
-  } else if (Number(factLine[1]) !== backends.size) {
-    fail(
-      `Home says ${factLine[1]} storage drivers but the source has ${backends.size}: ${[...backends].sort().join(', ')}`,
-    );
-  } else {
-    specAnchors.push(['Home · drivers', String(backends.size)]);
-  }
-
-  // ── the dependency BADGE, on every page carrying the fact strip ────────────────────────────────────────
-  // Presence, per line: a fact line making a supply-chain claim must say `zero-dependency core` or name the
-  // package it counts, so deleting the claim is as loud as contradicting it. Its premise — core really has
-  // no third-party dependencies — is proved once, above.
-  //
-  // Whether a NUMBERED count names its package is deliberately NOT checked here. That rule belongs to every
-  // surface, not to `site/`: `README.md` and `SECURITY.md` state counts too, and this script reads neither for a
-  // count: SECURITY.md not at all, README.md only for its money figures. It lives in `tests/docs/dependency-claims.test.ts`, over the whole `git ls-files` corpus, so there is
-  // one rule with one home rather than a site-shaped copy.
-  // Presence of the badge, on a PINNED list of pages.
-  //
-  // A requirement inferred from the line's own words — carry the badge if the line mentions dependencies, an
-  // SDK or a driver count — is switched off by one edit that deletes the badge AND its trigger words together,
-  // and the gate stays green: the condition and the thing it guards go at once. A requirement a single edit can
-  // switch off is not a requirement, so the list is pinned instead. Adding a page means adding it here, which
-  // is a deliberate line in a diff someone reads.
-  //
-  // /benchmarks is deliberately absent: its meta line gives the licence, the version, pre-1.0 and a single
-  // maintainer, and makes no supply-chain claim.
-  const MUST_CARRY_THE_BADGE = [
-    'index.html',
-    'architecture.html',
-    'usage.html',
-    path.join('flavors', 'roaring.html'),
-  ];
-  for (const rel of MUST_CARRY_THE_BADGE) {
-    const file = path.join(SITE, rel);
-    if (!fs.existsSync(file)) {
-      fail(
-        `site/${rel} is in MUST_CARRY_THE_BADGE but does not exist — update the list or restore the page`,
-      );
-      continue;
-    }
-    // Case-insensitive: a sentence-initial "Zero-dependency core" is the same true claim, and rejecting it
-    // teaches people to route around the gate rather than to state the scope.
-    if (!/zero-dependency core/i.test(fs.readFileSync(file, 'utf8'))) {
-      fail(
-        `site/${rel} no longer states \`zero-dependency core\`. Every page carrying the fact strip scopes ` +
-          'its dependency claim: the codec adds `roaring` and each storage package its own ' +
-          'SDK, so an unscoped or absent count is not a smaller claim, it is a wrong one.',
-      );
-    }
-  }
-
-  // …and the same number wherever else any page states it, in digits or in words.
+  // …the same number wherever any page states it, in digits or in words.
   //
   // The FLOOR is the point. A statement that stops matching shows only as the tally quietly falling by one while
-  // the run stays green, because it looks identical to a statement that was deleted. A count that can only go up without a deliberate edit turns both into failures.
-  // The 3.0 design merged two pages into others (the demo into How it works, the flavors hub into the roaring page)
-  // and turned Home's fact strip and hero into one footer line, so the statements are fewer by structure, not by loss.
-  // The floor follows the site as it is now (the footer line on each of the six pages, including the not-found page,
-  // and the statements in the body copy) and still fails on any further drop.
-  // 11 became 7 when the full record was removed on the maintainer's decision: it carried four of the statements (its
-  // figures are held in the repository docs), and the seven that remain are the ones on the designed pages.
-  const DRIVER_STATEMENT_FLOOR = 7;
+  // the run stays green, because it looks identical to a statement that was deleted. A count that can only go up
+  // without a deliberate edit turns both into failures.
+  // The floor is 1: the statements that remain are the ones in the body copy. It was 7 when the footer of each of
+  // the six pages stated "4 storage drivers"; the maintainer removed that line from the footer, which took six
+  // statements and the footer's "zero-dependency core" (with the checks that held those two phrases) with it.
+  const DRIVER_STATEMENT_FLOOR = 1;
   const alsoChecked = checkDriverCountEverywhere(backends.size);
   if (alsoChecked < DRIVER_STATEMENT_FLOOR) {
     fail(
