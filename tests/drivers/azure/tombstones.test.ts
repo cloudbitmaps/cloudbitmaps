@@ -432,7 +432,7 @@ describe("Azure Blob: a first create's own retry meets the purge of its row", ()
     const out = await publishGenerationKept(
       registry,
       { ...ref, generation: 0 },
-      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1 },
+      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1, writeId: 'ab'.repeat(16) },
     );
     expect(out.published).toBe(false);
     expect(container.uploads.slice(uploadsBefore)).toEqual([{ name: ROW, ifNoneMatch: '*' }]);
@@ -446,7 +446,7 @@ describe("Azure Blob: a first create's own retry meets the purge of its row", ()
     const out = await publishGenerationKept(
       registry,
       { ...ref, generation: 0 },
-      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1 },
+      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1, writeId: 'ab'.repeat(16) },
     );
     expect(out.published).toBe(false);
     expect(JSON.parse(rowText(container))).toMatchObject({ deleted: true });
