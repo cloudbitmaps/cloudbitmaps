@@ -39,6 +39,11 @@
  *                 of every zoom above it (the page's and a drawing's fit)
  *   wide-scroll   an element with overflow-x auto/scroll whose content is wider than it by more than 1 px, so
  *                 something is off its edge with no cue (a `pre` may scroll)
+ *   low-contrast  text whose WCAG 2.x contrast ratio against what is drawn behind it is under 4.5:1 (3:1 for large
+ *                 text: 24 px and up, or 18.66 px and up at weight 700 or more, sizes taken before the page zoom).
+ *                 The colour is the computed text colour faded by every ancestor's opacity; the background is the
+ *                 ancestors' background colours composited from the page down, with their opacity applied. Text over
+ *                 a background image, gradient or video is not measured (its backdrop is not a colour)
  *   tap-target    (touch only) a visible link, button, summary, tab, input or select under 24 x 24 px
  *
  * Known false-positive skips, each with its reason:
@@ -52,6 +57,8 @@
  *   6. `tap-target` ignores a link inside running text (WCAG 2.5.8's inline exception: its nearest block holds
  *      text outside the link) and a target that is off the screen (the skip link before it is focused).
  *   7. Fixed elements are not measured at all.
+ *
+ * The worked example on How it works is read in each of its steps for contrast, not only on its last.
  *
  * Environment proof, before any finding is trusted: in a touch context the page reports `(pointer: coarse)` and a
  * zoom of 1; in a mouse context `(pointer: fine)` and a zoom of 0.75; and `currentCSSZoom` exists. A Chrome that
@@ -283,6 +290,64 @@ function detectInPage(minFont) {
     });
   }
 
+  // ---- contrast (WCAG 2.x relative luminance)
+  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (css) => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = '#000';
+    pixel.fillStyle = css;
+    pixel.fillRect(0, 0, 1, 1);
+    const d = pixel.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  };
+  const over = (back, c) => [0, 1, 2].map((i) => c[i] * c[3] + back[i] * (1 - c[3])).concat(1);
+  const mix = (a, b, t) => [0, 1, 2].map((i) => a[i] * (1 - t) + b[i] * t).concat(1);
+  const lum = (c) => {
+    const f = (v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a, b) => {
+    const x = lum(a);
+    const y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  /** The contrast of an element's text against its backdrop, or null when the backdrop is not a colour. */
+  const contrastOf = (el) => {
+    const chain = [];
+    for (let p = el; p; p = p.parentElement) chain.unshift(p);
+    let shown = [255, 255, 255, 1]; // the backdrop as drawn
+    let bare = shown; // the backdrop with nothing of the faded subtree drawn
+    let plain = shown; // the backdrop with no opacity applied at all
+    let fade = 1;
+    let fadeStarted = false;
+    for (const p of chain) {
+      const s = cs(p);
+      if (s.backgroundImage !== 'none') return null;
+      const o = parseFloat(s.opacity);
+      const bg = rgba(s.backgroundColor);
+      plain = over(plain, bg);
+      if (o < 1 && !fadeStarted) {
+        fadeStarted = true;
+        bare = shown;
+      }
+      shown = mix(shown, over(shown, bg), Number.isNaN(o) ? 1 : o);
+      fade *= Number.isNaN(o) ? 1 : o;
+    }
+    const color = rgba(cs(el).color);
+    if (color[3] === 0) return null;
+    const text = mix(fadeStarted ? bare : plain, over(plain, color), fade);
+    return { ratio: ratio(text, shown), text, shown };
+  };
+  const isLarge = (el) => {
+    const s = cs(el);
+    const size = (px(s.fontSize) * (el.currentCSSZoom || z)) / z;
+    return size >= 24 || (size >= 18.66 && parseInt(s.fontWeight, 10) >= 700);
+  };
+  const contrastSeen = new Set();
+
   // ---- escape (text runs) and tiny text
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -295,6 +360,13 @@ function detectInPage(minFont) {
       fontSeen.add(el);
       const eff = px(cs(el).fontSize) * (el.currentCSSZoom || z);
       if (eff < minFont) out.push({ kind: 'tiny-text', m: +eff.toFixed(2), el: label(el) });
+    }
+    if (!contrastSeen.has(el)) {
+      contrastSeen.add(el);
+      const r2 = el.getBoundingClientRect();
+      const got = r2.width > 2 && r2.height > 2 ? contrastOf(el) : null;
+      if (got && got.ratio < (isLarge(el) ? 3 : 4.5))
+        out.push({ kind: 'low-contrast', m: +got.ratio.toFixed(2), el: label(el) });
     }
     range.selectNodeContents(n);
     const rects = [...range.getClientRects()].filter((q) => q.width > 0 && q.height > 0);
@@ -727,6 +799,15 @@ async function measure(opened, ctx, base, page, sanity) {
   proveEnvironment(ctx, got.env, page);
   const extra = sanity ? await run(`(${sanity.toString()})()`) : undefined;
   const cls = widthClass(ctx);
+  // The worked example holds still on its last step; the other steps dim rows and light others, so each is also
+  // read for contrast (only contrast: the layout of a step is the same box).
+  const steps = await run('document.querySelectorAll("[data-d1-go]").length');
+  for (let i = 0; i < steps; i++) {
+    await run(`document.querySelectorAll("[data-d1-go]")[${i}].click()`);
+    await sleep(450);
+    const again = await run(`(${detectInPage.toString()})(${MIN_FONT})`);
+    got.findings.push(...again.findings.filter((f) => f.kind === 'low-contrast'));
+  }
   const seen = got.findings.map((f) => ({
     ...f,
     page,
@@ -782,7 +863,7 @@ function group(seen) {
 const range = (g) =>
   `${[...g.touch].join('+')} ${[...g.widths].sort((a, b) => a - b).join(',')} ${[...g.themes].join('+')}`;
 const describe = (g) =>
-  `${g.page}  ${g.kind}  ${g.class}  ${g.el}${g.box ? `  in  ${g.box}` : ''}  (${g.kind === 'tiny-text' ? g.min : g.max} px; ${range(g)})`;
+  `${g.page}  ${g.kind}  ${g.class}  ${g.el}${g.box ? `  in  ${g.box}` : ''}  (${g.kind === 'tiny-text' ? `${g.min} px` : g.kind === 'low-contrast' ? `${g.min}:1` : `${g.max} px`}; ${range(g)})`;
 
 // ------------------------------------------------------------------------------------------ the full run
 async function sweep(chrome, base, pages, contexts, sanity) {
@@ -853,7 +934,9 @@ function cleanSanity() {
   const pre = document.querySelector('pre');
   const link = document.querySelector('p a');
   const glyph = document.querySelector('.k4 b');
+  const grey = document.querySelector('.grey');
   return {
+    greyIsLarge: parseFloat(getComputedStyle(grey).fontSize) >= 24,
     preScrolls: pre.scrollWidth - pre.clientWidth > 1,
     linkIsShort: link.getBoundingClientRect().height < 24,
     glyphIsOne: glyph.textContent.length === 1,
@@ -900,6 +983,7 @@ async function selftest() {
       'tiny-text',
       'wide-scroll',
       'tap-target',
+      'low-contrast',
     ])
       if (!kinds.has(k)) fail(`planted control: no ${k} reported`);
     const plant = (kind, re, what) => {
@@ -909,6 +993,8 @@ async function selftest() {
     plant('wide-scroll', /scroller/, 'the scrolling table');
     plant('tap-target', /standalone/, 'the 20 px standalone link');
     plant('tiny-text', /"x"/, 'the one-glyph tiny text');
+    plant('low-contrast', /faint/, 'the 2.3:1 text');
+    plant('low-contrast', /dimmed/, 'the text dimmed by opacity');
     if (pg.some((g) => g.kind === 'tap-target' && /inline-in-sentence/.test(g.el)))
       fail('planted control: the link in a sentence was reported');
 

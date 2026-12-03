@@ -90,7 +90,7 @@ Cloud Storage and Azure Blob Storage.
 | `site-links.py` | Every cross-link points at a page that exists; `robots.txt`, `sitemap.xml` and `llms.txt` are all present; every page declares a canonical URL, and the sitemap and those URLs match **in both directions**; every sitemap URL resolves to the page that claims it; every external link opens in a new tab, with `rel="noopener"` and an `aria-label`; every page carries its link-preview tags exactly once (`og:image` with its width, height and alt, `twitter:card`, `twitter:image`, `twitter:image:alt`), the two images equal and on the page's own origin (from its `og:url`, else its canonical), `twitter:card` equal to `summary_large_image`, and the image is a PNG under `site/` whose real size is the declared one; and nothing a page loads comes from another origin — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` — and no script, the pages' inline ones included, holds an absolute URL. | CI |
 | `site-classes.py` | Every class in a page's markup — nested pages included — and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. A class the sheet never defines renders as unstyled, and nothing else notices. | CI |
 | `site-replay.cjs` | Holds the worked example on `/architecture` (the `#hw-example` stepper, whose geometry is in data attributes on its root), whose figures live in its markup, to `bench/scale-results.json`, the benchmark it replays: each one is read from that file or derived from how `bench/scale.cjs` builds its segments, the two are cross-checked first, and a figure the benchmark cannot account for fails. It writes nothing. | CI — `pnpm site:replay:check` |
-| `site-layout.mjs` | Opens every page of the site in a real Chrome, over the DevTools Protocol with no browser-automation dependency, at 14 touch widths and 6 mouse windows, and fails on a box that leaves the box that draws it, text that is cut off or rendered under 9.5 px, a table or strip that scrolls sideways with no cue, and a touch target under 24 px; any finding fails the run, and nothing is excused by a list. It first proves the browser reports the pointer and page zoom it was asked for. Detail: [The layout check](#the-layout-check). | CI — `pnpm site:layout`, `pnpm site:layout:selftest` |
+| `site-layout.mjs` | Opens every page of the site in a real Chrome, over the DevTools Protocol with no browser-automation dependency, at 14 touch widths and 6 mouse windows, and fails on a box that leaves the box that draws it, text that is cut off or rendered under 9.5 px, a table or strip that scrolls sideways with no cue, a touch target under 24 px, and text whose contrast against its backdrop is under 4.5:1 (3:1 for large text), in both themes; any finding fails the run, and nothing is excused by a list. It first proves the browser reports the pointer and page zoom it was asked for. Detail: [The layout check](#the-layout-check). | CI — `pnpm site:layout`, `pnpm site:layout:selftest` |
 | `site-layout/control/clean.html` | The self-test's clean page: layouts that look like defects and are not (a one-glyph label inside a scaled box, a link inside a sentence, a `pre` that scrolls). It must report nothing. | by `site-layout.mjs --selftest` |
 | `site-layout/control/planted.html` | The self-test's planted page: one of each defect, among them a scrolling table, a 20 px standalone link and a one-glyph label at 9.4 px. It must report every kind. | by `site-layout.mjs --selftest` |
 | `site-layout/control/version6.html` | The self-test's frozen case: a copy of a drawing on How it works in which a card grows past the bottom of its fixed-height box. It must be reported. | by `site-layout.mjs --selftest` |
@@ -113,7 +113,7 @@ DevTools Protocol like `site-screenshots.mjs`. In CI it runs on one Node leg, af
    |   for each page under site/ that is not a redirect stub (all `details` opened)
    |      1. environment proof   pointer, page zoom, currentCSSZoom      -> exit 2 on a mismatch
    |      2. detector in the page: escape, escape-text, escape-frame, clip, overlap,
-   |         sideways-scroll, tiny-text, wide-scroll, tap-target
+   |         sideways-scroll, tiny-text, wide-scroll, tap-target, low-contrast
    v
  group by page + kind + width class + element + box   (one finding across widths and themes)
    |
@@ -140,6 +140,7 @@ layout width: under 600 `phone`, 600 to 1099 `tablet`, 1100 and up `wide`.
 | `sideways-scroll` | the document scrolls sideways |
 | `tiny-text` | text rendered under 9.5 px: the computed size times the element's `currentCSSZoom`, the product of every zoom above it (the page's and a drawing's fit) |
 | `wide-scroll` | an element with overflow-x auto or scroll whose content is more than 1 px wider than it, so a column is off the edge with no cue; a `pre` may scroll |
+| `low-contrast` | text whose WCAG 2.x contrast against its backdrop is under 4.5:1, or 3:1 for large text (see Contrast below) |
 | `tap-target` | touch only: a visible link, button, summary, tab, input or select under 24 by 24 px; `--info` also lists those from 24 to 43 px, which never fail |
 
 **What it skips, and why.**
@@ -155,7 +156,18 @@ layout width: under 600 `phone`, 600 to 1099 `tablet`, 1100 and up `wide`.
    link) and a target that is off the screen, such as the skip link before it is focused.
 7. Fixed elements are not measured at all.
 
-Known limit: it measures one page state. A state that appears only after a click or a scroll is not measured.
+8. `low-contrast` does not measure text over a background image, gradient or video (the backdrop is not a colour), and
+   it skips an element 2 px or smaller.
+
+**Contrast.** For each element that holds text, the check takes the computed text colour and the backgrounds of the
+element and its ancestors, composited from white at the page down, each with its own opacity applied (a dimmed row
+fades both its text and its background toward what is behind it). The ratio is WCAG 2.x's relative-luminance ratio.
+The bar is 4.5:1, or 3:1 for large text: a computed size of 24 px or more, or 18.66 px or more at weight 700 or more,
+taken before the page zoom. It runs in every context, so both themes at a mouse 1440 and a touch 390 are covered, and
+it also reads each step of the worked example on How it works (its dimmed and lit rows change with the step), not
+only the last one it rests on. The brand mark and other drawings are not text and are not measured.
+
+Known limit: it measures one page state, except the worked example's steps. A state that appears only after a click or a scroll is not measured.
 
 **No baseline.** Every finding fails the run: there is no list of known findings to add one to and no entry to delete.
 A change that makes a page fail is fixed in the page (or, for a real false positive, in the check's own skips above,
@@ -175,9 +187,11 @@ Never read a 2 as a pass: a Chrome that cannot report a coarse pointer would oth
 
 - `clean.html` must report nothing, and the run first checks that it really holds its look-alikes: a one-glyph label at
   15 px inside a scaled box (a rendered size read from the element's width rounds this to under 9.5 px; `currentCSSZoom`
-  does not), a link inside a sentence, and a `pre` that scrolls.
+  does not), a link inside a sentence, a `pre` that scrolls, large grey text at 3.5:1 (which the large-text bar allows),
+  text dimmed a little and still above the bar, and light text over a gradient (not measured).
 - `planted.html` must report every kind, and the specific plants: the scrolling table (`wide-scroll`), the 20 px
-  standalone link (`tap-target`, while the link in a sentence beside it is not reported) and a one-glyph label at 9.4 px.
+  standalone link (`tap-target`, while the link in a sentence beside it is not reported), a one-glyph label at 9.4 px,
+  grey text at 2.3:1 and text dimmed to 0.25 opacity (`low-contrast`).
 - `version6.html` is a frozen copy of a drawing on How it works, with its own copy of the stylesheet: a card that grows
   past the bottom of the fixed-height box it belongs in. It must be reported, so the check keeps catching that case after
   the live drawing is fixed.

@@ -324,6 +324,10 @@ repository's Settings > General > Social preview.
 
 - **Check both themes.** Dark is the default; light is designed rather than derived, so a change that looks right
   on one can be unreadable on the other. `pnpm site:screenshots` captures every page in both, at a mouse 1440 and a touch 390.
+  The light theme is built for reading: heavy ink, a body weight of 500, and edges and rules dark enough to see (3:1
+  or more against what they border). `pnpm site:layout` measures every text run's contrast in both themes, so a colour
+  or an opacity that drops text under 4.5:1 (3:1 for large text) fails the run; dim text with a colour from the
+  tokens, not with `opacity`.
 - **One closing card.** The card above the footer is the same on every page: a `.next` section holding a `.next-card`
   with its `.next-text` (heading, one paragraph, one or two `.btn-primary` / `.btn-secondary` links in `.next-actions`)
   and, when there is one, a code figure in `.next-code`. Change the class, not a page.
