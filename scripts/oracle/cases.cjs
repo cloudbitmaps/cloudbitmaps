@@ -105,23 +105,38 @@ function byteCases() {
   ]);
   cases.push(['chunks 0 and 65,535 only', ids(3, 4, 5, 65_535 * 65_536, 65_535 * 65_536 + 65_535)]);
   // Whole bitmaps that mix container kinds, and the header shapes the run cookie has: no offsets under four
-  // containers, offsets from four, one flag byte up to eight containers and two from nine.
+  // containers, offsets from four, one flag byte up to eight containers and two from nine. A few consecutive values
+  // are an array only up to three (or two, with two runs of them); `spaced` makes an array of any size.
   cases.push([
     'three containers: array, bitset, run',
-    union(spaced(10, 3), keyed(1, 5_000, 0), keyed(2, 900, 40)),
+    union(spaced(10, 3), spaced(5_000, 2, 65_536), keyed(2, 900, 40)),
   ]);
-  cases.push(['three arrays, no run', union(spaced(10, 3), keyed(1, 7, 3), keyed(5, 2, 9))]);
+  cases.push([
+    'three arrays, no run',
+    union(spaced(10, 3), spaced(7, 5, 65_536 + 3), spaced(2, 5, 5 * 65_536 + 9)),
+  ]);
   cases.push([
     'four containers, the run last',
-    union(spaced(10, 3), keyed(1, 4, 20), keyed(3, 6, 9), keyed(9, 900, 5)),
+    union(spaced(10, 3), spaced(4, 5, 65_536 + 20), spaced(6, 5, 3 * 65_536 + 9), keyed(9, 900, 5)),
   ]);
   cases.push([
     'four containers, the run first',
-    union(range(40, 900), keyed(1, 4, 20), keyed(3, 6, 9), keyed(9, 3, 5)),
+    union(
+      range(40, 900),
+      spaced(4, 5, 65_536 + 20),
+      spaced(6, 5, 3 * 65_536 + 9),
+      spaced(3, 5, 9 * 65_536 + 5),
+    ),
   ]);
   cases.push([
     'five containers, a run in the middle',
-    union(spaced(10, 3), keyed(1, 4, 20), keyed(3, 700, 9), keyed(9, 3, 5), keyed(11, 5_001, 0)),
+    union(
+      spaced(10, 3),
+      spaced(4, 5, 65_536 + 20),
+      keyed(3, 700, 9),
+      keyed(9, 3, 5),
+      spaced(5_001, 2, 11 * 65_536),
+    ),
   ]);
   cases.push([
     'eight containers, all runs',
@@ -144,7 +159,7 @@ function byteCases() {
     union(
       keyed(0, 3, 1),
       keyed(1, 600, 8),
-      ...Array.from({ length: 14 }, (_, k) => keyed(k + 2, 4, 9)),
+      ...Array.from({ length: 14 }, (_, k) => keyed(k + 2, 2, 9)),
       keyed(16, 800, 3),
     ),
   ]);
@@ -154,7 +169,7 @@ function byteCases() {
   ]);
   cases.push([
     'a full container between two arrays',
-    union(spaced(5, 9), keyed(1, 65_536, 0), keyed(2, 5, 3)),
+    union(spaced(5, 9), keyed(1, 65_536, 0), spaced(5, 3, 2 * 65_536 + 3)),
   ]);
   cases.push([
     'ties in several chunks',
@@ -162,7 +177,7 @@ function byteCases() {
       range(1, 3),
       keyed(1, 3, 5),
       ids(2 * 65_536 + 10, 2 * 65_536 + 11, 2 * 65_536 + 40, 2 * 65_536 + 41, 2 * 65_536 + 42),
-      keyed(3, 4, 0),
+      keyed(3, 3, 0),
     ),
   ]);
   cases.push([
