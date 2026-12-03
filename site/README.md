@@ -330,7 +330,9 @@ repository's Settings > General > Social preview.
   tokens, not with `opacity`.
 - **One closing card.** The card above the footer is the same on every page: a `.next` section holding a `.next-card`
   with its `.next-text` (heading, one paragraph, one or two `.btn-primary` / `.btn-secondary` links in `.next-actions`)
-  and, when there is one, a code figure in `.next-code`. Change the class, not a page.
+  and, when there is one, a code figure in `.next-code`. Change the class, not a page. The code column is as wide as
+  the longest line of the three figures (72 characters of the code size), so the text column gives way to it, and
+  under the text where both cannot fit; a longer line needs a wider `flex-basis` there.
 - **Load nothing from another origin.** No CDN, no web fonts, no third-party scripts — the pages are
   self-contained, and `site-links.py` fails on anything a page would fetch from elsewhere. Copy an asset into
   `site/` and reference it relatively.

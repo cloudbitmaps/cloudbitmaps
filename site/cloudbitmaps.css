@@ -477,8 +477,11 @@ video:focus-visible {
   }
 }
 /* The card above the footer, the same on every page: a bordered, rounded card holding a heading, one lead
-   paragraph and one or two buttons, with a code figure beside the text when there is one (under it on a narrow
-   width). The section gives the same space above and below the card on every page. */
+   paragraph and one or two buttons, with a code figure beside the text when there is one. The figure is as wide as
+   its longest line needs (72 characters of the code size: the longest line of the three figures is 71, and the
+   figure's own container type hides its content width from the layout), so the text column gives way to it; where the two cannot fit side by side, the figure
+   goes under the text, as wide as the card, and scrolls on a width that is still too narrow for it. The section gives the same space above and below the card on
+   every page. */
 .next {
   max-width: 1200px;
   margin: 0 auto;
@@ -494,7 +497,7 @@ video:focus-visible {
   align-items: center;
 }
 .next-text {
-  flex: 1 1 380px;
+  flex: 1 1 360px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -517,7 +520,10 @@ video:focus-visible {
   margin-top: 4px;
 }
 .next-code {
-  flex: 1 1 420px;
+  font-family: 'Geist Mono', monospace;
+  font-size: var(--t-code);
+  flex: 1 0 calc(72ch + 42px);
+  max-width: 100%;
   min-width: 0;
   display: flex;
 }
