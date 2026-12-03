@@ -34,5 +34,21 @@
   {
     "entry": "@cloudbitmaps/core/driver-kit KeyContext.namespace",
     "reason": "adds the optional `namespace` of the new `KeyContext`"
+  },
+  {
+    "entry": "@cloudbitmaps/roaring InProcessKeystoreOptions.storeId",
+    "reason": "adds the optional `storeId` of `InProcessKeystore`: a logical store name bound into each wrapped data key, default `''`"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit NewRegistryRecord.sealVersion",
+    "reason": "adds the optional `sealVersion` a create sets on a row whose wrapped keys it mints: the integer 1"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit RegistryRecord.sealVersion",
+    "reason": "adds the optional `sealVersion` row field that marks wrapped keys bound to their store, namespace and segment; a row with wrapped keys and none was written by an earlier release"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit RegistryPatch",
+    "reason": "a patch may now name `sealVersion`, only together with the new `wrappedDeks` it marks (the write that mints them); a registry refuses any other use"
   }
 ]

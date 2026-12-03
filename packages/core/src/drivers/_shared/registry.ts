@@ -12,6 +12,7 @@ import { canonicalMetadataJson, MAX_METADATA_BYTES } from '@/core/metadata';
 import { fingerprintParts } from '@/core/crbm/fingerprint';
 import { INCARNATION_TOKEN, incarnationOf } from '@/core/token';
 import { renewsPointer } from '@/core/pointer-id';
+import { SEAL_VERSION } from '@/core/crypto';
 import { MAX_SUMMARY_CARDINALITY, tailBytesFit } from '@/core/summary';
 import { MAX_LEASES_PER_SEGMENT, MAX_STORED_LEASES } from '@/core/leases';
 import { knownGensShapeFault } from '@/core/known-generations-shape';
@@ -43,6 +44,7 @@ export const RECORD_FIELDS = [
   'segment',
   'currentGen',
   'wrappedDeks',
+  'sealVersion',
   'keyId',
   'status',
   'retention',
@@ -492,6 +494,20 @@ function refuseDriverManaged(write: object, what: string): void {
 }
 
 /**
+ * `sealVersion` is absent or {@link SEAL_VERSION}. A write of any other value would make a row no build reads; a read
+ * of one is a row another writer made.
+ */
+function validateSealVersion(value: unknown, origin: RecordOrigin, ctx = ''): void {
+  if (value === undefined || value === SEAL_VERSION) return;
+  if (origin === 'stored') {
+    throw new IntegrityError(
+      `registry record has an invalid sealVersion (${shown(value)}; this build reads ${SEAL_VERSION}): ${ctx}`,
+    );
+  }
+  throw new ValidationError(`sealVersion must be ${SEAL_VERSION}, or absent`);
+}
+
+/**
  * A `keyId` is absent or a non-empty string. A read accepts any string, so this is stricter: an empty id names no key,
  * and a value of another type would make the row unreadable.
  */
@@ -511,6 +527,13 @@ export function validateNewRegistryRecord(rec: NewRegistryRecord): NewRegistryRe
   validateGeneration(rec.currentGen);
   if (rec.status !== undefined) validateStatus(rec.status);
   validateWrappedDeks(rec.wrappedDeks, 'caller');
+  validateSealVersion(rec.sealVersion, 'caller');
+  if (
+    rec.sealVersion !== undefined &&
+    (rec.wrappedDeks === undefined || rec.wrappedDeks.length === 0)
+  ) {
+    throw new ValidationError('sealVersion marks wrapped keys: a row without wrappedDeks has none');
+  }
   validateGovernance(rec.retention, 'retention');
   validateGovernance(rec.residency, 'residency');
   const knownGens = validateKnownGens(rec.knownGens, 'caller');
@@ -534,6 +557,14 @@ export function validateRegistryPatch(patch: RegistryPatch): RegistryPatch {
   validatePatchGeneration(patch);
   if (patch.status !== undefined) validateStatus(patch.status);
   if ('wrappedDeks' in patch) validateWrappedDeks(patch.wrappedDeks, 'caller');
+  if ('sealVersion' in patch) {
+    if (patch.sealVersion === undefined) {
+      throw new ValidationError(
+        "sealVersion was present in the patch but undefined: omit it to keep the row's",
+      );
+    }
+    validateSealVersion(patch.sealVersion, 'caller');
+  }
   if ('retention' in patch) validateGovernance(patch.retention, 'retention');
   if ('residency' in patch) validateGovernance(patch.residency, 'residency');
   const withKnown =
@@ -568,7 +599,7 @@ export interface RegistryEnvelope {
 /**
  * The current registry-row schema, the highest in {@link ROW_SCHEMAS}: the shape every row is read into. Every persistent
  * registry driver, each persisting the `{ deleted, record }` envelope, stamps its rows with the lowest schema in the table
- * that can carry them (this one, while the table has one entry), so a reader can fail closed on a layout it does not read
+ * that can carry them (5 for a row without `sealVersion`, 6 for one with it), so a reader can fail closed on a layout it does not read
  * instead of misparsing it. A stamp above the table → `UnsupportedError`; an **absent** or malformed stamp →
  * `IntegrityError`, since every row this build writes has one.
  *
@@ -576,8 +607,10 @@ export interface RegistryEnvelope {
  * checksum, in the order they were made current), and a summary that records `tailBytes`. A row stamped lower carries no
  * ledger and, below 4, no `pointerId` either, so nothing could say which generations the row published or which write set
  * what it resolves to; this build does not read one.
+ * Schema 6 is schema 5 with `sealVersion`; a row without it is written as 5, so a cleartext row stays readable by a build
+ * that reads 5 only.
  */
-export const REGISTRY_SCHEMA_VERSION = 5;
+export const REGISTRY_SCHEMA_VERSION = 6;
 
 /**
  * One row schema this build reads: the fields its record may carry, whether a record can be written as it, and how a
@@ -604,10 +637,16 @@ export type RowSchemas = Readonly<Record<number, RowSchema>>;
 /**
  * The row reader table: every schema this build reads. A row stamped with a schema in the table is read, whatever its
  * age; one above the highest entry is refused as newer ({@link UnsupportedError}); one not in the table below it is
- * refused with the steps to export and reload. Schema 5 is the current shape, so its reader changes nothing.
+ * refused with the steps to export and reload. Schemas 5 and 6 differ only in
+ * `sealVersion`, which 5 does not declare, so neither reader changes a record.
  */
 export const ROW_SCHEMAS: RowSchemas = {
-  5: { fields: RECORD_FIELDS, holds: () => true, upgrade: (record) => record },
+  5: {
+    fields: RECORD_FIELDS.filter((f) => f !== 'sealVersion'),
+    holds: (record) => record.sealVersion === undefined,
+    upgrade: (record) => record,
+  },
+  6: { fields: RECORD_FIELDS, holds: () => true, upgrade: (record) => record },
 };
 
 const highestSchema = (schemas: RowSchemas): number =>
@@ -649,8 +688,8 @@ export function assertRegistrySchemaVersion(
 }
 
 /**
- * Serialize a registry envelope for persistence, stamping the lowest schema in the table that can carry the record (the
- * current one while the table has one entry).
+ * Serialize a registry envelope for persistence, stamping the lowest schema in the table that can carry the record (5 for a row
+ * without `sealVersion`, 6 for one with it).
  */
 export function serializeRegistryEnvelope(
   env: RegistryEnvelope,
@@ -859,6 +898,7 @@ export function recordFromNew(
     segment: ref.segment,
     currentGen: rec.currentGen,
     wrappedDeks: rec.wrappedDeks,
+    sealVersion: rec.sealVersion,
     keyId: rec.keyId,
     status: rec.status ?? 'active',
     retention: rec.retention,
@@ -912,6 +952,7 @@ export function assertStoredRecordShape(r: Record<string, unknown>, ctx: string)
   if (r.keyId !== undefined && typeof r.keyId !== 'string') {
     throw new IntegrityError(`registry record has an invalid keyId: ${ctx}`);
   }
+  validateSealVersion(r.sealVersion, 'stored', ctx);
   validateWrappedDeks(r.wrappedDeks, 'stored'); // invariant 5: reject a corrupt wrapped-DEK list on read-back
   // The governance blobs' SHAPE is checked on read-back too, because one of them carries semantics:
   // `retention.expiresAt` is read with an `in` test, which throws an untyped `TypeError` on a stored
@@ -931,6 +972,53 @@ export function assertStoredRecordShape(r: Record<string, unknown>, ctx: string)
   validateSummary(r.summary, 'stored', ctx);
   validateKnownGens(r.knownGens, 'stored', ctx);
   validateLeases(r.leases, 'stored', ctx);
+}
+
+/**
+ * The `sealVersion` a row has after `patch`. Only the write that mints the wrappings sets it: a patch naming new,
+ * non-empty `wrappedDeks` (a mint) must carry it, and only such a patch may, onto a row that lacks it. Every other
+ * write leaves the row's value as it was, so a merge, a retention or lease write, a rollback or any other patch never
+ * marks an old encrypted row as one this build wrote. A patch that clears the wrappings (a crypto-shred) is no mint.
+ * `ValidationError` for a patch that adds the marker without minting, changes the marker, or changes the wrappings
+ * without carrying it.
+ */
+function sealVersionAfter(
+  prev: RegistryRecord,
+  patch: RegistryPatch,
+  wrappedDeks: RegistryRecord['wrappedDeks'],
+): number | undefined {
+  const changesKeys =
+    wrappedDeks !== undefined &&
+    wrappedDeks.length > 0 &&
+    !sameWrappings(prev.wrappedDeks, wrappedDeks);
+  const carries = 'sealVersion' in patch;
+  if (changesKeys && prev.wrappedDeks !== undefined && prev.wrappedDeks.length > 0) {
+    throw new ValidationError(
+      "a patch may not replace a row's wrappedDeks: wrappings are minted once, with the row's first generation",
+    );
+  }
+  if (changesKeys && !carries) {
+    throw new ValidationError(
+      'a patch that changes wrappedDeks must carry sealVersion: only the write that mints the wrappings may change them',
+    );
+  }
+  if (!carries) return prev.sealVersion;
+  if (!changesKeys && patch.sealVersion !== prev.sealVersion) {
+    throw new ValidationError(
+      prev.sealVersion === undefined
+        ? 'a patch may add sealVersion only with the wrappedDeks it marks: a row written without it stays without it'
+        : `a patch may not change sealVersion (the row's is ${prev.sealVersion})`,
+    );
+  }
+  return patch.sealVersion;
+}
+
+/** Whether two wrapped-key lists are the same wrappings. */
+function sameWrappings(
+  a: RegistryRecord['wrappedDeks'],
+  b: NonNullable<RegistryRecord['wrappedDeks']>,
+): boolean {
+  return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -956,6 +1044,7 @@ export function applyRegistryPatch(
   // `keyId` below use presence: any field whose null is a *value* cannot be merged with `??`.
   const currentGen = 'currentGen' in patch ? (patch.currentGen ?? null) : prev.currentGen;
   const wrappedDeks = 'wrappedDeks' in patch ? patch.wrappedDeks : prev.wrappedDeks;
+  const sealVersion = sealVersionAfter(prev, patch, wrappedDeks);
   let summary: RegistrySummary | undefined;
   if ('summary' in patch) {
     validateSummaryNames(patch.summary, currentGen);
@@ -994,6 +1083,7 @@ export function applyRegistryPatch(
     segment: prev.segment,
     currentGen,
     wrappedDeks,
+    sealVersion,
     keyId: 'keyId' in patch ? patch.keyId : prev.keyId,
     status: patch.status ?? prev.status,
     retention: 'retention' in patch ? patch.retention : prev.retention,

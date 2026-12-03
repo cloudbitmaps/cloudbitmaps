@@ -130,7 +130,7 @@ import { DEFAULT_MAX_BITMAP_BYTES } from './crbm/format';
 import { footerCrcOf } from './crbm/fingerprint';
 import type { CrbmReader } from './crbm/reader';
 import { mapWithConcurrency } from './concurrency';
-import { keyContextOf } from './crypto';
+import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore } from './crypto';
 import {
   IntegrityError,
@@ -2044,6 +2044,7 @@ async function resolveDek(
   checkRequireEncryption(deps.requireEncryption);
   if (row.tombstoned) return undefined;
   if (record.wrappedDeks !== undefined && record.wrappedDeks.length > 0) {
+    refuseUnsealedRow(ref, record, true);
     if (deps.keystore === undefined) {
       throw new KeyUnavailableError(
         `segment "${ref.segment}" is encrypted, and the erasure has no keystore to open its key ` +

@@ -29,6 +29,7 @@ import {
 import { jitteredWait } from './retry';
 import type { KnownAfter } from './known-generations';
 import type { PublishedKept } from './generation-gc';
+import { SEAL_VERSION } from './crypto';
 import type { WrappedDek } from './crypto';
 import type {
   GenKey,
@@ -122,6 +123,23 @@ function keptOf(next: KnownAfter | undefined, token: Token | undefined): Publish
     ...(next === undefined ? {} : { known: next.known }),
     token,
   };
+}
+
+/**
+ * The key fields of a publish that stores wrappings it just minted: the `wrappedDeks` and the `sealVersion` that marks
+ * them, together and nowhere else. Present only when there is something to store, because a registry patch clears an
+ * optional field by mentioning it; a publish with no wrappings (a cleartext one, or one under the row's existing
+ * wrappings) names neither.
+ */
+function mintedKeys(wrapped: readonly WrappedDek[] | undefined): {
+  wrappedDeks?: readonly WrappedDek[];
+  sealVersion?: number;
+} {
+  return wrapped !== undefined && wrapped.length > 0
+    ? { wrappedDeks: wrapped, sealVersion: SEAL_VERSION }
+    : wrapped === undefined
+      ? {}
+      : { wrappedDeks: wrapped };
 }
 
 /** What a publish is told, beyond the registry and the generation key. */
@@ -449,7 +467,7 @@ export async function publishGenerationKept(
             key,
             {
               currentGen: key.generation,
-              wrappedDeks: options.wrappedDeks,
+              ...mintedKeys(options.wrappedDeks),
               ...(options.summary === undefined ? {} : { summary: options.summary }),
               ...ledgerPatch(next),
             },
@@ -491,7 +509,7 @@ export async function publishGenerationKept(
             record.token,
             {
               currentGen: key.generation,
-              ...(options.wrappedDeks === undefined ? {} : { wrappedDeks: options.wrappedDeks }),
+              ...mintedKeys(options.wrappedDeks),
               ...(options.summary === undefined ? {} : { summary: options.summary }),
               ...ledgerPatch(next),
             },

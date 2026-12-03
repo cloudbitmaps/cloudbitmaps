@@ -36,7 +36,7 @@ import type { GenKey, IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRe
 import type { BlobReader } from './blob';
 import { openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
-import { keyContextOf } from './crypto';
+import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, IKeystore, WrappedDek } from './crypto';
 import { MAX_STORED_KNOWN_GENERATIONS, usableKnownGens } from './known-generations';
 import { knownGensShapeFault } from './known-generations-shape';
@@ -181,6 +181,7 @@ async function checkSummary(
   const keyed = live.wrappedDeks !== undefined && live.wrappedDeks.length > 0;
   let aead: Aead | undefined;
   if (keyed) {
+    refuseUnsealedRow(ref, live);
     if (deps.keystore === undefined) return { kind: 'ok', unchecked: true };
     try {
       aead = await deps.keystore.openDek(

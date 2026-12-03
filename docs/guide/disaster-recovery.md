@@ -191,7 +191,8 @@ you can lose.
       `T`, and the store that sets your RPO. It also keeps the wrapped keys a crypto-shred removes from a row; see
       [Encryption & DR](#encryption--dr).
 - [ ] **Keystore**: backed up and restorable **independently** of the data stores, with its own access controls
-      (a data-store leak must not also leak keys). Losing it is unrecoverable.
+      (a data-store leak must not also leak keys). Losing it is unrecoverable. With `InProcessKeystore`, that includes the `storeId` it was
+      built with, if one was set.
 - [ ] **Audit sink and erasure records**: an `audit` sink passed to every erasure and disposal call
       (`eraseSubject`, `dropSegment`, `retireExpired`, `destroySegment`, `eraseNamespace`) and to `rollback`, writing
       somewhere this restore does not roll back, plus your own record of each subject id you erased. A restore to
@@ -766,11 +767,13 @@ list, a `token` in any form but the library's, or a `pointerId` that is not one 
 lowercase hex digits of incarnation id, a decimal counter and a write part (16 lowercase hex digits), `.`-separated; a
 `pointerId` has the same form, the token's incarnation and a counter no higher than the token's. Each is an
 `IntegrityError`, and its message names the row's key, except for a row over the 1 MiB size cap and a malformed
-`wrappedDeks` list. Rows are stamped `schemaVersion` 5, and the registry reads rows stamped 5 only. A row with another
+`wrappedDeks` list. Rows are stamped `schemaVersion` 5 or 6 (the lowest that holds the row), and the registry reads rows stamped 5 and 6. A row with another
 `schemaVersion` is refused with `UnsupportedError` naming its key: a higher one was written by a newer release, and the
 fix is to upgrade the process reading it, not to touch the row; one stamped 1 to 4 cannot be read, deleted or dropped
-by the library, and the fix is to move the bucket's segments to a new prefix by the steps in the [CHANGELOG](../../CHANGELOG.md)'s Breaking entry for registry schema 5, then delete the old one. A process that
-reads an older schema refuses a schema-5 row the same way.
+by the library, and the fix is to move the bucket's segments to a new prefix by the steps in the [CHANGELOG](../../CHANGELOG.md)'s Breaking entry for registry schema 5, then delete the old one. A process of an earlier release, which reads
+schema 5 only, refuses a row stamped 6 the same way, and every encrypted row this release writes is stamped 6. A row
+stamped 5 that carries `sealVersion` carries a field its schema does not declare, an `IntegrityError` like the shapes
+above.
 
 One refused row costs far more than its own segment:
 
@@ -843,7 +846,9 @@ keystore, and the wrapped per-segment DEKs live in the segment's registry row. S
 
 - Back up and restore the keystore alongside the data stores, but keep its access path **separate** — the whole
   point of app-level encryption is that a storage-bucket leak doesn't hand over plaintext, and a shared backup that
-  co-locates keys with ciphertext undoes that.
+  co-locates keys with ciphertext undoes that. With `InProcessKeystore`,
+  back up its `storeId` with the key-encryption keys, if you set one: every wrapped key is bound to it, so a keystore
+  restored with another store id opens no segment.
 - **After a restore, check the keystore can open the key of every restored segment.** A missing key is
   unrecoverable ciphertext, not a torn restore — `checkConsistency()` verifies the *object* exists, not that you can
   decrypt it. The check reads only the registry, and asks the keystore to unwrap each segment's DEK:
@@ -855,6 +860,10 @@ keystore, and the wrapped per-segment DEKs live in the segment's registry row. S
   // `keystore` is the one the store is built with (`encryption: { keystore }`).
   for await (const rec of backend.registry.list()) {
     if (rec.status === 'destroyed' || rec.wrappedDeks === undefined) continue;
+    if (rec.sealVersion === undefined) {
+      console.error(rec.namespace ?? '_default', rec.segment, 'written by an earlier release: move it');
+      continue;
+    }
     try {
       await keystore.openDek(rec.wrappedDeks, { namespace: rec.namespace, segment: rec.segment });
     } catch (err) {
@@ -866,7 +875,10 @@ keystore, and the wrapped per-segment DEKs live in the segment's registry row. S
 
   `KeyUnavailableError` means the keystore holds none of the KEKs the row's wrappings name: restore that KEK, or
   its recovery KEK. From `InProcessKeystore`, any other error (an `IntegrityError`) means it holds one of them but no
-  wrapping opens under it: the wrong key material under that `keyId`, or a damaged row.
+  wrapping opens under it: the wrong key material under that `keyId`, a `storeId` other than the one the segment was written with,
+  or a damaged row. A row with `wrappedDeks` and no `sealVersion` was written by an earlier release, whose wrappings
+  this release does not open, so the check reports it on a line of its own: move it by
+  [the steps in the encryption guide](encryption.md#segments-an-earlier-release-wrote).
 - **A crypto-shred is complete only once nothing can unwrap the key again.** A shred (`destroySegment`,
   `eraseNamespace`, or a `dropSegment` of an encrypted segment) is one compare-and-swap that removes the wrapped
   DEKs from the segment's current registry row. It destroys no KEK, and the shred itself leaves the objects where

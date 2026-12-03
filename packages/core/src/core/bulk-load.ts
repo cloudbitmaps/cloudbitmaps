@@ -9,7 +9,7 @@ import { YIELD_EVERY_IDS, yieldEvery } from './cooperative';
 import type { Clock, Entropy } from './determinism';
 import { incarnationField } from './token';
 import { MAX_REMAINDER, isBadIdError, splitId } from './bit-route';
-import { keyContextOf, sameKeys } from './crypto';
+import { keyContextOf, refuseUnsealedRow, sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import type {
   GenerationMetadata,
@@ -479,7 +479,8 @@ async function encodedBeforeTheRow(
 
 /**
  * The segment's row as the write judges it (when a registry is wired), with the refusals it makes on it: a
- * destroyed segment, whose write would create bytes no reader can reach, and an encrypted one with no keystore.
+ * destroyed segment, whose write would create bytes no reader can reach, one an earlier release wrote, and an encrypted
+ * one with no keystore.
  * A present cleartext row the caller already read is used as read (see `row`).
  */
 async function rowForWrite(
@@ -503,6 +504,8 @@ async function rowForWrite(
         `use a new segment`,
     );
   }
+
+  if (existing !== null) refuseUnsealedRow(ref, existing);
 
   // An encrypted row with no keystore is a lost key, not a cleartext segment — the same fail-fast the erasure
   // rewrite does. Without it this wrote a CLEARTEXT generation onto a row that still advertises `wrappedDeks`, and the

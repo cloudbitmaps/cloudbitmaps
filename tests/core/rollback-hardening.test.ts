@@ -22,6 +22,7 @@ import { storeCodec } from '../helpers/store-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { counting } from '../helpers/counting';
 import { testEntropy } from '../helpers/entropy';
+import { writeRowRaw } from '../helpers/raw-registry-row';
 import { withoutTokenReports } from '../helpers/no-token-reports';
 
 /**
@@ -572,9 +573,9 @@ describe('a swap with no answer is taken for this call by the token it sent', ()
     await loads(w, 3);
     const registry = noAnswer(w.registry, {
       meanwhile: async () => {
-        const row = await rowOf(w);
-        const deks = row.wrappedDeks!;
-        await w.registry.compareAndSwap(SEG, row.token, { wrappedDeks: [...deks, ...deks] });
+        const deks = (await rowOf(w)).wrappedDeks!;
+        // Written raw: a foreign writer of the registry's store replaces the wrappings, which a patch refuses.
+        writeRowRaw(w.registry as MemoryRegistryDriver, SEG, { wrappedDeks: [...deks, ...deks] });
       },
     });
     await expect(rollbackSegment(SEG, 0, { ...w.deps, registry })).rejects.toBeInstanceOf(

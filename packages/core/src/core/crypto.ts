@@ -7,6 +7,8 @@
  * crypto-shred = delete them.
  */
 
+import { UnsupportedError } from './errors';
+
 /** One AEAD result: a fresh per-message nonce, the ciphertext, and the authentication tag. */
 export interface AeadSealed {
   /** The fresh per-message nonce. */
@@ -70,13 +72,15 @@ export interface IKeystore {
   /**
    * Mint a fresh per-segment DEK, wrapped under the active KEK (and any recovery KEK). Returns the wrapping(s)
    * to persist in the registry plus an {@link Aead} to encrypt this segment's chunks with. `ctx` names the segment the
-   * key is for.
+   * key is for; the in-process keystore binds it, with its store id, into each wrapping, so a wrapping opens only for
+   * that segment. The context is advice to a keystore: one that ignores it still works, and gives up that binding.
    */
   createDek(ctx: KeyContext): Promise<{ wrapped: WrappedDek[]; aead: Aead }>;
   /**
    * Reconstruct the {@link Aead} from a segment's stored wrappings by unwrapping with any KEK currently held. `ctx`
    * names the segment the wrappings belong to; a keystore that caches unwrapped keys by wrapped blob keys its cache on
-   * `ctx` as well.
+   * `ctx` as well. A wrapping that does not open for `ctx` (another segment, namespace or store id, or a changed
+   * wrapping) is an {@link IntegrityError}, one failure for every cause.
    * Throws {@link KeyUnavailableError} if it holds none of the referenced KEKs (lost key, or a shredded
    * segment whose wrappings were deleted). Throw {@link TransientError} for a fault worth riding out (a throttle, a 5xx,
    * a dropped connection, a request timeout): a rollback below a segment's pointer goes ahead without the key on that
@@ -119,6 +123,44 @@ export interface CrbmCrypto {
   readonly ref: KeyContext;
   /** The generation number of the object. */
   readonly generation: number;
+}
+
+/**
+ * The value of a row's `sealVersion`: the marker of an encrypted row whose wrapped keys are bound to their store,
+ * namespace and segment.
+ */
+export const SEAL_VERSION = 1;
+
+const STEPS =
+  'Steps: https://github.com/cloudbitmaps/cloudbitmaps/blob/main/CHANGELOG.md, the Breaking entry on wrapped keys bound to their store and segment.';
+
+/**
+ * Refuses, with {@link UnsupportedError}, a row that carries wrapped keys and no `sealVersion`: its keys were wrapped by
+ * an earlier release, which bound them to nothing, and this build does not unwrap them. Called before any unwrap, and
+ * before any open of an encrypted object, so what the operator sees is the steps to move the segment and never an
+ * authentication failure. A cleartext row has nothing to refuse. `erasing` words the refusal of an erasure of one id,
+ * which unwraps the key and so cannot be done here.
+ */
+export function refuseUnsealedRow(
+  ref: { readonly segment: string },
+  row: { readonly wrappedDeks?: readonly WrappedDek[]; readonly sealVersion?: number },
+  erasing = false,
+): void {
+  if (row.wrappedDeks === undefined || row.wrappedDeks.length === 0) return;
+  if (row.sealVersion !== undefined) return;
+  const move =
+    'Export it with the release that wrote it and the same keystore (the export writes the segment in the clear: keep ' +
+    'the files on an encrypted volume, briefly, and delete them afterwards), load it into a new prefix with this ' +
+    'release, restore its retention and residency, then retire the old prefix by crypto-shred (destroySegment, which ' +
+    `this build still performs on it), not only by deleting objects. ${STEPS}`;
+  throw new UnsupportedError(
+    erasing
+      ? `segment "${ref.segment}" holds encrypted data written by an earlier release, and erasing one id needs its data ` +
+          `key, which this build does not unwrap. Erase the id with the release that wrote the segment, or shred the ` +
+          `whole segment (destroySegment, which this build still performs on it). To keep the rest of it, move it: ${move}`
+      : `segment "${ref.segment}" holds encrypted data written by an earlier release, which this build does not open: ` +
+          `its wrapped data key is not bound to a store, namespace and segment. ${move}`,
+  );
 }
 
 /** Whether two rows carry the same wrapped keys. */

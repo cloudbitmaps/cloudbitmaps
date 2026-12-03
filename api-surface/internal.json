@@ -627,6 +627,7 @@
     "@cloudbitmaps/core/node InProcessKeystoreOptions.activeKeyId": "readonly activeKeyId: string;",
     "@cloudbitmaps/core/node InProcessKeystoreOptions.keys": "readonly keys: Readonly<Record<string, Uint8Array>>;",
     "@cloudbitmaps/core/node InProcessKeystoreOptions.recoveryKeyId": "readonly recoveryKeyId?: string;",
+    "@cloudbitmaps/core/node InProcessKeystoreOptions.storeId": "readonly storeId?: string;",
     "@cloudbitmaps/core/node LocalFsStorage": "class LocalFsStorage implements StorageBackend",
     "@cloudbitmaps/core/node LocalFsStorage.[STORAGE_BACKEND]": "readonly [STORAGE_BACKEND]: true;",
     "@cloudbitmaps/core/node LocalFsStorage.checkLifecycle": "checkLifecycle(): Promise<LifecycleVerdict>;",

@@ -30,7 +30,8 @@ Read these first. They are the traps.
   string such as `process.env.REQUIRE_ENCRYPTION` is refused with `ValidationError`, so compare it yourself
   (`=== 'true'`) rather than pass it on.
 - **Back up the keystore with your data.** [The disaster-recovery guide](disaster-recovery.md#encryption--dr) covers
-  what a restore needs.
+  what a restore needs. That includes the store id, if you set one: it is part of what opens every wrapped key, so
+  losing it makes every segment unreadable, as losing the key-encryption key does.
 - **A lost key is usually not a business loss.** Segments are almost always derived data, so you load it again from
   source into a new segment. The lost segment itself cannot be reloaded: its row still carries the key material that
   is gone, so a load onto it throws `KeyUnavailableError`.
@@ -54,6 +55,7 @@ const keystore = new InProcessKeystore({
   keys: { '2026-06': loadKekFromSecrets() }, // each value is a 32-byte Uint8Array
   activeKeyId: '2026-06',
   // recoveryKeyId: 'offline-escrow',         // optional: also wrap under an offline recovery KEK
+  // storeId: 'billing-prod',                 // optional: a logical store name, bound into every wrapped key
 });
 
 const backend = new LocalFsStorage('./.cloudbitmaps');
@@ -77,10 +79,21 @@ whatever id it erases, and `subjectReport` throws `KeyUnavailableError`, so run 
 segment in scope. A cleartext object left under a tombstone, or a first load's object on a segment with no generation
 yet, is still searched and deleted.
 
-`InProcessKeystore` takes `keys`, `activeKeyId` and `recoveryKeyId`, and refuses anything else with `ValidationError`
+`InProcessKeystore` takes `keys`, `activeKeyId`, `recoveryKeyId` and `storeId`, and refuses anything else with `ValidationError`
 naming it, so a misspelt `recoveryKeyID` fails where the keystore is built rather than leaving every segment with one
-wrapping. It also refuses no options, a `keys` that is not an object, and an `activeKeyId` or `recoveryKeyId` that is
-not a string.
+wrapping. It also refuses no options, a `keys` that is not an object, and an `activeKeyId`, `recoveryKeyId` or `storeId` that is
+not a string, and a `storeId` that is not well-formed text of at most 65,535 bytes of UTF-8.
+
+**The store id.** Each wrapped data key is sealed under the key-encryption key with associated data that names the key's id,
+the store id, the segment's namespace and the segment's name. A wrapping therefore opens only for the segment it was
+made for: one moved to another segment's registry row does not open there, and neither does a segment copied, objects and
+row, into another store whose keystore has a different store id but the same key-encryption key. A wrong store id,
+namespace or segment, a different key under the same id and a tampered wrapping are one authentication failure, an
+`IntegrityError` whose message lists these causes and names none. The store id is a logical name for the store (`billing-prod`),
+never a bucket name, so a backup restored into a new bucket still opens; it defaults to the empty string, which gives
+**no** separation between stores, so a deployment that shares a key-encryption key across stores must set it. It is in the
+wrapping only: not in any key derivation and not in an object's associated data. Keep it with the key-encryption keys: losing it
+makes every segment unreadable, and changing it does the same.
 
 **Rotate keys without re-encrypting data.** Add a new KEK, point `activeKeyId` at it, and keep the old KEK: old
 segments keep decrypting. Use a **recovery KEK**, kept offline, so that losing the active one is not fatal. To check it is in force, read a new
@@ -92,7 +105,8 @@ or Vault adapter would implement; none ships, and encryption never forces a clou
 
 **Writing a keystore or an `Aead`.** The contract each side keeps:
 
-- `createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`: the segment the key is for, in a new object that holds nothing else (`namespace` is left out for a segment that has none). The in-process keystore accepts it and does not use it. A keystore that caches unwrapped keys by wrapped blob must key its cache on the context as well as the blob, so one segment's wrapping never serves another's.
+- `createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`: the segment the key is for, in a new object that holds nothing else (`namespace` is left out for a segment that has none). The in-process keystore binds it, with its store id, into the wrapping. For a custom keystore the context is advice: one that ignores it still works, and gives up the binding, so a wrapping moved to another segment's row opens there (and a KMS adapter should pass it as the request's encryption context, so the service enforces the binding). A keystore that caches unwrapped keys by wrapped blob must key its cache on the context as well as the blob, so one segment's wrapping never serves another's.
+- A row with wrapped keys and no `sealVersion` was written by an earlier release, which bound nothing to the wrapping. This build refuses it wherever a key is unwrapped or an encrypted object is opened, with `UnsupportedError` naming the segment and the steps to export and reload it, before the keystore is asked; it still crypto-shreds, drops, sweeps and purges one, and refuses an erasure of one id from it ([move an earlier segment](#segments-an-earlier-release-wrote)).
 - `Aead.derive(info)` returns a new `Aead` under a key derived from this one's: HKDF-Expand with SHA-256 for one 32-byte block, so the key is `HMAC-SHA-256(key, info ‖ 0x01)`, with no extract step and no salt, and the result seals and opens with AES-256-GCM. The same `info` gives the same key and a different `info` a different one. It must use `info`: an implementation that ignores it hands every caller one key. An `Aead` that `derive` returned must throw when asked to derive, so no chain of keys forms.
 - `Aead.newWriteId()` returns 16 bytes from a cryptographically secure random source, different on every call. An implementation that returns a constant gives every write the same identity.
 
@@ -228,6 +242,28 @@ sizes. A chunk's stored bytes are checked against their CRC32C before they are a
 the object, or a storage fault, can make a read raise an error; it names a position, which the sealed index does not
 turn into a key. A short read of a range names a byte range taken from the sealed index and is raised before
 authentication, so treat a byte range in a message as carrying what the seal hides.
+
+## Segments an earlier release wrote
+
+A release that binds each wrapped key to its store, namespace and segment marks every encrypted row it writes with
+`sealVersion: 1`, set by the write that mints the segment's key and carried unchanged by every later write; no other
+write adds it. An encrypted row without it, written by an earlier release, is refused by a read, a load, a rollback, a
+consistency check of the summaries and an erasure of one id, each with `UnsupportedError` naming the segment, before the
+keystore is asked. Shredding it (`destroySegment`), dropping it (`dropSegment`), a retention sweep and the purge of its
+tombstone need no key and still work. To keep the data, move it:
+
+1. With the release that wrote it, export each encrypted segment (`store.exportSegments`) with the same keystore and
+   key-encryption keys, and keep each row's retention and residency and each generation's metadata. **The export writes
+   an encrypted segment in the clear**: put the files on an encrypted volume, keep them short-lived and delete them
+   afterwards.
+2. With this release, on a new prefix, load each file with the same keystore. New data keys are minted, bound to the
+   namespace, segment and store id.
+3. Restore retention and residency, move traffic, then retire the old prefix by crypto-shred (`destroySegment`, which
+   works on an old row) and not only by deleting its objects.
+
+The key-encryption keys carry over unchanged, and so does a cleartext segment, which needs nothing. There is no upgrade
+in place and no downgrade. Until a segment is moved, an erasure of one id from it is refused: erase the id with the
+release that wrote it, or shred the whole segment.
 
 ## How it stays correct
 

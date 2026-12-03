@@ -561,6 +561,15 @@ export interface RegistryRecord extends SegmentRef {
    */
   readonly wrappedDeks?: readonly WrappedDek[];
   /**
+   * The marker of an encrypted row written by a build that binds each wrapped key to its store, namespace and segment:
+   * the integer `1`. Set once, by the write that mints the wrappings, and carried unchanged by every later write; no
+   * write adds it to a row that lacks it. A row with wrappings and no `sealVersion` was written by an earlier release,
+   * and a build that unwraps or opens through it refuses with `UnsupportedError` naming the steps to export and reload.
+   * A row that carries it is stamped schema 6, so a build that reads schema 5 only refuses it as a newer schema
+   * (`UnsupportedError`), before it reads any field.
+   */
+  readonly sealVersion?: number;
+  /**
    * Optional **external** key reference (reserved) — e.g. a KMS key ARN for a future KMS keystore adapter that
    * keeps wrapped material in the KMS rather than in-band {@link wrappedDeks}. Unused by the in-process BYOK
    * keystore. Clearable on crypto-shred.
@@ -645,6 +654,8 @@ export interface NewRegistryRecord {
   readonly currentGen: number | null;
   /** The segment's wrapped data keys, which make it an encrypted segment. Absent for a cleartext one. */
   readonly wrappedDeks?: readonly WrappedDek[];
+  /** `1` when `wrappedDeks` are freshly minted wrappings; see {@link RegistryRecord.sealVersion}. Absent for a cleartext row. */
+  readonly sealVersion?: number;
   /** An external key reference. Reserved: the in-process keystore does not use it. */
   readonly keyId?: string;
   /** Defaults to `'active'`. */
@@ -678,6 +689,7 @@ export type RegistryPatch = Partial<
     RegistryRecord,
     | 'currentGen'
     | 'wrappedDeks'
+    | 'sealVersion'
     | 'keyId'
     | 'status'
     | 'retention'
@@ -957,6 +969,12 @@ export function isStorageBackend(value: unknown): value is StorageBackend {
  *   a `compareAndSwap` whose patch names a resolved field (`renewsPointer` in `@cloudbitmaps/core/driver-kit`) sets it
  *   to the token that write returns, and every other write leaves it. `get` and `list` return it. A caller's write
  *   never sets it. A row returned without one fails every read of the segment with {@link UnsupportedError}.
+ * - **Store `sealVersion` and keep its rule** ({@link RegistryRecord.sealVersion}). `get` and `list` return it as written,
+ *   and a patch that does not name it keeps it, a crypto-shred's included. Refuse with {@link ValidationError}, changing
+ *   nothing: a create that carries it without `wrappedDeks` or with any value but `1`, and a patch that names it as
+ *   `undefined`, adds it to a row without it other than with the new `wrappedDeks` it marks, changes it, sets new
+ *   `wrappedDeks` without it, or replaces the `wrappedDeks` a row holds. A registry that drops it makes every encrypted
+ *   segment this release writes read as one an earlier release wrote, which a read refuses.
  * - **`delete` is idempotent** without an `expected` token: deleting an absent row is a no-op, not an error.
  *   **With `expected` it is fenced**: it lands only while the row still carries that token, and otherwise throws
  *   {@link WriteConflictError} and leaves the row.

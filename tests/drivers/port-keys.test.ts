@@ -315,6 +315,7 @@ describe('a registry row is taken at the ports, and the list of its fields follo
       namespace: true,
       currentGen: true,
       wrappedDeks: true,
+      sealVersion: true,
       keyId: true,
       status: true,
       retention: true,

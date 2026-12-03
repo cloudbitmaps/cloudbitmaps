@@ -272,6 +272,7 @@ describe('what a resolution holds', () => {
       generation: 0,
       lineage: row.pointerId,
       wrappedDeks: row.wrappedDeks,
+      sealVersion: row.sealVersion,
       summary: row.summary,
     });
     expect(JSON.parse(JSON.stringify(resolved))).toStrictEqual(resolved);
