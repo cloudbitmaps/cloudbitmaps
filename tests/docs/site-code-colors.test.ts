@@ -270,13 +270,31 @@ describe('site code colours: the check', () => {
     expect(lib.findings('<pre data-plain>3</pre>')).toEqual([]);
   });
 
-  it('holds the package-manager commands in the page for each manager', () => {
+  it('holds the package-manager commands in the page for each manager, as templates', () => {
     const page = (cmd: string): string =>
       lib.colourPage(`<pre data-pm-cmd data-code="sh">${cmd}</pre>`);
     const written = page(lib.PM_COMMANDS.npm!);
     expect(lib.findings(written)).toEqual([]);
-    expect(written).toContain('data-cmd-html-pnpm=');
-    expect(lib.findings(written.replace(/data-cmd-html-yarn="[^"]*"/, ''))).not.toEqual([]);
+    for (const [pm, cmd] of Object.entries(lib.PM_COMMANDS)) {
+      const m = new RegExp(`<template data-pm-tpl="${pm}">(.*?)</template>`).exec(written);
+      expect(m, pm).not.toBeNull();
+      expect(text(m![1]!)).toBe(cmd);
+      expect(m![1]).toContain(span('cls', '@cloudbitmaps/roaring'));
+    }
+    expect(written).not.toContain('data-cmd-html');
+    expect(
+      lib.findings(written.replace(/<template data-pm-tpl="yarn">.*?<\/template>/, '')),
+    ).not.toEqual([]);
+    expect(lib.findings(written.replace('tok-cls', 'tok-str'))).not.toEqual([]);
+    expect(lib.findings(written.replace('<pre ', '<pre data-cmd-html-npm="x" '))).not.toEqual([]);
+    expect(lib.colourPage(written)).toBe(written);
+  });
+
+  it('replaces the old attribute form of the install command', () => {
+    const old = `<pre data-pm-cmd data-code="sh" data-cmd-html-npm="x">${lib.PM_COMMANDS.npm}</pre>`;
+    const written = lib.colourPage(old);
+    expect(written).not.toContain('data-cmd-html');
+    expect(lib.findings(written)).toEqual([]);
   });
 
   it('holds every page of the site', () => {

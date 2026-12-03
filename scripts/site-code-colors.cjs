@@ -34,8 +34,8 @@
  * neither fails the check, so a new sample cannot ship uncoloured.
  *
  * The package-manager tabs on the quickstart swap the install command in a `pre[data-pm-cmd]`. Colouring cannot run
- * in the browser, so this writes the coloured command for each manager into that `pre` as `data-cmd-html-<pm>`, and
- * `site.js` puts the one a visitor picked in place.
+ * in the browser, so this writes the coloured command for each manager after that `pre` as a
+ * `<template data-pm-tpl="npm|pnpm|yarn">`, and `site.js` copies the one a visitor picked into the `pre`.
  *
  * Limits, each failing loud rather than colouring wrongly: a template literal with `${...}` in a sample, and a
  * sample whose language is not one of the four, throw. A regular expression literal is not told from a division, so
@@ -434,17 +434,18 @@ function splitWrapper(tag, body) {
     : { open: '', inner: body, close: '' };
 }
 
-function pmAttributes(openTag) {
-  const have = {};
-  for (const m of openTag.matchAll(/\bdata-cmd-html-([a-z]+)="([^"]*)"/g)) have[m[1]] = m[2];
-  return have;
+/** The coloured install command for each manager, as the `template` elements written after the command's `pre`. */
+function pmExpected() {
+  return Object.entries(PM_COMMANDS)
+    .map(([pm, cmd]) => `<template data-pm-tpl="${pm}">${render(shellTokens(cmd))}</template>`)
+    .join('');
 }
 
-function pmExpected() {
-  const want = {};
-  for (const [pm, cmd] of Object.entries(PM_COMMANDS))
-    want[pm] = encode(render(shellTokens(cmd))).replace(/"/g, '&quot;');
-  return want;
+/** The run of `template[data-pm-tpl]` elements, whitespace between them allowed, that starts at `at`. */
+function templatesAt(html, at) {
+  const run = /(?:\s*<template data-pm-tpl="[a-z]+">[\s\S]*?<\/template>)*/y;
+  run.lastIndex = at;
+  return run.exec(html)[0];
 }
 
 const isPmCommand = (s) => s.tag === 'pre' && s.attrs.has('data-pm-cmd');
@@ -453,25 +454,23 @@ const isPmCommand = (s) => s.tag === 'pre' && s.attrs.has('data-pm-cmd');
 function colourPage(html) {
   const { samples, problems } = samplesOf(html);
   if (problems.length) throw new Error(problems.join('; '));
-  const want = pmExpected();
   let out = '';
   let last = 0;
   for (const s of samples) {
     const { open, inner, close } = splitWrapper(s.tag, html.slice(s.bodyStart, s.bodyEnd));
     let head = html.slice(s.start, s.bodyStart);
+    let after = '';
+    let end = s.end;
     if (isPmCommand(s)) {
       head = head.replace(/\s+data-cmd-html-[a-z]+="[^"]*"/g, '');
-      const extra = Object.entries(want)
-        .map(([pm, v]) => ` data-cmd-html-${pm}="${v}"`)
-        .join('');
-      head = head.slice(0, -1) + extra + '>';
-      const text = decode(inner);
-      if (text !== PM_COMMANDS.npm)
+      if (decode(inner) !== PM_COMMANDS.npm)
         throw new Error('the install command sample must read: ' + PM_COMMANDS.npm);
+      after = pmExpected();
+      end += templatesAt(html, s.end).length;
     }
     out += html.slice(last, s.start) + head + open + coloured(inner, s.lang) + close;
-    out += html.slice(s.bodyEnd, s.end);
-    last = s.end;
+    out += html.slice(s.bodyEnd, s.end) + after;
+    last = end;
   }
   return out + html.slice(last);
 }
@@ -480,7 +479,6 @@ function colourPage(html) {
 function findings(html) {
   const { samples, problems } = samplesOf(html);
   const bad = [...problems];
-  const want = pmExpected();
   for (const s of samples) {
     const { inner } = splitWrapper(s.tag, html.slice(s.bodyStart, s.bodyEnd));
     let expected;
@@ -493,10 +491,10 @@ function findings(html) {
     if (expected !== inner)
       bad.push(`line ${s.line}: a ${s.lang} sample is not coloured as the script would colour it`);
     if (isPmCommand(s)) {
-      const have = pmAttributes(html.slice(s.start, s.bodyStart));
-      for (const pm of Object.keys(want))
-        if (have[pm] !== want[pm])
-          bad.push(`line ${s.line}: data-cmd-html-${pm} is not the coloured command`);
+      if ([...s.attrs.keys()].some((name) => name.startsWith('data-cmd-html-')))
+        bad.push(`line ${s.line}: the install command carries a data-cmd-html attribute`);
+      if (templatesAt(html, s.end) !== pmExpected())
+        bad.push(`line ${s.line}: the install command is not followed by its coloured templates`);
     }
   }
   return bad;

@@ -369,10 +369,11 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       var pm = btn.getAttribute('data-pm');
       var cmd = '';
       document.querySelectorAll('[data-pm-cmd]').forEach(function (pre) {
-        // the coloured command for each manager is written into the page, so nothing is coloured here
-        var html = pre.getAttribute('data-cmd-html-' + pm);
-        if (html === null) return;
-        pre.innerHTML = html;
+        // the coloured command for each manager is written into the page as a template beside the block, so nothing
+        // is coloured here and no markup is built from a string
+        var tpl = pre.parentNode.querySelector('template[data-pm-tpl="' + pm + '"]');
+        if (!tpl) return;
+        pre.replaceChildren(tpl.content.cloneNode(true));
         cmd = pre.textContent;
       });
       document.querySelectorAll('[data-pm]').forEach(function (b) {
@@ -380,7 +381,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.classList.toggle('is-on', on);
       });
-      announce('Install command: ' + cmd);
+      if (cmd !== '') announce('Install command: ' + cmd);
     });
   });
 

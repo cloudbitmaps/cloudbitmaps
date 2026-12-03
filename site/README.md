@@ -175,8 +175,9 @@ one palette serves both, and every colour holds at least 4.5:1 on that frame (`t
 computes it; the layout check measures the rendered text as well). `code.code-line`, the one line of code on How it
 works that sits outside a card, takes the same dark frame for the same reason. The spans add no text, so the Copy
 button, which copies the block's text, still copies the plain code. The install command on the quickstart is swapped
-by the package-manager tabs, so the script writes the coloured command for each manager into the block as
-`data-cmd-html-npm`, `-pnpm` and `-yarn`, and `site.js` puts the chosen one in place.
+by the package-manager tabs, so the script writes the coloured command for each manager after the block as a
+`<template data-pm-tpl="npm">` (`pnpm`, `yarn`), and `site.js` copies the chosen one into the block. In a terminal
+sample a flag is `tok-kw`, a quoted word or a URL `tok-str`, a number `tok-num` and a package name `tok-cls`.
 
 ## Fonts
 
