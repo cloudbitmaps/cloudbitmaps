@@ -164,8 +164,8 @@ element and its ancestors, composited from white at the page down, each with its
 fades both its text and its background toward what is behind it). The ratio is WCAG 2.x's relative-luminance ratio.
 The bar is 4.5:1, or 3:1 for large text: a computed size of 24 px or more, or 18.66 px or more at weight 700 or more,
 taken before the page zoom. It runs in every context, so both themes at a mouse 1440 and a touch 390 are covered, and
-it also reads each step of the worked example on How it works (its dimmed and lit rows change with the step), not
-only the last one it rests on. The brand mark and other drawings are not text and are not measured.
+at those two widths it also reads each step of the worked example on How it works (its dimmed and lit rows change
+with the step), not only the last one it rests on. The brand mark and other drawings are not text and are not measured.
 
 Known limit: it measures one page state, except the worked example's steps. A state that appears only after a click or a scroll is not measured.
 

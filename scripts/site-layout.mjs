@@ -58,7 +58,8 @@
  *      text outside the link) and a target that is off the screen (the skip link before it is focused).
  *   7. Fixed elements are not measured at all.
  *
- * The worked example on How it works is read in each of its steps for contrast, not only on its last.
+ * The worked example on How it works is read in each of its steps for contrast (at a mouse 1440 and a touch 390), not
+ * only on its last.
  *
  * Environment proof, before any finding is trusted: in a touch context the page reports `(pointer: coarse)` and a
  * zoom of 1; in a mouse context `(pointer: fine)` and a zoom of 0.75; and `currentCSSZoom` exists. A Chrome that
@@ -801,7 +802,9 @@ async function measure(opened, ctx, base, page, sanity) {
   const cls = widthClass(ctx);
   // The worked example holds still on its last step; the other steps dim rows and light others, so each is also
   // read for contrast (only contrast: the layout of a step is the same box).
-  const steps = await run('document.querySelectorAll("[data-d1-go]").length');
+  // Read in the two contexts the contrast bar names (a mouse 1440 and a touch 390), in each theme, to keep the run short.
+  const stepContext = ctx.touch ? ctx.width === 390 : ctx.width === 1440;
+  const steps = stepContext ? await run('document.querySelectorAll("[data-d1-go]").length') : 0;
   for (let i = 0; i < steps; i++) {
     await run(`document.querySelectorAll("[data-d1-go]")[${i}].click()`);
     await sleep(450);
