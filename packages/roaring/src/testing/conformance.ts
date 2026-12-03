@@ -557,6 +557,15 @@ function storageGenerationsAndConditionalDelete(
     expect((await d.getTail(key(0), 0)).version).toBe(again.version);
     expect((await d.getTail(key(0), 1000)).version).toBe(again.version);
 
+    // The listing reports the same version, so a loop that lists and deletes later can hold each delete to the object it
+    // listed. A driver that reports `conditionalDelete` and lists without it leaves those deletes unconditional.
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of d.list(SEG)) listed.push(k);
+    expect(listed.map((k) => k.generation)).toEqual([0]);
+    expect(listed[0]!.version, 'a listing of a conditionalDelete driver reports versions').toBe(
+      again.version,
+    );
+
     // A version that names an object no longer there: refused, and the object stored since is left as it was.
     await expect(d.delete(key(0), { ifVersion: read.version })).rejects.toBeInstanceOf(
       WriteConflictError,

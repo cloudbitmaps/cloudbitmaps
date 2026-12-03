@@ -1,0 +1,217 @@
+import { collectBelowPointer, gcOrphanGenerations, nextGeneration } from '@/core/generation-gc';
+import { WriteConflictError } from '@/index';
+import type { SegmentRef } from '@/index';
+import type { GenKey, IStorageDriver, StorageDeleteOptions } from '@cloudbitmaps/core/driver-kit';
+import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
+import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
+
+/**
+ * A delete decided from a listing is conditioned on the version the listing reported.
+ *
+ * A number can be taken again once its object is deleted, so between the listing of a segment and a delete by number
+ * the name can be purged, created again and loaded, and the object under the number is then a new one. Each loop that
+ * lists and then deletes (the tombstone pass, the ordinary collection, the erasure's collection on an active row)
+ * captures every object's version with the listing, before it re-proves the row, and passes it to the delete: the
+ * backend refuses a delete whose version no longer names the object, and the new object stays.
+ *
+ * Two windows, each driven by a hook on a real memory backend: after the listing and before the re-proof of the row,
+ * and after the re-proof and before the delete. A version taken after the re-proof would name the new object in the
+ * second window and delete it, so the second hook is what holds the order.
+ */
+
+const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
+
+interface Hooks {
+  /** Runs once the listing has been read to its end, before the pass re-reads the row. */
+  afterList?: () => Promise<void>;
+  /**
+   * Runs once, right after the re-proof's read of the row (the second read after the listing) has returned, so the
+   * pass holds a row that was true a moment ago and has not yet issued its delete or anything else.
+   */
+  afterReproof?: () => Promise<void>;
+  /** Runs once, as the first delete reaches the backend. */
+  beforeDelete?: () => Promise<void>;
+  deletes: { key: GenKey; options: StorageDeleteOptions | undefined }[];
+}
+
+/** The two ports the pass runs over, with the hooks on the moments the tests need. */
+function rigged(
+  w: { storage: MemoryStorageDriver; registry: MemoryRegistryDriver },
+  hooks: Hooks,
+): { storage: IStorageDriver; registry: MemoryRegistryDriver } {
+  let listed = false;
+  let reads = 0;
+  let ranBefore = false;
+  let ranAfter = false;
+  const storage = new Proxy(w.storage, {
+    get(target, prop, rx) {
+      if (prop === 'list') {
+        return async function* (ref: SegmentRef) {
+          yield* target.list(ref);
+          listed = true;
+          if (!ranAfter && hooks.afterList !== undefined) {
+            ranAfter = true;
+            await hooks.afterList();
+          }
+        };
+      }
+      if (prop === 'delete') {
+        return async (key: GenKey, options?: StorageDeleteOptions) => {
+          hooks.deletes.push({ key, options });
+          if (!ranBefore && hooks.beforeDelete !== undefined) {
+            ranBefore = true;
+            await hooks.beforeDelete();
+          }
+          return target.delete(key, options);
+        };
+      }
+      return Reflect.get(target, prop, rx) as unknown;
+    },
+  }) as IStorageDriver;
+  const registry = new Proxy(w.registry, {
+    get(target, prop, rx) {
+      if (prop !== 'get') return Reflect.get(target, prop, rx) as unknown;
+      return async (ref: SegmentRef) => {
+        const row = await target.get(ref);
+        if (listed && ++reads === 2 && hooks.afterReproof !== undefined) {
+          await hooks.afterReproof();
+        }
+        return row;
+      };
+    },
+  }) as MemoryRegistryDriver;
+  return { storage, registry };
+}
+
+function world() {
+  const storage = new MemoryStorageDriver();
+  const registry = new MemoryRegistryDriver();
+  const load = async (ids: number[]): Promise<number> => {
+    const generation = await nextGeneration(SEG, { storage, registry });
+    await bulkLoadCrbmGeneration(storage, { ...SEG, generation }, ids, { registry });
+    return generation;
+  };
+  const present = async (): Promise<number[]> => {
+    const out: number[] = [];
+    for await (const k of storage.list(SEG)) out.push(k.generation);
+    return out.sort((a, b) => a - b);
+  };
+  /** The segment is purged, its bucket emptied, and created again with `count` new generations (0 up). */
+  const reborn = async (count: number): Promise<void> => {
+    for (const g of await present()) await storage.delete({ ...SEG, generation: g });
+    await registry.delete(SEG);
+    for (let i = 0; i < count; i++) await load([100 + i]);
+  };
+  const retire = async (): Promise<void> => {
+    const row = (await registry.get(SEG))!;
+    await registry.compareAndSwap(SEG, row.token, { status: 'destroyed' });
+  };
+  return { storage, registry, load, present, reborn, retire };
+}
+
+describe('a delete decided from a listing is conditioned on the listed version', () => {
+  it('memory lists the version its tail read reports', async () => {
+    const { storage, load } = world();
+    await load([1]);
+    await load([2]);
+    for await (const key of storage.list(SEG)) {
+      const tail = await storage.getTail({ ...SEG, generation: key.generation }, 0);
+      expect(key.version).toEqual(expect.any(String));
+      expect(key.version).toBe(tail.version);
+    }
+  });
+
+  describe('tombstone pass', () => {
+    it('after the listing, before the re-proof: the new incarnation is refused and its object stays', async () => {
+      const w = world();
+      await w.load([1]);
+      await w.load([2]);
+      await w.retire();
+      const hooks: Hooks = { deletes: [], afterList: () => w.reborn(1) };
+      await expect(gcOrphanGenerations(SEG, rigged(w, hooks))).rejects.toBeInstanceOf(
+        WriteConflictError,
+      );
+      expect(await w.present()).toEqual([0]);
+      expect(hooks.deletes).toEqual([]);
+    });
+
+    it('after the re-proof, before the delete: the delete names the listed object and the new one stays', async () => {
+      const w = world();
+      await w.load([1]);
+      await w.load([2]);
+      await w.retire();
+      const hooks: Hooks = { deletes: [], afterReproof: () => w.reborn(1) };
+      await expect(gcOrphanGenerations(SEG, rigged(w, hooks))).rejects.toBeInstanceOf(
+        WriteConflictError,
+      );
+      expect(await w.present()).toEqual([0]);
+      expect((await w.registry.get(SEG))!.status).toBe('active');
+      expect(hooks.deletes[0]!.options?.ifVersion).toEqual(expect.any(String));
+    });
+  });
+
+  describe('ordinary collection', () => {
+    it('after the listing, before the re-proof: the new incarnation keeps its objects', async () => {
+      const w = world();
+      for (let i = 0; i < 3; i++) await w.load([i]);
+      const hooks: Hooks = { deletes: [], afterList: () => w.reborn(2) };
+      await gcOrphanGenerations(SEG, rigged(w, hooks), { keep: 0 });
+      expect(await w.present()).toEqual([0, 1]);
+    });
+
+    it('after the re-proof, before the delete: the new incarnation keeps its objects', async () => {
+      const w = world();
+      for (let i = 0; i < 3; i++) await w.load([i]);
+      const hooks: Hooks = { deletes: [], afterReproof: () => w.reborn(2) };
+      await expect(gcOrphanGenerations(SEG, rigged(w, hooks), { keep: 0 })).rejects.toBeInstanceOf(
+        WriteConflictError,
+      );
+      expect(await w.present()).toEqual([0, 1]);
+      expect(hooks.deletes[0]!.options?.ifVersion).toEqual(expect.any(String));
+    });
+
+    it('a pass nothing raced deletes every listed object it chose, each by its version', async () => {
+      const w = world();
+      for (let i = 0; i < 4; i++) await w.load([i]);
+      const hooks: Hooks = { deletes: [] };
+      const deleted = await gcOrphanGenerations(SEG, rigged(w, hooks), { keep: 1 });
+      expect(deleted.sort()).toEqual([0, 1]);
+      expect(hooks.deletes.every((d) => typeof d.options?.ifVersion === 'string')).toBe(true);
+      expect(await w.present()).toEqual([2, 3]);
+    });
+  });
+
+  describe("an erasure's collection on an active row", () => {
+    it('after the re-proof, before the delete: the new incarnation keeps its objects', async () => {
+      const w = world();
+      for (let i = 0; i < 3; i++) await w.load([i]);
+      // A row that names nothing, so the pass has nothing to spare and goes on to delete.
+      const row = (await w.registry.get(SEG))!;
+      await w.registry.compareAndSwap(SEG, row.token, { knownGens: undefined });
+      const hooks: Hooks = { deletes: [], afterReproof: () => w.reborn(2) };
+      await expect(
+        collectBelowPointer(SEG, rigged(w, hooks), { keep: 0, skipKnown: true }),
+      ).rejects.toBeInstanceOf(WriteConflictError);
+      expect(await w.present()).toEqual([0, 1]);
+      expect(hooks.deletes[0]!.options?.ifVersion).toEqual(expect.any(String));
+    });
+  });
+
+  it('a delete that meets another object under its number leaves it and the pass goes on', async () => {
+    // Only the object under the number changed; the row is the one the pass read. The conflict is a lost race, not
+    // an error: the new object is not the pass's to delete, and the pass collects the rest.
+    const w = world();
+    for (let i = 0; i < 4; i++) await w.load([i]);
+    const hooks: Hooks = {
+      deletes: [],
+      beforeDelete: async () => {
+        // Number 2's object is replaced by another, as a delete and a write-once put under the same key would.
+        await w.storage.delete({ ...SEG, generation: 2 });
+        await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 2 }, [77]);
+      },
+    };
+    const deleted = await gcOrphanGenerations(SEG, rigged(w, hooks), { keep: 0 });
+    expect(deleted).not.toContain(2);
+    expect(await w.present()).toEqual([2, 3]);
+  });
+});

@@ -345,14 +345,22 @@ export class AzureBlobStorageDriver implements IStorageDriver {
     }
   }
 
-  async *list(ref: SegmentRef): AsyncIterable<GenKey> {
+  async *list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string }> {
     const prefix = segmentObjectPrefix(this.prefix, ref); // validates ref
     try {
       // The async paging iterator drains every page; a segment has few generations, so the set is small.
       for await (const item of this.container.listBlobsFlat({ prefix })) {
         const generation = parseGenerationFromKey(prefix, item.name);
         if (generation !== null) {
-          yield { namespace: ref.namespace, segment: ref.segment, generation };
+          // The listing's ETag, spelled as a read of the blob reports it (in quotes), so a delete by number can be
+          // held to it.
+          const etag = item.properties.etag;
+          yield {
+            namespace: ref.namespace,
+            segment: ref.segment,
+            generation,
+            ...(etag === undefined ? {} : { version: quotedEtag(etag) }),
+          };
         }
       }
     } catch (err) {
@@ -395,6 +403,14 @@ export class AzureBlobStorageDriver implements IStorageDriver {
 }
 
 type BlockBlob = ReturnType<ContainerClient['getBlockBlobClient']>;
+
+/**
+ * An ETag as a read of the blob spells it, in quotes. The Blob service lists an ETag bare in the XML of a listing and
+ * answers a read with it quoted in the header, so the listed one is quoted when it is not already.
+ */
+function quotedEtag(etag: string): string {
+  return etag.startsWith('"') || etag.startsWith('W/') ? etag : `"${etag}"`;
+}
 
 /** A tail read, with the version it was read at when the response carried one. */
 function withVersion(
