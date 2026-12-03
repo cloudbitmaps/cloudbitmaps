@@ -90,8 +90,7 @@ Cloud Storage and Azure Blob Storage.
 | `site-links.py` | Every cross-link points at a page that exists; `robots.txt`, `sitemap.xml` and `llms.txt` are all present; every page declares a canonical URL, and the sitemap and those URLs match **in both directions**; every sitemap URL resolves to the page that claims it; every external link opens in a new tab, with `rel="noopener"` and an `aria-label`; every page carries its link-preview tags exactly once (`og:image` with its width, height and alt, `twitter:card`, `twitter:image`, `twitter:image:alt`), the two images equal and on the page's own origin (from its `og:url`, else its canonical), `twitter:card` equal to `summary_large_image`, and the image is a PNG under `site/` whose real size is the declared one; and nothing a page loads comes from another origin — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` — and no script, the pages' inline ones included, holds an absolute URL. | CI |
 | `site-classes.py` | Every class in a page's markup — nested pages included — and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. A class the sheet never defines renders as unstyled, and nothing else notices. | CI |
 | `site-replay.cjs` | Holds the worked example on `/architecture` (the `#hw-example` stepper, whose geometry is in data attributes on its root), whose figures live in its markup, to `bench/scale-results.json`, the benchmark it replays: each one is read from that file or derived from how `bench/scale.cjs` builds its segments, the two are cross-checked first, and a figure the benchmark cannot account for fails. It writes nothing. | CI — `pnpm site:replay:check` |
-| `site-layout.mjs` | Opens every page of the site in a real Chrome, over the DevTools Protocol with no browser-automation dependency, at 14 touch widths and 6 mouse windows, and fails on a box that leaves the box that draws it, text that is cut off or rendered under 9.5 px, a table or strip that scrolls sideways with no cue, and a touch target under 24 px, unless the finding is in `site-layout/baseline.json`; a baseline entry that no longer occurs fails too. It first proves the browser reports the pointer and page zoom it was asked for. Detail: [The layout check](#the-layout-check). | CI — `pnpm site:layout`, `pnpm site:layout:selftest` |
-| `site-layout/baseline.json` | The layout findings that exist today, each with the largest size seen: the ratchet `site-layout.mjs` compares a run against. A change that fixes a finding deletes its entry; it is never edited to admit a new one. | by `site-layout.mjs` |
+| `site-layout.mjs` | Opens every page of the site in a real Chrome, over the DevTools Protocol with no browser-automation dependency, at 14 touch widths and 6 mouse windows, and fails on a box that leaves the box that draws it, text that is cut off or rendered under 9.5 px, a table or strip that scrolls sideways with no cue, and a touch target under 24 px; any finding fails the run, and nothing is excused by a list. It first proves the browser reports the pointer and page zoom it was asked for. Detail: [The layout check](#the-layout-check). | CI — `pnpm site:layout`, `pnpm site:layout:selftest` |
 | `site-layout/control/clean.html` | The self-test's clean page: layouts that look like defects and are not (a one-glyph label inside a scaled box, a link inside a sentence, a `pre` that scrolls). It must report nothing. | by `site-layout.mjs --selftest` |
 | `site-layout/control/planted.html` | The self-test's planted page: one of each defect, among them a scrolling table, a 20 px standalone link and a one-glyph label at 9.4 px. It must report every kind. | by `site-layout.mjs --selftest` |
 | `site-layout/control/version6.html` | The self-test's frozen case: a copy of a drawing on How it works in which a card grows past the bottom of its fixed-height box. It must be reported. | by `site-layout.mjs --selftest` |
@@ -118,8 +117,8 @@ DevTools Protocol like `site-screenshots.mjs`. In CI it runs on one Node leg, af
    v
  group by page + kind + width class + element + box   (one finding across widths and themes)
    |
-   v   compare with site-layout/baseline.json
- NEW / WORSE / STALE lines, exit 0 (equal) or 1
+   v   one FOUND line per finding
+ exit 0 (none) or 1
 ```
 
 **Contexts.** Touch has page zoom 1 and a coarse pointer (a phone or tablet, landscape included): widths 320, 360, 375,
@@ -158,25 +157,16 @@ layout width: under 600 `phone`, 600 to 1099 `tablet`, 1100 and up `wide`.
 
 Known limit: it measures one page state. A state that appears only after a click or a scroll is not measured.
 
-**The baseline.** `site-layout/baseline.json` lists the findings that exist today. Each entry has a `key` (page, kind,
-width class, and the element's selector and first words of text, with its box's when it has one) and `px`, the largest
-measure seen (the smallest size, for tiny text). A run fails on:
-
-- `NEW`: a finding with no entry;
-- `WORSE`: a finding whose size is more than 1 px past its entry's `px` (text smaller than it, a box or scroll overhang larger than it, a touch target smaller than it);
-- `STALE`: an entry no finding matches any more.
-
-A change that fixes a finding deletes its entry (the run prints it as `STALE` until it does), so the baseline only shrinks;
-an entry is never added by hand. When a change moves markup so that an unrelated key changes, regenerate with
-`node scripts/site-layout.mjs --write-baseline`, then read the diff: it must only rename keys, never add a finding. The
-goal is an empty baseline.
+**No baseline.** Every finding fails the run: there is no list of known findings to add one to and no entry to delete.
+A change that makes a page fail is fixed in the page (or, for a real false positive, in the check's own skips above,
+each written down with its reason).
 
 **Exit codes, and what a user sees.**
 
 | code | meaning | what is printed |
 |---|---|---|
-| 0 | the findings are exactly the baseline | `ok: the N findings are exactly the baseline` |
-| 1 | a `NEW`, `WORSE` or `STALE` line exists | one line each (page, kind, width class, element, box, size, and the widths and themes that show it), then a `FAILED:` count |
+| 0 | no finding | `ok: no findings` |
+| 1 | at least one finding | a `FOUND` line each (page, kind, width class, element, box, size, and the widths and themes that show it), then a `FAILED:` count |
 | 2 | the check could not run or could not trust its environment, or the self-test failed | `site-layout: <reason>` on stderr: no Chrome found, the DevTools endpoint never came up, a page script or a protocol call failed or timed out, or `environment proof failed in touch 390 dark on <page>: (pointer: coarse) is false, wanted true` (or the page zoom, or a missing `currentCSSZoom`) |
 
 Never read a 2 as a pass: a Chrome that cannot report a coarse pointer would otherwise check the desktop layout for a phone.

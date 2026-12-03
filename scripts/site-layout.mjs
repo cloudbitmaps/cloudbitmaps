@@ -12,15 +12,12 @@
  * port. Chrome is found by `CHROME_PATH` or at its usual paths.
  *
  * Usage:
- *   node scripts/site-layout.mjs                  check every page in every context against the baseline
+ *   node scripts/site-layout.mjs                  check every page in every context
  *   node scripts/site-layout.mjs --selftest       prove the check on its controls (clean, planted, frozen case)
- *   node scripts/site-layout.mjs --pages a.html   only these pages (paths under site/; stale entries only for them)
+ *   node scripts/site-layout.mjs --pages a.html   only these pages (paths under site/)
  *   node scripts/site-layout.mjs --info           also list touch targets of 24 to 43 px (never a failure)
- *   node scripts/site-layout.mjs --write-baseline rewrite scripts/site-layout/baseline.json from this run
- *
- * Exit codes: 0 the findings are exactly the baseline; 1 a finding is not in the baseline or is worse than it, or a
- * baseline entry no longer occurs (the run says which); 2 the check could not run or could not prove its environment, or the
- * self-test failed. Never read a 2 as a pass.
+ * Exit codes: 0 no findings; 1 at least one finding (each is printed with its page, element and size); 2 the check could
+ * not run or could not prove its environment, or the self-test failed. Never read a 2 as a pass.
  *
  * Contexts. Touch (a phone or tablet, page zoom 1): widths 320 360 375 390 393 414 430 480 600 768 834 1024 1180
  * 1366, dark; light at 390, 768 and 1180. Mouse (page zoom 0.75): windows 390 700 1024 1280 1440 1920, dark; light at
@@ -59,14 +56,9 @@
  * Environment proof, before any finding is trusted: in a touch context the page reports `(pointer: coarse)` and a
  * zoom of 1; in a mouse context `(pointer: fine)` and a zoom of 0.75; and `currentCSSZoom` exists. A Chrome that
  * cannot emulate the pointer would otherwise check the wrong layout and pass, so any mismatch exits 2.
- *
- * The ratchet. `scripts/site-layout/baseline.json` lists the findings that exist today, each by page, kind, the
- * element's selector and text, and a context class (phone under 600 layout px, tablet 600 to 1099, wide). A run
- * fails on a finding not in the baseline, on one that is more than 1 px worse than its entry's recorded size, and on
- * a baseline entry that no longer occurs, so a change deletes the entries it fixes and cannot leave one behind. See `scripts/README.md`.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, relative, resolve, sep } from 'node:path';
@@ -76,7 +68,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const SITE = join(ROOT, 'site');
 const CONTROL = join(HERE, 'site-layout', 'control');
-const BASELINE = join(HERE, 'site-layout', 'baseline.json');
 const MIN_FONT = 9.5;
 const MOUSE_ZOOM = 0.75;
 
@@ -755,7 +746,7 @@ async function measure(opened, ctx, base, page, sanity) {
   return { seen, info, extra };
 }
 
-// ------------------------------------------------------------------------------------------ grouping and the ratchet
+// ------------------------------------------------------------------------------------------ grouping
 const ident = (x) => (x ? `${x.sel} "${x.text.slice(0, 40)}"${x.text ? '' : ` @${x.ip}`}` : '');
 
 /** One finding = same page, kind, context class, element and box, across every width and theme that shows it. */
@@ -792,37 +783,6 @@ const range = (g) =>
   `${[...g.touch].join('+')} ${[...g.widths].sort((a, b) => a - b).join(',')} ${[...g.themes].join('+')}`;
 const describe = (g) =>
   `${g.page}  ${g.kind}  ${g.class}  ${g.el}${g.box ? `  in  ${g.box}` : ''}  (${g.kind === 'tiny-text' ? g.min : g.max} px; ${range(g)})`;
-
-/** How bad a finding is: its largest measure, or for tiny text its smallest size. A target is worse when it is smaller. */
-const worst = (g) => (g.kind === 'tiny-text' ? g.min : g.max);
-/** A finding may differ from its baseline by this much (the check's own threshold) before it counts as worse. */
-const SLACK = 1;
-const isWorse = (g, e) =>
-  g.kind === 'tiny-text'
-    ? worst(g) < e.px - SLACK
-    : g.kind === 'tap-target'
-      ? worst(g) < e.px - SLACK
-      : worst(g) > e.px + SLACK;
-
-const entryOf = (g) => ({
-  key: g.key,
-  page: g.page,
-  kind: g.kind,
-  class: g.class,
-  el: g.el,
-  ...(g.box ? { box: g.box } : {}),
-  px: worst(g),
-});
-
-function loadBaseline() {
-  try {
-    const j = JSON.parse(readFileSync(BASELINE, 'utf8'));
-    if (!Array.isArray(j.entries)) throw new Error('no entries array');
-    return j.entries;
-  } catch (e) {
-    throw new CheckError(`cannot read ${relative(ROOT, BASELINE)}: ${e.message}`);
-  }
-}
 
 // ------------------------------------------------------------------------------------------ the full run
 async function sweep(chrome, base, pages, contexts, sanity) {
@@ -877,30 +837,12 @@ async function check() {
     console.log(`touch targets of 24 to 43 px (information): ${small.length}`);
     for (const g of small) console.log(`  ${describe(g)}`);
   }
-  if (flag('write-baseline')) {
-    if (only) throw new CheckError('--write-baseline needs a run of every page');
-    writeFileSync(BASELINE, `${JSON.stringify({ entries: groups.map(entryOf) }, null, 2)}\n`);
-    console.log(`wrote ${relative(ROOT, BASELINE)}: ${groups.length} entries`);
-    return 0;
-  }
-  const baseline = loadBaseline().filter((e) => pages.includes(e.page));
-  const have = new Set(baseline.map((e) => e.key));
-  const found = new Set(groups.map((g) => g.key));
-  const fresh = groups.filter((g) => !have.has(g.key));
-  const stale = baseline.filter((e) => !found.has(e.key));
-  const byKey = new Map(baseline.map((e) => [e.key, e]));
-  const worse = groups.filter((g) => byKey.has(g.key) && isWorse(g, byKey.get(g.key)));
-  for (const g of worse) console.log(`WORSE  ${describe(g)}  was ${byKey.get(g.key).px} px`);
-  for (const g of fresh) console.log(`NEW    ${describe(g)}`);
-  for (const e of stale)
-    console.log(`STALE  ${e.page}  ${e.kind}  ${e.class}  ${e.el}${e.box ? `  in  ${e.box}` : ''}`);
-  if (fresh.length || stale.length || worse.length) {
-    console.log(
-      `FAILED: ${fresh.length} finding(s) not in the baseline, ${worse.length} worse than the baseline, ${stale.length} baseline entr${stale.length === 1 ? 'y' : 'ies'} no longer occurring (delete them).`,
-    );
+  for (const g of groups) console.log(`FOUND  ${describe(g)}`);
+  if (groups.length) {
+    console.log(`FAILED: ${groups.length} finding(s).`);
     return 1;
   }
-  console.log(`ok: the ${groups.length} findings are exactly the baseline`);
+  console.log('ok: no findings');
   return 0;
 }
 

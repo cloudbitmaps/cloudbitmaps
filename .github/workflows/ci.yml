@@ -69,8 +69,7 @@ jobs:
       - run: python3 scripts/site-links.py
       # The pages are laid out in a real Chrome at phone, tablet and desktop widths, with touch and with a mouse: a
       # box outside its frame, cut or tiny text, a table that scrolls with nothing to say so and a touch target
-      # under 24 px each fail, unless they are in the baseline of known findings (and a baseline entry that no
-      # longer occurs fails too). The run first proves the browser reports the pointer and page zoom it was asked
+      # under 24 px each fail, with no list of known findings to excuse one. The run first proves the browser reports the pointer and page zoom it was asked
       # for, and exits 2 rather than check the wrong layout. One Node leg is enough: the pages do not depend on it.
       - name: site layout check
         if: matrix.node == 24
