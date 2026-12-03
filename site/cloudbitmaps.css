@@ -97,28 +97,28 @@
   color-scheme: dark;
 }
 [data-theme='light'] {
-  --band: #f5f7fa;
+  --band: #f3f5f8;
   --card: #ffffff;
-  --cardBorder: #d5dbe3;
-  --bucket: #eaf1ff;
-  --bucketBorder: #0f62e8;
-  --arrow: #5b6472;
+  --cardBorder: #757b85;
+  --bucket: #e4edff;
+  --bucketBorder: #0a47b8;
+  --arrow: #454f5d;
   --bg: #ffffff;
-  --panel: #f5f7fa;
-  --rule: #e3e7ec;
-  --rule2: #d5dbe3;
-  --ink: #0b0e13;
-  --text: #333b47;
-  --muted: #5b6472;
-  --accent: #0f62e8;
-  --link: #0f62e8;
+  --panel: #f3f5f8;
+  --rule: #7b828b;
+  --rule2: #757b85;
+  --ink: #05070a;
+  --text: #161c25;
+  --muted: #3a434e;
+  --accent: #0a47b8;
+  --link: #0a47b8;
   --chunk: #176fff;
-  --cell: #c3cbd6;
-  --scan: #8d98a8;
-  --btn: #0f62e8;
+  --cell: #787f89;
+  --scan: #5c6573;
+  --btn: #0b4fd0;
   --btnInk: #ffffff;
-  --chip: #eaf1ff;
-  --chipInk: #0b4fcc;
+  --chip: #e4edff;
+  --chipInk: #083a96;
   --hi: #0b0e13;
   --hiBorder: #0b0e13;
   --hiInk: #f2f4f7;
@@ -127,9 +127,12 @@
   --ctaText: #c3cad5;
   --ctaBtn: #ffffff;
   --ctaBtnInk: #0b0e13;
-  --focus: #0a6c90;
-  --chunkText: #0f62e8;
+  --focus: #0a5f82;
+  --chunkText: #0a47b8;
   color-scheme: light;
+}
+[data-theme='light'] body {
+  font-weight: 500;
 }
 :root {
   --site-zoom: 0.75; /* desktop scale: one knob */
