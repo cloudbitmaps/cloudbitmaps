@@ -37,6 +37,8 @@ import {
 } from '@aws-sdk/client-s3';
 import { Storage } from '@google-cloud/storage';
 import { S3RegistryDriver, S3RegistryStore } from '@/s3/registry';
+import { S3StorageDriver } from '@/s3/storage';
+import { GcsStorageDriver } from '@/gcs/storage';
 import { GcsRegistryDriver, GcsRegistryStore } from '@/gcs/registry';
 import { ObjectStoreRegistry, type ObjectRegistryStore } from '@/drivers/_shared/object-registry';
 import { registryObjectKey } from '@/drivers/_shared/object-registry-keys';
@@ -170,6 +172,22 @@ describe.skipIf(S3_BUCKET === undefined)('REAL S3: DeleteObject with If-Match', 
     expect(['refused', 'deleted']).toContain(seen);
   });
 
+  it('GATE: the ETag a listing reports for an object is the one a read of it reports', async () => {
+    const prefix = `${PREFIX}/s3-listed`;
+    const driver = new S3StorageDriver({ client, bucket, prefix });
+    const key = { segment: 'listed', generation: 0 };
+    await driver.putImmutable(key, async (sink) => sink.write(new TextEncoder().encode('one')));
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of driver.list({ segment: 'listed' })) listed.push(k);
+    expect(listed.map((k) => k.generation)).toEqual([0]);
+    const objects = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }));
+    expect(objects.Contents).toHaveLength(1);
+    const head = await client.send(
+      new HeadObjectCommand({ Bucket: bucket, Key: objects.Contents![0]!.Key }),
+    );
+    expect(listed[0]!.version).toBe(head.ETag);
+  });
+
   it('GATE: a write between the registry’s read and its delete fails the delete', async () => {
     const prefix = `${PREFIX}/s3-race`;
     await raceThroughTheRegistry(
@@ -215,6 +233,19 @@ describe.skipIf(GCS_BUCKET === undefined)('REAL GCS: delete with ifGenerationMat
     const generation = await put(name, 'one');
     expect(await outcome(() => store.delete(name, { version: generation }))).toBe('deleted');
     expect(await exists(name)).toBe(false);
+  });
+
+  it('GATE: the generation a listing reports for an object is the one a read of it reports', async () => {
+    const prefix = `${PREFIX}/gcs-listed`;
+    const driver = new GcsStorageDriver({ storage, bucket, prefix, conditionalDelete: true });
+    const key = { segment: 'listed', generation: 0 };
+    await driver.putImmutable(key, async (sink) => sink.write(new TextEncoder().encode('one')));
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of driver.list({ segment: 'listed' })) listed.push(k);
+    expect(listed.map((k) => k.generation)).toEqual([0]);
+    const [files] = await storage.bucket(bucket).getFiles({ prefix });
+    expect(files).toHaveLength(1);
+    expect(listed[0]!.version).toBe(String((await files[0]!.getMetadata())[0].generation));
   });
 
   it('GATE (the versioned run is the one that matters): a create over a removed object succeeds, and a read answers absent', async () => {

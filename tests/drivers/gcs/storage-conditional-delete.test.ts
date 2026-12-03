@@ -102,7 +102,13 @@ class FakeBucket {
       file,
       getFiles: async () => {
         if (this.bucketMissing) throw httpError(404, 'notFound');
-        return [[]];
+        // The listing's files carry the object generation in their metadata, as a listing response does.
+        return [
+          [...this.objects.entries()].map(([name, o]) => ({
+            name,
+            metadata: { generation: String(o.generation) },
+          })),
+        ];
       },
     };
     return { bucket: () => bucket } as unknown as Storage;
@@ -134,6 +140,19 @@ describe('GcsStorageDriver: a tail read reports the object generation', () => {
       fake.generationHeader = () => header;
       expect((await driver.getTail(KEY, 3)).version, header).toBeUndefined();
     }
+  });
+});
+
+describe('GcsStorageDriver: a listing reports the version a tail read reports', () => {
+  it('the object generation its metadata carries', async () => {
+    const fake = new FakeBucket();
+    fake.put('hello');
+    const driver = over(fake, true);
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of driver.list({ segment: 's' })) listed.push(k);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.generation).toBe(KEY.generation);
+    expect(listed[0]!.version).toBe((await driver.getTail(KEY, 3)).version);
   });
 });
 

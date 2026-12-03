@@ -469,6 +469,15 @@ function storageListingConformance(
         const listed = await generationsOf(d, SEG);
         expect(listed.length).toBe(pagedListSize);
         expect(listed).toEqual(Array.from({ length: pagedListSize }, (_v, g) => g));
+        // A driver that applies a delete's condition lists a version on every entry, on every page.
+        const applies = options.conditionalDelete ?? d.capabilities().conditionalDelete === true;
+        if (applies) {
+          for await (const k of d.list(SEG)) {
+            expect(k.version, `the listed version of generation ${k.generation}`).toEqual(
+              expect.any(String),
+            );
+          }
+        }
       },
       Math.max(30_000, pagedListSize * 60),
     );
@@ -557,6 +566,15 @@ function storageGenerationsAndConditionalDelete(
     expect((await d.getTail(key(0), 0)).version).toBe(again.version);
     expect((await d.getTail(key(0), 1000)).version).toBe(again.version);
 
+    // The listing reports the same version, so a loop that lists and deletes later can hold each delete to the object it
+    // listed. A driver that reports `conditionalDelete` and lists without it leaves those deletes unconditional.
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of d.list(SEG)) listed.push(k);
+    expect(listed.map((k) => k.generation)).toEqual([0]);
+    expect(listed[0]!.version, 'a listing of a conditionalDelete driver reports versions').toBe(
+      again.version,
+    );
+
     // A version that names an object no longer there: refused, and the object stored since is left as it was.
     await expect(d.delete(key(0), { ifVersion: read.version })).rejects.toBeInstanceOf(
       WriteConflictError,
@@ -570,6 +588,19 @@ function storageGenerationsAndConditionalDelete(
     await d.delete(key(0), { ifVersion: again.version });
     await d.delete(key(0), { ifVersion: read.version });
     await d.delete(key(1), { ifVersion: read.version }); // never written
+    expect(await generationsOf(d, SEG)).toEqual([]);
+
+    // Every listed entry carries its own object's version, not the first one's or a shared one.
+    for (const g of [0, 1, 2]) await putBytes(d, key(g), patterned(30 + g));
+    const many: Array<{ generation: number; version?: string }> = [];
+    for await (const k of d.list(SEG)) many.push(k);
+    expect(many.map((k) => k.generation).sort((a, b) => a - b)).toEqual([0, 1, 2]);
+    for (const k of many) {
+      expect(k.version, `the listed version of generation ${k.generation}`).toBe(
+        (await d.getTail(key(k.generation), 10)).version,
+      );
+    }
+    for (const g of [0, 1, 2]) await d.delete(key(g));
     expect(await generationsOf(d, SEG)).toEqual([]);
   });
 

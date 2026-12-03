@@ -309,7 +309,7 @@ describe('a registry row is taken at the ports, and the list of its fields follo
     expect(await registry.get({ segment: 'a' })).toBeNull();
   });
 
-  it('PORT_KEYS and REF_KEYS cover exactly the fields of RegistryRecord, a generation key and a chunk ref', () => {
+  it('PORT_KEYS and REF_KEYS cover exactly the fields of RegistryRecord, a generation key, a chunk ref and a listed key', () => {
     const fields: Record<keyof RegistryRecord, true> = {
       segment: true,
       namespace: true,
@@ -330,6 +330,10 @@ describe('a registry row is taken at the ports, and the list of its fields follo
     };
     const taken = new Set<string>([...REF_KEYS, ...PORT_KEYS]);
     for (const k of Object.keys(fields)) expect(taken.has(k)).toBe(true);
-    expect([...taken].filter((k) => !(k in fields)).sort()).toEqual(['chunkKey', 'generation']);
+    expect([...taken].filter((k) => !(k in fields)).sort()).toEqual([
+      'chunkKey',
+      'generation',
+      'version',
+    ]);
   });
 });

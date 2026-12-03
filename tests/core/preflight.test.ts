@@ -464,6 +464,84 @@ describe('runPreflight: a fault at each step is a finding, never a throw', () =>
     );
   });
 
+  describe('list: the version a listing reports for the probe', () => {
+    /** A storage whose listing spells every version `alter` makes of it, over the real memory storage. */
+    function listingVersions(
+      r: ReturnType<typeof rig>,
+      alter: (version: string | undefined) => string | undefined,
+      capabilities?: () => ReturnType<IStorageDriver['capabilities']>,
+    ): IStorageDriver {
+      const real = r.memory.storage;
+      return over(real, {
+        list: async function* (ref) {
+          for await (const k of real.list(ref)) {
+            const version = alter(k.version);
+            yield {
+              namespace: k.namespace,
+              segment: k.segment,
+              generation: k.generation,
+              ...(version === undefined ? {} : { version }),
+            };
+          }
+        },
+        ...(capabilities === undefined ? {} : { capabilities }),
+      });
+    }
+
+    const PROBLEM =
+      'The listing reported another version for the object just written than a read did, so a collection' +
+      "'s delete held to the listed version would be refused every time and nothing would be collected.";
+
+    it('a listing that spells the version another way is a problem on a driver that applies the condition', async () => {
+      const r = rig();
+      const out = await runPreflight({
+        ...r.deps,
+        storage: listingVersions(r, (v) => `${v ?? ''}-listed`),
+      });
+      expect(statuses(out).list).toBe('problem');
+      expect(detail(out, 'list')).toContain(PROBLEM);
+      expect(statuses(out).delete).toBe('ok');
+      expect(await r.present()).toEqual([]);
+    });
+
+    it('a listing that reports no version is the same problem', async () => {
+      const r = rig();
+      const out = await runPreflight({ ...r.deps, storage: listingVersions(r, () => undefined) });
+      expect(statuses(out).list).toBe('problem');
+      expect(detail(out, 'list')).toContain(PROBLEM);
+    });
+
+    it('a listing that spells it as a read does is ok, and echoes no value', async () => {
+      const r = rig();
+      const out = await runPreflight({ ...r.deps, storage: listingVersions(r, (v) => v) });
+      expect(statuses(out).list).toBe('ok');
+      expect(detail(out, 'list')).not.toContain('listed version');
+    });
+
+    it('a driver that does not apply the condition gets no problem from another spelling', async () => {
+      const r = rig();
+      const real = r.memory.storage;
+      const out = await runPreflight({
+        ...r.deps,
+        storage: listingVersions(
+          r,
+          () => undefined,
+          () => ({ ...real.capabilities(), conditionalDelete: false }),
+        ),
+      });
+      expect(statuses(out).list).toBe('ok');
+    });
+
+    it('the problem does not echo either version', async () => {
+      const r = rig();
+      const out = await runPreflight({
+        ...r.deps,
+        storage: listingVersions(r, () => 'SECRET-LISTED'),
+      });
+      expect(detail(out, 'list')).not.toContain('SECRET-LISTED');
+    });
+  });
+
   it('delete: passes the version the tail read gave, and deletes only its own key', async () => {
     const r = rig();
     const real = r.memory.storage;

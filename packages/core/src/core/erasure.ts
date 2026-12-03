@@ -19,7 +19,7 @@
 import { type AuditEvent, type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField } from './token';
 import { mapWithConcurrency } from './concurrency';
-import { generationsOf } from './generation-list';
+import { generationsOf, listWithVersions } from './generation-list';
 import { refuseUnknownOptions, requireBool } from './check';
 import {
   ValidationError,
@@ -455,6 +455,57 @@ interface SweepDrop {
 }
 
 /**
+ * Step 2 of a drop: delete what Storage lists under the name, listing again after a pass that deleted something, up
+ * to {@link MAX_STORAGE_SWEEPS} passes. Returns the generations it deleted. A failed delete leaves its object.
+ *
+ * Before every pass after the first it reads the row again and stops when the row's token is no longer the tombstone's
+ * (the row purged, created again or otherwise changed): what a later listing names may then belong to another
+ * incarnation. What is left is reported as remaining. A registry that reports no token cannot be compared and the
+ * sweep goes on.
+ */
+async function sweepStorage(
+  deps: DropDeps,
+  ref: SegmentRef,
+  token: Token | undefined,
+): Promise<number[]> {
+  const generationsDeleted: number[] = [];
+  for (let pass = 0; pass < MAX_STORAGE_SWEEPS; pass++) {
+    if (pass > 0 && token !== undefined && (await deps.registry.get(ref))?.token !== token) break;
+    // Each delete is held to the version this pass's listing reported for the object, so on a storage driver that
+    // applies the condition an object stored under a number since the listing (the name purged and created again) is
+    // refused and left, like any other failed delete.
+    const { generations: present, versions } = await listWithVersions(deps.storage, ref);
+    if (present.length === 0) break;
+    const outcomes = await mapWithConcurrency(present, ERASE_CONCURRENCY, async (generation) => {
+      try {
+        const version = versions.get(generation);
+        await deleteSettled(
+          deps.storage,
+          { ...ref, generation },
+          version === undefined ? undefined : { ifVersion: version },
+          undefined,
+          deps,
+        );
+        return generation;
+      } catch {
+        // Leave it orphaned. The segment already reads as empty, so this is a billing problem, not a
+        // correctness one, and re-running the drop collects whatever was missed.
+        return null;
+      }
+    });
+    let deletedThisPass = 0;
+    for (const g of outcomes) {
+      if (g !== null) {
+        generationsDeleted.push(g);
+        deletedThisPass += 1;
+      }
+    }
+    if (deletedThisPass === 0) break; // nothing went — another pass will not help
+  }
+  return generationsDeleted;
+}
+
+/**
  * {@link dropSegment}, with what a retention sweep adds: `null` when `sweep.wanted` refused the row, with nothing
  * written or deleted.
  */
@@ -567,29 +618,7 @@ export async function dropSegmentFor(
   // A throw from a listing propagates, and from the real run it does not mean the drop failed: the tombstone is written,
   // so the segment is dropped and only bytes leaked. It is the signal to re-run, which takes the `'already'` path and
   // sweeps again. The audit event for the shred is emitted before the sweep for the same reason.
-  const generationsDeleted: number[] = [];
-  for (let pass = 0; pass < MAX_STORAGE_SWEEPS; pass++) {
-    const present = await generationsOf(deps.storage, ref);
-    if (present.length === 0) break;
-    const outcomes = await mapWithConcurrency(present, ERASE_CONCURRENCY, async (generation) => {
-      try {
-        await deleteSettled(deps.storage, { ...ref, generation }, undefined, undefined, deps);
-        return generation;
-      } catch {
-        // Leave it orphaned. The segment already reads as empty, so this is a billing problem, not a
-        // correctness one, and re-running the drop collects whatever was missed.
-        return null;
-      }
-    });
-    let deletedThisPass = 0;
-    for (const g of outcomes) {
-      if (g !== null) {
-        generationsDeleted.push(g);
-        deletedThisPass += 1;
-      }
-    }
-    if (deletedThisPass === 0) break; // nothing went — another pass will not help
-  }
+  const generationsDeleted = await sweepStorage(deps, ref, shred.token);
   // Enumerate once more rather than inferring the residual from the last pass, so the reported value is exactly
   // what is still in Storage whichever way the loop ended: empty, a delete that kept failing, or the pass budget
   // exhausted while a writer kept finishing. Inferring it would report `[]` in precisely the case that matters

@@ -324,6 +324,10 @@ interface Probe {
   accepted: Uint8Array;
   /** The version the tail read gave. */
   version?: string;
+  /** The version the listing reported for the probe's key, when it named it and gave one. */
+  listedVersion?: string;
+  /** The sentence about other probes the listing showed, kept to close a later finding on the listing with it. */
+  leftovers: string;
   /** Whether the first write's error proved the store refused it, so nothing was stored. */
   refused: boolean;
 }
@@ -422,6 +426,7 @@ async function listStep(probe: Probe): Promise<void> {
       segment: PREFLIGHT_SEGMENT,
     })) {
       if (listed.generation === probe.key.generation) {
+        if (!seen) probe.listedVersion = listed.version;
         seen = true;
       } else {
         others += 1;
@@ -429,6 +434,7 @@ async function listStep(probe: Probe): Promise<void> {
       }
     }
     const leftovers = leftoversSentence(others, named);
+    probe.leftovers = leftovers;
     probe.found.set(
       'list',
       seen
@@ -495,6 +501,30 @@ async function deleteStep(probe: Probe, wrote: boolean): Promise<void> {
   }
 }
 
+const LISTED_VERSION_PROBLEM =
+  "The listing reported another version for the object just written than a read did, so a collection's delete held to the listed version would be refused every time and nothing would be collected.";
+
+/**
+ * Step 6b: on a driver that applies a delete's condition, the version its listing reported for the probe must be the
+ * one a read reported, because a collection holds each delete to the listed version. The capability is read after the
+ * delete, once a driver that works it out on first use has done so. The values are never put in the finding.
+ */
+function checkListedVersion(probe: Probe): void {
+  const list = probe.found.get('list');
+  if (list?.status !== 'ok' || probe.version === undefined) return;
+  let conditional: boolean;
+  try {
+    conditional = probe.storage.capabilities().conditionalDelete === true;
+  } catch {
+    return;
+  }
+  if (!conditional || probe.listedVersion === probe.version) return;
+  probe.found.set('list', {
+    status: 'problem',
+    detail: `${LISTED_VERSION_PROBLEM}${probe.leftovers}`,
+  });
+}
+
 /** Steps 2 to 6 on the probe object. The delete runs whatever the steps before it found. */
 async function objectSteps(probe: Probe): Promise<void> {
   const { wrote, notOurs } = await writeStep(probe);
@@ -515,6 +545,7 @@ async function objectSteps(probe: Probe): Promise<void> {
       );
     } else {
       await deleteStep(probe, wrote);
+      if (wrote) checkListedVersion(probe);
     }
   }
 }
@@ -556,6 +587,7 @@ async function objectFindings(
     found: new Map(),
     accepted: MARKER_A,
     refused: false,
+    leftovers: '',
   };
   try {
     await objectSteps(probe);
