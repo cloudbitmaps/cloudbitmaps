@@ -513,9 +513,10 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
           return {
             t: r.t,
             n: r.n,
+            cls: s < r.step ? 'req-later' : '',
             style:
               s < r.step
-                ? 'opacity: 0.25; background: transparent; border: 1px dashed var(--rule2)'
+                ? 'background: transparent; border: 1px dashed var(--rule2)'
                 : s === r.step
                   ? 'opacity: 1; background: var(--chip); color: var(--ink); border: 1px solid var(--chunk)'
                   : 'opacity: 1; background: var(--bg); color: var(--text); border: 1px solid var(--rule2)',

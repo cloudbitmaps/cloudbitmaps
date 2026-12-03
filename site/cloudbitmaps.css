@@ -423,7 +423,7 @@ video:focus-visible {
   border-color: var(--ink);
 }
 .copy-btn {
-  border: 1px solid #2a3340;
+  border: 1px solid #5a6677;
   border-radius: 8px;
   padding: 4px 10px;
   background: transparent;
@@ -434,7 +434,12 @@ video:focus-visible {
 }
 .copy-btn:hover {
   color: #ffffff;
-  border-color: #4a596c;
+  border-color: #8793a6;
+}
+/* An upcoming request in the worked example: its text is the muted colour on the page, with a dashed edge, and
+   is not faded, so it keeps its contrast in both themes. */
+.req-later {
+  color: var(--muted);
 }
 /* A code figure: a dark card (a bordered, rounded box that clips) with a caption bar over a block that scrolls
    sideways. The block's last 20 px (its own right padding) fade out, so a block that fits loses nothing and one that
