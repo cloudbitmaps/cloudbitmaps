@@ -356,10 +356,10 @@ of it throws `LeaseExpiredError`, ahead of that check.
 The **metadata** of a generation: the rewrite carries it over unchanged, and the row's summary of the new generation
 holds it again, with the id count one smaller. Neither is scanned for the id. An object whose metadata block was
 stripped is another object than the row's summary names, since its size is not the one the summary records, so the
-erasure refuses it with `NotFoundError` and writes nothing ([the ledger](#reading-the-ledger)). A fingerprint is a size
-and a checksum, which whoever can write the bucket can match on purpose: past a forged one, on an encrypted segment,
-the object is rewritten with the metadata of the row's sealed summary, since the block's presence is not authenticated
-and the summary is.
+erasure refuses it with `NotFoundError` and writes nothing ([the ledger](#reading-the-ledger)). On an encrypted segment the
+header, which is authenticated, says whether the object has its sealed metadata, so a block that is missing, emptied or
+hidden under another section type is refused when the object is opened, and a rewrite never carries a stripped block
+forward.
 
 A **deleted row**, where the registry cannot remove one. A registry that reports `conditionalDelete` (S3 when its
 client sends to an AWS S3 host, the local filesystem and memory, by default; Azure Blob only with `removeRows: true`) removes a row it deletes,
