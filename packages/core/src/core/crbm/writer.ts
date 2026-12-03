@@ -286,7 +286,7 @@ export class CrbmWriter {
     return {
       size: this.written,
       footerCrc: this.footerCrc32c,
-      ...(this.writeId === undefined ? {} : { writeId: this.writeId }),
+      ...(this.writeId === undefined ? {} : { writeId: this.writeId.slice() }),
       tailBytes: this.written - this.payloadEnd,
     };
   }
@@ -451,6 +451,11 @@ function drawWriteId(aead: Aead, entropy: Entropy | undefined): Uint8Array {
   if (typeof entropy !== 'function') {
     throw new ValidationError(
       "an encrypted CrbmWriter needs an entropy source (`entropy`) for its write's identity",
+    );
+  }
+  if (typeof aead.newWriteId !== 'function') {
+    throw new ValidationError(
+      'an encrypted CrbmWriter needs an Aead with `newWriteId` and `derive`: the one it was given has no `newWriteId`',
     );
   }
   const own: unknown = aead.newWriteId();

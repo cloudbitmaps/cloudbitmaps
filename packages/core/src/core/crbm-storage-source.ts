@@ -1304,6 +1304,11 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
         // A keystore fault fails this pin, as it would fail a cold open of the generation, which needs the key too.
         const fingerprint = await (named ??= live.summary().then((d) => d?.fingerprint));
         if (fingerprint !== undefined && r.fingerprint !== fingerprint) return true;
+        // With no summary a read can use, a live open is held to what the row's ledger records for the generation.
+        if (fingerprint === undefined && live.target.identity !== undefined) {
+          const o = fingerprintParts(r.fingerprint);
+          if (o === undefined || !sameIdentity(live.target.identity, o)) return true;
+        }
         // Held to the row now: the version names the summary it was held to, so no later pin of it asks again.
         this.rowChecked.add(r);
         return false;
