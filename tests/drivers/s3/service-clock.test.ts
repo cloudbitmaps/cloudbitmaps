@@ -56,7 +56,7 @@ async function replayedAfterPurge(keyed: boolean, conditionalDelete = true) {
     {
       row: null,
       expectAbsent: true,
-      ...(keyed ? { wrappedDeks: [W] } : {}),
+      ...(keyed ? { wrappedDeks: [W], writeId: 'ab'.repeat(16) } : {}),
       footerCrc: 1,
       clock: {
         sleep: async () => {
