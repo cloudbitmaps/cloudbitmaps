@@ -13,6 +13,25 @@ so, and so do the module headers in the code.
 
 ### Breaking
 
+- **An encrypted object now carries a write id, is sealed under a key of its own, and has its whole header authenticated; encrypted objects are format 1.1.** Every encrypted segment an earlier release wrote
+  has to be moved by the steps of the wrapped-key entry below: encrypted objects written before are refused (`UnsupportedError` on a direct open, "encrypted format 1.0; this build reads 1.1: export with the
+  release that wrote it and load into a new prefix"), cleartext objects are unchanged byte for byte and stay format 1.0, and nothing is upgraded in place. What changes in an encrypted object:
+  - The footer's former key-id slot (16 bytes at offset 68, always zero) is the **write id**: 16 bytes, never zero on an encrypted object and zero on a cleartext one, drawn from the `Aead`'s own CSPRNG
+    (`Aead.newWriteId`) exclusive-or'd with 16 bytes of the injected entropy. `versionMinor` is the minimum reader version: 1 for an encrypted object, 0 for a cleartext one, in the preamble and the footer.
+  - Each object is sealed under **its own key**, `HKDF-Expand(dataKey, "cb-object-key\x02" | namespace and segment, framed | generation | write id)`, one HMAC-SHA-256 call with no extract step and no salt, and
+    the row's summary under `HKDF-Expand(dataKey, "cb-summary\x02" | namespace and segment)`. The data key seals nothing, so a key seals at most one object's chunks, index and metadata, and the "about 65,500
+    loads" limit and the 2^32 seal guidance for the in-process keystore no longer apply. A custom `Aead` keeps the 2^32 guidance, must use the `info` its `derive` is given, and must return a fresh id from
+    `newWriteId`.
+  - The associated data is version 2: the footer's whole interpretation header (bytes 20 to 32, as stored) and the write id are in it, so removing the metadata block, flipping the extension flag or changing a
+    codec id (each with the footer checksum repaired) fails the index open instead of passing as a legitimate object.
+  - An encrypted object's **fingerprint** is `<size>:<footer checksum>:<write id, 32 lower-case hex digits>`, in a pin, a version string and the sealed summary (whose plaintext now carries the write id), and a
+    row's `knownGens` entry for an encrypted object records `writeId` beside `footerCrc`. Every comparison of an object's identity (a live open, a pin's replaced check, a rollback, an erasure's receipt, the ledger
+    seed, `checkConsistency`) holds an encrypted object to its write id as well as its checksum, so an old object put back under a reused generation number is refused. A live open of a row with no usable summary
+    (a keyless rollback writes none) is held to the write id its ledger records for the current generation. A registry of your own must store the optional `writeId` of a ledger entry: 32 lower-case hex digits,
+    not all zero.
+  - `readFooter` (and the checks built on it) now refuses a footer whose `generation` is not the one asked for, for cleartext objects too.
+  Limits that stay: someone who can write the registry can put back an old row with its old object; a keyless or `allowUnknown` rollback onto a number the ledger does not name records whatever write id the
+  footer shows; an open with neither a summary nor a ledger entry is not held to a write.
 - **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
   earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
   `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and

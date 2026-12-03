@@ -60,13 +60,14 @@ import type {
   Token,
 } from './ports';
 import { CrbmReader } from './crbm/reader';
-import { compactFingerprint, fingerprintParts } from './crbm/fingerprint';
+import { compactFingerprint, fingerprintParts, sameIdentity } from './crbm/fingerprint';
 import type { ChunkStream, CrbmReaderOptions } from './crbm/reader';
 import { InvalidationRecord } from './invalidation-scope';
 import { ItemPull } from './item-pull';
 import { sizeOfFingerprint, summaryAgrees, usableSummary } from './summary';
 import type { GenerationDescription, SummaryDescription } from './summary';
 import { storageBlobReader, openChecked, sizedTailBytes, startTailRead } from './crbm-open';
+import type { HeldIdentity } from './crbm-open';
 
 export interface CrbmStorageChunkSourceOptions extends CrbmReaderOptions {
   /**
@@ -151,6 +152,11 @@ type Target = {
   lineage?: Token;
   wrappedDeks?: readonly WrappedDek[];
   sealVersion?: number;
+  /**
+   * What the row's ledger records for the current generation (its footer CRC and, when it is encrypted, its write id),
+   * when the ledger is usable. A live open of a row whose summary cannot be used is held to it instead.
+   */
+  identity?: HeldIdentity;
 };
 
 /**
@@ -191,12 +197,22 @@ interface Resolution {
  */
 function resolvedOf(record: RegistryRecord | null): Resolved | null {
   if (record === null || record.status === 'destroyed' || record.currentGen === null) return null;
+  const known = usableKnownGens(record);
+  const last = known?.[known.length - 1];
   return {
     generation: record.currentGen,
     lineage: pointerIdOf(record),
     wrappedDeks: record.wrappedDeks,
     sealVersion: record.sealVersion,
     summary: record.summary,
+    ...(last === undefined
+      ? {}
+      : {
+          identity:
+            last.writeId === undefined
+              ? { footerCrc: last.footerCrc }
+              : { footerCrc: last.footerCrc, writeId: last.writeId },
+        }),
   };
 }
 
@@ -542,7 +558,13 @@ class Snapshot {
     if (reader === null || !readerIsOf(reader, live)) return null;
     // A summary that cannot be had now (its key is unreachable) names nothing; the open that follows meets the same.
     const named = await live.summary().catch(() => undefined);
-    return named === undefined || named.fingerprint === reader.fingerprint ? reader : null;
+    if (named !== undefined) return named.fingerprint === reader.fingerprint ? reader : null;
+    // With no summary the ledger's entry for the generation holds the reader to the object it names.
+    const held = live.target.identity;
+    const opened = fingerprintParts(reader.fingerprint);
+    return held === undefined || (opened !== undefined && sameIdentity(held, opened))
+      ? reader
+      : null;
   }
 
   /** Keep the prior snapshot's reader when the refresh found its generation, so a count does not drop it. */
@@ -1575,8 +1597,11 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
           if (!isNotFoundError(err)) throw err;
           ended = 'replaced';
         }
-      } else if (named.footerCrc !== fingerprintParts(pin.fingerprint)?.footerCrc) {
-        ended = 'replaced';
+      } else {
+        // The ledger entry names the footer CRC and, for an encrypted object, the write id: a pin ends as replaced when
+        // either differs from the pin's fingerprint.
+        const pinned = fingerprintParts(pin.fingerprint);
+        if (pinned === undefined || !sameIdentity(named, pinned)) ended = 'replaced';
       }
     } catch (err) {
       if (isTransientError(err)) {
@@ -1782,7 +1807,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
     ref: SegmentRef,
     target: Target,
     crypto: CrbmCrypto | undefined,
-    named?: string,
+    named?: string | HeldIdentity,
     early?: Promise<TailRead>,
     hint?: SummaryDescription,
   ): Promise<CrbmReader> {
@@ -1843,7 +1868,9 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
       ref,
       live.target,
       crypto,
-      summary?.fingerprint,
+      // The summary names the object by its whole fingerprint. A row with no summary a read can use is held to what its
+      // ledger records for the generation, the footer CRC and the write id, so the same replay is refused there too.
+      summary?.fingerprint ?? live.target.identity,
       early,
       hint,
     );

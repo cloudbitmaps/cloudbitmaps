@@ -1,4 +1,4 @@
-import { footerCrcUnder } from '@/core/crbm-open';
+import { footerCrcUnder } from '../helpers/fingerprint';
 import { NotFoundError, TransientError } from '@/core/errors';
 import { loadSegment } from '@/core/load';
 import type { GenKey, IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';

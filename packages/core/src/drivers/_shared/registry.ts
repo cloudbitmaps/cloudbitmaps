@@ -9,7 +9,7 @@
 import { IntegrityError, UnsupportedError, ValidationError } from '@/core/errors';
 import type { Entropy } from '@/core/determinism';
 import { canonicalMetadataJson, MAX_METADATA_BYTES } from '@/core/metadata';
-import { fingerprintParts } from '@/core/crbm/fingerprint';
+import { fingerprintParts, sameIdentity } from '@/core/crbm/fingerprint';
 import { INCARNATION_TOKEN, incarnationOf } from '@/core/token';
 import { renewsPointer } from '@/core/pointer-id';
 import { SEAL_VERSION } from '@/core/crypto';
@@ -70,7 +70,7 @@ const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
  * A sealed summary's fixed part: a 12-byte nonce, the u64 count, the object's fingerprint (a u64 size and a u32 footer
  * checksum), the u32 `tailBytes`, and a 16-byte tag.
  */
-const SEALED_SUMMARY_MIN_BYTES = 12 + 8 + 8 + 4 + 4 + 16;
+const SEALED_SUMMARY_MIN_BYTES = 12 + 8 + 8 + 4 + 4 + 16 + 16;
 /** The fixed part plus metadata at its cap. */
 const SEALED_SUMMARY_MAX_BYTES = SEALED_SUMMARY_MIN_BYTES + MAX_METADATA_BYTES;
 /** Padded standard base64; canonical once its pad bits are checked too (see {@link base64PadBitsAreZero}). */
@@ -261,9 +261,9 @@ function validateSummary(
   }
   const fingerprint = s.fingerprint;
   const parts = fingerprintParts(fingerprint);
-  if (parts === undefined) {
+  if (parts === undefined || parts.writeId !== undefined) {
     fail(
-      `fingerprint must be an object's, <size>:<footer checksum> in decimal (got ${shown(JSON.stringify(fingerprint))})`,
+      `fingerprint must be a cleartext object's, <size>:<footer checksum> in decimal, with no write id (got ${shown(JSON.stringify(fingerprint))})`,
     );
   }
   const tailBytes = s.tailBytes;
@@ -365,7 +365,15 @@ function validateKnownGens(
     out.push(
       origin === 'stored'
         ? entry
-        : Object.freeze({ generation: entry.generation, footerCrc: entry.footerCrc }),
+        : Object.freeze(
+            entry.writeId === undefined
+              ? { generation: entry.generation, footerCrc: entry.footerCrc }
+              : {
+                  generation: entry.generation,
+                  footerCrc: entry.footerCrc,
+                  writeId: entry.writeId,
+                },
+          ),
     );
   }
   return origin === 'stored' ? out : Object.freeze(out);
@@ -466,16 +474,14 @@ function validateKnownGensFit(
         `(its last entry is ${last === undefined ? 'missing' : last.generation})`,
     );
   }
-  if (
-    summary !== undefined &&
-    summary.generation === currentGen &&
-    'fingerprint' in summary &&
-    fingerprintParts(summary.fingerprint)?.footerCrc !== last.footerCrc
-  ) {
-    throw new ValidationError(
-      `knownGens records footerCrc ${last.footerCrc} for generation ${currentGen}, but the summary's ` +
-        `fingerprint ${summary.fingerprint} carries another: both describe the one current object`,
-    );
+  if (summary !== undefined && summary.generation === currentGen && 'fingerprint' in summary) {
+    const parts = fingerprintParts(summary.fingerprint);
+    if (parts === undefined || !sameIdentity(parts, last)) {
+      throw new ValidationError(
+        `knownGens records footerCrc ${last.footerCrc} for generation ${currentGen}, but the summary's ` +
+          `fingerprint ${summary.fingerprint} carries another identity: both describe the one current object`,
+      );
+    }
   }
 }
 

@@ -129,8 +129,12 @@ describe('the reader refuses bytes no writer writes', () => {
   describe('a footer field that carries no meaning', () => {
     it.each([
       ['a non-zero reserved2', (f: Uint8Array) => (f[FOOTER.reserved2] = 1), /reserved2/],
-      ['a non-zero key_id (first byte)', (f: Uint8Array) => (f[FOOTER.keyId] = 1), /key_id/],
-      ['a non-zero key_id (last byte)', (f: Uint8Array) => (f[FOOTER.keyId + 15] = 0x80), /key_id/],
+      ['a non-zero key_id (first byte)', (f: Uint8Array) => (f[FOOTER.writeId] = 1), /key_id/],
+      [
+        'a non-zero key_id (last byte)',
+        (f: Uint8Array) => (f[FOOTER.writeId + 15] = 0x80),
+        /key_id/,
+      ],
     ])('refuses %s, cleartext and encrypted', async (_what, edit, message) => {
       const clear = refooted(await cleartext(), (f) => edit(f));
       await expect(open(clear)).rejects.toThrow(message);
@@ -260,22 +264,22 @@ describe('the reader refuses bytes no writer writes', () => {
   describe('a footer-only read', () => {
     it('refuses a key_id-forged footer and a padded object, and reads a genuine one', async () => {
       const clear = await cleartext();
-      const forged = refooted(clear, (f) => (f[FOOTER.keyId] = 1));
-      await expect(readFooter(new BufferReader(forged))).rejects.toBeInstanceOf(IntegrityError);
-      await expect(footerSaysEncrypted(new BufferReader(forged))).rejects.toBeInstanceOf(
+      const forged = refooted(clear, (f) => (f[FOOTER.writeId] = 1));
+      await expect(readFooter(new BufferReader(forged), 0)).rejects.toBeInstanceOf(IntegrityError);
+      await expect(footerSaysEncrypted(new BufferReader(forged), 0)).rejects.toBeInstanceOf(
         IntegrityError,
       );
       const padded = laidOut({ slack: 3 });
-      await expect(readFooter(new BufferReader(padded))).rejects.toThrow(
+      await expect(readFooter(new BufferReader(padded), 0)).rejects.toThrow(
         /does not end where the footer begins/,
       );
-      await expect(footerSaysEncrypted(new BufferReader(padded))).rejects.toBeInstanceOf(
+      await expect(footerSaysEncrypted(new BufferReader(padded), 0)).rejects.toBeInstanceOf(
         IntegrityError,
       );
       const sealed = await encrypted();
-      expect(await footerSaysEncrypted(new BufferReader(sealed))).toBe(true);
-      expect(await footerSaysEncrypted(new BufferReader(clear))).toBe(false);
-      expect((await readFooter(new BufferReader(clear))).footerCrc).toBe(
+      expect(await footerSaysEncrypted(new BufferReader(sealed), 0)).toBe(true);
+      expect(await footerSaysEncrypted(new BufferReader(clear), 0)).toBe(false);
+      expect((await readFooter(new BufferReader(clear), 0)).footerCrc).toBe(
         layoutOf(clear).footer.getUint32(FOOTER.footerCrc32c, true),
       );
     });
@@ -285,7 +289,7 @@ describe('the reader refuses bytes no writer writes', () => {
     it('is refused, not matched, for an object with a free field', async () => {
       const clear = await cleartext();
       const reader = await open(clear);
-      const forged = refooted(clear, (f) => (f[FOOTER.keyId] = 1));
+      const forged = refooted(clear, (f) => (f[FOOTER.writeId] = 1));
       await expect(
         CrbmReader.sameObject(new BufferReader(forged), reader.fingerprint),
       ).rejects.toBeInstanceOf(IntegrityError);
@@ -334,7 +338,7 @@ describe('the attack: an old encrypted object at a retaken generation number', (
     ).rejects.toThrow(/does not end where the footer begins/);
 
     // A non-zero key_id alone: the old object at its own size with key_id set and the CRC re-stamped.
-    const keyIdOnly = refooted(old, (f) => (f[FOOTER.keyId] = 1));
+    const keyIdOnly = refooted(old, (f) => (f[FOOTER.writeId] = 1));
     await expect(
       CrbmReader.sameObject(
         new BufferReader(keyIdOnly),
@@ -349,7 +353,7 @@ describe('the attack: an old encrypted object at a retaken generation number', (
     padded.set(
       forgeCrc(
         padded.subarray(footerStart, footerStart + FOOTER_CRC_COVERAGE),
-        FOOTER.keyId,
+        FOOTER.writeId,
         wantCrc,
       ),
       footerStart,

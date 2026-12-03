@@ -16,13 +16,16 @@
  * when the generation is encrypted. Without metadata the bytes are exactly those of an object written before the
  * block existed, apart from the footer's write identity.
  *
- * **Write identity.** Every generation's footer `indexNonce` is random per write: for an encrypted one it is the index's
- * AEAD nonce, for a cleartext one it is 12 bytes drawn from the injected `entropy`. The footer CRC covers it, so an
- * object's fingerprint names one write, never just a set of ids.
+ * **Write identity.** A cleartext generation's footer `indexNonce` is 12 bytes drawn from the injected `entropy`. An
+ * encrypted generation has a write id instead, 16 bytes in the footer's `writeId` slot: the `Aead`'s own CSPRNG draw
+ * (`newWriteId`) exclusive-or'd with 16 bytes of the injected `entropy`, so either source being good keeps the id unique
+ * (a seeded `entropy` in a test cannot repeat ids under a real `Aead`, and a custom `Aead` that returns a constant cannot
+ * void the replay check under a real `entropy`). The write id derives the object's own key and is in every associated
+ * data, and the footer CRC covers it, so an object's fingerprint names one write, never just a set of ids.
  */
 import { IntegrityError, ValidationError } from '../errors';
 import type { Entropy } from '../determinism';
-import type { AeadSealed, CrbmCrypto } from '../crypto';
+import type { Aead, AeadSealed, CrbmCrypto } from '../crypto';
 import { forWrite } from '../seal-context';
 import type { SealContext } from '../seal-context';
 import { metadataBytes } from '../metadata';
@@ -113,6 +116,8 @@ export class CrbmWriter {
   private footerCrc32c: number | undefined;
   /** A cleartext generation's write identity, drawn at construction; `undefined` for an encrypted one. */
   private readonly writeIdentity: Uint8Array | undefined;
+  /** An encrypted generation's write id, drawn at construction; `undefined` for a cleartext one. */
+  private readonly writeId: Uint8Array | undefined;
   /** An encrypted generation's associated data, made once its header is final; `undefined` for a cleartext one. */
   private readonly seal: SealContext | undefined;
 
@@ -131,6 +136,8 @@ export class CrbmWriter {
     });
     this.writeIdentity =
       options.crypto === undefined ? drawWriteIdentity(options.entropy) : undefined;
+    this.writeId =
+      options.crypto === undefined ? undefined : drawWriteId(options.crypto.aead, options.entropy);
     // Stamped in the preamble now and the footer later. Everything it depends on is known here.
     this.minor = minimumMinor(
       this.interpretationHeader(),
@@ -141,14 +148,14 @@ export class CrbmWriter {
         `this object needs format ${VERSION_MAJOR}.${this.minor}, which this build does not read back`,
       );
     }
-    // The header is final here, stamped as the footer will hold it, and the footer's identity slot is written zero.
+    // The header is final here, stamped as the footer will hold it, and the write id is drawn.
     const header12 = this.interpretationHeader();
     header12[FOOTER.versionMajor - HEADER_START] = VERSION_MAJOR;
     header12[FOOTER.versionMinor - HEADER_START] = this.minor;
     this.seal =
       options.crypto === undefined
         ? undefined
-        : forWrite(options.crypto, { header12, writeId: new Uint8Array(WRITE_ID_BYTES) });
+        : forWrite(options.crypto, { header12, writeId: this.writeId! });
   }
 
   /** The footer's interpretation header, bytes [20, 32), as the options make it (its stamp left zero). */
@@ -267,12 +274,15 @@ export class CrbmWriter {
   get identity(): {
     readonly size: number;
     readonly footerCrc: number;
+    /** An encrypted object's write id; absent for a cleartext one. */
+    readonly writeId?: Uint8Array;
     readonly tailBytes: number;
   } {
     if (this.footerCrc32c === undefined) throw new ValidationError('CrbmWriter not finished');
     return {
       size: this.written,
       footerCrc: this.footerCrc32c,
+      ...(this.writeId === undefined ? {} : { writeId: this.writeId }),
       tailBytes: this.written - this.payloadEnd,
     };
   }
@@ -370,9 +380,10 @@ export class CrbmWriter {
     footer[FOOTER.versionMajor] = VERSION_MAJOR;
     footer[FOOTER.versionMinor] = this.minor;
     // `indexNonce` is always set: encrypted, it is the index's AEAD nonce (its tag goes beside it); cleartext, it is
-    // the write's random identity and `indexTag` stays zero. key_id stays zero (the wrapped DEKs live in the
-    // registry, not the object).
+    // the write's random identity and `indexTag` stays zero. An encrypted object's write id goes in its own slot; a
+    // cleartext object's slot stays zero (the wrapped DEKs live in the registry, not the object).
     if (indexNonce !== undefined) footer.set(indexNonce, FOOTER.indexNonce);
+    if (this.writeId !== undefined) footer.set(this.writeId, FOOTER.writeId);
     if (indexTag !== undefined) footer.set(indexTag, FOOTER.indexTag);
     view.setBigUint64(FOOTER.generation, BigInt(this.options.generation), true);
     // Zero the chunk count and cardinality on an encrypted object, so neither is stored (the index's clear length
@@ -420,4 +431,39 @@ function drawWriteIdentity(entropy: Entropy | undefined): Uint8Array {
     );
   }
   return Uint8Array.from(drawn);
+}
+
+/**
+ * An encrypted write's id: 16 bytes from the `Aead`'s own source (`newWriteId`) exclusive-or'd with 16 fresh bytes from
+ * the injected `entropy`, so the id is unpredictable when either source is. Each must return a `Uint8Array` of 16 bytes,
+ * and the result may not be all zero (a zero slot names no write, and the reader refuses it).
+ */
+function drawWriteId(aead: Aead, entropy: Entropy | undefined): Uint8Array {
+  if (typeof entropy !== 'function') {
+    throw new ValidationError(
+      "an encrypted CrbmWriter needs an entropy source (`entropy`) for its write's identity",
+    );
+  }
+  const own: unknown = aead.newWriteId();
+  const injected: unknown = entropy(WRITE_ID_BYTES);
+  for (const [what, drawn] of [
+    ['the AEAD', own],
+    ['the entropy source', injected],
+  ] as const) {
+    if (!(drawn instanceof Uint8Array) || drawn.length !== WRITE_ID_BYTES) {
+      throw new ValidationError(
+        `${what} must return a Uint8Array of ${WRITE_ID_BYTES} bytes for a write id`,
+      );
+    }
+  }
+  const a = own as Uint8Array;
+  const b = injected as Uint8Array;
+  const id = new Uint8Array(WRITE_ID_BYTES);
+  for (let i = 0; i < WRITE_ID_BYTES; i++) id[i] = a[i]! ^ b[i]!;
+  if (id.every((byte) => byte === 0)) {
+    throw new ValidationError(
+      'the write id drawn is all zero: the AEAD and the entropy source returned the same bytes',
+    );
+  }
+  return id;
 }

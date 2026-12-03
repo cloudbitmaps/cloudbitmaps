@@ -139,6 +139,7 @@ export function objectIsEncrypted(
             if (tail.version !== undefined) noteVersion(tail.version);
           },
     ),
+    key.generation,
   );
 }
 
@@ -173,6 +174,8 @@ function rememberingTail(blob: BlobReader): BlobReader {
 interface RollbackTargetFooter {
   readonly encrypted: boolean;
   readonly footerCrc: number;
+  /** The write id in hex when the footer says the object is encrypted; absent otherwise. */
+  readonly writeId?: string;
   readonly blob: BlobReader;
 }
 
@@ -186,7 +189,7 @@ export async function readRollbackTargetFooter(
 ): Promise<RollbackTargetFooter> {
   const blob = rememberingTail(storageBlobReader(storage, key));
   await blob.getTail(DEFAULT_TAIL_BYTES);
-  return { ...(await readFooter(blob)), blob };
+  return { ...(await readFooter(blob, key.generation)), blob };
 }
 
 /**
@@ -211,12 +214,17 @@ export async function openRollbackTargetFrom(
 }
 
 /**
- * The footer CRC of the object under `key` ({@link CrbmReader.fingerprint} carries it), from one read of a footer's
- * worth, so it reads an encrypted object's CRC as it does a cleartext one's, with no key. {@link NotFoundError} when
- * the key holds no object; a footer that fails its own checks is an {@link IntegrityError}.
+ * The identity beyond its size of the object under `key` ({@link CrbmReader.fingerprint} carries it): the footer CRC and,
+ * for an encrypted object, the write id in hex, from one read of a footer's worth with no key. The footer's generation
+ * must be `key`'s. {@link NotFoundError} when the key holds no object; a footer that fails its own checks, or says
+ * another generation, is an {@link IntegrityError}.
  */
-export async function footerCrcUnder(storage: IStorageDriver, key: GenKey): Promise<number> {
-  return (await readFooter(storageBlobReader(storage, key))).footerCrc;
+export async function footerIdentityUnder(
+  storage: IStorageDriver,
+  key: GenKey,
+): Promise<{ readonly footerCrc: number; readonly writeId?: string }> {
+  const { footerCrc, writeId } = await readFooter(storageBlobReader(storage, key), key.generation);
+  return writeId === undefined ? { footerCrc } : { footerCrc, writeId };
 }
 
 /**
@@ -325,6 +333,15 @@ export async function openNamedGeneration(
 }
 
 /**
+ * What a row's ledger records of the current generation's object: its footer CRC and, for an encrypted object, its write
+ * id in hex. A live open of a row with no usable summary is held to it, from the footer alone.
+ */
+export interface HeldIdentity {
+  readonly footerCrc: number;
+  readonly writeId?: string;
+}
+
+/**
  * Open a reader on `key`, refusing an object whose footer names another generation. Every writer stamps the key's
  * number, and the chunk cache, the load guard and the erasure rewrite all trust it, so an object that disagrees
  * was written under another key or altered. Every open, the live read's, a pin's and the write paths', comes here.
@@ -336,7 +353,7 @@ export async function openChecked(
   key: GenKey,
   options: CrbmReaderOptions,
   keepChunkBytesUpTo?: number,
-  named?: string,
+  named?: string | HeldIdentity,
   noteTail?: (tail: TailRead) => void,
   early?: Promise<TailRead>,
 ): Promise<CrbmReader> {
@@ -442,7 +459,7 @@ async function openHeldTo(
   key: GenKey,
   options: CrbmReaderOptions,
   keepChunkBytesUpTo: number | undefined,
-  named: string | undefined,
+  named: string | HeldIdentity | undefined,
   noteTail?: (tail: TailRead) => void,
   early?: Promise<TailRead>,
 ): Promise<CrbmReader | undefined> {
@@ -475,7 +492,11 @@ async function openHeldTo(
       },
     };
     try {
-      if (!(await CrbmReader.sameObject(blob, named))) return undefined;
+      const same =
+        typeof named === 'string'
+          ? await CrbmReader.sameObject(blob, named)
+          : await CrbmReader.sameIdentityAs(blob, named);
+      if (!same) return undefined;
       reader = await openCrbmReaderKeeping(blob, options, keepChunkBytesUpTo);
     } finally {
       tail = undefined;

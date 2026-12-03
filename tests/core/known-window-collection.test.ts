@@ -1,5 +1,5 @@
 import { RecordingAuditSink } from '@/core/audit';
-import { footerCrcUnder } from '@/core/crbm-open';
+import { footerCrcUnder } from '../helpers/fingerprint';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { takeLease } from '@/core/leases';
 import { rollbackSegment } from '@/core/rollback';

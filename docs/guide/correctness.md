@@ -1129,7 +1129,7 @@ call caught. A ledger entry carries `note`, never `reason`.
 ## How encryption stays correct
 
 <a id="seal-count"></a>**How many seals one key takes.** A segment has one data key for its whole life, drawn at its
-first encrypted generation, and every write seals under it: a load, an `*Into` or `materializeMany` output and an
+first encrypted generation, which seals nothing itself: every write seals under a key derived from it for that write (and the row's summary under another), so a key seals at most one object's chunks, index and metadata, and the limit below applies to a key a custom `Aead` is given directly. The paragraph that follows describes the count for such a key. Every write seals: a load, an `*Into` or `materializeMany` output and an
 erasure rewrite each seal every chunk of the generation they write, its index, its summary and its metadata when it
 has any. Each seal draws a fresh random 96-bit nonce, and two seals under one key sharing a nonce stays negligibly
 likely below about 2³² seals (about one in 10¹⁰ at 2³², and growing with the square of the count); 2³² is also NIST

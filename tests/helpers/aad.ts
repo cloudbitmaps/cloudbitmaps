@@ -1,4 +1,5 @@
-import { forWrite, summaryAad } from '@/core/seal-context';
+import { forWrite, summarySeal } from '@/core/seal-context';
+import { NodeAead } from '@/drivers/crypto';
 import type { Aead, KeyContext } from '@/core/crypto';
 
 /**
@@ -9,17 +10,18 @@ export function aadFor(
   ref: KeyContext,
   generation: number,
   scope: number | 'index' | 'metadata' | 'summary',
+  inputs: { readonly header12?: Uint8Array; readonly writeId?: Uint8Array } = {},
 ): Uint8Array {
-  if (scope === 'summary') return summaryAad(ref, generation);
-  const unused = { seal: () => never(), open: () => never(), derive: never, newWriteId: never };
+  // Any key will do: the associated data does not depend on it.
+  const aead = new NodeAead(new Uint8Array(32));
+  if (scope === 'summary') return summarySeal(aead, ref, generation).aad;
   return forWrite(
-    { aead: unused, ref, generation },
-    { header12: new Uint8Array(12), writeId: new Uint8Array(16) },
+    { aead, ref, generation },
+    {
+      header12: inputs.header12 ?? new Uint8Array(12),
+      writeId: inputs.writeId ?? new Uint8Array(16),
+    },
   ).aadFor(scope);
-}
-
-function never(): never {
-  throw new Error('this AEAD is only a placeholder for building associated data');
 }
 
 /** The scope byte and chunk key a built associated data ends with: `scope` 0 chunk, 1 index, 2 metadata, 3 summary. */

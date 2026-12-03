@@ -19,6 +19,7 @@
 import { IntegrityError, UnsupportedError } from '../errors';
 import {
   CONTAINER_CODEC_NONE,
+  ENCRYPTED_VERSION_MINOR,
   ELEMENT_WIDTH_32,
   EXT_SECTION_METADATA,
   FLAG_ENCRYPTED,
@@ -28,7 +29,6 @@ import {
   KNOWN_FLAGS,
   PAYLOAD_CODEC_ROARING_PORTABLE,
   VERSION_MAJOR,
-  VERSION_MINOR,
 } from './format';
 
 /** Where the footer's interpretation header starts and how long it is: bytes [20, 32), the associated data's `header12`. */
@@ -49,7 +49,11 @@ interface MinorFeature {
  * optional section never raises the stamp. The spec's table (format 1.0 section 11) is held equal to this one by a test.
  */
 export const MINOR_FEATURES: readonly MinorFeature[] = [
-  { id: 'flag:encrypted', minor: 0, present: (h) => (h.getUint32(0, true) & FLAG_ENCRYPTED) !== 0 },
+  {
+    id: 'flag:encrypted',
+    minor: ENCRYPTED_VERSION_MINOR,
+    present: (h) => (h.getUint32(0, true) & FLAG_ENCRYPTED) !== 0,
+  },
   {
     id: 'flag:little-endian',
     minor: 0,
@@ -98,7 +102,7 @@ export function minimumMinor(
 }
 
 /** The highest minor this build reads. */
-export const READS_MINOR = VERSION_MINOR;
+export const READS_MINOR = ENCRYPTED_VERSION_MINOR;
 
 /**
  * The version and flag gate: a major, a minor or a flag bit this build does not read is {@link UnsupportedError} with the
@@ -129,6 +133,12 @@ export function checkVersionGate(
     );
   }
   const flags = fview.getUint32(FOOTER.flags, true);
+  if ((flags & FLAG_ENCRYPTED) !== 0 && minor < ENCRYPTED_VERSION_MINOR) {
+    throw new UnsupportedError(
+      `.crbm encrypted format ${major}.${minor}; this build reads encrypted ${VERSION_MAJOR}.${ENCRYPTED_VERSION_MINOR}: ` +
+        'export with the release that wrote it and load into a new prefix',
+    );
+  }
   if ((flags & FLAG_LITTLE_ENDIAN) === 0) {
     throw new UnsupportedError('.crbm big-endian layout not supported (v1 is little-endian)');
   }

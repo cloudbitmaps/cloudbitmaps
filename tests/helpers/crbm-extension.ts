@@ -196,7 +196,7 @@ export function plant(bytes: Uint8Array, p: Plant): Uint8Array {
   if (p.flags !== undefined)
     view.setUint32(FOOTER.flags, view.getUint32(FOOTER.flags, true) | p.flags, true);
   if (p.reserved2 !== undefined) view.setUint16(FOOTER.reserved2, p.reserved2, true);
-  if (p.keyIdByte !== undefined) footer[FOOTER.keyId] = p.keyIdByte;
+  if (p.keyIdByte !== undefined) footer[FOOTER.writeId] = p.keyIdByte;
   view.setUint32(FOOTER.footerCrc32c, crc32c(footer.subarray(0, FOOTER_CRC_COVERAGE)), true);
   return out;
 }

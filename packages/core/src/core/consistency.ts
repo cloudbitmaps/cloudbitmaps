@@ -32,7 +32,15 @@ import {
   isNotFoundError,
 } from './errors';
 import { DEFAULT_MAX_SCAN_SEGMENTS, drainRegistry } from './registry-scan';
-import type { GenKey, IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRef } from './ports';
+import type {
+  GenKey,
+  IStorageDriver,
+  IRegistryDriver,
+  KnownGeneration,
+  RegistryRecord,
+  SegmentRef,
+} from './ports';
+import { sameIdentity } from './crbm/fingerprint';
 import type { BlobReader } from './blob';
 import { openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
@@ -289,15 +297,18 @@ function summaryOpensObject(ref: SegmentRef, live: RegistryRecord): boolean {
 async function checkKnownGenerations(
   ref: SegmentRef,
   currentGen: number,
-  known: readonly { readonly generation: number; readonly footerCrc: number }[],
+  known: readonly KnownGeneration[],
   deps: { readonly storage: IStorageDriver },
 ): Promise<{ readonly issues: ConsistencyIssue[]; readonly failed?: unknown }> {
   const issues: ConsistencyIssue[] = [];
   for (const entry of known) {
     let mismatch: boolean;
     try {
-      const { footerCrc } = await readFooter(footerReader(deps.storage, ref, entry.generation));
-      mismatch = footerCrc !== entry.footerCrc;
+      const footer = await readFooter(
+        footerReader(deps.storage, ref, entry.generation),
+        entry.generation,
+      );
+      mismatch = !sameIdentity(footer, entry);
     } catch (err) {
       if (isNotFoundError(err)) continue;
       if (!isIntegrityError(err)) return { issues, failed: err };

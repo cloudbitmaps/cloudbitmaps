@@ -7,9 +7,10 @@
  * object, by its size and footer checksum, as `CrbmReader.fingerprint` does, and `tailBytes` is how much of the object's
  * end one open reads. On a cleartext segment the values are in the clear. On an encrypted one the row holds
  * `{ generation, sealed }` instead: the cardinality as a fixed-width little-endian u64, the object's size as a u64 and
- * its footer checksum as a u32, then `tailBytes` as a u32, then the metadata's canonical JSON if there is any, sealed
- * under the segment's data key with the summary scope of the associated data, which binds it to its namespace, segment
- * and generation. The numbers are fixed-width so the ciphertext's length reveals only the metadata's size, never how
+ * its footer checksum as a u32, then `tailBytes` as a u32, then the object's 16-byte write id, then the metadata's
+ * canonical JSON if there is any, sealed under the segment's summary key (derived from its data key) with the summary
+ * scope of the associated data, which binds it to its namespace, segment and generation. The write id is the third part
+ * of the fingerprint, so a reader holds an encrypted object to it before the index opens. The numbers are fixed-width so the ciphertext's length reveals only the metadata's size, never how
  * many digits the count or the size has, and `tailBytes`, which tracks the number of chunks, is sealed for the same
  * reason the size is. Pure: no I/O.
  *
@@ -17,10 +18,10 @@
  * comparison of one with the other, and the fingerprint is what a reader holds every object it opens against.
  */
 import type { Aead } from './crypto';
-import { summaryAad } from './seal-context';
+import { summarySeal } from './seal-context';
 import { U32_MAX } from './bit-route';
 import { IntegrityError, isIntegrityError } from './errors';
-import { fingerprintFor, fingerprintParts } from './crbm/fingerprint';
+import { fingerprintFor, fingerprintParts, writeIdBytes } from './crbm/fingerprint';
 import { FOOTER_BYTES, PREAMBLE_BYTES } from './crbm/frame';
 import {
   MAX_METADATA_BYTES,
@@ -46,8 +47,10 @@ const COUNT_BYTES = 8;
 const SIZE_BYTES = 8;
 const CRC_BYTES = 4;
 const TAIL_BYTES = 4;
-/** The fixed part of a sealed summary's plaintext: the count, the fingerprint and `tailBytes`. */
-const FIXED_BYTES = COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES;
+/** The object's write id, 16 bytes, sealed after `tailBytes`. */
+const WRITE_ID_BYTES = 16;
+/** The fixed part of a sealed summary's plaintext: the count, the fingerprint (size, checksum, write id) and `tailBytes`. */
+const FIXED_BYTES = COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES + WRITE_ID_BYTES;
 /** A generation holds at most every 32-bit id. */
 export const MAX_SUMMARY_CARDINALITY = U32_MAX + 1;
 
@@ -151,8 +154,9 @@ export function clearSummary(
 
 /**
  * The sealed summary of a generation on an encrypted segment: the cardinality as a u64, the object's size as a u64,
- * its footer checksum as a u32 and its `tailBytes` as a u32, then the metadata's canonical JSON, sealed under `aead` and
- * bound to `ref` and `generation`.
+ * its footer checksum as a u32, its `tailBytes` as a u32 and its write id, then the metadata's canonical JSON, sealed
+ * under the summary key derived from `aead` (the segment's data key) and bound to `ref` and `generation`. The
+ * fingerprint must carry a write id: an encrypted object always has one.
  */
 export function sealSummary(
   aead: Aead,
@@ -167,15 +171,21 @@ export function sealSummary(
     throw new IntegrityError(`summary metadata: ${message}`);
   });
   const parts = fingerprintParts(fingerprint);
-  if (parts === undefined) throw new IntegrityError('summary: a malformed fingerprint');
+  if (parts === undefined || parts.writeId === undefined) {
+    throw new IntegrityError(
+      "summary: a malformed fingerprint, or an encrypted object's without a write id",
+    );
+  }
   const plain = new Uint8Array(FIXED_BYTES + (meta?.length ?? 0));
   const view = new DataView(plain.buffer);
   view.setBigUint64(0, BigInt(cardinality), true);
   view.setBigUint64(COUNT_BYTES, BigInt(parts.size), true);
   view.setUint32(COUNT_BYTES + SIZE_BYTES, parts.footerCrc, true);
   view.setUint32(COUNT_BYTES + SIZE_BYTES + CRC_BYTES, tailBytes, true);
+  plain.set(writeIdBytes(parts.writeId), COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES);
   if (meta !== undefined) plain.set(meta, FIXED_BYTES);
-  const { nonce, ciphertext, tag } = aead.seal(plain, summaryAad(ref, generation));
+  const key = summarySeal(aead, ref, generation);
+  const { nonce, ciphertext, tag } = key.aead.seal(plain, key.aad);
   const framed = new Uint8Array(nonce.length + ciphertext.length + tag.length);
   framed.set(nonce, 0);
   framed.set(ciphertext, nonce.length);
@@ -211,13 +221,14 @@ export function openSummary(
   const bytes = framed as Uint8Array;
   let plain: Uint8Array;
   try {
-    plain = aead.open(
+    const key = summarySeal(aead, ref, summary.generation);
+    plain = key.aead.open(
       {
         nonce: bytes.subarray(0, NONCE_BYTES),
         ciphertext: bytes.subarray(NONCE_BYTES, bytes.length - TAG_BYTES),
         tag: bytes.subarray(bytes.length - TAG_BYTES),
       },
-      summaryAad(ref, summary.generation),
+      key.aad,
     );
   } catch (err) {
     if (!isIntegrityError(err)) throw err;
@@ -231,7 +242,15 @@ export function openSummary(
   const count = view.getBigUint64(0, true);
   if (count > BigInt(MAX_SUMMARY_CARDINALITY)) fail(`cardinality ${count} is outside 0 to 2^32`);
   const size = view.getBigUint64(COUNT_BYTES, true);
-  const fingerprint = fingerprintFor(Number(size), view.getUint32(COUNT_BYTES + SIZE_BYTES, true));
+  const writeId = plain.subarray(
+    COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES,
+    COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES + WRITE_ID_BYTES,
+  );
+  const fingerprint = fingerprintFor(
+    Number(size),
+    view.getUint32(COUNT_BYTES + SIZE_BYTES, true),
+    writeId,
+  );
   if (size > BigInt(Number.MAX_SAFE_INTEGER) || fingerprintParts(fingerprint) === undefined) {
     fail(`the object size ${size} is not one a .crbm object can have`);
   }
@@ -276,7 +295,13 @@ export function usableSummary(
   // size can have, when it reads the row; a registry of your own may hand one over, and it is not used, so no read
   // compares it with an object's.
   const parts = fingerprintParts(summary.fingerprint);
-  if (parts === undefined || !tailBytesFit(summary.tailBytes, parts.size)) return undefined;
+  if (
+    parts === undefined ||
+    parts.writeId !== undefined ||
+    !tailBytesFit(summary.tailBytes, parts.size)
+  ) {
+    return undefined;
+  }
   return {
     cardinality: summary.cardinality,
     metadata: summary.metadata,

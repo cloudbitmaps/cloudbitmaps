@@ -156,7 +156,7 @@ describe('the version gate: a newer object asks for an upgrade', () => {
   it('the footer-only reads hold the same gate', async () => {
     const { readFooter } = await import('@/core/crbm/reader');
     const bytes = plant(await cleartext(), { minor: 1, reserved2: 1 });
-    await expect(readFooter(new BufferReader(bytes))).rejects.toBeInstanceOf(UnsupportedError);
+    await expect(readFooter(new BufferReader(bytes), 0)).rejects.toBeInstanceOf(UnsupportedError);
   });
 });
 

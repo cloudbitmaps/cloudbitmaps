@@ -349,7 +349,7 @@ The last 104 bytes of the object. Its position is fixed, so a reader finds it fr
 | 32 | 8 | `generation` | `u64` | the generation number the object was written as |
 | 40 | 12 | `indexNonce` | bytes | the index's AEAD nonce when encrypted; on a cleartext object, the write's identity: 12 bytes its writer drew once for the object |
 | 52 | 16 | `indexTag` | bytes | the index's AEAD tag when encrypted; on a cleartext object, written zero, and refused when not |
-| 68 | 16 | `keyId` | bytes | reserved; written as zero, and refused when not |
+| 68 | 16 | `writeId` | bytes | an encrypted object's write id (16 random bytes, never zero); zero on a cleartext object, and a reader refuses the other case |
 | 84 | 4 | `chunkCount` | `u32` | the number of index entries; zero when encrypted |
 | 88 | 8 | `totalCardinality` | `u64` | the sum of every entry's cardinality; zero when encrypted |
 | 96 | 4 | `footerCrc32c` | `u32` | CRC32C of footer bytes `[0, 96)` |
@@ -395,9 +395,11 @@ that cannot be ignored. (A change that can be ignored is a new extension section
   all-zero one included (every object written before the identity existed has one, and so does one written with zero
   entropy), so a port must not refuse a value there. It refuses a non-zero `indexTag` on a cleartext object with an
   `IntegrityError`. A writer that cannot draw the 12 bytes writes nothing.
-- **`keyId`.** All zero bytes in every object written today; a reader refuses any non-zero byte with an
-  `IntegrityError`, and so must a port. The wrapped keys live in the registry row, not in
-  the object.
+- **`writeId`.** An encrypted object's write id: 16 bytes, never all zero, drawn from the `Aead`'s own CSPRNG
+  exclusive-or'd with 16 bytes of the injected entropy. It is a part of the object's fingerprint, derives the object's
+  key and is in every associated data (below). A cleartext object's slot is all zero bytes; a reader refuses a zero write
+  id on an encrypted object and a non-zero one on a cleartext object with an `IntegrityError`, and so must a port. The
+  wrapped keys live in the registry row, not in the object.
 - **`chunkCount`, `totalCardinality`.** Cleartext: the number of index entries and the sum of their cardinalities, and a
   reader checks both against the index (a mismatch is an `IntegrityError`); the library's `count()` answers from the row's
   summary or from the index's sum. Encrypted: both are zero, so neither number is stored, and a reader refuses an
@@ -529,7 +531,20 @@ there and may ignore the context, and then its wrappings are not bound. Whether 
 blob or only the envelope is a freeze question ([section 11](#11-versioning-and-compatibility)). Discarding every copy of the list, the row's retained
 versions included, leaves the segment's bytes unreadable; a
 crypto-shred discards it from the current row.
-The footer's `keyId` field stays zero.
+An object is sealed under its own key, never under the data key:
+
+```
+K_w   = HMAC-SHA-256(dataKey, "cb-object-key" 0x02 | u16 len ns | ns | u16 len seg | seg | u64 generation | writeId | 0x01)
+K_sum = HMAC-SHA-256(dataKey, "cb-summary"    0x02 | u16 len ns | ns | u16 len seg | seg | 0x01)
+```
+
+That is HKDF-Expand with SHA-256 for one 32-byte block: no extract step and no salt, the data key as the HMAC key, and a
+final byte `0x01`. `K_w` seals the object's chunks, index and metadata, and `K_sum` the row's summary. The associated
+data of every seal is `0x02 | u16 len ns | ns | u16 len seg | seg | u64 generation | header12 | writeId | u8 scope | u32
+chunkKey`, with `header12` the footer's bytes 20 to 32 as stored, so the flags, the codec ids, the element width and the
+version stamp are all authenticated; a summary's `header12` and `writeId` are zero bytes, because it is opened before any
+footer is read. An encrypted object's fingerprint is `<size>:<footer checksum>:<writeId as 32 lower-case hex digits>`, and
+a row's `knownGens` entry for it records `writeId` beside `footerCrc`.
 
 **What a reader without the key can still read.** The preamble, and every field of the footer, in the clear: the flags,
 the generation, the object's size and the index's length and CRC, so it can check the footer CRC and the index CRC and
@@ -911,7 +926,7 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 | footer `flags` bit 1 and bits 4 to 31 | written clear | refuses an object that sets one, with an `UnsupportedError` | none: answered in section 11 |
 | footer `reserved2` (offset 30) | written zero | refuses a non-zero value | 9 |
 | preamble bytes 6 and 7 | written zero | refuses a non-zero byte, when its first read covers the front of the object | 9 |
-| footer `keyId` (offset 68, 16 bytes) | written zero; the wrapped keys are in the row | refuses a non-zero byte | 9 |
+| footer `writeId` (offset 68, 16 bytes) | an encrypted object's write id, never zero; zero on a cleartext object; authenticated (in the associated data and the key's derivation) | refuses a zero write id on an encrypted object and a non-zero one on a cleartext object | 9 |
 | footer `indexNonce` on a cleartext object | the write's identity, 12 bytes drawn once per object; all zero in an object written by an earlier release, and when the writer was given zero entropy | does not interpret it: accepts any value, all-zero included | 9, 11 |
 | footer `indexTag` on a cleartext object | written zero | refuses a non-zero byte | 9 |
 | footer `versionMinor` | written as the minimum minor its content needs, 0 for every object today | refuses a value above the highest minor it reads (`UnsupportedError`), and a value that is not the minimum its content implies (`IntegrityError`) | none: answered in section 11 |

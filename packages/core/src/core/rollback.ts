@@ -20,8 +20,9 @@ import { requireInteger } from './check';
 import { type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField, sameIncarnation } from './token';
 import { pointerSetBy } from './pointer-id';
+import { sameIdentity } from './crbm/fingerprint';
 import { readBack, writeTokens } from './settle';
-import { footerCrcUnder, openRollbackTargetFrom, readRollbackTargetFooter } from './crbm-open';
+import { footerIdentityUnder, openRollbackTargetFrom, readRollbackTargetFooter } from './crbm-open';
 import {
   describingKnown,
   fallbackBound,
@@ -278,14 +279,14 @@ export async function rollbackSegment(
     // earlier move, or a swap that got no answer and landed, its target collected since) is what this call exists to
     // repair, and an operator who re-runs a rollback to the generation they want must not be told the segment is fine.
     // Nothing moves, so `allowUnknown` has nothing to override.
-    let crc: number;
+    let found: { readonly footerCrc: number; readonly writeId?: string };
     try {
-      crc = await footerCrcUnder(deps.storage, targetKey);
+      found = await footerIdentityUnder(deps.storage, targetKey);
     } catch (err) {
       if (!isNotFoundError(err)) throw err;
       throw notInBucket(ref, toGeneration, await generationsOf(deps.storage, ref), true);
     }
-    if (entry !== undefined && crc !== entry.footerCrc) {
+    if (entry !== undefined && !sameIdentity(found, entry)) {
       throw new IntegrityError(
         `rollback: the object under generation ${toGeneration} of "${ref.segment}", which is current, is not the one ` +
           'its row published: another object was stored under the number. Load the segment again.',
@@ -330,7 +331,7 @@ export async function rollbackSegment(
     throw notInBucket(ref, toGeneration, await generationsOf(deps.storage, ref), false);
   });
   let vouched = mode;
-  if (entry !== undefined && footer.footerCrc !== entry.footerCrc) {
+  if (entry !== undefined && !sameIdentity(footer, entry)) {
     if (options.allowUnknown !== true) {
       throw new IntegrityError(
         `rollback: the object under generation ${toGeneration} of "${ref.segment}" is not the one this segment published ` +
@@ -381,6 +382,7 @@ export async function rollbackSegment(
   const knownAfter = rollbackKnown(record, {
     generation: toGeneration,
     footerCrc: footer.footerCrc,
+    ...(footer.writeId === undefined ? {} : { writeId: footer.writeId }),
   });
 
   // Fenced on the row this decision was made against. A rollback is the most derived write there is — an
@@ -424,7 +426,7 @@ export async function rollbackSegment(
   let stillThere = true;
   let replaced = false;
   try {
-    replaced = (await footerCrcUnder(deps.storage, targetKey)) !== footer.footerCrc;
+    replaced = !sameIdentity(await footerIdentityUnder(deps.storage, targetKey), footer);
   } catch (err) {
     if (isNotFoundError(err)) stillThere = false;
     else if (isIntegrityError(err))

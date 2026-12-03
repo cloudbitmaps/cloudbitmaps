@@ -92,6 +92,7 @@ function nextKnownOf(
   options: {
     readonly keep?: number;
     readonly footerCrc: number;
+    readonly writeId?: string;
     readonly clearLeases?: boolean;
     readonly seed?: readonly KnownGeneration[];
     readonly leasesNow?: () => number;
@@ -103,11 +104,19 @@ function nextKnownOf(
     options.leasesNow === undefined || options.clearLeases === true
       ? undefined
       : heldGenerations(prev, options.leasesNow());
-  return nextKnown(prev, key.generation, options.footerCrc, options.keep, {
-    clearsLeases: options.clearLeases === true,
-    ...(options.seed === undefined ? {} : { seed: options.seed }),
-    ...(leased === undefined ? {} : { leased }),
-  });
+  return nextKnown(
+    prev,
+    key.generation,
+    options.writeId === undefined
+      ? { footerCrc: options.footerCrc }
+      : { footerCrc: options.footerCrc, writeId: options.writeId },
+    options.keep,
+    {
+      clearsLeases: options.clearLeases === true,
+      ...(options.seed === undefined ? {} : { seed: options.seed }),
+      ...(leased === undefined ? {} : { leased }),
+    },
+  );
 }
 
 /** The fields of a write that record `next`: the ledger, when there is one. */
@@ -245,6 +254,11 @@ interface PublishOptions {
    * the same one its `summary` describes.
    */
   footerCrc: number;
+  /**
+   * The write id of the object under `key` when it is encrypted (the third part of its fingerprint), recorded beside the
+   * checksum; absent for a cleartext object.
+   */
+  writeId?: string;
   /**
    * The window a ledger starts with, over a row that has no usable one ({@link readSeed}): the generations a count by
    * `keep` keeps, which the write records as the ledger's entries before the new generation.

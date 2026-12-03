@@ -127,7 +127,7 @@ import {
 import { publishGeneration } from './publish';
 import { requireEntropy, writeCrbmGenerationStream } from './crbm-write';
 import { DEFAULT_MAX_BITMAP_BYTES } from './crbm/format';
-import { footerCrcOf } from './crbm/fingerprint';
+import { identityOf, sameIdentity } from './crbm/fingerprint';
 import type { CrbmReader } from './crbm/reader';
 import { mapWithConcurrency } from './concurrency';
 import { keyContextOf, refuseUnsealedRow } from './crypto';
@@ -909,8 +909,8 @@ async function holderLeft(c: EraseCall, clean: ReadonlySet<number>): Promise<num
   const vouched = (generation: number): boolean => {
     const fingerprint = own(generation);
     if (fingerprint === undefined || known === undefined) return false;
-    const footerCrc = footerCrcOf(fingerprint);
-    return known.some((e) => e.generation === generation && e.footerCrc === footerCrc);
+    const identity = identityOf(fingerprint);
+    return known.some((e) => e.generation === generation && sameIdentity(e, identity));
   };
   const toRead = listed.filter((generation) => !vouched(generation));
   return (await holdsEach(c, toRead, { stopAtHolder: true })).find(
@@ -1959,7 +1959,7 @@ async function finishRewrite(c: EraseCall, staged: Staged): Promise<EraseIdResul
     summary,
     // The row then records that no generation below the new pointer is kept, as the collection below leaves it: its
     // ledger is the rewrite alone, whose footer checksum is the one its summary describes.
-    footerCrc: footerCrcOf(fingerprint),
+    ...identityOf(fingerprint),
     keep: 0,
     // Every generation below the new pointer is deleted whatever a lease says, so the row drops its leases.
     clearLeases: true,

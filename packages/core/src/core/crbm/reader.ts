@@ -32,7 +32,7 @@ import { validateChunkKeyOrder } from '../validate';
 import { MAX_RANGES_IN_FLIGHT, planChunkReads } from './plan-reads';
 import type { ChunkExtent, PlannedRead } from './plan-reads';
 import { readVarint } from './varint';
-import { fingerprintFor, sizePart } from './fingerprint';
+import { fingerprintFor, sameIdentity, sizePart, writeIdHex } from './fingerprint';
 import { HEADER_BYTES, HEADER_START, checkStamp, checkVersionGate } from './version';
 import {
   AEAD_NONCE_BYTES,
@@ -158,7 +158,12 @@ export function checkSize(tail: Uint8Array, size: number): void {
 function checkedFooter(
   tail: Uint8Array,
   size: number,
-): { footer: Uint8Array; fview: DataView; storedFooterCrc: number } {
+): {
+  footer: Uint8Array;
+  fview: DataView;
+  storedFooterCrc: number;
+  writeId: Uint8Array | undefined;
+} {
   checkSize(tail, size);
   if (size < PREAMBLE_BYTES + FOOTER_BYTES || tail.length < FOOTER_BYTES) {
     throw crbmIntegrity(`.crbm too small: ${size}B`);
@@ -176,7 +181,11 @@ function checkedFooter(
   // about its other bytes is judged (or decrypted) before then.
   checkVersionGate(footer, fview);
   checkFooterFields(footer, fview, size);
-  return { footer, fview, storedFooterCrc };
+  const writeId =
+    (fview.getUint32(FOOTER.flags, true) & FLAG_ENCRYPTED) !== 0
+      ? footer.subarray(FOOTER.writeId, FOOTER.writeId + WRITE_ID_BYTES)
+      : undefined;
+  return { footer, fview, storedFooterCrc, writeId };
 }
 
 /** The preamble at the front of `tail`: its magic and version are the footer's, and its two reserved bytes are zero. */
@@ -198,17 +207,20 @@ function allZero(bytes: Uint8Array, from: number, to: number): boolean {
 /**
  * The footer's bytes that carry no meaning, and its geometry, held to what every writer writes. The footer CRC covers
  * them, so a field a reader ignored was free input to the CRC (which is linear: four free bytes reach any value), and
- * so to an object's fingerprint, `<size>:<footerCrc>`. Refused: a non-zero `reserved2` or `keyId`; a non-zero
- * `indexTag` on a cleartext object (an encrypted one's is the index's AEAD tag); and an index region that does not end
- * where the footer begins, which would let the size be padded. The cleartext `indexNonce` stays free: it is the
- * write's identity.
+ * so to an object's fingerprint. Refused: a non-zero `reserved2`; a `writeId` that is zero on an encrypted object (it
+ * is the write's identity, drawn at random) or non-zero on a cleartext one; a non-zero `indexTag` on a cleartext object
+ * (an encrypted one's is the index's AEAD tag); and an index region that does not end where the footer begins, which
+ * would let the size be padded. The cleartext `indexNonce` stays free: it is the write's identity.
  */
 function checkFooterFields(footer: Uint8Array, fview: DataView, size: number): void {
   if (fview.getUint16(FOOTER.reserved2, true) !== 0) {
     throw crbmIntegrity('.crbm footer reserved2 is not zero');
   }
-  if (!allZero(footer, FOOTER.keyId, FOOTER.chunkCount)) {
-    throw crbmIntegrity('.crbm footer key_id is not zero');
+  const zeroWriteId = allZero(footer, FOOTER.writeId, FOOTER.chunkCount);
+  if ((fview.getUint32(FOOTER.flags, true) & FLAG_ENCRYPTED) !== 0) {
+    if (zeroWriteId) throw crbmIntegrity('.crbm encrypted footer write_id is zero');
+  } else if (!zeroWriteId) {
+    throw crbmIntegrity('.crbm cleartext footer write_id is not zero');
   }
   if (
     (fview.getUint32(FOOTER.flags, true) & FLAG_ENCRYPTED) === 0 &&
@@ -227,17 +239,33 @@ function checkFooterFields(footer: Uint8Array, fview: DataView, size: number): v
 
 /**
  * What the footer of the object behind `blob` says with no key and no index, from one tail read of a footer's worth:
- * whether it is encrypted, and its CRC (the one in {@link CrbmReader.fingerprint}). A footer that fails its own checks
- * throws, as an open would.
+ * whether it is encrypted, its CRC and, when it is encrypted, its write id in hex (the parts of
+ * {@link CrbmReader.fingerprint} beyond the size). `generation` is the number the caller asked for: a footer that says
+ * another is refused, as an open refuses it, so the footer's generation field is never free input to the CRC a caller
+ * compares. A footer that fails its own checks throws, as an open would.
  */
 export async function readFooter(
   blob: BlobReader,
-): Promise<{ readonly encrypted: boolean; readonly footerCrc: number }> {
+  generation: number,
+): Promise<{
+  readonly encrypted: boolean;
+  readonly footerCrc: number;
+  readonly generation: number;
+  readonly writeId?: string;
+}> {
   const { bytes: tail, size } = await blob.getTail(FOOTER_BYTES);
-  const { fview, storedFooterCrc } = checkedFooter(tail, size);
+  const { fview, storedFooterCrc, writeId } = checkedFooter(tail, size);
+  const stored = readU64(fview, FOOTER.generation, 'generation');
+  if (stored !== generation) {
+    throw crbmIntegrity(
+      `.crbm footer says generation ${stored}, but generation ${generation} was asked for`,
+    );
+  }
   return {
     encrypted: (fview.getUint32(FOOTER.flags, true) & FLAG_ENCRYPTED) !== 0,
     footerCrc: storedFooterCrc,
+    generation: stored,
+    ...(writeId === undefined ? {} : { writeId: writeIdHex(writeId) }),
   };
 }
 
@@ -247,8 +275,8 @@ export async function readFooter(
  * the key it holds: an erasure looking for an id in a cleartext object under an encrypted segment, and a rollback
  * checking that its target is what the row says.
  */
-export async function footerSaysEncrypted(blob: BlobReader): Promise<boolean> {
-  return (await readFooter(blob)).encrypted;
+export async function footerSaysEncrypted(blob: BlobReader, generation: number): Promise<boolean> {
+  return (await readFooter(blob, generation)).encrypted;
 }
 
 /** Read a u64 footer field, rejecting values past JS safe-integer range (precision would be lost). */
@@ -307,6 +335,8 @@ export class CrbmReader {
     private readonly crypto: SealContext | undefined,
     /** The footer's own CRC, as verified at open: it covers the index's CRC, the chunk count and the generation. */
     private readonly footerCrc: number,
+    /** An encrypted object's write id (a copy of footer bytes [68, 84)); `undefined` for a cleartext one. */
+    private readonly writeId: Uint8Array | undefined,
     /**
      * The metadata the generation was written with, checked and decrypted at open; `undefined` when it has none
      * (every format 1.0 object). Frozen: every caller shares one copy.
@@ -325,12 +355,14 @@ export class CrbmReader {
   ) {}
 
   /**
-   * Which object this reader opened, as its size and its footer's CRC. The footer covers the index's CRC, so two
-   * objects with the same fingerprint hold the same chunks, as far as a CRC can tell; a pin compares it to know that
-   * the object it reopens is the one it pinned, since a purged and reloaded name reuses the generation number.
+   * Which object this reader opened, as its size, its footer's CRC and, when it is encrypted, its write id. The footer
+   * covers the index's CRC, so two objects with the same fingerprint hold the same chunks, as far as a CRC can tell, and
+   * an encrypted object's write id is in its associated data too, so an old object put back under a reused number does
+   * not carry a new object's fingerprint. A pin compares it to know that the object it reopens is the one it pinned,
+   * since a purged and reloaded name reuses the generation number.
    */
   get fingerprint(): string {
-    return fingerprintFor(this.objectSize, this.footerCrc);
+    return fingerprintFor(this.objectSize, this.footerCrc, this.writeId);
   }
 
   /** Total object bytes (from the one-GET tail read): the `sizeBytes` a segment's `stat()` reports. */
@@ -393,7 +425,29 @@ export class CrbmReader {
     const { bytes: tail, size } = await blob.getTail(FOOTER_BYTES);
     checkSize(tail, size);
     if (!fingerprint.startsWith(sizePart(size))) return false;
-    return fingerprintFor(size, checkedFooter(tail, size).storedFooterCrc) === fingerprint;
+    const { storedFooterCrc, writeId } = checkedFooter(tail, size);
+    return fingerprintFor(size, storedFooterCrc, writeId) === fingerprint;
+  }
+
+  /**
+   * Whether the object behind `blob` has the footer CRC and, when `identity` has one, the write id that a row's ledger
+   * records, from one tail read with no key and no index. For a live open of a row that has no usable summary: the
+   * ledger's entry holds the object to the write that was published. Like {@link sameObject}, it throws for a footer
+   * that fails its own checks, and an encrypted object is held to its write id too: an entry with none does not name one.
+   */
+  static async sameIdentityAs(
+    blob: BlobReader,
+    identity: { readonly footerCrc: number; readonly writeId?: string },
+  ): Promise<boolean> {
+    const { bytes: tail, size } = await blob.getTail(FOOTER_BYTES);
+    checkSize(tail, size);
+    const { storedFooterCrc, writeId } = checkedFooter(tail, size);
+    return sameIdentity(
+      writeId === undefined
+        ? { footerCrc: storedFooterCrc }
+        : { footerCrc: storedFooterCrc, writeId: writeIdHex(writeId) },
+      identity,
+    );
   }
 
   static async open(blob: BlobReader, options: CrbmReaderOptions = {}): Promise<CrbmReader> {
@@ -401,7 +455,7 @@ export class CrbmReader {
     const tailBytes = openTailBytes(options);
     const maxIndexBytes = options.maxIndexBytes ?? DEFAULT_MAX_INDEX_BYTES;
     const { bytes: tail, size } = await blob.getTail(tailBytes);
-    const { footer, fview, storedFooterCrc } = checkedFooter(tail, size);
+    const { footer, fview, storedFooterCrc, writeId } = checkedFooter(tail, size);
     const flags = fview.getUint32(FOOTER.flags, true);
     const encrypted = (flags & FLAG_ENCRYPTED) !== 0;
     if (encrypted && options.crypto === undefined) {
@@ -503,12 +557,12 @@ export class CrbmReader {
     // Decrypt the index (nonce/tag from the footer) before parsing; AAD binds it to this (segment, generation).
     // A wrong key / tampered index / wrong context fails here as an IntegrityError — never a wrong parse. Before the
     // extension block, so a wrong key is reported here, as one, and not at the sealed metadata.
-    // The associated data comes from the footer's own bytes, as stored: the interpretation header [20, 32) and the
-    // write's identity slot [68, 84).
+    // The associated data and the per-write key come from the footer's own bytes, as stored: the interpretation header
+    // [20, 32) and the write id [68, 84).
     const sealed = encrypted
       ? forWrite(options.crypto!, {
           header12: footer.subarray(HEADER_START, HEADER_START + HEADER_BYTES),
-          writeId: footer.subarray(FOOTER.keyId, FOOTER.keyId + WRITE_ID_BYTES),
+          writeId: writeId!,
         })
       : undefined;
     const indexForParse =
@@ -607,6 +661,7 @@ export class CrbmReader {
       servedFromTail,
       sealed,
       storedFooterCrc,
+      writeId === undefined ? undefined : writeId.slice(),
       metadata,
       metadata === undefined
         ? 0

@@ -65,13 +65,13 @@ describe('the builder sees the footer as stored', () => {
     const footer = footerOf(bytes);
     expect(Buffer.from(header12)).toEqual(Buffer.from(footer.subarray(20, 32)));
     expect(Buffer.from(writeId)).toEqual(
-      Buffer.from(footer.subarray(FOOTER.keyId, FOOTER.keyId + 16)),
+      Buffer.from(footer.subarray(FOOTER.writeId, FOOTER.writeId + 16)),
     );
     // Verbatim: views of the fetched footer, not copies built from parsed fields.
     expect(header12.byteLength).toBe(12);
     expect(writeId.byteLength).toBe(16);
     expect(writeId.buffer).toBe(header12.buffer);
-    expect(writeId.byteOffset - header12.byteOffset).toBe(FOOTER.keyId - 20);
+    expect(writeId.byteOffset - header12.byteOffset).toBe(FOOTER.writeId - 20);
   });
 
   it('a writer refuses a key bound to another generation than the one it writes', () => {

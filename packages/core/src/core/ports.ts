@@ -517,8 +517,14 @@ export interface SealedRegistrySummary {
 export interface KnownGeneration {
   /** A non-negative safe integer. */
   readonly generation: number;
-  /** The object's footer CRC32C (the second half of its fingerprint `<size>:<crc>`), an integer from 0 to 2^32 - 1. */
+  /** The object's footer CRC32C (the second part of its fingerprint), an integer from 0 to 2^32 - 1. */
   readonly footerCrc: number;
+  /**
+   * An encrypted object's write id (the third part of its fingerprint): 32 lower-case hex digits, not all zero. Absent for a
+   * cleartext object. An object whose footer carries another write id is another object under that number, whatever its
+   * checksum.
+   */
+  readonly writeId?: string;
 }
 
 /**
