@@ -378,6 +378,13 @@ video:focus-visible {
     height: 270px;
   }
 }
+.foot-col {
+  flex: 1 1 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--t-small);
+}
 .skip {
   position: absolute;
   left: 12px;
@@ -744,5 +751,39 @@ pre code {
     font-size: var(--t-cap);
     font-weight: 700;
     color: var(--muted);
+  }
+}
+@media (pointer: coarse) {
+  .nav-tab {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .site-nav {
+    row-gap: 0;
+  }
+  .foot-col {
+    gap: 0;
+  }
+  .foot-col a {
+    display: block;
+    padding-block: 10px;
+  }
+  .copy-btn {
+    min-height: 36px;
+    padding-inline: 14px;
+  }
+  .pm-tab {
+    min-height: 44px;
+  }
+  .moved-list a {
+    display: inline-block;
+    padding-block: 10px;
+  }
+}
+@media (max-width: 359px) {
+  .site-nav {
+    justify-content: flex-start;
+    column-gap: 14px;
   }
 }
