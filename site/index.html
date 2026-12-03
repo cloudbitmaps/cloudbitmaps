@@ -1,789 +1,322 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script>
-      // Applied BEFORE first paint, deliberately inline and unminified: a deferred or external script would
-      // let the default dark ground paint and then flip. `prefers-color-scheme` is consulted only when
-      // nothing has been stored — an explicit choice wins.
-      (function () {
-        try {
-          var stored = localStorage.getItem('cb-theme');
-          var theme =
-            stored ||
-            (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'dark');
-        }
-      })();
-    </script>
-    <title>CloudBitmaps — set operations at object-storage prices</title>
-    <meta
-      name="description"
-      content="Large id-sets kept as immutable bitmap objects in storage you already own, reading only the chunks a query can match — 100 of 2,000. has, count, iterate, intersect, union and andNot are the calls you know; 1.2 GiB at rest is $0.03 a month against $346 for a three-node Redis cluster standing by. Past 329.15 reads/s the cluster is cheaper, and we publish the crossover."
-    />
-    <link rel="stylesheet" href="cloudbitmaps.css" />
-    <!-- Search Console ownership token. VERIFIED — leave it here: Google re-checks periodically and removing
-         the tag silently un-verifies the property, which drops the sitemap and coverage reports with no
-         warning. Not a secret (it is public HTML) and it identifies the property, not an account. -->
-    <meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE" />
-    <link rel="canonical" href="https://cloudbitmaps.pages.dev/" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="CloudBitmaps" />
-    <meta property="og:title" content="CloudBitmaps — set operations at object-storage prices" />
-    <meta
-      property="og:description"
-      content="Roaring Bitmaps over object storage — a bounded RAM cache over write-once .crbm generations in your own bucket, and Redis has no built-in Roaring type. 1.2 GiB of ID sets at rest costs $0.03/mo against $346 standing for reserved RAM; past 329.15 reads/s, use a standing cluster."
-    />
-    <meta property="og:url" content="https://cloudbitmaps.pages.dev/" />
-    <meta property="og:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”." />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CloudBitmaps — set operations at object-storage prices" />
-    <meta
-      name="twitter:description"
-      content="Roaring Bitmaps over immutable object storage. $0.03/mo at rest against $346 standing for reserved RAM — and we publish the read rate past which a standing cluster is cheaper."
-    />
-    <meta name="twitter:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png" />
-    <meta name="twitter:image:alt" content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”." />
-    <!-- Progressive bit reduction: the mark's nine bits survive at 64px and turn to mud below it, so 32
-         carries five and 16 carries three. Declared by size so the browser picks. -->
-    <link rel="icon" href="assets/favicon-16.svg" sizes="16x16" type="image/svg+xml" />
-    <link rel="icon" href="assets/favicon-32.svg" sizes="32x32" type="image/svg+xml" />
-    <link rel="icon" href="assets/favicon.svg" sizes="any" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="assets/icon-maskable-180.svg" />
-  </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="brand" href="index.html">
-          <!-- The letterform is `currentColor` so it inverts with the theme; the nine bits are the brand's
-               own blues, literal hex, identical in both themes. They are NOT tokens: a `var()` naming a token
-               this sheet does not define resolves to nothing, and all nine would paint black over the glyph. -->
-          <svg class="mark" viewBox="253 210 798 798" width="24" height="24" role="img" aria-label="CloudBitmaps">
-            <path
-              fill="currentColor"
-              d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"
-            />
-            <rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF" />
-            <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF" />
-            <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF" />
-            <rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF" />
-            <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF" />
-            <rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF" />
-            <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4" />
-            <rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF" />
-            <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF" />
-          </svg>
-          CloudBitmaps
-        </a>
-        <nav class="nav" aria-label="Pages">
-          <a class="active" href="index.html" aria-current="page">Overview</a>
-          <a href="demo.html">Demo</a>
-          <a href="flavors.html">Flavors</a>
-          <a href="architecture.html">Architecture</a>
-          <a href="usage.html">Usage</a>
-          <a href="benchmarks.html">Benchmarks</a>
-          <a href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)">GitHub</a>
-        </nav>
-        <div class="theme-toggle" role="group" aria-label="Colour theme">
-          <input type="radio" name="cb-theme" id="cb-theme-dark" value="dark" />
-          <label for="cb-theme-dark">Dark</label>
-          <input type="radio" name="cb-theme" id="cb-theme-light" value="light" />
-          <label for="cb-theme-light">Light</label>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudBitmaps — big bitmaps on object storage</title>
+<meta name="description" content="Large id-sets kept as immutable objects in storage you already own, with no daemon, no second service and one bucket. An intersection skips the chunks that cannot match: it fetched 100 of 2,000 in the example. 1.2 GiB at rest is $0.03 a month against $346 for a Redis cluster standing by, and past 329.15 GETs a second, every read a cache miss, the cluster is cheaper.">
+<meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE">
+<link rel="canonical" href="https://cloudbitmaps.pages.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CloudBitmaps">
+<meta property="og:title" content="CloudBitmaps — big bitmaps on object storage">
+<meta property="og:description" content="No daemon. No second service. One bucket. Large id-sets as immutable objects in your own storage: 1.2 GiB at rest costs $0.03/mo against $346 standing for a Redis cluster, and past 329.15 GETs a second, every read a cache miss, the cluster is cheaper.">
+<meta property="og:url" content="https://cloudbitmaps.pages.dev/">
+<meta property="og:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CloudBitmaps — big bitmaps on object storage">
+<meta name="twitter:description" content="No daemon. No second service. One bucket. Large id-sets as immutable objects in your own storage: 1.2 GiB at rest costs $0.03/mo against $346 standing for a Redis cluster, and past 329.15 GETs a second, every read a cache miss, the cluster is cheaper.">
+<meta name="twitter:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png">
+<meta name="twitter:image:alt" content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev">
+<link rel="icon" href="assets/favicon-16.svg" sizes="16x16" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.svg" sizes="32x32" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/manrope-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="cloudbitmaps.css">
+<script>
+  // Before first paint, so the dark default never flashes over a stored light choice (or the reverse).
+  (function () {
+    var t = 'dark';
+    try { var s = localStorage.getItem('cb-theme'); if (s === 'light' || s === 'dark') t = s; } catch (e) {}
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+
+<div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: var(--t-body); line-height: 1.55">
+
+  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px var(--gutter); display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+    <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: var(--t-card); text-decoration: none">
+      <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>
+      CloudBitmaps
+    </a>
+    <nav class="site-nav" aria-label="Main"><a class="nav-tab" href="architecture.html">How it works</a><a class="nav-tab" href="usage.html">Docs</a><a class="nav-tab" href="benchmarks.html">Benchmarks</a><a class="nav-tab" href="flavors/roaring.html">Roaring</a><a class="nav-tab" href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)">GitHub</a></nav>
+    <button type="button" class="theme-btn" data-theme-toggle aria-label="Switch to light mode" title="Switch to light mode" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); display: flex; align-items: center; justify-content: center"><svg class="theme-icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"></path></svg><svg class="theme-icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg></button>
+  </header>
+<main id="main">
+
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-sm) var(--gutter) 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px">
+    <h1 style="margin: 0; font-size: var(--t-display);letter-spacing: -0.045em; font-weight: 800; max-width: 14ch">Big bitmaps on object storage.</h1>
+    <p style="margin: 0; font-size: var(--t-tagline); line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; color: var(--accent); max-width: 30ch; text-wrap: balance">No server to run, so an idle list costs only its storage.</p>
+    <p style="margin: 0; max-width: 600px; color: var(--text)">Keep huge id-sets as files in your own bucket and query them straight from your code. The video shows how, in about a minute.</p>
+    <div style="display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 6px">
+      <a href="usage.html#k-start" style="background: var(--btn); color: var(--btnInk); padding: 14px 22px; border-radius: 12px; font-weight: 700; text-decoration: none">Read the quickstart →</a>
+      <a href="architecture.html" style="border: 1px solid var(--rule2); color: var(--ink); padding: 14px 22px; border-radius: 12px; font-weight: 600; text-decoration: none">How it works</a>
+    </div>
+  </section>
+
+  <section class="steps-box" style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) 40px; display: flex; flex-direction: column; gap: 18px">
+    <a href="architecture.html" aria-label="How CloudBitmaps works, a video of about a minute. Opens the How it works page." style="position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; border: 1px solid var(--rule2); box-shadow: 0 30px 60px -30px rgba(0,0,0,.6); container-type: inline-size; text-decoration: none; background: #06080c">
+      <video id="home-video" data-autoplay muted loop playsinline preload="metadata" poster="assets/video/how-it-works-poster.jpg" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block" aria-hidden="true"><source src="assets/video/how-it-works.mp4" type="video/mp4"></video>
+      <span style="position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(243,246,250,.12)"><span class="h3-prog" data-video-progress style="display: block; width: 0; height: 100%; background: #19c5f4"></span></span>
+      <span style="position: absolute; right: 16px; bottom: 18px; display: flex; gap: 8px; align-items: center">
+        <span style="background: rgba(6,8,12,.72); color: #f3f6fa; border-radius: 999px; padding: 7px 14px; font-size: var(--t-ui); font-weight: 700">How it works →</span>
+      </span>
+    </a>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px">
+      <button type="button" data-play-toggle="home-video" hidden style="min-height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); padding: 0 16px; font-size: var(--t-ui); font-weight: 700; display: flex; align-items: center; gap: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path data-play-path d="M9 6v12M15 6v12"></path></svg><span data-play-label>Pause</span></button>
+      <button type="button" data-sound-toggle="home-video" hidden aria-pressed="false" style="min-height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); padding: 0 16px; font-size: var(--t-ui); font-weight: 700; display: flex; align-items: center; gap: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"></path><path data-sound-path d="M17 9l5 6M22 9l-5 6"></path></svg><span>Sound</span></button>
+      <span data-film-caption hidden style="font-size: var(--t-ui); color: var(--muted)">Plays muted on a loop · about a minute</span>
+      <a href="architecture.html" style="margin-left: auto; font-weight: 700">Read how it works →</a>
+    </div>
+    <ol class="steps-4" style="margin: 0; padding: 0; list-style: none; gap: 10px">
+      
+        <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">01</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Each list is one file.</strong> Chunks of ids, then a contents page at the end.</span>
+        </li>
+      
+        <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">02</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">A tiny note names the current file.</strong> It flips only once a new file is whole.</span>
+        </li>
+      
+        <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">03</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Only the overlap is requested.</strong> Lay two contents pages together: 100 of 2,000 chunks.</span>
+        </li>
+      
+        <li style="display: flex; gap: 12px; align-items: baseline; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); font-weight: 600; color: var(--chipInk)">04</span>
+          <span style="font-size: var(--t-small); color: var(--text)"><strong style="color: var(--ink)">Inside every chunk: Roaring.</strong> Each chunk stored whichever way is smallest.</span>
+        </li>
+      
+    </ol>
+  </section>
+
+  <section style="max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter) var(--sp-band-md)">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; font-size: var(--t-small); color: var(--muted)">
+      <span>Runs in your Node process, on</span>
+      <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Amazon S3</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Google Cloud Storage</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">Azure Blob</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">MinIO</span><span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 14px; color: var(--ink); font-weight: 600">local disk</span>
+    </div>
+  </section>
+
+
+  <section style="border-top: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
+      <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em; max-width: 22ch">Three ways to keep a big set. Only one has nothing to run.</h2>
+      <div class="tbl" style="border-radius: 18px" tabindex="0" role="region" aria-label="Three ways to keep a big set, compared">
+        <table class="tbl-top" role="table" style="--tbl-min: 760px; --tbl-pad: 16px 20px; --tbl-head-pad: 18px 20px; font-size: var(--t-small)">
+          <thead role="rowgroup">
+            <tr style="text-align: left; color: var(--muted); font-size: var(--t-ui)" role="row"><th style="font-weight: 600" role="columnheader"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Question</span></th><th style="font-weight: 600" role="columnheader">Redis / ElastiCache HA</th><th style="font-weight: 600" role="columnheader">A typical tiered database on object storage</th><th style="font-weight: 800; color: var(--accent)" role="columnheader">CloudBitmaps</th></tr>
+          </thead>
+          <tbody role="rowgroup">
+            
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">What you run</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">A primary and two replicas, always on, plus capacity planning</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">A query layer, a metadata store, compaction jobs and a pointer store</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Nothing. Your code and your bucket.</td>
+              </tr>
+            
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Idle cost</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">$346/mo, read or not</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Its services, standing</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">$0.03/mo for 1.2 GiB</td>
+              </tr>
+            
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">A read</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">From RAM: the sub-millisecond choice</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Through its query layer</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Keys first, then only matching chunks: 100 of 2,000</td>
+              </tr>
+            
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Writes</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">Per id, per call (SETBIT)</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Its own write path, plus scheduled compaction jobs</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Whole generations, computed upstream</td>
+              </tr>
+            
+              <tr role="row">
+                <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Where data lives</th>
+                <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">In the cluster</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Behind its services</td>
+                <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">In your own bucket</td>
+              </tr>
+            
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section style="background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 32px">
+      <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">And there is nothing to run.</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px">
+        <div style="background: var(--bg); border: 1px solid var(--rule); border-radius: 18px; padding: 26px; display: flex; flex-direction: column; gap: 12px">
+          <span style="font-size: var(--t-small); color: var(--muted)">A Redis / ElastiCache HA cluster</span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; font-family: 'Geist Mono', monospace; font-size: var(--t-ui)">
+            <span style="border: 1px solid var(--rule2); border-radius: 8px; padding: 6px 10px">primary node</span><span style="border: 1px solid var(--rule2); border-radius: 8px; padding: 6px 10px">replica</span><span style="border: 1px solid var(--rule2); border-radius: 8px; padding: 6px 10px">replica</span><span style="border: 1px dashed var(--rule2); border-radius: 8px; padding: 6px 10px">capacity planning</span>
+          </div>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-stat); font-weight: 600; letter-spacing: -0.03em">$346/mo</span>
+          <span style="color: var(--text); font-size: var(--t-small)">Three nodes standing, whether anything reads or not.</span>
+        </div>
+        <div style="background: var(--hi); border: 1px solid var(--hiBorder); color: var(--hiInk); border-radius: 18px; padding: 26px; display: flex; flex-direction: column; gap: 12px">
+          <span style="font-size: var(--t-small); opacity: .75">CloudBitmaps</span>
+          <div style="display: flex; gap: 8px; font-family: 'Geist Mono', monospace; font-size: var(--t-ui)"><span style="border: 1px solid #4f78b8; border-radius: 8px; padding: 6px 10px">your bucket</span></div>
+          <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-stat); font-weight: 600; letter-spacing: -0.03em; color: #5aa9ff">$0.03/mo</span>
+          <span style="font-size: var(--t-small); opacity: .85">1.2 GiB at rest. Nothing deployed beside it.</span>
         </div>
       </div>
-    </header>
-
-    <main class="wrap">
-      <!-- ── HERO ───────────────────────────────────────────────────────────
-           The headline states what you get, not what the thing is. The cost comparison is the hero FIGURE
-           rather than a section further down, because it is the whole argument. -->
-      <section class="hero">
-        <div class="hero-grid">
-          <div class="hero-copy">
-            <!-- Codec-neutral on purpose. Naming Roaring as the product would hard-code one flavor into the
-                 pitch, and @cloudbitmaps/core is codec-agnostic. "bitmaps" is the right noun: it is the
-                 umbrella name, and Roaring is named as the shipped flavor rather than as the product.
-                 It avoids "compressed bitmaps" because a Roaring chunk stores itself uncompressed
-                 whenever that is smaller, so "compressed" mis-describes our own default.
-
-                 The mechanism clause is the codec-neutral half of the pitch, which is why it leads:
-                 /architecture already states that chunk-key skipping does not depend on the codec, so
-                 it stays true for every flavor.
-
-                 The lede does not say "a billion-id segment costs cents per month": that is not a sourced
-                 figure — our anchor is 1.2 GiB -> $0.03/mo, and a billion ids lands anywhere from ~0.12 GiB
-                 dense to ~2 GiB sparse, so the price is not pinned to the quantity — and site-figures.cjs
-                 would not catch it, because "cents" is not a dollar amount the money regex can see. Every
-                 figure below is a gated anchor.
-
-                 The headline counts SIX calls, and they are the READ surface. A segment changes only by
-                 publishing a whole new generation, so there is no `add` or `remove` to count. The
-                 write model is the one thing that does not carry over from a Redis bitmap, which is why
-                 the second meta line below says so in the hero rather than three sections down. -->
-            <p class="eyebrow">Distributed, cloud-native bitmaps · roaring shipped · v0.27.0</p>
-            <h1>Big sets, the same six calls, and no node to pay for while idle.</h1>
-            <p class="hero-lede">
-              CloudBitmaps keeps large id-sets as immutable objects in storage you already own, and
-              reads only the chunks a query can match — <strong>100 of 2,000</strong>. The reads are
-              the calls you know — <span class="m">has</span>, <span class="m">count</span>,
-              <span class="m">iterate</span>, <span class="m">intersect</span>,
-              <span class="m">union</span>, <span class="m">andNot</span> — and the bill is the part
-              that changes: <strong>1.2 GiB</strong> at rest is <strong>$0.03</strong> a month,
-              against <strong>$346</strong> for a three-node Redis cluster standing by.
-            </p>
-            <!-- "How do I get it" is a library's first question, so the command is here as one line as well as
-                 in the closing install panel. It stays ONE line on
-                 purpose: the rest of the story (the other two storage packages, and that each brings its own
-                 SDK) belongs with the closing panel, and repeating it here would make the hero a second
-                 install section rather than a pointer to one. The command must stay COMPLETE though — the
-                 codec alone does not get you a bucket. -->
-            <p class="hero-install">
-              <code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</code>
-              <span class="label">A codec and a storage · memory drivers need no setup</span>
-                          </p>
-            <p class="actions">
-              <a class="btn btn-primary" href="usage.html">See the quickstart →</a>
-              <a class="btn" href="architecture.html">How it works</a>
-              <a class="btn" href="flavors.html">Choose a flavor</a>
-            </p>
-            <!-- `zero-dependency core` is the SCOPED form, matching the spec strip further down. No single
-                 dependency count describes the project: the codec adds nothing and each storage package its
-                 own cloud SDK. The install line two rows up asks for TWO packages, which is exactly why the
-                 count has to say whose it is.
-                 Both places are gated by scripts/site-figures.cjs — the counts appear twice on purpose, once
-                 at a glance for a skimmer and once in context beside the tiering, and gating both is what
-                 makes the duplication safe rather than two chances to drift. -->
-            <p class="meta">
-              Apache-2.0 · zero-dependency core · 4 storage drivers · published tokenlessly via OIDC
-            </p>
-            <!-- MUST stay BELOW the counts line above. `scripts/site-figures.cjs` gates the hero's
-                 figures by matching the FIRST `<p class="meta">` in this file, so a meta line inserted above
-                 that one silently shadows it. Two meta lines in the hero is fine; the order is not optional.
-
-                 On the content: "Redis bitmap alternative" is the JOB people search for, and claiming it
-                 unqualified would be falsifiable within an hour by anyone who ports a SETBIT loop and reads
-                 their bill. So the limit travels with the claim, and the detail lives one click away rather
-                 than in the hero. -->
-            <p class="meta">
-              Reaching for <span class="m">SETBIT</span> on a big key? This is a durable home for
-              set-shaped work, computed in batches upstream — not a drop-in replacement.
-              <a href="flavors/roaring.html#coming-from-redis-bitmaps"
-                >What carries over, and what doesn't →</a
-              >
-            </p>
-          </div>
-
-          <aside class="panel">
-            <div class="panel-head label">The same workload, two bills</div>
-            <div class="bills-grid">
-              <div class="bill is-win">
-                <span class="label">CloudBitmaps</span>
-                <span class="bill-fig">$2.40</span>
-                <span class="bill-cap"
-                  >per 1M cold A&nbsp;∩&nbsp;B sharing 100 chunks: 6 GETs measured on S3, at list price<small
-                    >cold: nothing cached · metered — no reads, no read charge</small
-                  ></span
-                >
-              </div>
-              <div class="bill is-compare">
-                <span class="label">Reserved RAM</span>
-                <span class="bill-fig">$346</span>
-                <span class="bill-cap"
-                  >per month, standing — ElastiCache HA<small>whether you read it or not</small></span
-                >
-              </div>
-            </div>
-            <p class="panel-row">
-              1.2 GiB at rest, no traffic: <span class="is-live">$0.03/mo</span> — 0.008% of the $346
-              cluster
-            </p>
-            <!-- The headline is the single-bucket run's cold intersect, as measured: the crown-jewel
-                 operation, on the topology that ships, with every request the pointer adds in it. Its counter-case sits
-                 right under it, because a per-request bill against a standing one is only half a
-                 comparison without the rate at which they cross.
-
-                 The last row is the price of a load. A load is the only way
-                 data enters a segment, so its price is the other half of the bill a reader pays — and it
-                 bills per OBJECT, which is why it reads per million rather than per id. It is the write and
-                 the publish, pointer included; store.load()'s checks and collection come on top. -->
-            <p class="panel-row">
-              $346 a month is the standing line — past 54.9 cold intersects a second, sustained, the cluster is
-              cheaper
-            </p>
-            <p class="panel-row is-pair">
-              <span>A segment's first single-part <span class="m">store.load()</span> and pointer · requests measured, list price</span><span>$11.20&nbsp;per&nbsp;1M</span>
-            </p>
-            <p class="link-row"><a href="benchmarks.html">Method, the crossover and caveats →</a></p>
-          </aside>
-        </div>
-      </section>
-
-      <!-- ── THE JOBS ───────────────────────────────────────────────────────
-           It answers "is this my problem?", which is why it sits ahead of the use-this/use-something-else
-           pair below — that one answers "should I use it?", and a reader asks these in that order. The pair
-           keeps its equal-weight bezel: that is the site's whole stance on the counter-case.
-
-           Three choices in it are deliberate:
-
-             · The heading is the shape TEST, the strongest line in the section, so a reader can
-               self-select from it alone.
-             · Suppression lists map to `andNot`: you load the list and then subtract it from an audience.
-               `has` would imply checking one id at a time, which is a different and worse pattern, and
-               there is no `add` — the list grows by being reloaded whole.
-             · The section's premise is scale, so the panel foot grounds "large" in the measured run. -->
-      <section id="jobs">
-        <h2>Many use cases, one shape.</h2>
-        <p class="lede">
-          Many ids, computed in batches, mostly idle, and it has to survive a restart. That&rsquo;s the
-          shape — these five are just where it turns up most often. If it describes a list you maintain,
-          it fits, whatever you call it.
-        </p>
-        <div class="tpanel">
-          <!-- The label says what the table is a selection of — the five most common fits — because the
-               heading names ONE shape and the band below adds five more fits. -->
-          <div class="tpanel-head">
-            <span class="label">Where it fits</span><span class="label">The five most common</span>
-          </div>
-          <div class="tscroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>The job</th>
-                  <th>What&rsquo;s in the set</th>
-                  <th>You call</th>
-                  <th>How it&rsquo;s used</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Audience segmentation</td>
-                  <td class="from">
-                    user ids who bought in the last 90 days AND opened the app this week
-                  </td>
-                  <td><span class="call is-key">intersect</span></td>
-                  <td class="from">rebuilt on a schedule, read on a fraction of requests</td>
-                </tr>
-                <tr>
-                  <td>Feature-flag &amp; experiment cohorts</td>
-                  <td class="from">the ids assigned to each variant</td>
-                  <td><span class="call">has</span></td>
-                  <td class="from">read on nearly every request, written rarely</td>
-                </tr>
-                <tr>
-                  <td>Permission &amp; entitlement sets</td>
-                  <td class="from">ids allowed to see a given resource</td>
-                  <td><span class="call">has</span></td>
-                  <td class="from">read constantly, and must survive a restart</td>
-                </tr>
-                <tr>
-                  <td>Recommendation candidate pools</td>
-                  <td class="from">ids eligible before ranking narrows them</td>
-                  <td><span class="call is-key">intersect</span></td>
-                  <td class="from">narrowed per request instead of scanned</td>
-                </tr>
-                <tr>
-                  <td>Suppression lists</td>
-                  <td class="from">never-contact, opted-out, already-seen</td>
-                  <td><span class="call is-key">andNot</span></td>
-                  <td class="from">reloaded whole, then subtracted inside the read</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <!-- Every band under this table is a .tpanel-foot: they are the same thing, a footnote under a
-               table, so they take one treatment rather than two.
-
-               Breadth without diluting the five: many rows at equal weight turns an argument into a
-               directory, so the additional fits sit under the table rather than in it.
-
-               count() earns the last slot on merit. The usual way to count a huge distinct set cheaply is
-               a probabilistic sketch, which buys the saving with an error bar; we read cardinality from
-               the metadata beside the chunk keys, so it is cheap AND exact. -->
-          <p class="tpanel-foot">
-            <span class="label">Also fits</span> Fraud and abuse blocklists · batch deduplication, the
-            “which of these have I already processed?” set · follower and social-graph edges · consent and
-            regional-eligibility registries · and distinct-count reporting, where
-            <span class="m">count()</span> is <strong>exact</strong> rather than a sketch with an error
-            bar.
-          </p>
-          <!-- The u32 constraint. It is a hard adoption blocker — someone should meet it before `npm i`,
-               not after — but it is a fact about the input, not an argument against the library, so a
-               footnote under "what this is for" is the right weight for it. -->
-          <p class="tpanel-foot">
-            <span class="label">Ids must be u32</span> An id is a 32-bit unsigned integer: it splits
-            into a 16-bit chunk key and a 16-bit remainder, and anything else raises a
-            <span class="m">ValidationError</span>. UUIDs and string keys need a dense-integer mapping
-            that you own and operate — worth knowing before you install, not after.
-          </p>
-          <p class="tpanel-foot">
-            <span class="call is-key">intersect</span> and
-            <span class="call is-key">andNot</span> are marked because they are the operations the
-            tiering exists for — the ones that would otherwise pull whole sets into memory.
-            <strong>Large</strong> means the measured run behind this page: two 2,000,000-id segments,
-            of which an intersection fetches <strong>100 chunks of 2,000</strong>.
-            <a href="demo.html">Step through it</a>.
-          </p>
-        </div>
-
-        <!-- ── THE TRADE, in the same section ────────────────────────────────
-             Part of this section rather than one of its own, because `section` carries a bottom border and
-             a rule between "where it fits" and "should you use it" would imply they are separate arguments.
-             They are one: the table says whether this is your problem, the pair says whether to reach for
-             this to solve it. -->
-        <div class="trade">
-          <!-- Both halves use the same title + body pair, three each, so they read as peers: same bezel,
-               same grammar.
-
-               Three items, each carrying several points: "large and mostly read" includes "bigger than you
-               want resident"; "survives a restart" includes the stateless-compute and no-node points; "the
-               data stays yours" includes the erasure case. Exact cardinality is not repeated here — the Also
-               fits band above carries it ("distinct-count reporting, where count() is exact rather than a
-               sketch with an error bar"). -->
-          <div class="trade-half">
-            <div class="label is-live">Use this when</div>
-            <p class="trade-title">The set is large, mostly read, and computed in batches.</p>
-            <p class="trade-body">
-              Audience lists, feature cohorts, permission sets — bigger than you want to keep resident,
-              or heading that way, and produced by something upstream: a warehouse query, a nightly
-              job, a combine of two other segments. You load the result.
-            </p>
-            <p class="trade-title">It has to survive a restart, and cost next to nothing while idle.</p>
-            <p class="trade-body">
-              The corpus outlives any one process, your compute is stateless, and you would rather not run
-              a node at all just so the set is there when something asks.
-            </p>
-            <p class="trade-title">The data has to stay yours.</p>
-            <p class="trade-body">
-              Your own storage account, a documented format, and a way out that does not involve us — and
-              someone may have to be <strong>erased</strong> on request, which here rewrites the
-              generation without them and deletes the one that held the bit.
-            </p>
-          </div>
-          <div class="trade-half">
-            <!-- "Use something else when", not "Use Redis instead when". Naming one product as the label
-                 would be wrong on both counts: the second disqualifier below has nothing to do with Redis
-                 at all, and the distinction worth drawing is between Redis as your set store and Redis in
-                 front of one — which is where per-id writes genuinely belong. Redis stays in the body as
-                 the example rather than as the label.
-
-                 Deliberately SHORT. The equal-weight rule means the counter-case gets the same bezel and
-                 the same type as the case for us — it does not mean it should be longer than the case
-                 opposite. Both items keep their point and leave out the elaboration.
-
-                 The p99 item says the limit is the tail, not the working set: our cache IS in-process
-                 RAM, so on a hit there is nothing between us. It carries no speed-up factor and no
-                 p50/p99 milliseconds, because the one in-region run measured a single shape on one
-                 client. The second item is the WRITE MODEL rather than a write rate,
-                 because there is no per-id write to run at a rate. -->
-            <div class="label is-peer">Use something else when</div>
-            <p class="trade-title">You need a sub-millisecond p99.</p>
-            <p class="trade-body">
-              Not just on hits. Our cache tier is in-process RAM, but a miss is a ranged
-              <span class="m">GET</span> against object storage, where a resident set is a memory read.
-              A sub-millisecond tail needs the whole set resident, which is a different machine — and a
-              ranged chunk GET from inside the region took about 29 ms at the median in the most recent run that
-              timed it.
-            </p>
-            <p class="trade-title">The set changes one id at a time.</p>
-            <p class="trade-body">
-              There is no <span class="m">add</span> and no <span class="m">remove</span> here: a
-              segment changes only by publishing a whole new generation. Accumulate per-id writes where
-              they arrive — Redis is genuinely good at that — and load the set on a cadence.
-            </p>
-            <p class="trade-foot">
-              For the first one that usually means Redis — Redis as <strong>your set store</strong>,
-              which is a different thing from Redis in front of one. And past <b>329.15</b> reads a
-              second, every one of them a cache miss, metered GETs cost more than a cluster standing by:
-              <a href="benchmarks.html#crossover">the cache hit rate is what moves that line</a>.
-            </p>
+      <div style="background: var(--bg); border: 1px solid var(--rule); border-radius: 18px; padding: 24px 24px 18px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: var(--t-cap); color: var(--muted)"><span>$ / month</span><span>GETs / second, every read a cache miss</span></div>
+        <div style="position: relative; padding-left: 46px">
+          <span style="position: absolute; left: 0; top: 54.5%; transform: translateY(-50%); font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">$346</span>
+          <div class="chart-plot" style="position: relative; border-left: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2)">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible">
+              <line x1="0" y1="54.5" x2="100" y2="54.5" stroke="var(--ink)" stroke-width="2" vector-effect="non-scaling-stroke"></line>
+              <line x1="0" y1="100" x2="100" y2="9" stroke="var(--chunk)" stroke-width="3" vector-effect="non-scaling-stroke"></line>
+              <line x1="50" y1="0" x2="50" y2="100" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></line>
+            </svg>
+            <span style="position: absolute; z-index: 2; left: calc(50% + 12px); top: calc(54.5% + 12px); font-family: 'Geist Mono', monospace; font-size: var(--t-small); font-weight: 600; background: var(--bg); padding: 2px 6px">329.15 GETs/s</span>
+            <div style="position: absolute; left: 50%; right: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--rule) 0 1px, transparent 1px 8px)"><span style="position: absolute; right: 8px; bottom: 8px; top: auto; z-index: 2; max-width: calc(100% - 16px); text-align: right; font-size: var(--t-ui); font-weight: 700; background: var(--bg); padding: 2px 8px">Use Redis here</span></div>
           </div>
         </div>
-      </section>
-
-      <!-- ── TWO TIERS AND ONE POINTER ──────────────────────────────────────
-           The animation and the cards tell one story, in motion and at rest. Merged rather than given a
-           section of its own: the figure carries the movement, the cards below stay as its legend, and the
-           page gains a moment without gaining a section.
-
-           Three rows for two tiers: the third carries the REGISTRY, which is the piece that makes two
-           immutable tiers behave like one mutable set, and it belongs in the legend for the same reason
-           the tiers do — a reader cannot reason about a generation without it. That row keeps the amber
-           `r-gen`/`t-gen` hooks deliberately: `--cb-storage` and `--cb-cyan` are the same hex, so a third
-           row painted cyan would be indistinguishable from the storage one, and the figure's whole job is
-           that its three parts are told apart.
-
-           The rows run in the order a load actually happens — object, then pointer, then the cache a
-           later read fills — rather than in read-priority order, because the stage is titled for where
-           the bytes land and a load never lands in RAM. -->
-      <section>
-        <h2>Two tiers, one pointer, one API</h2>
-        <p class="lede">
-          A segment is immutable objects in your bucket plus one row saying which of them is current.
-          You call <span class="m">has()</span>; the store decides whether that costs a read at all.
-        </p>
-
-        <!-- One write, followed the whole way across. `aria-hidden` because every id, key and tier in it is
-             stated in the lede and the cards — a screen reader gets the content, not a diagram it cannot
-             see. -->
-        <div class="pipeline" aria-hidden="true">
-          <div class="pstage">
-            <div class="pstage-label"><span>Your call</span></div>
-            <div class="pstage-body">
-              <p class="pstage-code">store.load(ref,&nbsp;ids)</p>
-              <ul class="ids">
-                <li><i class="pk b1"></i><span>75</span><em>&rarr; key 0x0000</em></li>
-                <li><i class="pk b4"></i><span>99_999</span><em>&rarr; key 0x0001</em></li>
-                <li><i class="pk b7"></i><span>1_234_567_890</span><em>&rarr; key 0x4996</em></li>
-              </ul>
-              <p class="pstage-note">3 ids · 1 object · grouped by key before the write</p>
-            </div>
-          </div>
-          <div class="pipe p1">
-            <span class="pipe-line"></span><span class="pipe-head"></span>
-            <span class="pipe-car c1"><i class="pk b1"></i></span>
-            <span class="pipe-car c2"><i class="pk b7"></i></span>
-          </div>
-          <div class="pstage">
-            <div class="pstage-label"><span>Chunk keys</span><b>3 of 65,536</b></div>
-            <div class="pstage-body">
-              <div class="keygrid">
-                <i class="k"></i><i></i><i></i><i class="k k2"></i><i></i><i></i><i></i><i></i><i></i><i></i
-                ><i class="k k3"></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-              <p class="pstage-note">32-bit id &rarr; 16-bit key + 16-bit remainder</p>
-            </div>
-          </div>
-          <div class="pipe p2">
-            <span class="pipe-line"></span><span class="pipe-head"></span>
-            <span class="pipe-car c1"><i class="pk b4"></i></span>
-            <span class="pipe-car c2"><i class="pk b7"></i></span>
-          </div>
-          <div class="pstage">
-            <div class="pstage-label"><span>Where the bytes land</span></div>
-            <div class="pstage-body">
-              <div class="trow r-storage">
-                <span class="tkey">Storage · .crbm</span>
-                <span class="tfill"
-                  ><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i
-                  ><i class="f"></i><i class="f"></i><i class="f"></i
-                ></span>
-                <p class="tnote">one write-once .crbm object</p>
-              </div>
-              <div class="trow r-gen">
-                <span class="tkey">Registry</span>
-                <span class="tfill"
-                  ><i></i><i></i><i></i><i></i><i></i><i></i><i class="f"></i><i></i
-                ></span>
-                <p class="tnote">currentGen &rarr; 7 · compare-and-swap, moves forward</p>
-              </div>
-              <div class="trow r-cache">
-                <span class="tkey">Cache · RAM</span>
-                <span class="tfill"
-                  ><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i
-                ></span>
-                <p class="tnote">bounded LRU · keyed by generation · filled by reads</p>
-              </div>
-              <span class="gen-chip">publish &rarr; segment.7.crbm</span>
-            </div>
-          </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px 28px; margin-left: 46px; font-size: var(--t-ui); color: var(--text)">
+          <span><span style="display: inline-block; width: 18px; height: 3px; background: var(--chunk); vertical-align: 4px; margin-right: 8px"></span>CloudBitmaps, $0.40 per million GETs</span>
+          <span><span style="display: inline-block; width: 18px; height: 2px; background: var(--ink); vertical-align: 4px; margin-right: 8px"></span>Redis-HA cluster, $346/mo flat</span>
         </div>
-
-        <!-- The read climbing back out, right to left, so the round trip is one figure rather than two. -->
-        <div class="rail" aria-hidden="true">
-          <span class="rail-line"></span><span class="rail-head"></span>
-          <span class="rail-car rc1"><i></i></span>
-          <span class="rail-car rc2"><i></i></span>
-          <span class="rail-car rc3"><i></i></span>
-          <p class="rail-cap">
-            <b>The read comes back out</b>
-            <span class="rail-fig">shoppers.intersect([active])</span>
-            <span>fetches <span class="rail-fig">100 / 2,000</span> chunks —</span>
-            <span><span class="rail-fig">1,900</span> are never requested</span>
-            <span class="rail-result">&rarr; 100,000 ids</span>
-          </p>
-        </div>
-
-        <div class="tiers">
-          <div class="tier">
-            <span class="tier-chip t-storage">STORAGE · .crbm</span>
-            <p>
-              Immutable, generation-keyed objects in your own bucket. Documented format, one-command
-              export.
-            </p>
-          </div>
-          <div class="tier">
-            <span class="tier-chip t-gen">REGISTRY · POINTER</span>
-            <p>
-              One small row per segment, saying which generation is current. A publish moves it
-              forward by compare-and-swap; the one call that moves it back is an operator's rollback.
-            </p>
-          </div>
-          <div class="tier">
-            <span class="tier-chip t-cache">CACHE · RAM</span>
-            <p>
-              A bounded LRU of decoded chunks inside your process. Every entry is evictable, and a new
-              generation misses rather than serving stale bytes.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── THE MOAT ───────────────────────────────────────────────────────
-           The key-alignment figure moves: the shared keys light in turn, so the skip reads as something
-           that happens rather than a static claim. -->
-      <section>
-        <div class="moat">
-          <div>
-            <!-- `∩` is U+2229. Verified covered by Helvetica Neue rather than assumed — a missing glyph
-                 would silently substitute another family, which is a font change by accident. It is also
-                 part of WGL4, so Arial and Liberation Sans carry it on the other platforms. Kept in the sans
-                 heading and NOT set in mono: the width test that proves coverage cannot work in a monospace
-                 stack, where every glyph has the same advance by definition, so coverage there is unproven.
-                 aria-label because a screen reader announcing "A B without downloading A or B" is useless,
-                 and symbol pronunciation varies between them. -->
-            <h2 aria-label="A intersect B, without downloading A or B">
-              A ∩ B without downloading A or B
-            </h2>
-            <p class="lede">
-              Intersecting two 2,000,000-id segments never requests by key, or decodes, the 1,900 chunks per segment outside the shared 100. Chunk keys are
-              compared first, and only chunks whose keys appear in <strong>both</strong> are ever
-              requested by key — 100 of 2,000, in 27.8 ms on the in-memory drivers. The other 1,900 are never
-              requested by key: each object&rsquo;s one opening read takes its last 256&nbsp;KiB (the default), where its index of keys sits.
-            </p>
-            <figure class="keys">
-              <div class="label">Chunk keys · shared only</div>
-              <div class="keys-grid" aria-hidden="true">
-                <i class="on"></i><i></i><i></i><i></i><i class="on d2"></i><i></i><i></i><i></i
-                ><i></i><i class="on d3"></i><i></i><i></i><i></i><i></i><i></i><i class="on d4"></i
-                ><i></i><i></i><i></i><i></i>
-              </div>
-              <figcaption class="keys-foot">
-                <span>1,900 never requested</span><span class="is-live">100 / 2,000 · 27.8 ms in memory</span>
-              </figcaption>
-              <a class="keys-link" href="architecture.html">See the full walk-through →</a>
-            </figure>
-            <!-- It reads as a spec strip, but it is also load-bearing for the composition: without it the left
-                 column ends well short of the code panel beside it. The dependency count is
-                 `@cloudbitmaps/core`'s, deliberately: it is the one package every install pulls in, and the
-                 only one with nothing behind it. Each storage package adds a cloud SDK,
-                 so a project-wide number would be false however it was totalled. The package is NAMED here
-                 because this strip is the only place on Home a reader can learn what "core" refers to.
-                 The final section's meta line does not repeat them, so each is stated once. -->
-            <p class="keys-stats">
-              <span><strong>2</strong> tiers</span>
-              <span><strong>4</strong> drivers</span>
-              <span><strong>0</strong> dependencies in @cloudbitmaps/core</span>
-            </p>
-          </div>
-          <div class="code">
-            <!-- The sample sits beside the argument about intersection because it makes that argument: it
-                 loads two segments and intersects them.
-
-                 Four things are deliberate. The import wraps onto two lines, as the usage page's quickstart
-                 does, so the two samples read alike. The setup lines stay,
-                 because the final section says the sample "runs as-is" and that sentence points here — which
-                 is also why BOTH operands are loaded: a combine refuses an operand that names no segment. It
-                 is `intersect([opened])`, because the signature is `intersect(others: Segment[], options?)`.
-                 And the loads carry two ids each, because the load call is what sets the panel's width: at
-                 12.5px mono the usable measure is ~72 characters. -->
-            <div class="code-head label"><span>segments.ts</span><span>No setup</span></div>
-            <pre><code><span class="k">import</span> { CloudRoaring, MemoryStorage }
-  <span class="k">from</span> <span class="s">'@cloudbitmaps/roaring'</span>;
-
-<span class="k">const</span> store = <span class="k">new</span> CloudRoaring({ storage: <span class="k">new</span> MemoryStorage() });
-
-<span class="c">// each load: one write-once object, then the pointer moves to it</span>
-<span class="k">await</span> store.load({ segment: <span class="s">'bought-last-90d'</span> }, [<span class="n">75</span>, <span class="n">99_999</span>]);
-<span class="k">await</span> store.load({ segment: <span class="s">'opened-this-week'</span> }, [<span class="n">75</span>, <span class="n">1_234</span>]);
-
-<span class="k">const</span> bought = store.segment(<span class="s">'bought-last-90d'</span>);
-<span class="k">const</span> opened = store.segment(<span class="s">'opened-this-week'</span>);
-<span class="c">// fetches only the chunks that can contribute</span>
-<span class="k">for await</span> (<span class="k">const</span> id <span class="k">of</span> bought.intersect([opened])) {
-  console.log(id); <span class="c">// 75</span>
-}</code></pre>
-            <p class="code-link"><a href="usage.html">Full usage, drivers and API →</a></p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── WHAT THE TIERING HAS TO GET RIGHT ──────────────────────────────
-           Placed AFTER the moat on purpose: what makes the tiering hard only lands once the reader has seen
-           what the tiering DOES.
-
-           The framing is the domain's, not the reader's: the heading and the left column state each problem as
-           a property of putting bitmaps in object storage, not as a naive implementation someone might write and
-           then lose to. A comparison against a strawman reads as rigged, and the suspicion would carry into the
-           right column, which is the part worth reading. For the same reason there are no invented durations
-           ("a weekend", "a year") beside the gated figures, and no red/green ✓/✕ scoring, which reads as a
-           vendor comparison chart whatever it says.
-
-           The heading names the PROTOCOL, because that is where the hard part actually is: with one write
-           path and immutable objects, the difficulty is not keeping concurrent writers honest, it is how a
-           new set becomes visible — all at once, without a reader ever seeing half of it. The pairs map 1:1
-           onto the lede's four problems, in order, and three of the four restate a numbered invariant
-           (write-once generations behind a compare-and-swap pointer, a read that is never torn, untrusted
-           tier bytes) rather than a design intention. The format row comes first: portability is the one
-           property a reader cannot go back and verify later.
-
-           As two independent lists the columns would line up only where a pair happened to wrap to the same
-           number of lines. Text tuned to make a layout look aligned comes apart at the next width, font size or
-           zoom level, so the pairing is structural: one grid, one row per pair. -->
-      <section>
-        <h2>The hard part is the protocol, not the compression.</h2>
-        <p class="lede">
-          Roaring already solves the compression. Putting it in object storage creates four problems that have
-          nothing to do with bit math: a format something other than your own code can read, a refresh that
-          cannot be half-visible, a read that a write landing mid-flight cannot tear, and a delete that
-          actually deletes.
-        </p>
-        <!-- One grid, not two lists. The section's whole claim is that each left row is the problem its right
-             row solves. Two independent <ul>s could only ever align by coincidence, and any rewording pushes rows
-             out of line; a pair that shares a grid row aligns because of how it is built, at any width and any
-             font size.
-
-             <dl> rather than divs: these ARE term/description pairs, so a screen reader announces the pairing
-             instead of eight unrelated blocks. The column labels sit outside the list because they label the
-             columns, not the terms. -->
-        <div class="ba">
-          <p class="label ba-h">The problem</p>
-          <p class="label ba-h">What CloudBitmaps does</p>
-          <dl class="ba-pairs">
-            <!-- Row 1's left text is deliberately long enough to wrap to two lines, matching its partner. With
-                 the shared-row grid this is cosmetic only — alignment holds at any length, so at one line the
-                 pairs stay correct and the row simply gains whitespace. That is the difference between tuning
-                 text for rhythm and tuning it to fake a layout. -->
-            <dt>
-              <i>!</i
-              ><span
-                >A private chunk layout leaves the data only as portable as the code that wrote it, and
-                unreadable by anything else you own</span
-              >
-            </dt>
-            <dd>
-              <i>✓</i
-              ><span
-                >A documented <span class="m">.crbm</span> format, generation-keyed and immutable, with a
-                one-command export</span
-              >
-            </dd>
-
-            <dt>
-              <i>!</i
-              ><span
-                >A refresh that writes over the live bytes leaves a reader a set that is
-                <strong>neither the old one nor the new one</strong></span
-              >
-            </dt>
-            <dd>
-              <i>✓</i
-              ><span
-                >Nothing overwrites a stored object: a load writes a <strong>new generation</strong> and then
-                moves the pointer forward, so a crash before the publish leaves the previous set live</span
-              >
-            </dd>
-
-            <dt>
-              <i>!</i
-              ><span
-                >A read assembled from more than one source is <strong>torn</strong> by a write that lands
-                mid-flight</span
-              >
-            </dt>
-            <dd>
-              <i>✓</i
-              ><span
-                >Each read resolves its generation <strong>once</strong>, before any fan-out, and every chunk
-                is one whole chunk of one generation, CRC32C-verified before it reaches the deserializer. A long
-                read can move to a newer generation part-way; <span class="m">seg.pin()</span> holds one, and
-                fails rather than read another once its own is collected</span
-              >
-            </dd>
-
-            <dt>
-              <i>!</i
-              ><span
-                >Immutable objects make one person's erasure the hard case, and
-                <strong>masking a bit is not deleting it</strong></span
-              >
-            </dt>
-            <dd>
-              <i>✓</i
-              ><span
-                ><span class="m">eraseSubject()</span> rewrites the generation without that id and deletes the
-                one that held it — for each segment its ledger reports erased, <strong>gone from the
-                bucket</strong> when the call returns. A backup or a noncurrent version keeps its copy until its
-                own lifecycle removes it</span
-              >
-            </dd>
-          </dl>
-          <!-- No test total. An exact test total is the worst possible thing to publish: it changes on almost
-               every commit, so gating it would break CI for anyone who adds a test, and NOT gating it means it
-               is stale within a day. The invariant count is the stable figure, it is the one that actually
-               carries the claim, and it is derived in scripts/site-figures.cjs. -->
-          <p class="ba-foot">
-            All four rest on a protocol written down as <strong>7 hard correctness invariants</strong> —
-            write-once generations behind a compare-and-swap pointer, a read that is never torn, a GC that
-            never touches the current generation, every tier byte untrusted. Each has named tests, and they run on every commit.
-          </p>
-        </div>
-      </section>
-
-      <!-- ── THE CLOSE ──────────────────────────────────────────────────────
-           The page ends on a way forward rather than a code block, which would leave a reader who had
-           scrolled the whole way with nowhere obvious to go. Same two-column proportion as the hero, so the page
-           opens and shuts on the same shape. -->
-      <section>
-        <div class="close-grid">
-          <div class="close-copy">
-            <h2>A codec, a storage, one bucket.</h2>
-            <p class="lede" style="margin: 0">
-              Install the codec you want and the storage you have — each storage package brings its own cloud
-              SDK, so nothing is an optional peer and no install carries an SDK you never use. The memory
-              drivers need nothing at all — the <span class="m">segments.ts</span> sample above runs as-is, so
-              you can see the shape before you point it at a bucket.
-            </p>
-            <div class="actions">
-              <a class="btn btn-primary" href="usage.html">Read the quickstart →</a>
-              <a class="btn" href="usage.html#api">Browse the API</a>
-              <a class="btn" href="benchmarks.html">See the benchmarks</a>
-            </div>
-            <!-- The driver and dependency counts live in the `keys-stats` strip, so each is stated once.
-                 `Apache-2.0` and the version stay together on one line, as on every page's closing meta line;
-                 `tests/docs/version-claims.test.ts` holds every version on the site to the release. -->
-            <p class="meta">Apache-2.0 · v0.27.0</p>
-          </div>
-          <div class="install">
-            <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
-            <pre><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
-
-<span class="c"># the codec you want, and the storage you have</span>
-<span class="c"># also: @cloudbitmaps/gcs, @cloudbitmaps/azure-blob</span>
-<span class="c"># to price a store: @cloudbitmaps/tools</span></code></pre>
-            <p class="link-row"><a href="usage.html#drivers">Every driver package →</a></p>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="foot">
-      <div class="foot-inner">
-        <span>CloudBitmaps · v0.27.0 · Apache-2.0</span>
-        <a href="flavors.html">Flavors</a>
-        <a href="architecture.html">Architecture</a>
-        <a href="usage.html">Usage</a>
-        <a href="benchmarks.html">Benchmarks</a>
-        <span class="right"
-          >Pre-1.0 · single maintainer · <a href="benchmarks.html">read the caveats</a></span
-        >
       </div>
-    </footer>
-    <script src="theme.js"></script>
-  </body>
+      <p style="margin: 0; font-size: var(--t-body); color: var(--text); max-width: 46em"><strong style="color: var(--ink)">Where it stops paying:</strong> reads cost $0.40 per million GETs, so past 329.15 cache-miss GETs a second the cluster is cheaper. A cold intersect makes 6 GETs, so for intersects that is 54.9 a second. The cheapest cluster that holds these 1.2 GiB, $142.35/mo, is cheaper past 135.42. <a href="benchmarks.html#b-line">See the crossover →</a></p>
+    </div>
+  </section>
+
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-direction: column; gap: 28px">
+    <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">What teams keep in it.</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px">
+      
+        <div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px">
+          <code style="align-self: flex-start; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--chipInk); background: var(--chip); padding: 3px 9px; border-radius: 6px">intersect</code>
+          <h3 style="margin: 0; font-size: var(--t-card)">Audience segmentation</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-small)">Who bought recently and opened the app this week?</p>
+        </div>
+      
+        <div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px">
+          <code style="align-self: flex-start; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--chipInk); background: var(--chip); padding: 3px 9px; border-radius: 6px">has</code>
+          <h3 style="margin: 0; font-size: var(--t-card)">Feature-flag cohorts</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-small)">Is this user in the variant?</p>
+        </div>
+      
+        <div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px">
+          <code style="align-self: flex-start; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--chipInk); background: var(--chip); padding: 3px 9px; border-radius: 6px">has</code>
+          <h3 style="margin: 0; font-size: var(--t-card)">Permission sets</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-small)">Can this user see this resource?</p>
+        </div>
+      
+        <div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px">
+          <code style="align-self: flex-start; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--chipInk); background: var(--chip); padding: 3px 9px; border-radius: 6px">intersect</code>
+          <h3 style="margin: 0; font-size: var(--t-card)">Candidate pools</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-small)">Which items are eligible before ranking?</p>
+        </div>
+      
+        <div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px">
+          <code style="align-self: flex-start; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--chipInk); background: var(--chip); padding: 3px 9px; border-radius: 6px">andNot</code>
+          <h3 style="margin: 0; font-size: var(--t-card)">Suppression lists</h3>
+          <p style="margin: 0; color: var(--text); font-size: var(--t-small)">Never contact, opted out, already seen.</p>
+        </div>
+      
+    </div>
+  </section>
+
+  <section style="border-top: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band) var(--gutter); display: flex; flex-wrap: wrap; gap: 48px">
+      <h2 style="flex: 1 1 280px; margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Before you install.</h2>
+      <div style="flex: 2 1 520px; display: flex; flex-direction: column; gap: 22px">
+        
+          <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">How fast is a query on S3?</h3>
+            <p style="margin: 0; color: var(--text); max-width: var(--measure)">A cold intersect of two segments sharing 100 chunks made 6 GETs and took 103.85 ms at the median, from inside us-east-1.</p>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">When should I just use Redis?</h3>
+            <p style="margin: 0; color: var(--text); max-width: var(--measure)">For a sub-millisecond p99, for ids that arrive one at a time, or past 329.15 cache-miss GETs a second against the $346 cluster, sooner against a smaller one.</p>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">How do ids get in?</h3>
+            <p style="margin: 0; color: var(--text); max-width: var(--measure)">store.load writes a whole set as one immutable generation, then moves the pointer by compare-and-swap. Compute the set upstream and load it on a cadence.</p>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
+            <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">Which clouds does it run on?</h3>
+            <p style="margin: 0; color: var(--text); max-width: var(--measure)">Amazon S3 is the proven one; Google Cloud Storage and Azure Blob pass the same test suites. The local filesystem suits one process on one folder. An S3-compatible store works through the S3 driver if it supports conditional writes and is strongly consistent; MinIO is what the integration suite runs against.</p>
+          </div>
+        
+      </div>
+    </div>
+  </section>
+
+  <section class="next">
+    <div class="next-card">
+      <div class="next-text">
+        <h2>Replay it on your laptop.</h2>
+        <p>The memory drivers ship in the package. No bucket, no credentials.</p>
+        <div class="next-actions">
+          <a href="usage.html#k-start" class="btn-primary">Read the quickstart →</a>
+        </div>
+      </div>
+      <div class="next-code"><div class="code-card"><pre tabindex="0" style="margin: 0; color: #e8edf5; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span style="color: #9ca6b4">$ npm i @cloudbitmaps/roaring</span>
+
+import { CloudRoaring, MemoryStorage } from '@cloudbitmaps/roaring';
+
+const store = new CloudRoaring({ storage: new MemoryStorage() });
+await store.load({ segment: 'vips' }, [75, 99_999, 1_234_567_890]);
+await store.segment('vips').has(1_234_567_890); <span style="color: #9ca6b4">// true</span></code></pre></div></div>
+    </div>
+  </section>
+
+
+</main>
+  <footer style="border-top: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 48px var(--gutter) 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
+      <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: var(--t-ui)">
+        <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: var(--t-body)"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
+        <span>Big bitmaps on object storage. Open source, Apache-2.0.</span>
+        <span>v0.27.0</span>
+      </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Learn</span>
+          <a href="architecture.html" style="color: var(--text)">How it works</a><a href="benchmarks.html" style="color: var(--text)">Benchmarks</a>
+        </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Docs</span>
+          <a href="usage.html#k-start" style="color: var(--text)">Quickstart</a><a href="usage.html#k-api" style="color: var(--text)">API</a><a href="usage.html#k-drivers" style="color: var(--text)">Drivers</a><a href="flavors/roaring.html" style="color: var(--text)">Roaring</a>
+        </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Project</span>
+          <a href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)" style="color: var(--text)">GitHub</a><a href="https://www.npmjs.com/package/@cloudbitmaps/roaring" target="_blank" rel="noopener" aria-label="npm (opens in a new tab)" style="color: var(--text)">npm</a>
+        </div>
+      
+    </div>
+  </footer>
+</div>
+
+<script src="theme.js" defer></script>
+<script src="site.js" defer></script>
+</body>
 </html>

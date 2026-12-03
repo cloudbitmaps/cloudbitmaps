@@ -1,813 +1,210 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script>
-      (function () {
-        try {
-          var stored = localStorage.getItem('cb-theme');
-          var theme =
-            stored ||
-            (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'dark');
-        }
-      })();
-    </script>
-    <title>CloudBitmaps usage — zero setup, then the same code in production</title>
-    <meta
-      name="description"
-      content="The in-memory drivers need no bucket and no credentials. Swap them for S3 later and every line that loads or reads stays as it was. The full API, four drivers, and how to estimate your own bill."
-    />
-    <link rel="stylesheet" href="cloudbitmaps.css" />
-    <meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE" />
-    <link rel="canonical" href="https://cloudbitmaps.pages.dev/usage" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="CloudBitmaps" />
-    <meta property="og:title" content="CloudBitmaps usage — zero setup, then the same code in production" />
-    <meta
-      property="og:description"
-      content="The memory drivers need nothing. Swap them for S3 later and only the backend changes."
-    />
-    <meta property="og:url" content="https://cloudbitmaps.pages.dev/usage" />
-    <meta property="og:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”." />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CloudBitmaps usage — zero setup, then production" />
-    <meta
-      name="twitter:description"
-      content="The memory drivers need nothing. Only the backend changes when you go to production."
-    />
-    <meta name="twitter:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png" />
-    <meta name="twitter:image:alt" content="CloudBitmaps: the B logo beside the name and the line “Set operations at object-storage prices”." />
-    <link rel="icon" href="assets/favicon-16.svg" sizes="16x16" type="image/svg+xml" />
-    <link rel="icon" href="assets/favicon-32.svg" sizes="32x32" type="image/svg+xml" />
-    <link rel="icon" href="assets/favicon.svg" sizes="any" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="assets/icon-maskable-180.svg" />
-  </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="brand" href="index.html">
-          <svg class="mark" viewBox="253 210 798 798" width="24" height="24" role="img" aria-label="CloudBitmaps">
-            <path
-              fill="currentColor"
-              d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"
-            />
-            <rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF" />
-            <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF" />
-            <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF" />
-            <rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF" />
-            <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF" />
-            <rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF" />
-            <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4" />
-            <rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF" />
-            <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF" />
-          </svg>
-          CloudBitmaps
-        </a>
-        <nav class="nav" aria-label="Pages">
-          <a href="index.html">Overview</a>
-          <a href="demo.html">Demo</a>
-          <a href="flavors.html">Flavors</a>
-          <a href="architecture.html">Architecture</a>
-          <a class="active" href="usage.html" aria-current="page">Usage</a>
-          <a href="benchmarks.html">Benchmarks</a>
-          <a href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)">GitHub</a>
-        </nav>
-        <div class="theme-toggle" role="group" aria-label="Colour theme">
-          <input type="radio" name="cb-theme" id="cb-theme-dark" value="dark" />
-          <label for="cb-theme-dark">Dark</label>
-          <input type="radio" name="cb-theme" id="cb-theme-light" value="light" />
-          <label for="cb-theme-light">Light</label>
-        </div>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudBitmaps usage — zero setup, then the same code in production</title>
+<meta name="description" content="Install CloudBitmaps, run it on the memory drivers with no account, then point the same code at your bucket. Guides, the whole API with what each call costs in requests, and the storage drivers.">
+<link rel="canonical" href="https://cloudbitmaps.pages.dev/usage">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CloudBitmaps">
+<meta property="og:title" content="CloudBitmaps usage — zero setup, then the same code in production">
+<meta property="og:description" content="Zero setup, then the same code in production: get started, guides, and every call with what it costs.">
+<meta property="og:url" content="https://cloudbitmaps.pages.dev/usage">
+<meta property="og:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CloudBitmaps usage — zero setup, then the same code in production">
+<meta name="twitter:description" content="Zero setup, then the same code in production: get started, guides, and every call with what it costs.">
+<meta name="twitter:image" content="https://cloudbitmaps.pages.dev/assets/og-banner-1200x630.png">
+<meta name="twitter:image:alt" content="The CloudBitmaps logo beside the words: CloudBitmaps. Set operations at object-storage prices. Roaring bitmaps, TypeScript, Apache-2.0. cloudbitmaps.pages.dev">
+<link rel="icon" href="assets/favicon-16.svg" sizes="16x16" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.svg" sizes="32x32" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/manrope-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="cloudbitmaps.css">
+<script>
+  // Before first paint, so the dark default never flashes over a stored light choice (or the reverse).
+  (function () {
+    var t = 'dark';
+    try { var s = localStorage.getItem('cb-theme'); if (s === 'light' || s === 'dark') t = s; } catch (e) {}
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+
+<div class="page" style="background: var(--bg); color: var(--ink); font-family: Manrope, system-ui, sans-serif; font-size: var(--t-body); line-height: 1.55">
+
+  <header class="site-header" style="max-width: 1200px; margin: 0 auto; padding: 16px var(--gutter); display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+    <a href="index.html" style="display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: var(--t-card); text-decoration: none">
+      <svg viewBox="253 210 798 798" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>
+      CloudBitmaps
+    </a>
+    <nav class="site-nav" aria-label="Main"><a class="nav-tab" href="architecture.html">How it works</a><a class="nav-tab" href="usage.html" aria-current="page">Docs</a><a class="nav-tab" href="benchmarks.html">Benchmarks</a><a class="nav-tab" href="flavors/roaring.html">Roaring</a><a class="nav-tab" href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)">GitHub</a></nav>
+    <button type="button" class="theme-btn" data-theme-toggle aria-label="Switch to light mode" title="Switch to light mode" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--rule2); background: var(--panel); color: var(--ink); display: flex; align-items: center; justify-content: center"><svg class="theme-icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"></path></svg><svg class="theme-icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg></button>
+  </header>
+<main id="main">
+
+  <section style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-sm) var(--gutter) 8px; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: var(--t-ui); color: var(--muted)">Docs · @cloudbitmaps/roaring v0.27.0</span>
+    <h1 style="margin: 0; font-size: var(--t-h1);letter-spacing: -0.04em; font-weight: 800; max-width: 20ch">Zero setup, then the same code in production.</h1>
+    <p style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-lead)">Start on the memory drivers with no account at all. Swap in your bucket later, and every line that saves or reads stays as it was.</p>
+    <nav aria-label="Docs" style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px"><a href="#k-start" style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; padding: 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink); text-decoration: none"><strong style="font-size: var(--t-card)">Get started</strong><span style="font-size: var(--t-small); color: var(--text)">3 steps, about five minutes. No cloud account until step 3.</span></a><a href="#k-guides" style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; padding: 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink); text-decoration: none"><strong style="font-size: var(--t-card)">Guides</strong><span style="font-size: var(--t-small); color: var(--text)">One job each: save, combine, expire, estimate, go live, leave.</span></a><a href="#k-reference" style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; padding: 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink); text-decoration: none"><strong style="font-size: var(--t-card)">Reference</strong><span style="font-size: var(--t-small); color: var(--text)">Every call and what it costs in requests. Every driver.</span></a><a href="architecture.html" style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; padding: 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink); text-decoration: none"><strong style="font-size: var(--t-card)">How it works →</strong><span style="font-size: var(--t-small); color: var(--text)">Why it works: the video and the design in plain words.</span></a></nav>
+  </section>
+  <section id="k-start" style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-md) var(--gutter) 24px">
+    <div style="display: flex; flex-direction: column; gap: 12px; padding-bottom: 32px">
+      <span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">Get started</span>
+      <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Your first list in about five minutes.</h2>
+      <p style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-lead)">You will save a list of ids, ask it a question, then point the same code at S3. Steps 1 and 2 need no cloud account.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; font-size: var(--t-ui)">
+        <span style="color: var(--muted); padding: 6px 0">You need:</span>
+        <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 12px">Node 22.12 or later, and npm</span>
+        <span style="border: 1px solid var(--rule2); border-radius: 999px; padding: 6px 12px">an S3 bucket, for step 3 only</span>
       </div>
-    </header>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 40px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 14px"><span style="width: 40px; height: 40px; border-radius: 12px; background: var(--chip); color: var(--chipInk); font-weight: 800; display: flex; align-items: center; justify-content: center">1</span><h3 style="margin: 0; font-size: var(--t-h3); letter-spacing: -0.02em">Install</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">One package for the codec, one for the storage you will use.</p><p style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-small)">Optional: <code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 1px 6px; color: var(--ink)">npm audit signatures</code> checks the package came from the commit it claims.</p></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><div style="display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0"><div role="group" aria-label="Package manager" style="display: flex; gap: 6px"><button type="button" data-pm="npm" aria-pressed="true" class="pm-tab is-on">npm</button><button type="button" data-pm="pnpm" aria-pressed="false" class="pm-tab">pnpm</button><button type="button" data-pm="yarn" aria-pressed="false" class="pm-tab">yarn</button></div><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">terminal</span><span class="code-cap">a codec and a storage</span><button type="button" data-copy class="copy-btn" aria-label="Copy the install command">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5" data-pm-cmd>npm i @cloudbitmaps/roaring @cloudbitmaps/s3</pre></figure></div></div></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 40px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 14px"><span style="width: 40px; height: 40px; border-radius: 12px; background: var(--chip); color: var(--chipInk); font-weight: 800; display: flex; align-items: center; justify-content: center">2</span><h3 style="margin: 0; font-size: var(--t-h3); letter-spacing: -0.02em">Save a list, then ask it a question</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">The memory drivers need nothing at all. This is a whole working program: it saves three ids as one list, then checks one id and counts them.</p></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">quickstart.mjs</span><span class="code-cap">no setup</span><button type="button" data-copy class="copy-btn" aria-label="Copy quickstart.mjs">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code>import { CloudRoaring, MemoryStorage }
+  from '@cloudbitmaps/roaring';
 
-    <main class="wrap">
-      <!-- ── HERO ─────────────────────────────────────────────────────────── -->
-      <section class="hero">
-        <div class="hero-grid">
-          <div class="hero-copy">
-            <p class="eyebrow">Usage · @cloudbitmaps/roaring v0.27.0</p>
-            <h1>Zero setup, then the same code in production.</h1>
-            <p class="hero-lede">
-              The in-memory drivers need nothing — no bucket, no credentials. Swap them for S3 later and
-              <strong>every line that loads or reads stays as it was</strong>.
-            </p>
-            <p class="actions">
-              <a class="btn btn-primary" href="#quickstart">The eight lines →</a>
-              <a class="btn" href="#api">The whole API</a>
-              <a class="btn" href="#drivers">Four drivers</a>
-              <a class="btn" href="#retention">Retention</a>
-            </p>
-            <p class="meta">
-              Apache-2.0 · zero-dependency core · one package per storage service, each with its own SDK
-            </p>
-          </div>
+const store = new CloudRoaring({ storage: new MemoryStorage() });
 
-          <aside class="install">
-            <div class="install-head label"><span>Install &amp; verify</span><span>OIDC + SLSA</span></div>
-            <pre><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
+<span style="color: #9ca6b4">// the whole set, as one immutable generation</span>
+await store.load({ segment: 'high-value-shoppers' },
+  [75, 99_999, 1_234_567_890]);
+const vips = store.segment('high-value-shoppers');
+console.log(await vips.has(1_234_567_890)); <span style="color: #9ca6b4">// true</span>
+console.log(await vips.count());          <span style="color: #9ca6b4">// 3, exact, no chunk read</span></code></pre></figure><div style="border: 1px solid var(--rule2); border-radius: 14px; overflow: hidden; width: 100%; box-sizing: border-box"><div style="padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--rule2); font-size: var(--t-cap); font-weight: 700; color: var(--muted)">What you should see</div><pre style="margin: 0; padding: 12px 14px; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: var(--ink)">true
+3</pre></div></div></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 40px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 14px"><span style="width: 40px; height: 40px; border-radius: 12px; background: var(--chip); color: var(--chipInk); font-weight: 800; display: flex; align-items: center; justify-content: center">3</span><h3 style="margin: 0; font-size: var(--t-h3); letter-spacing: -0.02em">Point the same code at your bucket</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Only the backend changes. One bucket holds both the list files and their notes. Every line that saves or reads stays as it was.</p><div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--chip); border: 1px solid var(--hiBorder)"><span aria-hidden="true" style="flex: none; width: 22px; height: 22px; border-radius: 50%; background: #0f62e8; color: #fff; font-weight: 800; font-size: var(--t-cap); display: flex; align-items: center; justify-content: center">!</span><span style="font-size: var(--t-small); color: var(--ink)">Using R2 or MinIO? They work through the S3 driver only if they support conditional writes and are strongly consistent.</span></div></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">production.ts</span><span class="code-cap">only the backend changes</span><button type="button" data-copy class="copy-btn" aria-label="Copy production.ts">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code>import { CloudRoaring } from '@cloudbitmaps/roaring';
+import { S3Storage } from '@cloudbitmaps/s3';
 
-<span class="c"># the tarball came from the commit it claims</span>
-npm audit signatures</code></pre>
-            <div class="install-alt">
-              <p class="label">Supply chain</p>
-              <p class="install-note">
-                Published tokenlessly from CI via OIDC with SLSA provenance attached.
-                <span class="m">@cloudbitmaps/core</span> and the codec have no third-party dependencies, and each
-                storage package has its own cloud SDK.
-                <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/roaring-codec.md" target="_blank" rel="noopener" aria-label="The codec is Roaring in TypeScript (opens in a new tab)">The codec is
-                Roaring in TypeScript</a>, with no native code.
-              </p>
-            </div>
-          </aside>
-        </div>
-      </section>
-
-      <!-- ── QUICKSTART, THEN PRODUCTION ─────────────────────────────────────
-           Side by side on purpose. The claim is that only the backend changes, and two blocks a reader
-           can compare line-for-line make that checkable rather than something they have to believe. -->
-      <section id="quickstart">
-        <h2>Eight lines, then the same eight lines</h2>
-        <p class="lede">
-          The difference that matters between these two is the backend the store is built on; the cache bound
-          beside it is optional tuning. Nothing below them knows, or can know, whether the bytes are in a Map
-          or in a bucket.
-        </p>
-        <div class="prov">
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">quickstart.ts</span><span class="label">No setup</span>
-            </div>
-            <pre class="code-plain"><code><span class="k">import</span> { CloudRoaring, MemoryStorage }
-  <span class="k">from</span> <span class="s">'@cloudbitmaps/roaring'</span>;
-
-<span class="k">const</span> store = <span class="k">new</span> CloudRoaring({ storage: <span class="k">new</span> MemoryStorage() });
-
-<span class="c">// the whole set, as one immutable generation</span>
-<span class="k">await</span> store.load({ segment: <span class="s">'high-value-shoppers'</span> },
-  [<span class="n">75</span>, <span class="n">99_999</span>, <span class="n">1_234_567_890</span>]);
-<span class="k">const</span> vips = store.segment(<span class="s">'high-value-shoppers'</span>);
-<span class="k">await</span> vips.has(<span class="n">1_234_567_890</span>);  <span class="c">// true</span>
-<span class="k">await</span> vips.count();            <span class="c">// exact, 0 payloads</span></code></pre>
-          </div>
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">production.ts</span><span class="label">Only the backend</span>
-            </div>
-            <pre class="code-plain"><code><span class="k">import</span> { CloudRoaring } <span class="k">from</span> <span class="s">'@cloudbitmaps/roaring'</span>;
-<span class="k">import</span> { S3Storage } <span class="k">from</span> <span class="s">'@cloudbitmaps/s3'</span>;
-
-<span class="c">// one bucket holds both the data and the pointer, stated once</span>
-<span class="k">const</span> backend = <span class="k">new</span> S3Storage({
-  bucket: <span class="s">'segments'</span>, region: <span class="s">'us-east-1'</span>,
+<span style="color: #9ca6b4">// one bucket holds both the data and the pointer, stated once</span>
+const backend = new S3Storage({
+  bucket: 'segments', region: 'us-east-1',
 });
 
-<span class="k">const</span> store = <span class="k">new</span> CloudRoaring({
+const store = new CloudRoaring({
   storage: backend,
-  cache: { maxChunks: <span class="n">512</span> },   <span class="c">// optional: the LRU's bound</span>
+  cache: { maxChunks: 512 },   <span style="color: #9ca6b4">// optional: the LRU's bound</span>
 });
 
-<span class="c">// …every line below here is unchanged</span></code></pre>
-          </div>
-        </div>
-        <p class="note" style="max-width: 82ch">
-          The <span class="m">registry</span> is what resolves a generation in one read instead of a
-          list-scan, what makes an encrypted segment readable, and what every write and every lifecycle call
-          publishes through. <strong>You do not wire it separately.</strong> A backend —
-          <span class="m">S3Storage</span>, <span class="m">GcsStorage</span> and the rest — carries it, which
-          is why <span class="m">storage</span> is the only location key the store takes. Hand the store a bare
-          <span class="m">IStorageDriver</span> instead and there is no pointer at all: it finds the highest
-          generation in the bucket by list-scan, cleartext and read-only. Fine for a first look, not past it.
-        </p>
-        <p class="note" style="max-width: 82ch">
-          <strong>Everything else the store takes is optional.</strong> <span class="m">cache</span> bounds
-          memory and read staleness. <span class="m">encryption: { keystore }</span> encrypts a segment at rest from its first
-          generation — <span class="m">InProcessKeystore</span> ships in the package, or bring your own
-          <span class="m">IKeystore</span>, the port <span class="m">@cloudbitmaps/core/driver-kit</span> exports — and needs a backend, because the wrapped key lives in the pointer's
-          row. <span class="m">budget: { maxRequests }</span> caps the chunk fetches one count, iterate or
-          combine may fan out into, and the segments one subject scan may reach — 1,000,000 by default — and
-          refuses the call before it fans out; <span class="m">false</span> lifts it. <span class="m">retry</span> tunes how a read retries a
-          transient fault, <span class="m">metrics</span> takes the sink for the
-          <a href="architecture.html#operating">events the engine emits</a>, and <span class="m">seams</span>
-          injects a clock and randomness for tests.
-        </p>
-      </section>
+<span style="color: #9ca6b4">// …every line below here is unchanged</span></code></pre></figure></div></div>
+    <div style="display: flex; flex-direction: column; gap: 18px; padding: 36px 0 8px; border-top: 1px solid var(--rule)">
+      <p style="margin: 0; font-size: var(--t-card); font-weight: 700"><span style="color: var(--accent)">✓</span> That&#8217;s it: the same code now reads from your own bucket, with nothing else running.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px">
+        <a href="#k-save" style="flex: 1 1 240px; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--rule2); color: var(--ink); font-weight: 700; text-decoration: none">Save lists from your warehouse →</a>
+        <a href="#k-combine" style="flex: 1 1 240px; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--rule2); color: var(--ink); font-weight: 700; text-decoration: none">Combine lists →</a>
+        <a href="architecture.html" style="flex: 1 1 240px; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--rule2); color: var(--ink); font-weight: 700; text-decoration: none">Why this works: How it works →</a>
+      </div>
+    </div>
+  </section>
+  <div id="k-guides" style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-sm) var(--gutter) var(--sp-band-md)">
+    <div style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px"><span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">Guides</span>
+      <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">One job at a time.</h2></div>
+    <section id="k-save" style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 48px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 12px"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">When a query or a nightly job decides who is in a list</span><h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.02em">Save a list from your warehouse</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Hand over a stream of ids, not an array. Each run saves the next version and moves the note.</p><div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--chip); border: 1px solid var(--hiBorder)"><span aria-hidden="true" style="flex: none; width: 22px; height: 22px; border-radius: 50%; background: #0f62e8; color: #fff; font-weight: 800; font-size: var(--t-cap); display: flex; align-items: center; justify-content: center">!</span><span style="font-size: var(--t-small); color: var(--ink)">An empty result over a non-empty list, or one outside the bounds you set, is refused rather than published. Check <code style="font-family: 'Geist Mono', monospace">published</code> every time.</span></div></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">load.ts</span><span class="code-cap">per object, not per id</span><button type="button" data-copy class="copy-btn" aria-label="Copy load.ts">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code>const ref = { namespace: 'audience', segment: 'high-value' };
 
-      <!-- ── THE API ────────────────────────────────────────────────────────
-           One table. The `touches` column is the useful part — it is what tells you the cost of a call, which
-           is the thing this library asks you to think about that an in-memory Set does not. -->
-      <section id="api">
-        <h2>The whole API</h2>
-        <p class="lede">
-          The read verbs are deliberately the shape of an in-memory <span class="m">Set</span>. The write is
-          not: a segment changes only by getting a whole new generation. So the third column — what a call
-          costs you in backend requests — is the one worth reading.
-        </p>
-        <div class="tpanel">
-          <div class="tpanel-head">
-            <span class="label">Load, segment and store</span><span class="label">Scrolls sideways on narrow screens</span>
-          </div>
-          <div class="tscroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Call</th>
-                  <th>Does</th>
-                  <th>Touches</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><span class="m">store.load(ref, ids)</span></td>
-                  <td class="from">
-                    <strong>The only way data gets in.</strong> Streams an unsorted id source into one
-                    immutable <span class="m">.crbm</span> object, then moves the segment's pointer to it by
-                    compare-and-swap, fenced on the row it read, and collects what that superseded, keeping one.
-                    An empty result over a non-empty segment is refused rather than published, and so is one outside
-                    the bounds you set in <span class="m">guard: { minCardinality, minRetained, maxGrowth }</span>,
-                    so branch on <span class="m">published</span>. Grouped by chunk first, so it bills
-                    <strong>per object, not per id</strong>.
-                    On S3, a segment's first single-part load makes 2 PUT-class
-                    and 3 GET requests, measured, and a multipart load made 5 PUT-class and 3 GET; it lists the
-                    segment only every 16th generation (at any <span class="m">keep</span> up to 64), and S3 bills a listing at the PUT rate.
-                  </td>
-                  <td class="num">2 PUT + 3 GET</td>
-                </tr>
-                <tr>
-                  <td><span class="m">has(id)</span></td>
-                  <td class="from">
-                    Resolves one chunk of the current generation: the cache if it is there, otherwise one
-                    ranged GET of that chunk. The first read of a segment also reads its pointer and its index.
-                    Never a merge of two sources, so it can never be torn.
-                  </td>
-                  <td class="num">cache, else 1 GET</td>
-                </tr>
-                <tr>
-                  <td><span class="m">count()</span></td>
-                  <td class="from">
-                    Reads the id count the registry row records for the current generation, so a cold count
-                    is the one pointer read and opens no object; a row with no summary it can use sums
-                    per-chunk cardinality from the <span class="m">.crbm</span> index instead.
-                    <strong>Exact, not estimated</strong> — no HyperLogLog — and it never opens a payload.
-                  </td>
-                  <td class="num">cache, else 1 GET</td>
-                </tr>
-                <tr>
-                  <td>
-                    <span class="m">iterate()</span><br /><span class="m">iterate({ after, through })</span>
-                  </td>
-                  <td class="from">
-                    Every id, ascending, reading ahead as ranges: one request at first, widening to up to 32 in flight. With a range, only the ids in
-                    <span class="m">(after, through]</span>, fetching only the chunks it overlaps — keyset
-                    paging — and every combine takes the same two options. Each of these streams has
-                    <span class="m">.batches()</span>, which yields the same ids one
-                    <span class="m">Uint32Array</span> per chunk.
-                  </td>
-                  <td class="num">each chunk read</td>
-                </tr>
-                <tr>
-                  <td><span class="m">intersect(others, { exclude })</span></td>
-                  <td class="from">
-                    Async-iterates the intersection. Compares chunk keys first and requests only shared chunks, neighbouring chunks together in one range request;
-                    the payload in flight is bounded by <span class="m">concurrency × operands × the 1 MiB a range may be</span>.
-                    <span class="m">exclude</span> subtracts suppression segments in the same pass.
-                    <span class="m">union</span> takes the same options and reads every chunk of every operand;
-                    <span class="m">andNot</span> takes all of them but <span class="m">exclude</span>, since its
-                    argument is the subtraction. An operand that names no
-                    segment is <strong>refused</strong> with <span class="m">ValidationError</span> rather than
-                    read as empty — a misspelled suppression list would otherwise suppress nothing — unless you
-                    pass <span class="m">allowAbsentOperands: true</span>.
-                  </td>
-                  <td class="num">the shared chunks</td>
-                </tr>
-                <tr>
-                  <td><span class="m">seg.stat()</span></td>
-                  <td class="from">
-                    The generation, its count, its metadata and its size (<span class="m">sizeBytes</span>,
-                    <span class="m">null</span> when the segment has no generation or the source cannot report a
-                    size), all from one resolution. A cold call is one registry read when the row's summary describes the generation, and a tail read of the
-                    object more when it does not; a warm one sends nothing.
-                    Feed the size to <span class="m">groundedReport</span> from
-                    <span class="m">@cloudbitmaps/tools</span> to price a running store.
-                  </td>
-                  <td class="num">the row, else the tail</td>
-                </tr>
-                <tr>
-                  <td><span class="m">seg.pin()</span></td>
-                  <td class="from">
-                    A handle held at the generation that is current now, for as long as you keep it — for an
-                    export, a reconciliation, a send that has to match the count you reported. An ordinary
-                    handle moves on to a newer generation within <span class="m">cache.genTtlMs</span> of one being
-                    published. A hold, not a lease: a pinned read whose generation has been collected fails
-                    rather than serve another, so size <span class="m">keep</span> to your longest pinned job.
-                  </td>
-                  <td class="num">the row and the index</td>
-                </tr>
-                <tr>
-                  <td>
-                    <span class="m">intersectInto(dest, others)</span><br /><span class="m">unionInto</span> ·
-                    <span class="m">andNotInto</span>
-                  </td>
-                  <td class="from">
-                    Publishes the result as a <strong>new generation of <span class="m">dest</span></strong>
-                    rather than streaming it to you — superseded, not added to — and hands back
-                    <span class="m">{ generation, published, reason, cardinality, … }</span>. Branch on
-                    <span class="m">published</span>: an empty result over a non-empty
-                    <span class="m">dest</span> is refused and reported, as a load's is, and a lost race throws
-                    <span class="m">WriteConflictError</span>. It collects nothing unless you pass
-                    <span class="m">keep</span>.
-                  </td>
-                  <td class="num">storage + registry</td>
-                </tr>
-                <tr>
-                  <td><span class="m">store.materializeMany({ operands, outputs, keep })</span></td>
-                  <td class="from">
-                    Many <span class="m">*Into</span> outputs from <strong>one chunk-ordered pass</strong>: each
-                    operand is read once for the batch, not once per call. Each output is a
-                    <span class="m">dest</span> and an <span class="m">and</span> /
-                    <span class="m">or</span> / <span class="m">andNot</span> expression over named operands, and
-                    <span class="m">run.outputs[i]</span> is what that output's <span class="m">*Into</span> would
-                    have returned, or <span class="m">{ published: false, error }</span>. Its counts are in
-                    <span class="m">run.stats</span>; it reports one <span class="m">op</span> event and a
-                    <span class="m">storage.get</span> per range request to the metrics sink, and with
-                    <span class="m">dryRun: true</span> it writes nothing and reports what each publish would do.
-                  </td>
-                  <td class="num">storage + registry</td>
-                </tr>
-                <tr>
-                  <td><span class="m">store.eraseSubject(id, { namespace })</span></td>
-                  <td class="from">
-                    Rewrites every segment in the namespace that holds the id without it, and deletes the
-                    generation that held the bit. An id found only outside the current generation (a retained older
-                    generation, one above the pointer, a first load's object on a segment with no generation yet)
-                    is deleted with those generations, and the ledger reports <span class="m">erased: true</span>
-                    all the same. So for each entry its ledger reports
-                    <span class="m">erased: true</span>, the bit is <strong>physically gone from the
-                    bucket</strong> when the call returns; a noncurrent version, a replica or a backup keeps the
-                    old object until its own lifecycle removes it. It needs a scope: a <span class="m">namespace</span>,
-                    or <span class="m">{ allNamespaces: true }</span> to sweep every tenant. Read the ledger: an
-                    entry noted <span class="m">superseded</span> was not erased by this call, so re-run. A
-                    compliance operation, not a hot-path verb — there is no per-id write.
-                  </td>
-                  <td class="num">storage + registry</td>
-                </tr>
-                <tr>
-                  <td><span class="m">store.rollback(ref, generation)</span></td>
-                  <td class="from">
-                    Moves the pointer to a generation still in the bucket that its row knows it published —
-                    back, or forward again onto one an earlier rollback left
-                    (<span class="m">store.generations(ref)</span> lists them). The one pointer move that is not
-                    forward-only, and only an operator makes it: it deletes nothing, refuses a generation that is
-                    gone, refuses one its row does not know it published (such as a load that wrote its object
-                    and died before the publish), outside the two cases the pointer alone decides, with a
-                    <span class="m">ValidationError</span> unless you pass
-                    <span class="m">allowUnknown: true</span>,
-                    and records <span class="m">segment.rollback</span> on the audit sink you pass it.
-                  </td>
-                  <td class="num">registry + two listings</td>
-                </tr>
-                <tr>
-                  <td><span class="m">store.retireExpired()</span></td>
-                  <td class="from">
-                    The retention sweep: everything whose <span class="m">expiresAt</span> has passed, each
-                    through <span class="m">dropSegment</span>. <strong>A call, not a daemon</strong> —
-                    bounded, previewable, and it returns a per-segment ledger instead of throwing.
-                  </td>
-                  <td class="num">registry, then storage</td>
-                </tr>
-                <tr>
-                  <td><span class="m">store.exportSegments(sink)</span></td>
-                  <td class="from">
-                    Writes every registered segment that is not destroyed out as cross-language
-                    <span class="m">roaring</span> or newline-delimited <span class="m">ndjson</span>, using
-                    only public read APIs; a destroyed segment (crypto-shredded, destroyed in the clear
-                    or dropped) is listed in <span class="m">manifest.skipped</span>,
-                    not read. The one-command exit, and there is a CLI that wraps it.
-                  </td>
-                  <td class="num">storage</td>
-                </tr>
-                <tr>
-                  <td><span class="m">estimateCost(input)</span></td>
-                  <td class="from">
-                    Your region and rates in, projected bill out, from
-                    <span class="m">@cloudbitmaps/tools</span>. The
-                    <a href="benchmarks.html">benchmarks page</a> is generated from this same function.
-                  </td>
-                  <td class="num">nothing — pure</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="tpanel-foot">
-            <span class="label">No per-id TTL, by design</span> A <em>segment</em> can expire — record
-            <span class="m">setRetention(ref, { expiresAt })</span> and a <span class="m">retireExpired()</span>
-            sweep retires it, on a schedule you own. An individual <em>id</em> cannot, because a bitmap stores ids
-            and not <span class="m">(id, timestamp)</span> pairs — an expiry per id costs 4&ndash;8 bytes each
-            and takes the compression with it. Retention is a segment that expires, not a bit that ages. To
-            stop serving a set on time even when the sweep is late, check the deadline where you read it.
-          </p>
-        </div>
+<span style="color: #9ca6b4">// The warehouse decides the set; hand over its cursor</span>
+<span style="color: #9ca6b4">// (any AsyncIterable of ids), not an array. Re-run on a</span>
+<span style="color: #9ca6b4">// cadence — each run publishes the next generation.</span>
+const r = await store.load(ref, athenaCursor());
 
-        <!-- ── THE TWO WRITES ──────────────────────────────────────────────────
-             The table above names them; a reader porting a `SETBIT` loop needs to see them. Left is the write
-             every other write is a special case of. Right is the one that never leaves the bucket at all —
-             which is the shape an audience actually wants, because the ids do not have to come back to you to
-             be published. -->
-        <p class="lede">
-          Both writes are the same protocol: build one immutable object, then move the pointer.
-        </p>
-        <div class="prov">
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">load.ts</span><span class="label">Per object, not per id</span>
-            </div>
-            <pre class="code-plain"><code><span class="c">// `store` from above — the backend is already wired.</span>
+if (r.published) console.log(r.cardinality); <span style="color: #9ca6b4">// now current</span>
+else console.warn(r.reason); <span style="color: #9ca6b4">// 'empty', 'superseded' or a guard bound you set</span></code></pre></figure></div></section><section id="k-combine" style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 48px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 12px"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">When you need the people on one list and another</span><h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.02em">Combine lists</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">The video&#8217;s example as code, plus an opt-out list: high-value customers in the EU, minus anyone who opted out, saved as a new list. Chunks the lists don&#8217;t share are skipped.</p><div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--chip); border: 1px solid var(--hiBorder)"><span aria-hidden="true" style="flex: none; width: 22px; height: 22px; border-radius: 50%; background: #0f62e8; color: #fff; font-weight: 800; font-size: var(--t-cap); display: flex; align-items: center; justify-content: center">!</span><span style="font-size: var(--t-small); color: var(--ink)">A list name that doesn&#8217;t exist is refused, not read as empty, so a misspelled opt-out list can&#8217;t silently suppress nobody.</span></div></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">audience.ts</span><span class="code-cap">no ids come back to your code</span><button type="button" data-copy class="copy-btn" aria-label="Copy audience.ts">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code>const seg = (name: string) =&gt;
+  store.segment(name, { namespace: 'audience' });
 
-<span class="k">const</span> ref = { namespace: <span class="s">'audience'</span>, segment: <span class="s">'high-value'</span> };
+const vips = seg('high-value');
+const eu = seg('eu-residents');
+const optedOut = seg('opted-out');
+const target = seg('eu-vips');
 
-<span class="c">// The warehouse decides the set; hand over its cursor</span>
-<span class="c">// (any AsyncIterable of ids), not an array. Re-run on a</span>
-<span class="c">// cadence — each run publishes the next generation.</span>
-<span class="k">const</span> r = <span class="k">await</span> store.load(ref, athenaCursor());
-
-<span class="k">if</span> (r.published) console.log(r.cardinality); <span class="c">// now current</span>
-<span class="k">else</span> console.warn(r.reason); <span class="c">// 'empty', 'superseded' or a guard bound you set</span></code></pre>
-          </div>
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">audience.ts</span><span class="label">The bytes never come to you</span>
-            </div>
-            <pre class="code-plain"><code><span class="k">const</span> seg = (name: string) =&gt;
-  store.segment(name, { namespace: <span class="s">'audience'</span> });
-
-<span class="c">// Each operand is loaded as in load.ts: a combine refuses</span>
-<span class="c">// one that names no segment rather than read it as empty.</span>
-<span class="k">const</span> vips = seg(<span class="s">'high-value'</span>);
-<span class="k">const</span> eu = seg(<span class="s">'eu-residents'</span>);
-<span class="k">const</span> optedOut = seg(<span class="s">'opted-out'</span>);
-<span class="k">const</span> target = seg(<span class="s">'eu-vips'</span>);
-
-<span class="c">// Suppression folds into the same pass, and the result</span>
-<span class="c">// becomes a new generation of `target` — unless it comes</span>
-<span class="c">// out empty over a non-empty one, which is refused.</span>
-<span class="k">const</span> res = <span class="k">await</span> vips.intersectInto(
+<span style="color: #9ca6b4">// Suppression folds into the same pass, and the result</span>
+<span style="color: #9ca6b4">// becomes a new generation of `target`.</span>
+const res = await vips.intersectInto(
   target, [eu], { exclude: [optedOut] },
 );
-<span class="k">if</span> (!res.published) console.warn(res.reason); <span class="c">// 'empty'</span></code></pre>
-          </div>
-        </div>
-      </section>
+if (!res.published) console.warn(res.reason); <span style="color: #9ca6b4">// 'empty'</span></code></pre></figure></div></section><section id="k-retention" style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 48px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 12px"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">When eligibility resets each day, week or campaign</span><h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.02em">Make a list expire</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">A list can expire; a single id cannot. Put the date in the list&#8217;s name, and tomorrow is a new, empty list.</p><p style="margin: 0; color: var(--text);  max-width: 46em; font-size: var(--t-body)">To have old days removed for you, give each one an expiry with <code style="font-family: 'Geist Mono', monospace; font-size: 0.88em; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 1px 6px; color: var(--ink)">store.setRetention(ref, { expiresAt })</code> and run the sweep under Go live. To remove one now, call <code style="font-family: 'Geist Mono', monospace; font-size: 0.88em; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 1px 6px; color: var(--ink)">store.dropSegment(ref, { confirmSegment: ref.segment })</code>: it retires the note first, then deletes the files.</p><div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--chip); border: 1px solid var(--hiBorder)"><span aria-hidden="true" style="flex: none; width: 22px; height: 22px; border-radius: 50%; background: #0f62e8; color: #fff; font-weight: 800; font-size: var(--t-cap); display: flex; align-items: center; justify-content: center">!</span><span style="font-size: var(--t-small); color: var(--ink)">Don&#8217;t rely on an object-store lifecycle rule alone: it deletes files the note still points at.</span></div></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">dedup.ts</span><span class="code-cap">no per-user timers</span><button type="button" data-copy class="copy-btn" aria-label="Copy dedup.ts">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code><span style="color: #9ca6b4">// The bucket IS the re-eligibility rule.</span>
+const ref = { namespace: 'sent-daily', segment: localDay };
+const sent = store.segment(localDay, { namespace: 'sent-daily' });
 
-      <!-- ── RETENTION: THE DEDUP WINDOW ────────────────────────────────────
-           The question a reader asks here is TTL, and the workaround that corrupts reads — a lifecycle rule on
-           its own — is the one within reach. The absence of TTL is stated a few lines up; this section is the
-           thing you do instead, spelled out in code, on the page a reader is on when they ask.
-
-           The dedup framing is the strongest version of this: the bucket key IS the re-eligibility rule, so
-           there is no per-user expiry bookkeeping at all. That is a genuinely nicer answer than TTLs, not a
-           consolation for lacking them — which is why it leads. -->
-      <section id="retention">
-        <h2>Retention: a segment that expires</h2>
-        <p class="lede">
-          Put the date in the name and the window becomes set algebra. A user is re-eligible the moment the wave
-          moves to tomorrow&rsquo;s bucket, because tomorrow&rsquo;s bucket is a different, empty set. Nothing
-          retires itself: drop the old bucket as below, or record when it expires with
-          <span class="m">setRetention</span> and let the <span class="m">retireExpired</span> sweep you
-          schedule drop it.
-        </p>
-        <div class="prov">
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">dedup.ts</span><span class="label">No per-user timers</span>
-            </div>
-            <pre class="code-plain"><code><span class="c">// The bucket IS the re-eligibility rule.</span>
-<span class="k">const</span> ref = { namespace: <span class="s">'sent-daily'</span>, segment: localDay };
-<span class="k">const</span> sent = store.segment(localDay, { namespace: <span class="s">'sent-daily'</span> });
-
-<span class="k">if</span> (!(<span class="k">await</span> sent.has(userId))) { <span class="c">// not sent today</span>
-  <span class="k">await</span> send(userId);                <span class="c">// then queue the id</span>
+if (!(await sent.has(userId))) { <span style="color: #9ca6b4">// not sent today</span>
+  await send(userId);                <span style="color: #9ca6b4">// then queue the id</span>
 }
 
-<span class="c">// On a cadence — every few minutes, or once at the end</span>
-<span class="c">// of the wave — publish the day so far as one object.</span>
-<span class="k">await</span> store.load(ref, sentToday());</code></pre>
-          </div>
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">retire.ts</span><span class="label">One call, ordered correctly</span>
-            </div>
-            <pre class="code-plain"><code><span class="c">// The namespace is part of the identity — omit it</span>
-<span class="c">// and you silently address a different segment.</span>
-<span class="k">const</span> ref = { namespace: <span class="s">'sent-daily'</span>, segment: oldDay };
+<span style="color: #9ca6b4">// On a cadence, publish the day so far as one object.</span>
+await store.load(ref, sentToday());</code></pre></figure></div></section><section id="k-bill" style="display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-start; padding: 48px 0; border-top: 1px solid var(--rule)"><div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 12px"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Before you compare it with what you run today</span><h3 style="margin: 0; font-size: var(--t-h3);letter-spacing: -0.02em">Estimate your own bill</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Our published numbers are us-east-1 on-demand; yours are not. Put in your own rates and get your own crossover with Redis. The site&#8217;s modelled figures come from this same function.</p></div><div style="flex: 1.4 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px"><figure class="code-card"><figcaption style="display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #5a6677; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: #9ca6b4"><span style="color: #e8edf5">estimate.ts</span><span class="code-cap">pure: touches nothing</span><button type="button" data-copy class="copy-btn" aria-label="Copy estimate.ts">Copy</button></figcaption><pre tabindex="0" style="margin: 0; padding: 18px 20px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.7; color: #e8edf5"><code>import { estimateCost, AWS_US_EAST_1_ONDEMAND }
+  from '@cloudbitmaps/tools';
 
-<span class="c">// Preview first — dryRun changes nothing.</span>
-<span class="k">await</span> store.dropSegment(ref, {
-  confirmSegment: ref.segment, dryRun: <span class="k">true</span>,
+const bill = estimateCost({
+  segments: [{ sizeBytes: 60_000_000, count: 20 }],
+  workload: { readsPerSec: 800, loadsPerMonth: 900, hotSegments: 20 },
+  pricing: AWS_US_EAST_1_ONDEMAND,  <span style="color: #9ca6b4">// or your own profile</span>
 });
-
-<span class="c">// Tombstone the pointer, then sweep every generation.</span>
-<span class="k">const</span> r = <span class="k">await</span> store.dropSegment(ref, {
-  confirmSegment: ref.segment,
-});
-<span class="c">// r.reason === 'absent' means you named it wrong.</span></code></pre>
-          </div>
+bill.redisCrossover.readsPerSec;  <span style="color: #9ca6b4">// against a Redis sized to the data</span></code></pre></figure></div></section><section id="k-live" style="display: flex; flex-direction: column; gap: 12px; padding: 48px 0; border-top: 1px solid var(--rule)"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Before production traffic</span><h3 style="margin: 0; font-size: var(--t-h3); letter-spacing: -0.02em">Go live</h3><div style="display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 16px 0; border-top: 1px solid var(--rule2)"><span style="flex: 0 0 28px; font-family: 'Geist Mono', monospace; color: var(--chipInk); font-weight: 600">01</span><div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 4px"><strong style="font-size: var(--t-body)">Schedule the retention sweep</strong><span style="color: var(--text)">It retires the lists you gave an expiry with setRetention, and is the only scheduled work there is. An EventBridge rule, a Kubernetes CronJob or a queue job all do.</span></div><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">retireExpired()</code></div><div style="display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 16px 0; border-top: 1px solid var(--rule2)"><span style="flex: 0 0 28px; font-family: 'Geist Mono', monospace; color: var(--chipInk); font-weight: 600">02</span><div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 4px"><strong style="font-size: var(--t-body)">Bound the cache to what your runtime can hold</strong><span style="color: var(--text)">1,024 decoded chunks by default. Correctness does not depend on it either way.</span></div><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">cache.maxChunks</code></div><div style="display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 16px 0; border-top: 1px solid var(--rule2)"><span style="flex: 0 0 28px; font-family: 'Geist Mono', monospace; color: var(--chipInk); font-weight: 600">03</span><div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 4px"><strong style="font-size: var(--t-body)">Know what old versions cost</strong><span style="color: var(--text)">A load keeps the newest superseded version by default, as a grace window for reads still using it. Storage is its only cost.</span></div><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">keep</code></div></section><section id="k-leaving" style="display: flex; flex-direction: column; gap: 14px; padding: 48px 0; border-top: 1px solid var(--rule)"><span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">If you ever need to</span><h3 style="margin: 0; font-size: var(--t-h3); letter-spacing: -0.02em">Leave with one command</h3><p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Comfort with a pre-1.0 library should not rest on a promise. It rests on this:</p><div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px"><div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: var(--t-card); color: var(--accent)">✓</span><strong style="font-size: var(--t-card)">The bytes are in your bucket</strong><span style="color: var(--text)">Never anywhere we control, and there is no service to be shut off.</span></div><div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: var(--t-card); color: var(--accent)">✓</span><strong style="font-size: var(--t-card)">The format is documented</strong><span style="color: var(--text)">.crbm: chunks, then a contents page, with a checksum on every chunk. Specified, not reverse-engineered.</span></div><div style="background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: var(--t-card); color: var(--accent)">✓</span><strong style="font-size: var(--t-card)">One command writes everything out</strong><span style="color: var(--text)">exportSegments() to cross-language roaring or ndjson, with a CLI that wraps it.</span></div></div></section>
+  </div>
+  <div id="k-reference" style="background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: var(--sp-band-md) var(--gutter) var(--sp-band); display: flex; flex-direction: column; gap: 40px">
+      <div style="display: flex; flex-direction: column; gap: 10px"><span style="font-size: var(--t-ui); font-weight: 700; color: var(--accent)">Reference</span>
+        <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.035em">Every call, and what it costs.</h2>
+        <p style="margin: 0; color: var(--text); font-size: var(--t-lead); max-width: 46em">Reading looks like an in-memory Set. Saving does not: a list only changes by saving a whole new version. The last column is what each call costs in requests to your bucket.</p></div>
+      <section id="k-api" style="display: flex; flex-direction: column; gap: 22px"><div style="display: flex; flex-direction: column; gap: 10px"><h3 style="margin: 0; font-size: var(--t-card)">Save a list</h3><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Save a list"><table class="tbl-top" role="table" style="--tbl-min: 640px; --tbl-pad: 14px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Call</th><th style="font-weight: 600" role="columnheader">What it does</th><th style="font-weight: 600" role="columnheader">Requests</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.load(ref, ids)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">The only way data gets in. Saves the whole list as one new file, then moves its note to it. Branch on published.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">2 PUT + 3 GET, first load on S3; a large file takes more PUTs</td></tr></tbody></table></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px"><h3 style="margin: 0; font-size: var(--t-card)">Read one list</h3><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Read one list"><table class="tbl-top" role="table" style="--tbl-min: 640px; --tbl-pad: 14px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Call</th><th style="font-weight: 600" role="columnheader">What it does</th><th style="font-weight: 600" role="columnheader">Requests</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">has(id)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Is this id in the list? From memory, or one small read.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">cache, else 1 GET once open</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">count()</code></th><td data-label="What it does" style="color: var(--text)" role="cell">The exact count, read from the note. It never opens the chunks.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">cache, else 1 GET</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">iterate()</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Every id in order. Pass { after, through } for one range only.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">each chunk read</td></tr></tbody></table></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px"><h3 style="margin: 0; font-size: var(--t-card)">Combine lists</h3><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Combine lists"><table class="tbl-top" role="table" style="--tbl-min: 640px; --tbl-pad: 14px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Call</th><th style="font-weight: 600" role="columnheader">What it does</th><th style="font-weight: 600" role="columnheader">Requests</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">intersect(others, { exclude })</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Ids in all of them, minus any exclude lists, in one pass. Chunks they don&#8217;t all share are skipped.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">the shared chunks</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">union · andNot</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Ids in any of them, or in this one but not the others. union reads every chunk.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">every chunk, for union</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">intersectInto(dest, others)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Saves the answer as a new version of another list instead of returning it. unionInto and andNotInto too.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">storage + note</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.materializeMany(…)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Many saved answers in one pass, reading each list once.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">storage + note</td></tr></tbody></table></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px"><h3 style="margin: 0; font-size: var(--t-card)">Inspect and hold</h3><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Inspect and hold"><table class="tbl-top" role="table" style="--tbl-min: 640px; --tbl-pad: 14px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Call</th><th style="font-weight: 600" role="columnheader">What it does</th><th style="font-weight: 600" role="columnheader">Requests</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">seg.stat()</code></th><td data-label="What it does" style="color: var(--text)" role="cell">The version, count, metadata and size, in one read.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">the note, else the end of the file</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">seg.pin()</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Holds one version for a long job, so the answer matches the count you reported. Pass leaseUntil so a load&#8217;s cleanup leaves that version alone.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">the note and the contents page, then the note every 2 s while in use</td></tr></tbody></table></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px"><h3 style="margin: 0; font-size: var(--t-card)">Look after it</h3><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Look after it"><table class="tbl-top" role="table" style="--tbl-min: 640px; --tbl-pad: 14px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Call</th><th style="font-weight: 600" role="columnheader">What it does</th><th style="font-weight: 600" role="columnheader">Requests</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.retireExpired()</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Retires every list whose expiry, set with setRetention, has passed. A call you schedule, not a daemon.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">note, then storage</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.rollback(ref, generation)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Points the note back at an older version still in the bucket. Only an operator does this.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">note + two reads of that file</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.eraseSubject(id, { namespace })</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Removes one person’s id from every list in a namespace, physically.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">storage + note</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">store.exportSegments(sink)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Writes everything out as roaring or ndjson. The one-command exit.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">storage</td></tr><tr role="row"><th scope="row" style="--tbl-w: 32%; font-weight: 600" role="rowheader"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code); color: var(--ink)">estimateCost(input)</code></th><td data-label="What it does" style="color: var(--text)" role="cell">Your rates in, your projected bill out.</td><td data-label="Requests" style="--tbl-w: 22%; font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">nothing</td></tr></tbody></table></div></div></section>
+      <section id="k-drivers" style="display: flex; flex-direction: column; gap: 14px"><h3 style="margin: 0; font-size: var(--t-h3)">Where your lists can live</h3>
+        <p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Each storage package keeps both the files and their notes. Install only the one you use.</p><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Storage drivers"><table role="table" style="--tbl-min: 600px; --tbl-pad: 12px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Where your lists live</th><th style="font-weight: 600" role="columnheader">Package</th><th style="font-weight: 600" role="columnheader">Cloud SDK it brings</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader">Amazon S3</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/s3</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@aws-sdk/client-s3 &gt;=3.700.0 &lt;4</td></tr><tr role="row"><th scope="row" role="rowheader">Google Cloud Storage</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/gcs</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@google-cloud/storage ^8.1.0</td></tr><tr role="row"><th scope="row" role="rowheader">Azure Blob</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/azure-blob</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@azure/storage-blob ^12.23.0</td></tr><tr role="row"><th scope="row" role="rowheader">Filesystem</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">main entry</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">none</td></tr><tr role="row"><th scope="row" role="rowheader">Memory</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">main entry</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">none: what the quickstart uses</td></tr></tbody></table></div></section>
+    </div>
+  </div>
+  <section class="next">
+    <div class="next-card">
+      <div class="next-text">
+        <h2>Next: how small Roaring makes it.</h2>
+        <p>The codec that ships, what carries over from Redis bitmaps, and what doesn&#8217;t.</p>
+        <div class="next-actions">
+          <a href="flavors/roaring.html" class="btn-primary">Roaring →</a>
+          <a href="benchmarks.html" class="btn-secondary">Benchmarks</a>
         </div>
-        <p class="note">
-          <strong>The check is exactly as fresh as the cadence.</strong> A read sees the published generation,
-          so an id queued since the last load is not in <span class="m">sent</span> yet — this is at-most-once
-          per <em>published</em> set, not against the last millisecond. Where the window is a day and the
-          cadence is minutes, that is the right trade; where the answer has to be true the instant an id is
-          claimed, claim it where the ids are queued and keep the segment as the durable record.
-        </p>
-        <p class="note">
-          <strong>Names</strong> —
-          any non-empty string, segment and namespace alike. <span class="m">sent:2026-08-01</span>,
-          <span class="m">orders/2026</span> and <span class="m">user@example.com</span> are all legal; each
-          storage layer escapes what it cannot take literally. The limits are three: non-empty, encodable as UTF-8
-          (no unpaired surrogate), and 256 characters once encoded for storage. Encoding expands anything
-          outside <span class="m">A–Z a–z 0–9 . _ -</span>, and a leading <span class="m">_</span>, so a name full of colons or non-ASCII text reaches that
-          sooner than its length suggests. The namespace split is still the better shape for a family: listing
-          the namespace enumerates exactly that family&rsquo;s buckets, which is the list a retention sweep
-          wants.
-        </p>
-        <p class="note">
-          <strong>Do not reach for an object-store lifecycle rule on its own.</strong> It deletes the bytes while
-          the registry still points at them — the torn state a DR runbook says not to serve traffic on — and it
-          surfaces <em>intermittently</em>, because a read checks the in-process cache before storage. It
-          passes in a process whose cache is already populated and starts failing after a restart.
-          <span class="m">dropSegment</span> exists so the ordering cannot be got wrong: the pointer is
-          tombstoned first, then the objects are swept — and it hands back
-          <span class="m">generationsRemaining</span>, which is non-empty exactly when bytes survived and the
-          drop should be re-run. A lifecycle rule is a fine backstop for orphans — just give it a longer
-          window than your retention.
-          <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/retention.md#retention-ttl-and-pruning--what-exists-and-what-doesnt" target="_blank" rel="noopener" aria-label="Retention guide (opens in a new tab)">The guide has the rest</a>.
-        </p>
-        <div class="tpanel">
-          <p class="tpanel-foot">
-            The <a href="https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/api-reference.md" target="_blank" rel="noopener" aria-label="API reference (opens in a new tab)">API reference</a> is checked against the
-            real exports by CI, so it cannot drift from the package.
-          </p>
-        </div>
-      </section>
-
-      <!-- ── DRIVERS ────────────────────────────────────────────────────────
-           A matrix rather than a list of names. Which ROLES a backend can fill is the question a reader
-           actually has, and a flat list of logos does not answer it. -->
-      <section id="drivers">
-        <h2>Four drivers, each carrying both halves</h2>
-        <p class="lede">
-          A backend carries the immutable generation objects <em>and</em> the pointer row, from one bucket and
-          one prefix — so a deployment names one service, not two. Anything with a cheap ranged read and a
-          write-once put can serve as storage; anything with a cheap compare-and-swap can serve as the pointer;
-          each of the four below does both. A driver author who needs halves of their
-          own pairs them with <span class="m">brandAsBackend({ storage, registry })</span> from
-          <span class="m">@cloudbitmaps/core/driver-kit</span>. Each
-          backend's SDK is a <strong>real dependency</strong> of its own package — install only the storage you
-          use.
-        </p>
-        <!-- Spelled out because /benchmarks compares against an always-on Redis node, and a reader who has
-             seen that page can reasonably arrive here looking for Redis in the table and read its absence as
-             an omission. It is a baseline, not a backend; saying so is ours to do, not theirs to work out. -->
-        <p class="note" style="max-width: 82ch">
-          <strong>Redis is not in this table.</strong> It is the line the
-          <a href="benchmarks.html">benchmarks page</a> prices against, not a backend this library writes to —
-          the storage here is your own bucket plus one small pointer row per segment. It is still a good
-          neighbour: when your set is defined by events arriving one at a time, accumulate them where they
-          arrive — Redis is genuinely good at that — and load the set on a cadence.
-        </p>
-        <div class="tpanel">
-          <div class="tpanel-head">
-            <span class="label">Drivers</span><span class="label">Storage · registry</span>
-          </div>
-          <div class="tscroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Backend</th>
-                  <th>Package</th>
-                  <th>Roles</th>
-                  <th>Cloud SDK (a real dependency)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>S3</td>
-                  <td><span class="m">@cloudbitmaps/s3</span></td>
-                  <td class="from">storage · registry</td>
-                  <td class="num">@aws-sdk/client-s3 &gt;=3.700.0 &lt;4</td>
-                </tr>
-                <tr>
-                  <td>Google Cloud Storage</td>
-                  <td><span class="m">@cloudbitmaps/gcs</span></td>
-                  <td class="from">storage · registry</td>
-                  <td class="num">@google-cloud/storage ^8.1.0</td>
-                </tr>
-                <tr>
-                  <td>Azure Blob</td>
-                  <td><span class="m">@cloudbitmaps/azure-blob</span></td>
-                  <td class="from">storage · registry</td>
-                  <td class="num">@azure/storage-blob ^12.23.0</td>
-                </tr>
-                <tr>
-                  <td>Filesystem</td>
-                  <td class="from">main entry</td>
-                  <td class="from">storage · registry</td>
-                  <td class="num">none</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="tpanel-foot">
-            <strong>Memory</strong> drivers ship in the main entry too and need nothing — they are what the
-            quickstart uses. An <strong>S3-compatible</strong> store (R2, MinIO) works through the S3 driver,
-            given its <span class="m">endpoint</span> — most also need <span class="m">pathStyle</span> and
-            <span class="m">credentials</span> — if it honours S3's conditional writes and is strongly
-            consistent: the write-once put and the pointer's compare-and-swap are built on the first, and the
-            erasure, drop and rollback checks on the second. MinIO is the one the integration suite runs
-            against. Deletes decided from a read are conditional (<span class="m">If-Match</span> or
-            <span class="m">ifGenerationMatch</span>) where the backend reports
-            <span class="m">conditionalDelete</span>: on by default for S3 on an AWS host and for Azure Blob, off by
-            default for GCS and for an S3-compatible endpoint, where the
-            <span class="m">conditionalDelete</span> option turns it on.
-          </p>
-        </div>
-      </section>
-
-      <!-- ── YOUR OWN BILL ──────────────────────────────────────────────── -->
-      <section id="estimate">
-        <h2>Estimate your own bill</h2>
-        <p class="lede">
-          Our published numbers are <span class="m">us-east-1</span> on-demand. Yours are not. Feed your own
-          rates in and get your own crossover — the site's modelled figures call this same function, so they
-          cannot drift ahead of it. It ships in <span class="m">@cloudbitmaps/tools</span>, a package of offline
-          tools beside the library. A segment's <span class="m">stat()</span> reports the size that
-          <span class="m">groundedReport</span> prices a running store from:
-          <span class="m">groundedReport({ storageBytes: (await seg.stat()).sizeBytes })</span>, where a
-          <span class="m">null</span> size prices storage at nothing and sets <span class="m">assumptions.grounded</span>
-          to <span class="m">false</span>. The estimate counts the pointer too — the object beside your data that says
-          which generation is current — and each operand's index, so pass
-          <span class="m">chunksPerIntersect</span> as the chunk range requests your intersects make, summed over their operands,
-          and <span class="m">hotSegments</span> for the segments each long-lived reader keeps reading, with
-          <span class="m">readerProcesses</span> for how many readers: each re-reads a segment's pointer at
-          most once per <span class="m">genTtlMs</span>, which the estimate takes as the store's default of
-          2 s unless the workload names your <span class="m">cache.genTtlMs</span>. By default it compares with
-          the Redis that would hold your data; the site's chart compares with one $346 cluster,
-          <span class="m">ONE_REDIS_HA_CLUSTER</span>, passed as the profile's <span class="m">redis</span>.
-        </p>
-        <div class="prov">
-          <div class="tpanel">
-            <div class="tpanel-head">
-              <span class="label">estimate.ts</span><span class="label">Pure — touches nothing</span>
-            </div>
-            <pre class="code-plain"><code><span class="k">import</span> { estimateCost, AWS_US_EAST_1_ONDEMAND }
-  <span class="k">from</span> <span class="s">'@cloudbitmaps/tools'</span>;
-
-<span class="k">const</span> bill = estimateCost({
-  segments: [{ sizeBytes: <span class="n">60_000_000</span>, count: <span class="n">20</span> }],
-  workload: { readsPerSec: <span class="n">800</span>, loadsPerMonth: <span class="n">900</span>, hotSegments: <span class="n">20</span> },
-  pricing: AWS_US_EAST_1_ONDEMAND,  <span class="c">// or your own profile</span>
-});
-bill.redisCrossover.readsPerSec;  <span class="c">// against a Redis sized to the data</span></code></pre>
-          </div>
-          <ul class="rowlist">
-            <li>
-              <span class="rl-mark">01</span>
-              <span class="rl-what">Schedule the retention sweep</span>
-              <span class="rl-fig is-live">retireExpired()</span>
-              <span class="rl-note">
-                The only scheduled work there is — no daemon, no lifecycle worker. An
-                EventBridge rule, a Kubernetes <span class="m">CronJob</span> or a queue job all do; nothing
-                here starts a timer.
-              </span>
-            </li>
-            <li>
-              <span class="rl-mark">02</span>
-              <span class="rl-what">Bound the cache to what your runtime can hold</span>
-              <span class="rl-fig is-live">cache.maxChunks</span>
-              <span class="rl-note">
-                An LRU with a hard ceiling — 1,024 decoded chunks by default — and the ceiling is yours to
-                choose. Correctness does not depend on it either way.
-              </span>
-            </li>
-            <li>
-              <span class="rl-mark">03</span>
-              <span class="rl-what">Collect superseded generations, keeping one</span>
-              <span class="rl-fig">$0.03/mo · 1.2 GiB</span>
-              <span class="rl-note">
-                A load collects what it supersedes, keeping the newest superseded generation by default as a
-                grace window, so a read still fetching from it saves a round trip. An
-                <span class="m">*Into</span> write collects nothing unless given
-                <span class="m">keep</span>, and the next load of its destination lists twice when its number was free (once to seed the ledger, once to collect, with no separate write), collects everything below its pointer
-                beyond its <span class="m">keep</span>, and records the window it kept. Storage is the only cost
-                of that window. It is not a snapshot facility: no setting here holds a long job on one
-                generation — <span class="m">seg.pin()</span> does.
-              </span>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <!-- ── THE EXIT ───────────────────────────────────────────────────────
-           The section is the exit, which is the load-bearing reassurance and is three facts rather than one.
-           The operational-maturity disclosure belongs on the site — an evaluator finds pre-1.0 and
-           single-maintainer from the version number and the contributor count whether we say it or not, and
-           saying it first is the difference between being told and finding out — and it is here in the footer,
-           with the caveats in full on /benchmarks. A third statement of it, framed as a risk, at the moment
-           somebody is about to install, would be redundant weight in the worst possible place. -->
-      <section>
-        <h2>Your data is not held hostage</h2>
-        <p class="lede">
-          The reason to be comfortable adopting a pre-1.0 library is not a promise about the library. It is
-          that leaving costs you one command, and the bytes were never anywhere you could not reach.
-        </p>
-        <ul class="rowlist">
-          <li>
-            <span class="rl-mark is-held">&#10003;</span>
-            <span class="rl-what">The bytes are in your bucket, immutable</span>
-            <span class="rl-fig">your account</span>
-            <span class="rl-note">
-              Storage objects are generation-keyed and never mutated in place. Nothing is stored anywhere we
-              control, and there is no service to be shut off.
-            </span>
-          </li>
-          <li>
-            <span class="rl-mark is-held">&#10003;</span>
-            <span class="rl-what">The format is documented</span>
-            <span class="rl-fig"><span class="m">.crbm</span></span>
-            <span class="rl-note">
-              <strong>Chunked Remote BitMap</strong> — chunked because 16-bit chunks are the data model, remote
-              because every choice in it assumes the bytes are far away and billed per request. A sequence of
-              per-chunk payloads behind a footer index; every chunk carries a CRC32C in its index entry, verified
-              <strong>before</strong> any deserialize, and the index and footer carry their own. The container is
-              codec-independent — only the payload bytes belong to a flavor. Specified rather than
-              reverse-engineered.
-            </span>
-          </li>
-          <li>
-            <span class="rl-mark is-held">&#10003;</span>
-            <span class="rl-what">One command writes everything out</span>
-            <span class="rl-fig is-live">exportSegments()</span>
-            <span class="rl-note">
-              Cross-language <span class="m">roaring</span> or newline-delimited
-              <span class="m">ndjson</span>, via public read APIs only, with an
-              <span class="m">export-segments</span> CLI that wraps it. The exit is a shipped feature, not a
-              migration project.
-            </span>
-          </li>
-        </ul>
-        <p class="note" style="max-width: 82ch">
-          The <a href="benchmarks.html">benchmarks page</a> carries the rate past which a standing cluster is cheaper, the
-          methodology, and what each measurement does and does not establish.
-        </p>
-      </section>
-
-      <!-- ── THE CLOSE ──────────────────────────────────────────────────── -->
-      <section>
-        <div class="close-grid">
-          <div class="close-copy">
-            <h2>Start with the memory drivers.</h2>
-            <p class="lede" style="margin: 0">
-              They need no account and no configuration, and the code you write against them is the code you
-              keep. Point it at a bucket when you are ready.
-            </p>
-            <div class="actions">
-              <a class="btn btn-primary" href="demo.html">See an intersection →</a>
-              <a class="btn" href="architecture.html">How it works</a>
-              <a class="btn" href="benchmarks.html">Benchmarks</a>
-            </div>
-            <p class="meta">Apache-2.0 · v0.27.0 · zero-dependency core · 4 storage drivers</p>
-          </div>
-          <div class="install">
-            <div class="install-head label"><span>Install</span><span>A codec and a storage</span></div>
-            <pre><code>npm i @cloudbitmaps/roaring @cloudbitmaps/s3
-
-<span class="c"># the codec you want, and the storage you have.</span>
-<span class="c"># also: @cloudbitmaps/gcs, @cloudbitmaps/azure-blob</span>
-<span class="c"># to price a store: @cloudbitmaps/tools</span></code></pre>
-            <p class="link-row"><a href="flavors.html">Compare flavors →</a></p>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="foot">
-      <div class="foot-inner">
-        <p class="meta">
-          CloudBitmaps · v0.27.0 · Apache-2.0 <a href="demo.html">Demo</a>
-          <a href="flavors.html">Flavors</a> <a href="architecture.html">Architecture</a>
-          <a href="benchmarks.html">Benchmarks</a>
-        </p>
-        <p class="meta">Pre-1.0 · single maintainer · <a href="benchmarks.html">read the caveats</a></p>
       </div>
-    </footer>
+    </div>
+  </section>
 
-    <script src="theme.js"></script>
-  </body>
+
+<p class="sr-only" role="status" data-announce></p>
+</main>
+  <footer style="border-top: 1px solid var(--rule)">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 48px var(--gutter) 32px; display: flex; flex-wrap: wrap; gap: 32px 56px">
+      <div style="flex: 2 1 300px; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: var(--t-ui)">
+        <span style="display: flex; align-items: center; gap: 14px; color: var(--ink); font-weight: 800; font-size: var(--t-body)"><svg viewBox="253 210 798 798" width="72" height="72" aria-hidden="true"><path fill="currentColor" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path><rect x="336" y="376" width="39" height="39" rx="5" fill="#18A8FF"></rect><rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect><rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect><rect x="425" y="562" width="78" height="78" rx="6" fill="#1676FF"></rect><rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect><rect x="538" y="732" width="55" height="56" rx="6" fill="#1BB8FF"></rect><rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect><rect x="332" y="816" width="50" height="51" rx="6" fill="#176FFF"></rect><rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect></svg>CloudBitmaps</span>
+        <span>Big bitmaps on object storage. Open source, Apache-2.0.</span>
+        <span>v0.27.0</span>
+      </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Learn</span>
+          <a href="architecture.html" style="color: var(--text)">How it works</a><a href="benchmarks.html" style="color: var(--text)">Benchmarks</a>
+        </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Docs</span>
+          <a href="usage.html#k-start" style="color: var(--text)">Quickstart</a><a href="usage.html#k-api" style="color: var(--text)">API</a><a href="usage.html#k-drivers" style="color: var(--text)">Drivers</a><a href="flavors/roaring.html" style="color: var(--text)">Roaring</a>
+        </div>
+      
+        <div class="foot-col">
+          <span style="font-size: var(--t-cap); font-weight: 700; color: var(--muted)">Project</span>
+          <a href="https://github.com/cloudbitmaps/cloudbitmaps" target="_blank" rel="noopener" aria-label="GitHub (opens in a new tab)" style="color: var(--text)">GitHub</a><a href="https://www.npmjs.com/package/@cloudbitmaps/roaring" target="_blank" rel="noopener" aria-label="npm (opens in a new tab)" style="color: var(--text)">npm</a>
+        </div>
+      
+    </div>
+  </footer>
+</div>
+
+<script src="theme.js" defer></script>
+<script src="site.js" defer></script>
+</body>
 </html>

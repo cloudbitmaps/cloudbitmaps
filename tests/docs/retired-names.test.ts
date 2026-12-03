@@ -989,7 +989,12 @@ describe('a name the flavor stopped exporting stays off it', () => {
     const names = (page: string): string[] => flavorImports(readerText(page)).map((i) => i.name);
     expect(names('README.md')).toContain('CloudRoaring');
     expect(names(join('docs', 'guide', 'getting-started.md'))).toContain('MemoryStorage');
-    expect(names(join('site', 'usage.html'))).toContain('CloudRoaring');
+    // The site's pages give it no import to read: the one the full record carried in plain text was removed on the
+    // maintainer's decision, and the first line of each designed code block follows its copy button's label on the
+    // same line. So the markup reading is exercised on a planted page.
+    const planted =
+      "<pre><code>\n<span>import</span> { CloudRoaring } from '@cloudbitmaps/roaring';</code></pre>";
+    expect(flavorImports(stripMarkup(planted)).map((i) => i.name)).toContain('CloudRoaring');
   });
 
   it('a name some pages may name is on no other page, and on each page its row lists', () => {

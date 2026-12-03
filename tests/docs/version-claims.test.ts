@@ -435,6 +435,9 @@ describe('site version badges', () => {
     // so deleting one would pass. Every page currently names the release in a footer line, and a page that
     // stops doing so is either a copy regression or a deliberate change that should come here first.
     for (const p of pages) {
+      // A redirect stub (a meta refresh to the page that took its content) is not a page a reader stays on, so it
+      // carries no footer; every page a reader can stay on does.
+      if (/<meta http-equiv="refresh"/.test(readFileSync(join(SITE, p), 'utf8'))) continue;
       expect(
         badgeVersions(readFileSync(join(SITE, p), 'utf8')).length,
         `${p} names no version anywhere — was a footer badge dropped?`,

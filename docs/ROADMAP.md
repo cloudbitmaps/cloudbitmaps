@@ -642,11 +642,12 @@ Saying no is part of the design:
   three Roaring is smaller than the best fixed form for each shape: 543× and 63× smaller than a bitset over the
   span on the dense and the clustered shapes, and 1.88× smaller than a sorted array of 32-bit ids on the sparse
   one, where a bitset would be larger still. What a flat bitset keeps is faster random access, one shift-and-mask against a
-  container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays;
-  nothing is queued to fill it.
+  container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays.
+  A second codec, `@cloudbitmaps/soaring`, is under research. Nothing is queued to ship; a flavor ships only if it beats Roaring on real
+  workloads.
 - **New container algorithms.** The store's codec implements the Roaring format and the algorithms of Lemire et al., with
   CRoaring as the reference its tests compare it against. The object-store layout and the chunk-skipping reads are the
-  contribution; the container algorithms are not ours to re-invent.
+  contribution; the Roaring container algorithms are not ours to re-invent.
 - **Any feature that taxes the hot path** (`has` / `count` / `intersect` / `union` / `andNot`) to speed up a
   rare operation. If it can't be pushed to wiring time, load time, a scheduled pass, an admin call, or the docs,
   it doesn't ship.

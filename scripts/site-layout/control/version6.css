@@ -1,0 +1,440 @@
+/* CloudBitmaps 3.0 — the one stylesheet.
+   Tokens: the two palettes below. Dark is the default; light is designed, not inverted.
+   Faces are self-hosted (OFL-1.1, see assets/fonts/LICENSE-*.txt); nothing is loaded from another origin.
+   The page markup carries its layout inline, exactly as locked on the design canvas; every class a page
+   uses is defined here. */
+
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(assets/fonts/manrope-latin-400-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(assets/fonts/manrope-latin-500-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(assets/fonts/manrope-latin-600-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(assets/fonts/manrope-latin-700-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url(assets/fonts/manrope-latin-800-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(assets/fonts/geist-mono-latin-400-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(assets/fonts/geist-mono-latin-500-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(assets/fonts/geist-mono-latin-600-normal.woff2) format('woff2');
+}
+
+[data-theme='dark'] {
+  --band: #0b0f15;
+  --card: #141a22;
+  --cardBorder: #2a3340;
+  --bucket: #0f1d33;
+  --bucketBorder: #2f6fd6;
+  --arrow: #8b95a4;
+  --bg: #06080c;
+  --panel: #0e1218;
+  --rule: #1c222c;
+  --rule2: #262e3a;
+  --ink: #f3f6fa;
+  --text: #c2cad6;
+  --muted: #8b95a4;
+  --accent: #19c5f4;
+  --link: #5aa9ff;
+  --chunk: #176fff;
+  --cell: #2a3340;
+  --scan: #4a596c;
+  --btn: #0f62e8;
+  --btnInk: #ffffff;
+  --chip: #0f1d33;
+  --chipInk: #5aa9ff;
+  --hi: #0f1d33;
+  --hiBorder: #1f4c8f;
+  --hiInk: #f3f6fa;
+  --cta: #19c5f4;
+  --ctaInk: #06080c;
+  --ctaText: #12303c;
+  --ctaBtn: #06080c;
+  --ctaBtnInk: #ffffff;
+  --focus: #19c5f4;
+  --chunkText: #5aa9ff;
+  color-scheme: dark;
+}
+[data-theme='light'] {
+  --band: #f5f7fa;
+  --card: #ffffff;
+  --cardBorder: #d5dbe3;
+  --bucket: #eaf1ff;
+  --bucketBorder: #0f62e8;
+  --arrow: #5b6472;
+  --bg: #ffffff;
+  --panel: #f5f7fa;
+  --rule: #e3e7ec;
+  --rule2: #d5dbe3;
+  --ink: #0b0e13;
+  --text: #333b47;
+  --muted: #5b6472;
+  --accent: #0f62e8;
+  --link: #0f62e8;
+  --chunk: #176fff;
+  --cell: #c3cbd6;
+  --scan: #8d98a8;
+  --btn: #0f62e8;
+  --btnInk: #ffffff;
+  --chip: #eaf1ff;
+  --chipInk: #0b4fcc;
+  --hi: #0b0e13;
+  --hiBorder: #0b0e13;
+  --hiInk: #f2f4f7;
+  --cta: #0b0e13;
+  --ctaInk: #ffffff;
+  --ctaText: #c3cad5;
+  --ctaBtn: #ffffff;
+  --ctaBtnInk: #0b0e13;
+  --focus: #0a6c90;
+  --chunkText: #0f62e8;
+  color-scheme: light;
+}
+:root {
+  --site-zoom: 0.75; /* desktop scale: one knob */
+  --zoom-applied: 1; /* the scale in effect: --site-zoom on desktop, 1 elsewhere */
+}
+/* Desktop scale: the whole site renders at --site-zoom of its CSS size on every device with a mouse or trackpad, at any
+   window width, so narrowing a desktop window never makes the type larger. Phones and tablets, touch screens in
+   landscape included, stay at 100%, so touch targets keep their size. A size meant to render at N px is written as N px
+   divided by --zoom-applied. */
+@media (pointer: fine) {
+  :root {
+    --zoom-applied: var(--site-zoom);
+  }
+  html {
+    zoom: var(--zoom-applied);
+  }
+}
+html {
+  background: var(--bg);
+}
+body {
+  margin: 0;
+}
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: calc(2px / var(--zoom-applied)) solid var(--focus);
+  outline-offset: calc(2px / var(--zoom-applied));
+}
+[hidden] {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+@keyframes h3-prog {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+.h3-prog[data-fallback] {
+  animation: h3-prog 67s linear infinite;
+}
+@keyframes cb-scan {
+  0%,
+  100% {
+    background: var(--cell);
+  }
+  45% {
+    background: var(--scan);
+  }
+}
+@keyframes cb-hit {
+  from {
+    background: var(--cell);
+  }
+  to {
+    background: var(--chunk);
+  }
+}
+@keyframes cb-pa {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+@keyframes cb-pb {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+.cb-scan {
+  animation: cb-scan 0.8s ease both;
+}
+.cb-hit {
+  animation: cb-hit 0.4s ease both;
+}
+[data-prog='cb-pa'] {
+  animation: cb-pa 3.4s linear both;
+}
+[data-prog='cb-pb'] {
+  animation: cb-pb 3.4s linear both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cb-scan,
+  .cb-hit,
+  [data-prog='cb-pa'],
+  [data-prog='cb-pb'],
+  .h3-prog {
+    animation: none;
+  }
+}
+.k-side a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 15px;
+}
+.k-side a:hover {
+  background: var(--panel);
+  text-decoration: none;
+}
+.k-side .on {
+  background: var(--chip);
+  color: var(--chipInk);
+  font-weight: 700;
+}
+.k-chips {
+  display: none;
+}
+@media (max-width: 899px) {
+  .k-side {
+    display: none;
+  }
+  .k-chips {
+    display: flex;
+  }
+  .k-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* added by the static build */
+.page {
+  min-height: calc(100vh / var(--zoom-applied));
+}
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 500;
+}
+.nav-tab {
+  color: var(--text);
+  text-decoration: none;
+}
+.nav-tab:hover {
+  color: var(--ink);
+}
+.nav-tab[aria-current='page'] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
+}
+@media (max-width: 640px) {
+  .site-header {
+    row-gap: 10px !important;
+  }
+  .site-nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .theme-btn {
+    margin-left: auto;
+  }
+}
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 10;
+  background: var(--ink);
+  color: var(--bg);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+.skip:focus {
+  top: 12px;
+}
+[data-theme='dark'] .theme-icon-moon,
+[data-theme='light'] .theme-icon-sun {
+  display: none;
+}
+.pm-tab {
+  min-height: 36px;
+  border-radius: 10px;
+  padding: 0 14px;
+  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--rule2);
+}
+.pm-tab.is-on {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+.copy-btn {
+  border: 1px solid #2a3340;
+  border-radius: 8px;
+  padding: 4px 10px;
+  background: transparent;
+  color: #c2cad6;
+  font-family: Manrope, system-ui, sans-serif;
+  font-size: calc(12px / var(--zoom-applied));
+  font-weight: 700;
+}
+.copy-btn:hover {
+  color: #ffffff;
+  border-color: #4a596c;
+}
+/* The design in plain words follows the page's 1200 px column and its 28 px gutters at every width: the container
+   picks the desktop or the phone drawing by the layout width (a mouse scales the page, so the window is not the
+   measure), and site.js scales the drawing so its content fills the column. */
+#hw-design {
+  container-type: inline-size;
+}
+.hw-d,
+.hw-p {
+  display: block;
+}
+.hw-frame {
+  width: min(1200px, calc(100% - 56px));
+  margin: 0 auto;
+  overflow: clip;
+}
+.hw-frame[data-scroll] {
+  overflow-x: auto;
+}
+.hw-d-frame {
+  display: block;
+}
+.hw-p-frame {
+  display: none;
+}
+@container (max-width: 1099px) {
+  .hw-d-frame {
+    display: none;
+  }
+  .hw-p-frame {
+    display: block;
+  }
+}
+.moved {
+  max-width: 640px;
+  margin: calc(15vh / var(--zoom-applied)) auto;
+  padding: 0 24px;
+  font-family: Manrope, system-ui, sans-serif;
+  color: var(--ink);
+  font-size: 18px;
+}
+.moved-h {
+  font-size: 36px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin: 0 0 12px;
+}
+.moved-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 0;
+  list-style: none;
+}
+.moved a {
+  color: var(--link);
+}
+table {
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* A code sample is a <code> inside its <pre>; it takes the block's face, size and colour. */
+pre code {
+  font: inherit;
+  color: inherit;
+}
