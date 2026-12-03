@@ -58,13 +58,5 @@
   {
     "entry": "@cloudbitmaps/core/driver-kit IRegistryDriver.rowAgeMs",
     "reason": "adds the optional `rowAgeMs(ref)`: how long ago a row was last written by the backend's own clock, which the retention sweep asks before a purge that removes a row for good; a registry without it is judged by the sweeper's clock"
-  },
-  {
-    "entry": "@cloudbitmaps/core/driver-kit ObjectRegistryStore.ageMs",
-    "reason": "adds the optional `ageMs(key)`, the service-clock age of an object, from which `ObjectStoreRegistry` offers `rowAgeMs`; a store without it changes nothing"
-  },
-  {
-    "entry": "@cloudbitmaps/core/driver-kit ObjectStoreRegistry.rowAgeMs",
-    "reason": "adds the optional `rowAgeMs`, present when the store provides `ageMs`: the registry's side of the service-clock grace check"
   }
 ]

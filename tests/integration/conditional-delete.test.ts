@@ -30,7 +30,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { Storage } from '@google-cloud/storage';
-import { BlobServiceClient } from '@azure/storage-blob';
+import { BlobServiceClient, type ContainerClient } from '@azure/storage-blob';
 import { registryDeleteConformance, type RegistryDeleteHarness } from '@/testing/conformance';
 import { S3RegistryDriver, S3RegistryStore } from '@/s3/registry';
 import { GcsRegistryDriver, GcsRegistryStore } from '@/gcs/registry';
@@ -419,13 +419,45 @@ describe('Azure Blob (Azurite): the precondition is applied', () => {
 
   it('a retention purge on Azurite leaves a deleted tombstone by default, which a create-only write cannot go over', async () => {
     const p = prefix('sweep');
-    const backend = new AzureBlobStorage({ containerClient: container, prefix: p });
+    const backend = new AzureBlobStorage({
+      containerClient: serviceTwoHoursLater(),
+      prefix: p,
+    });
     await expectPurgeLeaves(backend, true, (ref) => azureExists(registryObjectKey(p, ref)));
     const name = registryObjectKey(p, { namespace: 'sends', segment: 'copy' });
     const replay = new AzureBlobRegistryStore(container, 0, false);
     await expect(replay.write(name, encoder.encode('{}'), 'absent')).rejects.toBeInstanceOf(
       WriteConflictError,
     );
+  });
+
+  it('with removeRows a purge removes the row once the service says the grace has passed, and a create-only write over the name then succeeds', async () => {
+    const p = prefix('sweep-removes');
+    const backend = new AzureBlobStorage({
+      containerClient: serviceTwoHoursLater(),
+      prefix: p,
+      removeRows: true,
+    });
+    await expectPurgeLeaves(backend, false, (ref) => azureExists(registryObjectKey(p, ref)));
+    const name = registryObjectKey(p, { namespace: 'sends', segment: 'copy' });
+    const replay = new AzureBlobRegistryStore(container, 0, false);
+    await expect(replay.write(name, encoder.encode('{}'), 'absent')).resolves.toBeUndefined();
+  });
+
+  it('by default a purge also waits for the service’s own clock: a tombstone seconds old by it stays, whatever the sweeper’s clock says', async () => {
+    const p = prefix('service-clock-default');
+    const backend = new AzureBlobStorage({ containerClient: container, prefix: p });
+    let t = 1_800_000_000_000;
+    const clock = { now: () => t, sleep: () => Promise.resolve() };
+    const store = new CloudRoaring({ storage: backend, seams: { clock } });
+    const ref = { namespace: 'sends', segment: 'copy' };
+    await store.load(ref, [1, 2, 3]);
+    await store.setRetention(ref, { expiresAt: t + 1 });
+    t += 2;
+    expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).retired).toBe(1);
+    t += 86_400_000;
+    expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).tombstonesPurged).toBe(0);
+    expect(await azureExists(registryObjectKey(p, ref))).toBe(true);
   });
 
   it('with removeRows a purge waits for the service’s own clock, whatever the sweeper’s clock says', async () => {
@@ -480,6 +512,47 @@ describe('Azure Blob (Azurite): the precondition is applied', () => {
     await backend.registry.delete(ref, token);
     expect(await backend.registry.get(ref)).toBeNull();
     expect(await azureExists(registryObjectKey(p, ref))).toBe(false);
+  });
+  it('through the sweep, a purge of a row blob that has a snapshot is a purge fault, retirements are unharmed, and the next sweep purges once it is gone', async () => {
+    // The sweep counts the refusal and goes on to retire what is behind it, with `limit: 1`.
+    const p = prefix('snapshot-sweep');
+    const backend = new AzureBlobStorage({
+      containerClient: serviceTwoHoursLater(),
+      prefix: p,
+      removeRows: true,
+    });
+    let t = 1_800_000_000_000;
+    const clock = { now: () => t, sleep: () => Promise.resolve() };
+    const store = new CloudRoaring({ storage: backend, seams: { clock } });
+    const stuck = { namespace: 'sends', segment: 'a-stuck' };
+    const behind = { namespace: 'sends', segment: 'z-behind' };
+    await store.load(stuck, [1]);
+    await store.setRetention(stuck, { expiresAt: t + 1 });
+    t += 2;
+    expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).retired).toBe(1);
+    const row = container.getBlockBlobClient(registryObjectKey(p, stuck));
+    const { snapshot } = await row.createSnapshot();
+    await store.load(behind, [2]);
+    await store.setRetention(behind, { expiresAt: t + 1 });
+    t += 3_600_002; // the stuck tombstone is due, and `behind` has expired
+
+    const res = await store.retireExpired({ tombstoneGraceMs: 3_600_000, limit: 1 });
+    expect(res.retired).toBe(1); // not held back by the refused purge, though the limit is 1
+    expect(res.tombstonesPurged).toBe(0);
+    expect(res.entries[0]).toMatchObject({
+      segment: 'a-stuck',
+      action: 'skipped',
+      reason: expect.stringMatching(/^failed: .*snapshot/i),
+    });
+    expect(res.purgeFaults).toBeGreaterThanOrEqual(1);
+    expect(res.firstPurgeFault).toMatch(/snapshot/i);
+    expect(await backend.registry.get(stuck)).toMatchObject({ status: 'destroyed' });
+
+    await row.withSnapshot(snapshot!).delete();
+    const next = await store.retireExpired({ tombstoneGraceMs: 3_600_000 });
+    expect(next.purgeFaults).toBe(0);
+    expect(await backend.registry.get(stuck)).toBeNull();
+    expect(await azureExists(registryObjectKey(p, stuck))).toBe(false);
   });
 });
 
@@ -612,6 +685,35 @@ describe('Azure Blob storage (Azurite): the condition is applied', () => {
  * Load a segment, give it a policy, retire it and purge its tombstone through the store, then check whether the
  * backend still holds an object for its row.
  */
+/**
+ * The container with each properties answer's `Date` two hours later, as a service clock two hours ahead of the one
+ * that stamped the blobs would answer: the sweep then finds a tombstone older than its grace by the service's clock.
+ */
+function serviceTwoHoursLater(): ContainerClient {
+  const later = 2 * 3_600_000;
+  return new Proxy(container, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (prop !== 'getBlockBlobClient') {
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return (name: string) => {
+        const blob = target.getBlockBlobClient(name);
+        return new Proxy(blob, {
+          get(b, p) {
+            const v: unknown = Reflect.get(b, p, b);
+            if (p !== 'getProperties') return typeof v === 'function' ? v.bind(b) : v;
+            return async (...args: Parameters<typeof b.getProperties>) => {
+              const res = await b.getProperties(...args);
+              return { ...res, date: new Date((res.date ?? new Date()).getTime() + later) };
+            };
+          },
+        });
+      };
+    },
+  });
+}
+
 async function expectPurgeLeaves(
   backend: StorageBackend,
   tombstone: boolean,

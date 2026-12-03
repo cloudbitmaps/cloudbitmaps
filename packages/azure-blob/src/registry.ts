@@ -6,7 +6,8 @@
  *
  * The protocol (an ABA-safe OCC token, the delete and its tombstone, the bounded retry, the key layout) lives once
  * in {@link ObjectStoreRegistry}; this file is only the I/O calls Azure makes. A delete **leaves a tombstone by
- * default**: the blob stays, marked deleted, and a create-only write over its name meets it and loses. With
+ * default**: the blob stays, marked deleted, and the client's retry of a create-only write over its name meets it and
+ * loses, at any time. With
  * `removeRows: true` (and `conditionalDelete` left on) a delete removes the row for good with a Delete Blob under
  * `ifMatch: <etag>`, and a retried first create that arrives after the purge can then create the row again under its
  * old token, with the wrapped key a crypto-shred removed. See {@link AzureBlobRegistryDriverOptions.removeRows}.
@@ -48,7 +49,7 @@ import {
   toTransient,
   unsettledConflict,
 } from '@cloudbitmaps/core/driver-kit';
-import type { ObjectRegistryStore, ObjectRow } from '@cloudbitmaps/core/driver-kit';
+import type { ObjectRegistryStore, ObjectRow, SegmentRef } from '@cloudbitmaps/core/driver-kit';
 import type { BlobDownloadResponseParsed, ContainerClient } from '@azure/storage-blob';
 import {
   isConditionalConflict,
@@ -92,7 +93,7 @@ interface AzureBlobRegistryDriverOptions {
    * shred is undone for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the
    * key-encryption key is held for other segments. A tombstone makes the replayed create-only write lose. The cost: a
    * full listing reads one request per tombstone, forever. Turn this on only when that cost matters more to you than
-   * the replay window; the purge then judges its grace by the service's clock (see
+   * the replay window; the purge judges its grace by the service's clock in both modes (see
    * {@link AzureBlobRegistryDriver.rowAgeMs}), so a skewed sweeper cannot shorten it, and a replay more than the grace
    * late is the one case left.
    */
@@ -303,17 +304,53 @@ function mapError(err: unknown, container: string): unknown {
 }
 
 export class AzureBlobRegistryDriver extends ObjectStoreRegistry {
+  private readonly azureStore: AzureBlobRegistryStore;
+  private readonly keyPrefix: string | undefined;
+
   constructor(options: AzureBlobRegistryDriverOptions) {
     const conditionalDelete = requireBool('conditionalDelete', options.conditionalDelete) ?? true;
     const removeRows = requireBool('removeRows', options.removeRows) ?? false;
-    super(
-      new AzureBlobRegistryStore(
-        options.containerClient,
-        resolveReadTimeoutMs(options.readTimeoutMs),
-        conditionalDelete && removeRows,
-      ),
-      normalizeObjectPrefix(options.prefix),
-      options.now ?? ((): number => Date.now()),
+    const store = new AzureBlobRegistryStore(
+      options.containerClient,
+      resolveReadTimeoutMs(options.readTimeoutMs),
+      conditionalDelete && removeRows,
     );
+    const prefix = normalizeObjectPrefix(options.prefix);
+    const now = options.now ?? ((): number => Date.now());
+    super(store, prefix, now);
+    this.azureStore = store;
+    this.keyPrefix = prefix;
+  }
+
+  /**
+   * How long ago the row of `ref`, a tombstone included, was last written, by the service's own clock (see
+   * {@link AzureBlobRegistryStore.ageMs}), or `null` when there is no blob. The retention sweep asks it before a purge
+   * so that a sweeper whose clock runs ahead cannot shorten a tombstone's grace. A `ref` the registry would not take is
+   * refused as it is for every other call.
+   */
+  async rowAgeMs(ref: SegmentRef): Promise<number | null> {
+    return this.azureStore.ageMs(await this.rowKey(ref));
+  }
+
+  /** The object key the registry keeps `ref`'s row under, derived by the one layout the base class owns. */
+  private async rowKey(ref: SegmentRef): Promise<string> {
+    let key: string | undefined;
+    // A registry over a store that records the key it is asked to read and holds nothing: `get` validates the ref and
+    // derives the key, then asks the store for it.
+    const probe = new ObjectStoreRegistry(
+      {
+        label: 'key probe',
+        read: (k): Promise<ObjectRow | null> => {
+          key = k;
+          return Promise.resolve(null);
+        },
+        write: (): Promise<void> => Promise.resolve(),
+        listKeys: async function* (): AsyncIterable<string> {},
+      },
+      this.keyPrefix,
+      () => 0,
+    );
+    await probe.get(ref);
+    return key!;
   }
 }

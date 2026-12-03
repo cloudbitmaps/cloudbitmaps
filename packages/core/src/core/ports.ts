@@ -1079,10 +1079,10 @@ export interface IRegistryDriver {
   /**
    * Optional: how long ago the row of `ref`, a tombstone included, was last written, in milliseconds, by the **backend's**
    * clock rather than this process's, or `null` when the backend holds no row. A registry that can say offers it, and
-   * the retention sweep then judges a tombstone's grace by it before it removes the row for good (only on a registry
-   * whose {@link RegCaps.conditionalDelete} is `true`): a sweeper whose clock runs ahead of the clock of the process that
-   * retired the segment cannot shorten the grace. A registry without it is judged by the sweep's own clock. A call
-   * that cannot produce an age throws; the sweep leaves the row.
+   * the retention sweep then judges a tombstone's grace by it before it purges the row, whether the purge removes the
+   * row for good or leaves a tombstone: a sweeper whose clock runs ahead of the clock of the process that retired the
+   * segment cannot shorten the grace. A registry without it is judged by the sweep's own clock, and so is one wrapped
+   * by a registry that does not forward it. A call that cannot produce an age throws; the sweep leaves the row.
    */
   rowAgeMs?(ref: SegmentRef): Promise<number | null>;
 }
