@@ -62,6 +62,7 @@ import {
 } from './s3-errors';
 import { sendOnce } from './send-once';
 import { destroyBody, readBounded } from './bounded-body';
+import { parseHttpDate } from './service-time';
 import { scrubCredentials } from './scrub-error';
 import { appliesDeleteIfMatch, probeClient } from './client-probe';
 import type { ClientFacts } from './client-probe';
@@ -170,30 +171,42 @@ export class S3RegistryStore implements ObjectRegistryStore {
     await this.settle();
     return timedRead('HeadObject', this.readTimeoutMs, async (options) => {
       const command = new HeadObjectCommand({ Bucket: this.bucket, Key: key });
-      // The response's `Date` is not in the typed output, so it is taken off the raw response on its way back.
+      // The response's `Date` is not in the typed output, and the typed `LastModified` is already a parsed date, so both
+      // are taken as text off the raw response on its way back and read strictly.
       let served: string | undefined;
+      let lastModified: string | undefined;
       command.middlewareStack.add(
         (next) => async (args) => {
           const result = await next(args);
           const headers = (result.response as { headers?: Record<string, unknown> }).headers;
           const date = headers?.['date'];
           served = typeof date === 'string' ? date : undefined;
+          const modifiedAt = headers?.['last-modified'];
+          lastModified = typeof modifiedAt === 'string' ? modifiedAt : undefined;
           return result;
         },
         { name: 'serviceDate', step: 'deserialize', priority: 'high' },
       );
-      let res;
       try {
         // Given options, even empty ones, so a client built with `cacheMiddleware: true` resolves its handler afresh
         // and the capture above is in it.
-        res = await this.client.send(command, options ?? {});
+        await this.client.send(command, options ?? {});
       } catch (err) {
+        // A HEAD carries no error code, so a missing bucket also reads as absent here; the sweep's listing fails on a
+        // missing bucket before it asks for an age.
         if (isNotFound(err)) return null;
+        // An answer of success whose headers the SDK could not read (a `Last-Modified` it cannot parse) is a bad time,
+        // not a fault of the request.
+        if ((err as { $response?: { statusCode?: number } }).$response?.statusCode === 200) {
+          throw new IntegrityError(
+            `registry row age: the answer carries no usable Date or Last-Modified: ${key}`,
+          );
+        }
         throw mapError(err, this.bucket);
       }
-      const modified = res.LastModified?.getTime();
-      const answered = served === undefined ? Number.NaN : Date.parse(served);
-      if (modified === undefined || Number.isNaN(modified) || Number.isNaN(answered)) {
+      const modified = parseHttpDate(lastModified);
+      const answered = parseHttpDate(served);
+      if (modified === undefined || answered === undefined) {
         throw new IntegrityError(
           `registry row age: the answer carries no usable Date or Last-Modified: ${key}`,
         );

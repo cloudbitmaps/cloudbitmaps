@@ -56,6 +56,7 @@ import {
 import { BucketPresence } from './bucket-presence';
 import { crc32cBase64 } from './crc32c';
 import { retryDownload } from './download-retry';
+import { parseHttpDate, parseRfc3339 } from './service-time';
 import { scrubCredentials } from './scrub-error';
 import { downloadFile, readOnce, singleHeader } from './read-once';
 import { ReadTimedOut, resolveReadTimeoutMs, startDeadline, withDeadline } from './read-timeout';
@@ -134,10 +135,9 @@ export class GcsRegistryStore implements ObjectRegistryStore {
       }
       throw mapReadError(err, this.bucket);
     }
-    const modified = typeof meta.updated === 'string' ? Date.parse(meta.updated) : Number.NaN;
-    const date = headerOf(response, 'date');
-    const answered = date === undefined ? Number.NaN : Date.parse(date);
-    if (Number.isNaN(modified) || Number.isNaN(answered)) {
+    const modified = parseRfc3339(meta.updated);
+    const answered = parseHttpDate(headerOf(response, 'date'));
+    if (modified === undefined || answered === undefined) {
       throw new IntegrityError(
         `registry row age: the answer carries no usable Date or updated time: ${key}`,
       );
