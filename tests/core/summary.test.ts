@@ -323,6 +323,13 @@ describe('a sealed summary', () => {
 });
 
 describe('what a row lets a reader use of its summary', () => {
+  it('is nothing from a clear summary whose fingerprint has a write id: a cleartext object has none', () => {
+    const r = row({
+      summary: { generation: 4, cardinality: 9, fingerprint: FP, tailBytes: TAIL },
+    });
+    expect(usableSummary(REF, r, undefined)).toBeUndefined();
+  });
+
   it('is the clear count and metadata, for the generation the row names', () => {
     const r = row({
       summary: {

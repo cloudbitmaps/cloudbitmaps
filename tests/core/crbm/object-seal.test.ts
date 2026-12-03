@@ -114,6 +114,19 @@ describe('an encrypted object is stamped, identified and keyed per write', () =>
     expect(Buffer.from(writeIdOf(a))).not.toEqual(Buffer.from(writeIdOf(b)));
   });
 
+  it('refuses a write id that comes out all zero, since the reader refuses a zero slot', async () => {
+    const same = new Uint8Array(16).fill(7);
+    const sink = new BufferSink();
+    expect(
+      () =>
+        new CrbmWriter(sink, {
+          entropy: () => Uint8Array.from(same),
+          generation: 1,
+          crypto: cryptoFor(1, aeadWithIds([Uint8Array.from(same)])),
+        }),
+    ).toThrow(/all zero/);
+  });
+
   it('mixes the Aead id with the injected entropy, so either good source keeps ids apart', async () => {
     const constant = new Uint8Array(16).fill(7);
     const sink = new BufferSink();
