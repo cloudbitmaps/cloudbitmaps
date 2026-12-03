@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CloudRoaring, InProcessKeystore, MemoryStorage } from '@/index';
 import type { Clock, SegmentRef } from '@/index';
+import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, RegistryRecord } from '@/core/ports';
 import { footerIdentityUnder } from '@/core/crbm-open';
 import { compactFingerprint, fingerprintParts } from '@/core/crbm/fingerprint';
@@ -169,6 +170,60 @@ describe('an earlier-format encrypted object under a row that carries sealVersio
     expect(report.inconsistent).toMatchObject([
       { segment: 'a', issue: 'known-generation-mismatch', generation: 0 },
     ]);
+  });
+});
+
+describe('an earlier-format encrypted object met by a rollback, by what the row says', () => {
+  it('under a row with no sealVersion it stays UnsupportedError with the export steps', async () => {
+    const backend = new MemoryStorage();
+    const clear = new CloudRoaring({ storage: backend, retry: false });
+    await clear.load(A, FIRST);
+    await clear.load(A, SECOND);
+    const away = new MemoryStorage();
+    const encrypted = new CloudRoaring({
+      storage: away,
+      retry: false,
+      encryption: {
+        keystore: new InProcessKeystore({ keys: { k1: randomBytes(32) }, activeKeyId: 'k1' }),
+      },
+    });
+    await encrypted.load(A, [9]);
+    const leftover = plant(
+      Uint8Array.from((await away.storage.getTail({ ...A, generation: 0 }, 1 << 30)).bytes),
+      { minor: 0 },
+    );
+    await backend.storage.delete({ ...A, generation: 0 });
+    await backend.storage.putImmutable({ ...A, generation: 0 }, async (out) => out.write(leftover));
+    const err = await clear.rollback(A, 0).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnsupportedError);
+    expect(err).not.toBeInstanceOf(SealMismatchError);
+    expect(String((err as Error).message)).toMatch(/export with the release that wrote it/);
+  });
+
+  it('a target replaced by one while the pointer moves is put back, as a replaced object', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    await w.writer.load(A, SECOND);
+    const old = plant(await bytesOf(w, 0), { minor: 0 });
+    const registry = new Proxy(w.backend.registry, {
+      get(t, p, rx) {
+        const value: unknown = Reflect.get(t, p, rx);
+        if (typeof value !== 'function') return value;
+        if (p !== 'compareAndSwap') return value.bind(t);
+        return async (...args: unknown[]) => {
+          const out = await (value as (...a: unknown[]) => Promise<unknown>).apply(t, args);
+          await putObject(w, 0, old); // the swap has landed; the object under its target is replaced
+          return out;
+        };
+      },
+    }) as IRegistryDriver;
+    const store = new CloudRoaring({
+      storage: brandAsBackend({ storage: w.backend.storage, registry }),
+      retry: false,
+      encryption: { keystore: w.keystore },
+    });
+    await expect(store.rollback(A, 0)).rejects.toThrow(/was replaced while the pointer was moving/);
+    expect((await w.backend.registry.get(A))!.currentGen).toBe(1);
   });
 });
 
