@@ -13,6 +13,19 @@ so, and so do the module headers in the code.
 
 ### Breaking
 
+- **On Azure Blob, a purged registry row now stays as a tombstone by default, and `removeRows` is a new option apart from `conditionalDelete`.** The Azure client retries a create it got no answer to. When the retention sweep had removed a
+  retired segment's row for good, a first load's create replayed after the purge found the name absent and wrote the row again under its old token, with the wrapped key a crypto-shred had removed, which undoes the shred
+  for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the key-encryption key is held for other segments; the likely trigger was clock skew between the process that retired the segment and
+  the one that purged it. `conditionalDelete` (default `true`) now means the storage half alone: an object delete given a version stays a Delete Blob under `ifMatch`, so an erasure's holder, a refused load's reclaim and a refused
+  rewrite's discard still remove only the blob that was read. `removeRows` (default `false`) decides whether a purge removes a row for good; the registry reports `conditionalDelete: true` only when both options are on, so
+  `AzureBlobStorage().registry.capabilities().conditionalDelete` is now `false` by default, a purge leaves a `deleted: true` row, and a replayed create-only write over it conflicts and creates nothing. **Who is affected:** an
+  Azure Blob deployment that runs the retention sweep. What it costs: every later full sweep reads one request per tombstone, for ever (10,000 purged segments are 10,000 reads), the due index files no purge pointers
+  (nothing is removed for good), and `removeRows: true` is the way back to removal. Where removal is on, the purge judges the tombstone's grace by the service's clock (the tombstone blob's `Last-Modified` against the `Date` of
+  the response that reports it) and not the sweeper's, so a skewed sweeper cannot shorten it; a create replayed more than the grace (at least one hour) late can still restore a purged row and a shredded wrapped key.
+  What a caller does: nothing to keep the new protection; set `removeRows: true` to remove rows as before, after reading
+  [what it risks](docs/guide/correctness.md#azure-remove-rows), and price a sweep with `workload.conditionalDelete: false` while it is off. A registry of your own over `ObjectStoreRegistry` may give its store
+  an `ageMs(key)` (the service-clock age of an object) and the registry then offers `rowAgeMs(ref)`, which the sweep asks before a purge that removes a row.
+
 - **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
   earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
   `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and
@@ -64,6 +77,9 @@ so, and so do the module headers in the code.
   in the preamble and the footer.
 
 ### Added
+
+- **`IRegistryDriver.rowAgeMs(ref)` and `ObjectRegistryStore.ageMs(key)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`).
+  Where a purge removes the row for good, the retention sweep asks it and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
   ran the bench at once, so its first minutes were timed while the build's load was still on the machine. The bench now waits at

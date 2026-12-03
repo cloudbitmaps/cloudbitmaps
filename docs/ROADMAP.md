@@ -473,12 +473,13 @@ between here and there:
      request counter to read instead;
    - on Azure Blob a create's only condition is `ifNoneMatch: '*'`, its client's retry sends it again, and a success has
      no read-back. A retention sweep refuses a `tombstoneGraceMs` under one hour, so a replay of a first load's create
-     cannot land through the library's own timing. What remains is a create replayed more than an hour late, or a clock
-     skewed by more than that between the call that retired the segment and the sweep that purged it: with the row
-     purged, the replay finds it absent and creates it again with the token it was first written with and, on a first
-     load that minted a key, the wrapped key a shred removed, and the load reports itself published. That is the old
-     incarnation back under its old token. S3 and GCS send a create once, so they have no replay to land. Rare, since
-     only the retention sweep deletes a segment row. To fix;
+     cannot land through the library's own timing. **Closed by default:** the registry's purge now leaves a `deleted: true`
+     tombstone on Azure Blob (the `removeRows` option, off by default, is separate from `conditionalDelete`, which stays the
+     storage half's and keeps every object delete conditional), so a create replayed at any time meets the tombstone and
+     loses. With `removeRows: true` a create replayed more than the grace late can still write a purged row back under its old
+     token, and with it, on a first load that minted a key, the wrapped key a shred removed; the purge there judges the grace
+     by the service's clock, which closes the clock-skew trigger. What is left to do: a create sent once, as S3 and GCS send
+     theirs, is a spike against real Azure, which needs a test account, and removal could then become the Azure default again;
    - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
      and the collection spares what the row names): they should decline quietly when the row changed;
    - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass

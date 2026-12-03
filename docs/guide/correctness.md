@@ -657,7 +657,9 @@ because deleting the row is what makes the name writable again:
    segment, and that is what stops an in-flight load from resurrecting it. So the grace (`tombstoneGraceMs`) must
    outlast the longest time a load's write can still reach the registry: a first load's create that got no answer is
    sent again for up to about 3.5 s, and on Azure Blob the client's own retry replays each of those sends for about 16 s,
-   over a minute in all. The default 24 h is far above it; a grace of seconds is not.
+   over a minute in all. The default 24 h is far above it; a grace of seconds is not. Where the purge removes the row for good and
+   the registry can read the service's clock (Azure Blob with `removeRows: true`), the grace is also judged against it: [the
+   window](#azure-remove-rows).
 3. **Storage is provably empty for it.** If storage still holds a straggler generation, such as a load that was writing
    when the tombstone landed, the sweep collects it first, then purges. (The collection takes every generation of a
    destroyed row, and nothing else runs it on its own for a tombstoned segment: an erasure collects under a tombstone
@@ -677,7 +679,7 @@ versioning on, until a noncurrent-version rule expires it, and with soft delete 
 default for a new bucket, 7 days; Azure Blob, where enabled. [`PRIVACY.md`](../../PRIVACY.md) says what a row holds), with a delete the store applies only to the version the sweep judged: S3
 `DeleteObject` with `If-Match`, GCS with `ifGenerationMatch`, Azure Blob with `ifMatch`. The registry says which it is:
 `backend.registry.capabilities().conditionalDelete`. It is on by default for S3 when the host the client resolves is an
-AWS S3 host, for Azure Blob, and for the local-filesystem and in-memory backends. A full sweep then reads what is live and what is
+AWS S3 host, and for the local-filesystem and in-memory backends. **Azure Blob does not remove rows by default:** its `removeRows` option is off, so its purge leaves a tombstone, and `removeRows: true` (with `conditionalDelete` on) turns removal on. A full sweep then reads what is live and what is
 inside its grace, not every name the namespace ever held: after 10,000 short-lived segments are created, retired and
 purged, a sweep of that namespace makes one registry read, for the one segment still live.
 
@@ -696,7 +698,10 @@ one request per row. That is the case:
 - on a GCS client, by default, the public endpoint included: whether real GCS applies `ifGenerationMatch` to a delete
   has not been verified by a run against the service, and fake-gcs-server accepts the precondition and ignores it, so
   CI cannot show it. Set `conditionalDelete: true` to remove rows for good;
+- on Azure Blob, by default (`removeRows` is off). The client's retry can send a first load's create again after the purge, and a row removed for good lets that create-only write succeed: it writes the row back under its old token, with the wrapped key a crypto-shred removed, which undoes the shred for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the key-encryption key is held for other segments. A tombstone makes that write lose. The cost is stated: a full sweep reads one request per tombstone, for ever (10,000 purged segments are 10,000 reads), and a removed row is no longer the Azure default;
 - with `conditionalDelete: false` on any backend.
+
+<a id="azure-remove-rows"></a>**Turning on `removeRows` on Azure Blob.** A replay that reaches the service more than `tombstoneGraceMs` after the purge, which has a floor of one hour, can still restore the purged row and a shredded wrapped key. Where removal is on, the purge asks the registry how old the tombstone is by the **service's** clock (the tombstone blob's `Last-Modified` against the `Date` of the response that reports it: one properties request per purge) and leaves a tombstone the service says is inside its grace, so a sweeper whose clock runs ahead of the clock of the process that retired the segment cannot shorten the window; the sweeper's own clock can only delay a purge, and a response with no `Date` or `Last-Modified` leaves the row and is counted in `purgeFaults`. Whether Azure can be made to send a create once, as S3 and GCS do, has not been tried against the service.
 
 A `deleted: true` row already in the bucket stays: the purge never sees a row that is already deleted.
 
