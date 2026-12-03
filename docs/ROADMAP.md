@@ -648,7 +648,7 @@ Saying no is part of the design:
   span on the dense and the clustered shapes, and 1.88× smaller than a sorted array of 32-bit ids on the sparse
   one, where a bitset would be larger still. What a flat bitset keeps is faster random access, one shift-and-mask against a
   container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays.
-  A second codec is under research. Nothing is queued to ship; a flavor ships only if it beats Roaring on real
+  A second codec, `@cloudbitmaps/soaring`, is under research. Nothing is queued to ship; a flavor ships only if it beats Roaring on real
   workloads.
 - **New container algorithms.** The store's codec implements the Roaring format and the algorithms of Lemire et al., with
   CRoaring as the reference its tests compare it against. The object-store layout and the chunk-skipping reads are the
