@@ -160,16 +160,15 @@ bill.redisCrossover.readsPerSec;  <span style="color: #8b95a4">// against a Redi
         <p style="margin: 0; color: var(--text); font-size: var(--t-body); max-width: 46em">Each storage package keeps both the files and their notes. Install only the one you use.</p><div class="tbl" style="border-radius: 14px" tabindex="0" role="region" aria-label="Storage drivers"><table role="table" style="--tbl-min: 600px; --tbl-pad: 12px 16px; --tbl-head-pad: 10px 16px; font-size: var(--t-small)"><thead role="rowgroup"><tr style="text-align: left; font-size: var(--t-cap); color: var(--muted)" role="row"><th style="font-weight: 600" role="columnheader">Where your lists live</th><th style="font-weight: 600" role="columnheader">Package</th><th style="font-weight: 600" role="columnheader">Cloud SDK it brings</th></tr></thead><tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader">Amazon S3</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/s3</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@aws-sdk/client-s3 &gt;=3.700.0 &lt;4</td></tr><tr role="row"><th scope="row" role="rowheader">Google Cloud Storage</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/gcs</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@google-cloud/storage ^8.1.0</td></tr><tr role="row"><th scope="row" role="rowheader">Azure Blob</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">@cloudbitmaps/azure-blob</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">@azure/storage-blob ^12.23.0</td></tr><tr role="row"><th scope="row" role="rowheader">Filesystem</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">main entry</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">none</td></tr><tr role="row"><th scope="row" role="rowheader">Memory</th><td data-label="Package" role="cell"><code style="font-family: 'Geist Mono', monospace; font-size: var(--t-code)">main entry</code></td><td data-label="Cloud SDK it brings" style="font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)" role="cell">none: what the quickstart uses</td></tr></tbody></table></div></section>
     </div>
   </div>
-  <div style="height: 72px"></div>
-  <section style="max-width: 1200px; margin: 0 auto; padding: 24px var(--gutter) var(--sp-band)">
-    <div style="border: 1px solid var(--rule2); border-radius: 26px; padding: clamp(28px, calc(4vw / var(--zoom-applied)), 48px); display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: center; justify-content: space-between">
-      <div style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px">
-        <h2 style="margin: 0; font-size: var(--t-h2);letter-spacing: -0.03em">Next: how small Roaring makes it.</h2>
-        <p style="margin: 0; color: var(--text); font-size: var(--t-lead)">The codec that ships, what carries over from Redis bitmaps, and what doesn&#8217;t.</p>
-      </div>
-      <div style="display: flex; flex-wrap: wrap; gap: 12px">
-        <a href="flavors/roaring.html" style="background: var(--btn); color: var(--btnInk); padding: 14px 22px; border-radius: 12px; font-weight: 700; text-decoration: none">Roaring →</a>
-        <a href="benchmarks.html" style="border: 1px solid var(--rule2); color: var(--ink); padding: 14px 22px; border-radius: 12px; font-weight: 600; text-decoration: none">Benchmarks</a>
+  <section class="next">
+    <div class="next-card">
+      <div class="next-text">
+        <h2>Next: how small Roaring makes it.</h2>
+        <p>The codec that ships, what carries over from Redis bitmaps, and what doesn&#8217;t.</p>
+        <div class="next-actions">
+          <a href="flavors/roaring.html" class="btn-primary">Roaring →</a>
+          <a href="benchmarks.html" class="btn-secondary">Benchmarks</a>
+        </div>
       </div>
     </div>
   </section>

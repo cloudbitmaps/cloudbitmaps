@@ -468,6 +468,67 @@ video:focus-visible {
     margin-left: auto;
   }
 }
+/* The card above the footer, the same on every page: a bordered, rounded card holding a heading, one lead
+   paragraph and one or two buttons, with a code figure beside the text when there is one (under it on a narrow
+   width). The section gives the same space above and below the card on every page. */
+.next {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--sp-band-sm) var(--gutter) var(--sp-band);
+}
+.next-card {
+  border: 1px solid var(--rule2);
+  border-radius: 26px;
+  padding: clamp(28px, calc(4vw / var(--zoom-applied)), 48px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px 40px;
+  align-items: center;
+}
+.next-text {
+  flex: 1 1 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.next-text h2 {
+  margin: 0;
+  font-size: var(--t-h2);
+  letter-spacing: -0.03em;
+}
+.next-text p {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--t-lead);
+  max-width: var(--measure);
+}
+.next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+.next-code {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+}
+.btn-primary,
+.btn-secondary {
+  padding: 14px 22px;
+  border-radius: 12px;
+  text-decoration: none;
+}
+.btn-primary {
+  background: var(--btn);
+  color: var(--btnInk);
+  font-weight: 700;
+}
+.btn-secondary {
+  border: 1px solid var(--rule2);
+  color: var(--ink);
+  font-weight: 600;
+}
 /* The design in plain words follows the page's 1200 px column and its side gutters at every width: the container
    picks the desktop or the phone drawing by the layout width (a mouse scales the page, so the window is not the
    measure), and site.js scales the drawing so its content fills the column. */
