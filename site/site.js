@@ -367,18 +367,21 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
   document.querySelectorAll('[data-pm]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var pm = btn.getAttribute('data-pm');
-      var cmd =
-        { npm: 'npm i', pnpm: 'pnpm add', yarn: 'yarn add' }[pm] +
-        ' @cloudbitmaps/roaring @cloudbitmaps/s3';
+      var cmd = '';
       document.querySelectorAll('[data-pm-cmd]').forEach(function (pre) {
-        pre.textContent = cmd;
+        // the coloured command for each manager is written into the page as a template beside the block, so nothing
+        // is coloured here and no markup is built from a string
+        var tpl = pre.parentNode.querySelector('template[data-pm-tpl="' + pm + '"]');
+        if (!tpl) return;
+        pre.replaceChildren(tpl.content.cloneNode(true));
+        cmd = pre.textContent;
       });
       document.querySelectorAll('[data-pm]').forEach(function (b) {
         var on = b === btn;
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.classList.toggle('is-on', on);
       });
-      announce('Install command: ' + cmd);
+      if (cmd !== '') announce('Install command: ' + cmd);
     });
   });
 
