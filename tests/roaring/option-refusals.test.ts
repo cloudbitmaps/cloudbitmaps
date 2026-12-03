@@ -747,6 +747,7 @@ describe('constructors refuse an option they do not take, and a value of the wro
         blockBytes: 'int',
         readTimeoutMs: 'int',
         conditionalDelete: 'bool',
+        removeRows: 'bool',
         now: 'fn',
       } satisfies Record<keyof AzureBlobStorageOptions, Kind>,
       make: (o) => new AzureBlobStorage(o as never),

@@ -339,6 +339,8 @@ export async function publishGenerationKept(
   let fresh: RegistryRecord | null | undefined;
   // The row a failed write was made against. The next attempt first checks its row for that write's effect.
   let failedOn: RegistryRecord | null | undefined;
+  // Whether the failed write was a first create whose conflict may follow its own landing, so a row now absent may be its purged row.
+  let failedFirstCreate = false;
   // The error of the last attempt, while it ended without an answer over an unchanged row; and how many fresh writes
   // such answers have bought so far.
   let unanswered: TransientError | undefined;
@@ -398,6 +400,8 @@ export async function publishGenerationKept(
           kept: keptOf(nextKnownOf(failedOn, key, options), undefined),
           token: record?.token,
         };
+      // A first create that may have landed, then no row: a new create would write the minted keys back over its purge.
+      if (failedFirstCreate && failedOn === null && record === null) return REFUSED;
       // The pointer names this number, but not over this publish's write: another writer's object under it, or
       // another incarnation of the name. That is not an already-current re-publish, which the branch below would
       // answer `true`: nothing this call wrote is published.
@@ -571,6 +575,7 @@ export async function publishGenerationKept(
       if (isWriteConflictError(err)) {
         // A conflict the registry marks may follow this write's own landing: no more an answer than a transient fault.
         if (isUnsettledConflict(err)) sawUnanswered = noteUnsettled(options);
+        failedFirstCreate = record === null && isUnsettledConflict(err);
         failedOn = record; // lost the race, or met its own landed write: the next read says which
         if (throughChurn) attempt -= 1; // a lease write won it; the bound on those is the churn's
         continue;
@@ -603,6 +608,7 @@ export async function publishGenerationKept(
         fresh = now;
         continue;
       }
+      failedFirstCreate = false;
       failedOn = record;
       fresh = now;
     }
@@ -616,27 +622,34 @@ export async function publishGenerationKept(
   if (final !== null && final.currentGen !== null && final.currentGen >= key.generation) {
     if (final.currentGen !== key.generation) return REFUSED;
     if (!sawUnanswered && sent === undefined) return { published: true, token: final.token };
-    // A write that went unanswered may have landed during the last wait, or the number may be another writer's, or
-    // another incarnation's: the write that set the pointer decides when the registry reports its writes, else the
-    // incarnation and the object under it, as after any unanswered write.
-    try {
-      const published = await landedHere(
-        final,
-        lastRecord ?? null,
-        key,
-        options.holdsOwnObject,
-        sent,
-      );
-      return published ? { published, token: final.token } : REFUSED;
-    } catch (proofErr) {
-      throw outcomeUnknown(key, proofErr);
-    }
+    return settleExhausted(final, lastRecord ?? null, key, options, sent);
   }
   // The attempts ran out on writes that went unanswered, not on contention: say so.
   if (unanswered !== undefined) throw unanswered;
   throw new WriteConflictError(
     `publishGeneration: contention setting currentGen for ${key.segment}${CONTENTION_NEXT_STEP}`,
   );
+}
+
+/**
+ * The outcome of a publish whose attempts ran out with the pointer on `key.generation`, after a write that went
+ * unanswered: it may have landed during the last wait, or the number may be another writer's, or another incarnation's.
+ * The write that set the pointer decides when the registry reports its writes, else the incarnation and the object
+ * under it, as after any unanswered write.
+ */
+async function settleExhausted(
+  final: RegistryRecord,
+  lastRecord: RegistryRecord | null,
+  key: GenKey,
+  options: PublishOptions,
+  sent: ReadonlySet<Token> | undefined,
+): Promise<PublishResult> {
+  try {
+    const published = await landedHere(final, lastRecord, key, options.holdsOwnObject, sent);
+    return published ? { published, token: final.token } : REFUSED;
+  } catch (proofErr) {
+    throw outcomeUnknown(key, proofErr);
+  }
 }
 
 /** What a registry write is given: the row it is made against, when held, and the report of its token, when asked for. */

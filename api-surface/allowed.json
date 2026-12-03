@@ -50,5 +50,13 @@
   {
     "entry": "@cloudbitmaps/core/driver-kit RegistryPatch",
     "reason": "a patch may now name `sealVersion`, only together with the new `wrappedDeks` it marks (the write that mints them); a registry refuses any other use"
+  },
+  {
+    "entry": "@cloudbitmaps/azure-blob AzureBlobStorageOptions.removeRows",
+    "reason": "adds the `removeRows` option (default false): whether the registry removes a purged row for good, apart from `conditionalDelete`, which now means the storage half alone; the Azure registry keeps a deleted tombstone by default so a replayed create cannot restore a purged row"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit IRegistryDriver.rowAgeMs",
+    "reason": "adds the optional `rowAgeMs(ref)`: how long ago a row was last written by the backend's own clock, which the retention sweep asks before a purge, whether the purge removes the row or leaves a tombstone; a registry without it is judged by the sweeper's clock"
   }
 ]
