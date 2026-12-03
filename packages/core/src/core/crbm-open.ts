@@ -2,7 +2,7 @@
  * Opening and proving a stored `.crbm` generation: the blob reader over a driver's object, the checked and noting opens, the
  * identity checks that tie an open to the object it read, and generation verification.
  */
-import { IntegrityError, NotFoundError, isNotFoundError } from './errors';
+import { IntegrityError, NotFoundError, SealMismatchError, isNotFoundError } from './errors';
 import type { BlobReader } from './blob';
 import { ascending } from './order';
 import type { CrbmCrypto } from './crypto';
@@ -16,6 +16,7 @@ import {
   PREAMBLE_BYTES,
 } from './crbm/format';
 import { fingerprintParts } from './crbm/fingerprint';
+import { isOldEncryptedFormat } from './crbm/version';
 import {
   CrbmReader,
   footerSaysEncrypted,
@@ -124,23 +125,30 @@ export function sameObjectUnder(
  * the version the driver reported on that read, when it reported one: a caller that deletes the object for what its
  * footer says passes it as the delete's `ifVersion`.
  */
-export function objectIsEncrypted(
+export async function objectIsEncrypted(
   storage: IStorageDriver,
   key: GenKey,
   noteVersion?: (version: string) => void,
 ): Promise<boolean> {
-  return footerSaysEncrypted(
-    storageBlobReader(
-      storage,
-      key,
-      noteVersion === undefined
-        ? undefined
-        : (tail) => {
-            if (tail.version !== undefined) noteVersion(tail.version);
-          },
-    ),
-    key.generation,
-  );
+  try {
+    return await footerSaysEncrypted(
+      storageBlobReader(
+        storage,
+        key,
+        noteVersion === undefined
+          ? undefined
+          : (tail) => {
+              if (tail.version !== undefined) noteVersion(tail.version);
+            },
+      ),
+      key.generation,
+    );
+  } catch (err) {
+    // An encrypted object of the earlier format is encrypted: whether a footer is encrypted is answered before its
+    // version is judged, so a caller that only asks that question, such as an erasure under a tombstone, is not stopped.
+    if (isOldEncryptedFormat(err)) return true;
+    throw err;
+  }
 }
 
 /**
@@ -455,6 +463,31 @@ function takingEarly(
  * the open makes one tail read of the driver, which `noteTail` is shown, or takes the one `early` is.
  */
 async function openHeldTo(
+  storage: IStorageDriver,
+  key: GenKey,
+  options: CrbmReaderOptions,
+  keepChunkBytesUpTo: number | undefined,
+  named: string | HeldIdentity | undefined,
+  noteTail?: (tail: TailRead) => void,
+  early?: Promise<TailRead>,
+): Promise<CrbmReader | undefined> {
+  try {
+    return await openHeldToRaw(storage, key, options, keepChunkBytesUpTo, named, noteTail, early);
+  } catch (err) {
+    // A key is only ever handed to an open by a store reading a row that carries `sealVersion`, and no release wrote an
+    // earlier-format encrypted object under such a row: the object is not the row's, whatever it claims to be.
+    if (options.crypto !== undefined && isOldEncryptedFormat(err)) {
+      throw new SealMismatchError(
+        `segment "${key.segment}" generation ${key.generation} is an encrypted object of an earlier format under a ` +
+          'row that only holds the current one',
+        { cause: err, reason: 'old-format' },
+      );
+    }
+    throw err;
+  }
+}
+
+async function openHeldToRaw(
   storage: IStorageDriver,
   key: GenKey,
   options: CrbmReaderOptions,

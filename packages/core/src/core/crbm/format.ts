@@ -11,10 +11,10 @@ export const MAGIC = Uint8Array.of(0x43, 0x52, 0x42, 0x4d);
 
 export const VERSION_MAJOR = 1;
 /** The minor a cleartext object is stamped with: the lowest minor, 1.0. */
-export const VERSION_MINOR = 0;
+export const CLEARTEXT_VERSION_MINOR = 0;
 /**
- * The minor an encrypted object is stamped with, and so the highest minor this build reads. An encrypted object carries
- * a per-write identity and a per-write key, which a reader of minor 0 does not understand.
+ * The minor an encrypted object is stamped with. An encrypted object carries a per-write identity and a per-write key,
+ * which a reader of minor 0 does not understand.
  */
 export const ENCRYPTED_VERSION_MINOR = 1;
 
@@ -62,8 +62,17 @@ export const FLAG_LITTLE_ENDIAN = 1 << 2; // =1 in v1
  */
 export const FLAG_EXTENSION = 1 << 3;
 
+/**
+ * An encrypted object's extension block holds its sealed metadata section. Set by the encrypted writer exactly when it
+ * writes that section, never on a cleartext object, and part of the interpretation header the index's authentication
+ * covers, so removing the section, or hiding it under another section type, is refused: the block's own checksum takes no
+ * key and cannot show it. An encrypted object has the section if and only if this bit is set.
+ */
+export const FLAG_SEALED_METADATA = 1 << 4;
+
 /** Flag bits a v1 reader understands; any bit outside this mask is an unsupported feature. */
-export const KNOWN_FLAGS = FLAG_ENCRYPTED | FLAG_LITTLE_ENDIAN | FLAG_EXTENSION;
+export const KNOWN_FLAGS =
+  FLAG_ENCRYPTED | FLAG_LITTLE_ENDIAN | FLAG_EXTENSION | FLAG_SEALED_METADATA;
 
 /**
  * Default element width: 32-bit ids (the u32 member space). `64` is the *reserved* escape above the

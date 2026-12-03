@@ -27,6 +27,7 @@ import {
   describingKnown,
   fallbackBound,
   isFullLedger,
+  knownEntry,
   rollbackKnown,
   usableKnownGens,
 } from './known-generations';
@@ -379,11 +380,7 @@ export async function rollbackSegment(
           aead,
         );
   // The ledger moves the target to the end, as the most recently current, with the checksum of the object just read.
-  const knownAfter = rollbackKnown(record, {
-    generation: toGeneration,
-    footerCrc: footer.footerCrc,
-    ...(footer.writeId === undefined ? {} : { writeId: footer.writeId }),
-  });
+  const knownAfter = rollbackKnown(record, knownEntry(toGeneration, footer));
 
   // Fenced on the row this decision was made against. A rollback is the most derived write there is — an
   // operator looked at a particular state and chose — so publishing it into a row that has moved since would

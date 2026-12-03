@@ -25,6 +25,7 @@ import {
   FLAG_ENCRYPTED,
   FLAG_EXTENSION,
   FLAG_LITTLE_ENDIAN,
+  FLAG_SEALED_METADATA,
   FOOTER,
   KNOWN_FLAGS,
   PAYLOAD_CODEC_ROARING_PORTABLE,
@@ -58,6 +59,11 @@ export const MINOR_FEATURES: readonly MinorFeature[] = [
     id: 'flag:little-endian',
     minor: 0,
     present: (h) => (h.getUint32(0, true) & FLAG_LITTLE_ENDIAN) !== 0,
+  },
+  {
+    id: 'flag:sealed-metadata',
+    minor: ENCRYPTED_VERSION_MINOR,
+    present: (h) => (h.getUint32(0, true) & FLAG_SEALED_METADATA) !== 0,
   },
   { id: 'flag:extension', minor: 0, present: (h) => (h.getUint32(0, true) & FLAG_EXTENSION) !== 0 },
   {
@@ -101,8 +107,20 @@ export function minimumMinor(
   return minor;
 }
 
+/**
+ * The refusal of an encrypted object of the earlier format, marked so a store's open can tell it from every other
+ * {@link UnsupportedError}. A direct open reports it as is, with the export steps; a store's open, under a row that only
+ * ever holds the current format, turns it into a `SealMismatchError`, because no release wrote such an object there.
+ */
+const oldFormatRefusals = new WeakSet<object>();
+
+/** Whether `err` is the {@link UnsupportedError} the gate raised for an encrypted object of the earlier format. */
+export function isOldEncryptedFormat(err: unknown): err is UnsupportedError {
+  return typeof err === 'object' && err !== null && oldFormatRefusals.has(err);
+}
+
 /** The highest minor this build reads. */
-export const READS_MINOR = ENCRYPTED_VERSION_MINOR;
+export const READS_MINOR = Math.max(...MINOR_FEATURES.map((f) => f.minor));
 
 /**
  * The version and flag gate: a major, a minor or a flag bit this build does not read is {@link UnsupportedError} with the
@@ -134,10 +152,12 @@ export function checkVersionGate(
   }
   const flags = fview.getUint32(FOOTER.flags, true);
   if ((flags & FLAG_ENCRYPTED) !== 0 && minor < ENCRYPTED_VERSION_MINOR) {
-    throw new UnsupportedError(
+    const refusal = new UnsupportedError(
       `.crbm encrypted format ${major}.${minor}; this build reads encrypted ${VERSION_MAJOR}.${ENCRYPTED_VERSION_MINOR}: ` +
         'export with the release that wrote it and load into a new prefix',
     );
+    oldFormatRefusals.add(refusal);
+    throw refusal;
   }
   if ((flags & FLAG_LITTLE_ENDIAN) === 0) {
     throw new UnsupportedError('.crbm big-endian layout not supported (v1 is little-endian)');

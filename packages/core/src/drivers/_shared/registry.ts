@@ -456,14 +456,28 @@ function validateLeasesPointer(
  * A ledger given at a write must fit the row it makes: none on a row with no pointer, its last entry the row's resulting
  * `currentGen`, and, where the row's resulting summary is in the clear and describes that generation, its checksum the
  * one the summary's fingerprint carries. A registry cannot check a sealed summary's: the library's writers take both
- * values from one object.
+ * values from one object. On a row with wrapped keys every entry carries its write id, and on a row without none does.
  */
 function validateKnownGensFit(
   knownGens: readonly KnownGeneration[] | undefined,
   currentGen: number | null,
   summary: RegistrySummary | undefined,
+  wrappedDeks: readonly unknown[] | undefined,
 ): void {
   if (knownGens === undefined) return;
+  // A segment is never half-encrypted: on a row with wrapped keys every entry names its object's write id, and on a row
+  // without, none does. A registry that dropped the field would make every encrypted segment's live opens and rollbacks
+  // refuse the object they should accept.
+  const encrypted = wrappedDeks !== undefined && wrappedDeks.length > 0;
+  for (const entry of knownGens) {
+    if (encrypted !== (entry.writeId !== undefined)) {
+      throw new ValidationError(
+        encrypted
+          ? `knownGens: generation ${entry.generation} of a row with wrapped keys has no writeId`
+          : `knownGens: generation ${entry.generation} of a row with no wrapped keys carries a writeId`,
+      );
+    }
+  }
   if (currentGen === null) {
     throw new ValidationError('knownGens: a row with no pointer has no generation to know');
   }
@@ -545,7 +559,7 @@ export function validateNewRegistryRecord(rec: NewRegistryRecord): NewRegistryRe
   const knownGens = validateKnownGens(rec.knownGens, 'caller');
   const withKnown = knownGens === undefined ? rec : { ...rec, knownGens };
   const summary = 'summary' in rec ? validateSummary(rec.summary, 'caller') : undefined;
-  validateKnownGensFit(knownGens, rec.currentGen, summary);
+  validateKnownGensFit(knownGens, rec.currentGen, summary, rec.wrappedDeks);
   if (!('summary' in rec)) return withKnown;
   validateSummaryNames(summary, rec.currentGen);
   validateSummaryKeys(summary, rec.wrappedDeks);
@@ -1065,7 +1079,7 @@ export function applyRegistryPatch(
   // dropped when it moves without the patch naming the ledger, and checked against the pointer and summary it gets.
   let knownGens: readonly KnownGeneration[] | undefined;
   if ('knownGens' in patch) {
-    validateKnownGensFit(patch.knownGens, currentGen, summary);
+    validateKnownGensFit(patch.knownGens, currentGen, summary, wrappedDeks);
     knownGens = patch.knownGens;
   } else {
     knownGens = currentGen === prev.currentGen ? prev.knownGens : undefined;

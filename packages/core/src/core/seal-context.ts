@@ -35,6 +35,7 @@
  * `tests/arch` fails a file under `packages/*\/src` that builds associated data anywhere else.
  */
 import type { CrbmCrypto, KeyContext } from './crypto';
+import { ValidationError } from './errors';
 import type { Aead } from './crypto';
 
 const UTF8 = new TextEncoder();
@@ -45,6 +46,8 @@ const SCOPE_METADATA = 2;
 const SCOPE_SUMMARY = 3;
 /** The scope byte and the u32 chunk key that follow the prefix. */
 const TAIL_BYTES = 1 + 4;
+/** The longest a name can be in the framing's u16 length. */
+const MAX_NAME_BYTES = 0xffff;
 /** The footer's interpretation header, and the write id, as the associated data holds them. */
 const HEADER12_BYTES = 12;
 const WRITE_ID_BYTES = 16;
@@ -63,6 +66,12 @@ export interface SealContext {
 function framedName(ref: KeyContext): Uint8Array {
   const ns = UTF8.encode(ref.namespace ?? '');
   const seg = UTF8.encode(ref.segment);
+  // A length that does not fit its u16 would wrap, and two different names could then frame to the same bytes.
+  if (ns.length > MAX_NAME_BYTES || seg.length > MAX_NAME_BYTES) {
+    throw new ValidationError(
+      `a namespace or segment name is at most ${MAX_NAME_BYTES} bytes of UTF-8 to be sealed under`,
+    );
+  }
   const out = new Uint8Array(2 + ns.length + 2 + seg.length);
   const view = new DataView(out.buffer);
   view.setUint16(0, ns.length, true);

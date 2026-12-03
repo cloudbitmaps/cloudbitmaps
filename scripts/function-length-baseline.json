@@ -3,11 +3,11 @@
   "functions": {
     "packages/core/src/core/combine-many.ts::class Run > pass": 219,
     "packages/core/src/core/combine-many.ts::class Run > publishWave": 119,
-    "packages/core/src/core/crbm/reader.ts::class CrbmReader > open": 178,
+    "packages/core/src/core/crbm/reader.ts::class CrbmReader > open": 177,
     "packages/core/src/core/generation-gc.ts::listingPass": 111,
     "packages/core/src/core/load.ts::runLoad": 214,
     "packages/core/src/core/publish.ts::publishGenerationKept": 215,
-    "packages/core/src/core/rollback.ts::rollbackSegment": 152,
+    "packages/core/src/core/rollback.ts::rollbackSegment": 149,
     "packages/core/src/export/index.ts::runExport": 126,
     "packages/roaring/src/index.ts::class CloudRoaring > materializeMany": 253,
     "packages/roaring/src/wire-store.ts::resolveStorageSource": 113,

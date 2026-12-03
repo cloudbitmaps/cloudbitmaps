@@ -50,6 +50,7 @@ import {
   EXT_TRAILER_BYTES,
   FLAG_ENCRYPTED,
   FLAG_EXTENSION,
+  FLAG_SEALED_METADATA,
   FOOTER,
   FOOTER_BYTES,
   FOOTER_CRC_COVERAGE,
@@ -205,6 +206,52 @@ function allZero(bytes: Uint8Array, from: number, to: number): boolean {
 }
 
 /**
+ * The per-write key and associated data of an encrypted object, built from its footer as stored (the interpretation
+ * header [20, 32) and the write id [68, 84)), and the index they open: the object's `sealed` context and the index's
+ * plaintext. A footer generation that is not the key's is refused once the index has authenticated.
+ */
+function openSealedIndex(
+  crypto: CrbmCrypto,
+  footer: Uint8Array,
+  writeId: Uint8Array,
+  indexBytes: Uint8Array,
+  generation: number,
+): { sealed: SealContext; index: Uint8Array } {
+  const sealed = forWrite(crypto, {
+    header12: footer.subarray(HEADER_START, HEADER_START + HEADER_BYTES),
+    writeId,
+  });
+  const index = openIndex(sealed, footer, indexBytes, generation);
+  checkOpenedAs(generation, crypto.generation);
+  return { sealed, index };
+}
+
+/**
+ * An encrypted object has its metadata section if and only if its header says so. The header is authenticated and the
+ * block's checksum is not, so this is what shows a section removed, or retyped with the checksum repaired.
+ */
+function checkMetadataDeclared(flags: number, sectionTypes: readonly number[]): void {
+  const says = (flags & FLAG_SEALED_METADATA) !== 0;
+  if (says === sectionTypes.includes(EXT_SECTION_METADATA)) return;
+  throw crbmIntegrity(
+    says
+      ? '.crbm header says the object has sealed metadata, but its extension block has no metadata section'
+      : '.crbm has a metadata section its header does not declare',
+  );
+}
+
+/**
+ * The footer's generation is not in the associated data (the key's is), so an edited one that still opens is refused
+ * here, after the index authenticated, so an object copied to another number still fails as a seal mismatch.
+ */
+function checkOpenedAs(footerGeneration: number, keyGeneration: number): void {
+  if (footerGeneration === keyGeneration) return;
+  throw crbmIntegrity(
+    `.crbm footer says generation ${footerGeneration}, but it was opened as generation ${keyGeneration}`,
+  );
+}
+
+/**
  * The footer's bytes that carry no meaning, and its geometry, held to what every writer writes. The footer CRC covers
  * them, so a field a reader ignored was free input to the CRC (which is linear: four free bytes reach any value), and
  * so to an object's fingerprint. Refused: a non-zero `reserved2`; a `writeId` that is zero on an encrypted object (it
@@ -221,6 +268,12 @@ function checkFooterFields(footer: Uint8Array, fview: DataView, size: number): v
     if (zeroWriteId) throw crbmIntegrity('.crbm encrypted footer write_id is zero');
   } else if (!zeroWriteId) {
     throw crbmIntegrity('.crbm cleartext footer write_id is not zero');
+  }
+  if (
+    (fview.getUint32(FOOTER.flags, true) & (FLAG_ENCRYPTED | FLAG_SEALED_METADATA)) ===
+    FLAG_SEALED_METADATA
+  ) {
+    throw crbmIntegrity('.crbm cleartext footer sets the sealed-metadata flag');
   }
   if (
     (fview.getUint32(FOOTER.flags, true) & FLAG_ENCRYPTED) === 0 &&
@@ -559,14 +612,11 @@ export class CrbmReader {
     // extension block, so a wrong key is reported here, as one, and not at the sealed metadata.
     // The associated data and the per-write key come from the footer's own bytes, as stored: the interpretation header
     // [20, 32) and the write id [68, 84).
-    const sealed = encrypted
-      ? forWrite(options.crypto!, {
-          header12: footer.subarray(HEADER_START, HEADER_START + HEADER_BYTES),
-          writeId: writeId!,
-        })
+    const opened = encrypted
+      ? openSealedIndex(options.crypto!, footer, writeId!, indexBytes, generation)
       : undefined;
-    const indexForParse =
-      sealed === undefined ? indexBytes : openIndex(sealed, footer, indexBytes, generation);
+    const sealed = opened?.sealed;
+    const indexForParse = opened?.index ?? indexBytes;
 
     // --- Extension block (flagged): sections ‖ u32 sectionsLength ‖ u32 crc32c ‖ "CRBX", just before the index ---
     let payloadEnd = indexOffset;
@@ -619,6 +669,8 @@ export class CrbmReader {
       ));
       payloadEnd = extStart;
     }
+
+    if (encrypted) checkMetadataDeclared(flags, sectionTypes);
 
     // The stamp is what the content needs; the sections are known only now, so this is the first point it can be held.
     checkStamp(footer, sectionTypes);

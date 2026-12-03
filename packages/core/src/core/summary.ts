@@ -246,6 +246,7 @@ export function openSummary(
     COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES,
     COUNT_BYTES + SIZE_BYTES + CRC_BYTES + TAIL_BYTES + WRITE_ID_BYTES,
   );
+  if (writeId.every((byte) => byte === 0)) fail('the write id is zero');
   const fingerprint = fingerprintFor(
     Number(size),
     view.getUint32(COUNT_BYTES + SIZE_BYTES, true),

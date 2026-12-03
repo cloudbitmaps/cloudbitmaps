@@ -46,6 +46,7 @@ import {
   EXT_TRAILER_BYTES,
   FLAG_ENCRYPTED,
   FLAG_EXTENSION,
+  FLAG_SEALED_METADATA,
   FLAG_LITTLE_ENDIAN,
   FOOTER,
   FOOTER_BYTES,
@@ -166,7 +167,10 @@ export class CrbmWriter {
       FOOTER.flags - HEADER_START,
       FLAG_LITTLE_ENDIAN |
         (this.options.crypto !== undefined ? FLAG_ENCRYPTED : 0) |
-        (this.metadata === undefined ? 0 : FLAG_EXTENSION),
+        (this.metadata === undefined ? 0 : FLAG_EXTENSION) |
+        (this.metadata !== undefined && this.options.crypto !== undefined
+          ? FLAG_SEALED_METADATA
+          : 0),
       true,
     );
     view.setUint16(
@@ -433,6 +437,11 @@ function drawWriteIdentity(entropy: Entropy | undefined): Uint8Array {
   return Uint8Array.from(drawn);
 }
 
+/** Whether `value` is a `Uint8Array`, in this realm or another (an `instanceof` check refuses a value built elsewhere). */
+function isBytes(value: unknown): value is Uint8Array {
+  return Object.prototype.toString.call(value) === '[object Uint8Array]';
+}
+
 /**
  * An encrypted write's id: 16 bytes from the `Aead`'s own source (`newWriteId`) exclusive-or'd with 16 fresh bytes from
  * the injected `entropy`, so the id is unpredictable when either source is. Each must return a `Uint8Array` of 16 bytes,
@@ -450,7 +459,7 @@ function drawWriteId(aead: Aead, entropy: Entropy | undefined): Uint8Array {
     ['the AEAD', own],
     ['the entropy source', injected],
   ] as const) {
-    if (!(drawn instanceof Uint8Array) || drawn.length !== WRITE_ID_BYTES) {
+    if (!isBytes(drawn) || drawn.length !== WRITE_ID_BYTES) {
       throw new ValidationError(
         `${what} must return a Uint8Array of ${WRITE_ID_BYTES} bytes for a write id`,
       );
