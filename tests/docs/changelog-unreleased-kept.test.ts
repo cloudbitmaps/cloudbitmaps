@@ -126,6 +126,42 @@ export const DROPPED_ON_PURPOSE: readonly Dropped[] = [
       'retitled, unreleased, to match the S3 and GCS entries: the driver removes the credentials it recognises, and a ' +
       'credential in another form is not recognised, so "carries no credential" is more than it does',
   },
+  {
+    title:
+      'An encrypted object now carries a write id, is sealed under a key of its own, and has its whole header authenticated; encrypted objects are format 1.1.',
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
+  {
+    title:
+      'On Azure Blob, a purged registry row now stays as a tombstone by default, and `removeRows` is a new option apart from `conditionalDelete`.',
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
+  {
+    title:
+      'A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.',
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
+  {
+    title:
+      "A keystore now receives the segment a key is for, an encrypted object's associated data is built in one place, and an index that does not open raises a typed error.",
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
+  {
+    title:
+      'A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.',
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
+  {
+    title:
+      "A storage driver that reports `conditionalDelete: true` must now report each object's `version` in `list`, and the collection passes delete what they listed under it.",
+    reason:
+      'merged into the one Breaking entry on the format freeze in the same unreleased minor, which keeps every fact of this entry as a sub-entry',
+  },
 ];
 
 const FETCH = `fetch the history and the base branch (\`git fetch --unshallow origin main\`, or check out with \`fetch-depth: 0\`)`;
