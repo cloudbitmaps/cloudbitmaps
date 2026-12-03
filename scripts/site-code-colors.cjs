@@ -67,9 +67,14 @@ const TYPE_NAMES = new Set(
 
 const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
 
-/** The text a body holds: markup removed, entities decoded. */
+/**
+ * The text a body holds: this script's own colour spans removed, entities decoded. Any other markup in a sample is
+ * an error, so it is never silently dropped.
+ */
 function decode(body) {
-  return body.replace(/<[^>]*>/g, '').replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
+  const plain = body.replace(/<span class="tok-[a-z]+">|<\/span>/g, '');
+  if (plain.includes('<')) throw new Error('a sample holds markup other than its colour spans');
+  return plain.replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
 }
 
 function encode(text) {

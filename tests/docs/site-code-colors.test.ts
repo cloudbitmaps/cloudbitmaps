@@ -83,6 +83,7 @@ describe('site code colours: look-alikes keep no role', () => {
   it('refuses what it cannot colour honestly', () => {
     expect(() => lib.coloured('`a${b}`', 'js')).toThrow(/substitution/);
     expect(() => lib.coloured('x', 'rust')).toThrow(/unknown/);
+    expect(() => lib.coloured('a <b>x</b>', 'js')).toThrow(/markup/);
   });
 });
 
