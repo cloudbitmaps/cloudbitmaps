@@ -115,6 +115,8 @@ Space follows the same pattern. `--gutter` is the side padding of every section,
 phone, 28 px from a 1000 px window, and the frame of the How it works drawing follows it. `--sp-band`, `--sp-band-md`
 and `--sp-band-sm` are the vertical bands of a section (up to 96, 72 and 56 px on a wide screen, down to 56, 48 and
 40 px on a phone). Joins between a heading and its content (48 px and under) are written as literals.
+`--measure` (32em) is the longest line of a running paragraph that sits in a text column, about 70 to 75 characters at any
+text size; a lead or running paragraph in a section column that has no `max-width` of its own takes it.
 
 A drawing whose boxes are placed by hand and whose type is relative to them is the one exception: its root carries
 `data-drawing` (the desktop drawing on How it works) and its literal sizes stay. The phone drawing on the same page is flowing markup on the scale: bands that stack, cards that grow with their words and rows of cards that wrap. `tests/docs/site-type-scale.test.ts`

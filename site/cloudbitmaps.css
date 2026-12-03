@@ -156,6 +156,7 @@
   --t-ui: max(14px, calc(11.25px / var(--zoom-applied))); /* navigation, buttons, chips, tabs */
   --t-code: max(14px, calc(11.25px / var(--zoom-applied))); /* code blocks and inline code */
   --t-cap: max(13px, calc(11px / var(--zoom-applied))); /* captions, table heads, labels, tags */
+  --measure: 32em; /* the longest line of a running paragraph: about 75 characters at any text size */
   --lh-tight: 1.05;
   --lh-head: 1.15;
   --lh-text: 1.55;
