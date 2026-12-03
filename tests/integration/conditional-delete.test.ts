@@ -738,7 +738,20 @@ function serviceTwoHoursLater(): ContainerClient {
             if (p !== 'getProperties') return typeof v === 'function' ? v.bind(b) : v;
             return async (...args: Parameters<typeof b.getProperties>) => {
               const res = await b.getProperties(...args);
-              return { ...res, date: new Date((res.date ?? new Date()).getTime() + later) };
+              const raw = res._response.headers;
+              // The driver reads the raw header text, so the shifted `Date` is in the headers as well as in the field.
+              const shifted = new Date(Date.parse(raw.get('date') ?? '') + later);
+              return {
+                ...res,
+                date: shifted,
+                _response: {
+                  ...res._response,
+                  headers: {
+                    get: (name: string): string | undefined =>
+                      name.toLowerCase() === 'date' ? shifted.toUTCString() : raw.get(name),
+                  },
+                },
+              };
             };
           },
         });
