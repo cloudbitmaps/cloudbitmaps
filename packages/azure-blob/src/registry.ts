@@ -61,6 +61,7 @@ import {
 } from './azure-errors';
 import { collect, destroyBody } from './body';
 import { resolveReadTimeoutMs, timedRead } from './read-timeout';
+import { parseHttpDate } from './service-time';
 import { scrubCredentials } from './scrub-error';
 import { newWriteId, storedWriteId, writeIdMetadata } from './write-id';
 
@@ -124,11 +125,13 @@ export class AzureBlobRegistryStore implements ObjectRegistryStore {
       if (isNotFound(err)) return null;
       throw mapError(err, this.container.containerName);
     }
-    const modified = props.lastModified?.getTime();
-    const served = props.date?.getTime();
-    if (modified === undefined || served === undefined || Number.isNaN(modified + served)) {
+    // The SDK hands back parsed dates, which take a malformed text for a time; the raw header text is read strictly.
+    const headers = props._response?.headers;
+    const modified = parseHttpDate(headers?.get('last-modified'));
+    const served = parseHttpDate(headers?.get('date'));
+    if (modified === undefined || served === undefined) {
       throw new IntegrityError(
-        `registry row age: the answer carries no Date or Last-Modified: ${key}`,
+        `registry row age: the answer carries no usable Date or Last-Modified: ${key}`,
       );
     }
     return Math.max(0, served - modified);

@@ -47,7 +47,12 @@ import { AzureBlobStorage } from '@cloudbitmaps/azure-blob';
 import { ObjectStoreRegistry, type ObjectRegistryStore } from '@/drivers/_shared/object-registry';
 import { registryObjectKey } from '@/drivers/_shared/object-registry-keys';
 import { WriteConflictError } from '@/core/errors';
-import type { SegmentRef, StorageBackend } from '@/core/ports';
+import {
+  brandAsBackend,
+  type IRegistryDriver,
+  type SegmentRef,
+  type StorageBackend,
+} from '@/core/ports';
 import { CloudRoaring } from '@/index';
 
 const RUN =
@@ -288,7 +293,15 @@ describe('S3 (MinIO): the driver sends If-Match; MinIO ignores it', () => {
   it('a retention purge on MinIO, with the default, leaves the tombstone', async () => {
     const p = prefix('sweep');
     const backend = new S3Storage({ bucket: BUCKET, client: s3, prefix: p });
-    await expectPurgeLeaves(backend, true, (ref) => s3Exists(registryObjectKey(p, ref)));
+    await expectPurgeLeaves(serviceTwoHoursAhead(backend), true, (ref) =>
+      s3Exists(registryObjectKey(p, ref)),
+    );
+  });
+
+  it('a retention purge waits for the service’s own clock: a tombstone seconds old by it stays, whatever the sweeper’s clock says', async () => {
+    const p = prefix('service-clock');
+    const backend = new S3Storage({ bucket: BUCKET, client: s3, prefix: p });
+    await expectPurgeWaits(backend, (ref) => s3Exists(registryObjectKey(p, ref)));
   });
 });
 
@@ -350,7 +363,15 @@ describe('GCS (fake-gcs-server): the driver sends ifGenerationMatch; the emulato
   it('a retention purge on fake-gcs-server, with the default, leaves the tombstone', async () => {
     const p = prefix('sweep');
     const backend = new GcsStorage({ bucket: BUCKET, client: gcs, prefix: p });
-    await expectPurgeLeaves(backend, true, (ref) => gcsExists(registryObjectKey(p, ref)));
+    await expectPurgeLeaves(serviceTwoHoursAhead(backend), true, (ref) =>
+      gcsExists(registryObjectKey(p, ref)),
+    );
+  });
+
+  it('a retention purge waits for the service’s own clock: a tombstone seconds old by it stays, whatever the sweeper’s clock says', async () => {
+    const p = prefix('service-clock');
+    const backend = new GcsStorage({ bucket: BUCKET, client: gcs, prefix: p });
+    await expectPurgeWaits(backend, (ref) => gcsExists(registryObjectKey(p, ref)));
   });
 });
 
@@ -682,6 +703,22 @@ describe('Azure Blob storage (Azurite): the condition is applied', () => {
 });
 
 /**
+ * The backend with its registry's service clock two hours on: every age the registry reports for a row is two hours
+ * older, as it would be if the service's `Date` ran ahead of the clock that stamped the row. MinIO and fake-gcs-server
+ * answer the real time, so the sweep would otherwise find a row retired seconds ago and leave it.
+ */
+function serviceTwoHoursAhead(backend: StorageBackend): StorageBackend {
+  const later = 2 * 3_600_000;
+  const registry = Object.assign(Object.create(backend.registry) as IRegistryDriver, {
+    rowAgeMs: async (ref: SegmentRef): Promise<number | null> => {
+      const age = await backend.registry.rowAgeMs!(ref);
+      return age === null ? null : age + later;
+    },
+  });
+  return brandAsBackend({ storage: backend.storage, registry });
+}
+
+/**
  * The container with each properties answer's `Date` two hours later, as a service clock two hours ahead of the one
  * that stamped the blobs would answer: the sweep then finds a tombstone older than its grace by the service's clock.
  */
@@ -701,13 +738,51 @@ function serviceTwoHoursLater(): ContainerClient {
             if (p !== 'getProperties') return typeof v === 'function' ? v.bind(b) : v;
             return async (...args: Parameters<typeof b.getProperties>) => {
               const res = await b.getProperties(...args);
-              return { ...res, date: new Date((res.date ?? new Date()).getTime() + later) };
+              const raw = res._response.headers;
+              // The driver reads the raw header text, so the shifted `Date` is in the headers as well as in the field.
+              const shifted = new Date(Date.parse(raw.get('date') ?? '') + later);
+              return {
+                ...res,
+                date: shifted,
+                _response: {
+                  ...res._response,
+                  headers: {
+                    get: (name: string): string | undefined =>
+                      name.toLowerCase() === 'date' ? shifted.toUTCString() : raw.get(name),
+                  },
+                },
+              };
             };
           },
         });
       };
     },
   });
+}
+
+/**
+ * Load a segment, give it a policy and retire it, then sweep with the sweeper's clock a day on: the service says the
+ * tombstone is seconds old, so the purge leaves it.
+ */
+async function expectPurgeWaits(
+  backend: StorageBackend,
+  stored: (ref: SegmentRef) => Promise<boolean>,
+): Promise<void> {
+  let t = 1_800_000_000_000;
+  const clock = { now: () => t, sleep: () => Promise.resolve() };
+  const store = new CloudRoaring({ storage: backend, seams: { clock } });
+  const ref = { namespace: 'sends', segment: 'copy' };
+  await store.load(ref, [1, 2, 3]);
+  await store.setRetention(ref, { expiresAt: t + 1 });
+  t += 2;
+  expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).retired).toBe(1);
+  t += 86_400_000;
+  const waited = await store.retireExpired({ tombstoneGraceMs: 3_600_000 });
+  expect(waited.tombstonesPurged).toBe(0);
+  // Left because the service says the tombstone is young, not because the age could not be read.
+  expect(waited.purgeFaults).toBe(0);
+  expect((await backend.registry.get(ref))?.status).toBe('destroyed');
+  expect(await stored(ref)).toBe(true);
 }
 
 /**

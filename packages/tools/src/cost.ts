@@ -294,16 +294,17 @@ export interface Workload {
    */
   readonly genTtlMs?: number;
   /**
-   * Segments the retention sweep (`retireExpired`) retires a month. Each costs 7 registry reads, 2 writes and a
-   * delete with {@link Workload.conditionalDelete} on, and 6 reads and 2 writes with it off, priced at the GET and PUT
+   * Segments the retention sweep (`retireExpired`) retires a month. Each costs 8 registry reads, 2 writes and a
+   * delete with {@link Workload.conditionalDelete} on, and 7 reads and 2 writes with it off, priced at the GET and PUT
    * rates, a delete unbilled, as S3 leaves it. Default
    * **0**.
    */
   readonly retirementsPerMonth?: number;
   /**
    * Tombstones the sweep purges a month: at a steady state, as many as it retires a month, a `tombstoneGraceMs` later.
-   * A purge costs 4 reads and 2 deletes with {@link Workload.conditionalDelete} on, and 3 reads and a write with it
-   * off. Default **0**.
+   * A purge costs 5 reads and 2 deletes with {@link Workload.conditionalDelete} on, and 4 reads and a write with it
+   * off, one of the reads being the request that asks the storage service how old the row is (every shipped cloud
+   * registry answers it). Default **0**.
    */
   readonly purgesPerMonth?: number;
   /**
@@ -463,16 +464,18 @@ interface SweepRequests {
  * estimator to these). With the registry's `conditionalDelete` on, a retirement files a due-index pointer to the
  * tombstone and a purge removes the row and every pointer: a later sweep reads nothing of a purged segment. With it
  * off, a retirement files no pointer, a purge rewrites the row as a tombstone, and every later full sweep reads what
- * is left, two objects per purged segment.
+ * is left, two objects per purged segment. A purge's reads include one request to the storage service for the row's age
+ * (`rowAgeMs`, a HEAD or a metadata request), which every shipped cloud registry offers and the sweep makes once a
+ * segment's local grace has passed; a registry without it (the in-memory one) makes that one read fewer.
  */
 export const RETENTION_SWEEP_REQUESTS = deepFreeze({
   conditionalDelete: {
     retirement: { reads: 8, writes: 2, deletes: 1 },
-    purge: { reads: 4, writes: 0, deletes: 2 },
+    purge: { reads: 5, writes: 0, deletes: 2 },
   },
   tombstoning: {
     retirement: { reads: 7, writes: 2, deletes: 0 },
-    purge: { reads: 3, writes: 1, deletes: 0 },
+    purge: { reads: 4, writes: 1, deletes: 0 },
   },
 }) satisfies Readonly<Record<string, Readonly<Record<string, SweepRequests>>>>;
 
