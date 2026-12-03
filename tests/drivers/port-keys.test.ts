@@ -333,3 +333,19 @@ describe('a registry row is taken at the ports, and the list of its fields follo
     expect([...taken].filter((k) => !(k in fields)).sort()).toEqual(['chunkKey', 'generation']);
   });
 });
+
+describe('the object store registry port that reads a row by the service clock', () => {
+  it('refuses a ref with a key it does not take, and answers one it does', async () => {
+    const store = Object.assign(new MapStore(), {
+      ageMs: (): Promise<number | null> => Promise.resolve(5),
+    });
+    const registry = new ObjectStoreRegistry(store, 'p', () => 1_000);
+    expect(registry.rowAgeMs).toBeDefined();
+    await expect(registry.rowAgeMs!(TYPO)).rejects.toBeInstanceOf(ValidationError);
+    await expect(registry.rowAgeMs!(TYPO)).rejects.toThrow(
+      'unknown key "namspace" in the segment ref',
+    );
+    expect(await registry.rowAgeMs!({ segment: 'a' })).toBe(5);
+    expect(new ObjectStoreRegistry(new MapStore(), 'p', () => 1_000).rowAgeMs).toBeUndefined();
+  });
+});

@@ -781,6 +781,17 @@ async function purgeTombstone(rec: RegistryRecord, ctx: SweepContext): Promise<R
   }
   tally.attempted += 1;
   try {
+    // Where the row is about to be removed for good, the grace is judged once more by the backend's own clock, when the
+    // registry has one: the stamp above came from whichever process retired the segment and `now` from this one, and
+    // a clock that is ahead of the service's would otherwise end the window early. The local judgement above only ever
+    // delays the purge from here.
+    if (removesRows && deps.registry.rowAgeMs !== undefined) {
+      const served = await deps.registry.rowAgeMs(ref);
+      if (served === null || served < grace) {
+        tally.attempted -= 1;
+        return null;
+      }
+    }
     if (!(await isFullyReclaimed(deps, ref))) {
       // Self-heal rather than report-and-wait: `gcOrphanGenerations` takes EVERY generation of a destroyed row, and
       // nothing else calls it on its own for this segment (no load publishes onto a tombstone, the erasure rewrite

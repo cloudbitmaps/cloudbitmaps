@@ -783,12 +783,6 @@
     },
     {
       "file": "packages/azure-blob/README.md",
-      "claim": "erasure-number-taken-again",
-      "sentence": "32b1d5dea635",
-      "starts": "whether the service applies ifMatch on a Delete"
-    },
-    {
-      "file": "packages/azure-blob/README.md",
       "claim": "sdk-retry",
       "sentence": "8003b9ffba99",
       "starts": "A transient failure of a write throws TransientError,"

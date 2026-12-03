@@ -62,6 +62,14 @@ const PORTS: Record<string, string> = Object.fromEntries([
     [`IRegistryDriver.${m}`, 'drivers/port-keys.test.ts, the registry table'],
     [`ObjectStoreRegistry.${m}`, 'drivers/port-keys.test.ts, the object-store registry row'],
   ]),
+  [
+    'IRegistryDriver.rowAgeMs',
+    'drivers/port-keys.test.ts, the object store registry port that reads a row by the service clock',
+  ],
+  [
+    'ObjectStoreRegistry.rowAgeMs',
+    'drivers/port-keys.test.ts, the object store registry port that reads a row by the service clock',
+  ],
   ...['delete', 'getRange', 'getTail', 'list', 'putImmutable'].map((m) => [
     `IStorageDriver.${m}`,
     'drivers/port-keys.test.ts, the storage table',

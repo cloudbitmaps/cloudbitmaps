@@ -207,6 +207,12 @@ export interface ObjectRegistryStore {
    * a live one included. Absent or `false`, the registry never calls `delete` and tombstones every row instead.
    */
   readonly conditionalDelete?: boolean;
+  /**
+   * Optional: how long ago the object at `key` was last written, in ms, by the **service's** clock (its `Last-Modified`
+   * against the date of the response that reports it), or `null` when there is no object. A store that has no such pair
+   * of service times omits it. The registry offers it as {@link ObjectStoreRegistry.rowAgeMs}.
+   */
+  ageMs?(key: string): Promise<number | null>;
 }
 
 /** A row as read: its envelope, the bytes it was parsed from, and the version that fences a write to it. */
@@ -255,7 +261,19 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     private readonly prefix: string | undefined,
     private readonly now: () => number,
     private readonly entropy: Entropy = webCryptoEntropy,
-  ) {}
+  ) {
+    const ageMs = store.ageMs;
+    if (typeof ageMs === 'function') {
+      this.rowAgeMs = async (ref: SegmentRef): Promise<number | null> =>
+        ageMs.call(store, registryObjectKey(prefix, ref));
+    }
+  }
+
+  /**
+   * Present when the store can say how old a row is by the service's clock: see
+   * {@link IRegistryDriver.rowAgeMs}. A store without it leaves this undefined.
+   */
+  readonly rowAgeMs?: (ref: SegmentRef) => Promise<number | null>;
 
   /**
    * Strong reads, always. `canWrite` is `false` when the runtime has no source of random bytes for tokens, and

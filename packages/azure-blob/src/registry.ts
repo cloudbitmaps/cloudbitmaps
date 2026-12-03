@@ -5,8 +5,11 @@
  * same place, with no second cloud involved.
  *
  * The protocol (an ABA-safe OCC token, the delete and its tombstone, the bounded retry, the key layout) lives once
- * in {@link ObjectStoreRegistry}; this file is only the I/O calls Azure makes. A delete removes a row for good with a
- * Delete Blob under `ifMatch: <etag>`, unless `conditionalDelete` is turned off.
+ * in {@link ObjectStoreRegistry}; this file is only the I/O calls Azure makes. A delete **leaves a tombstone by
+ * default**: the blob stays, marked deleted, and a create-only write over its name meets it and loses. With
+ * `removeRows: true` (and `conditionalDelete` left on) a delete removes the row for good with a Delete Blob under
+ * `ifMatch: <etag>`, and a retried first create that arrives after the purge can then create the row again under its
+ * old token, with the wrapped key a crypto-shred removed. See {@link AzureBlobRegistryDriverOptions.removeRows}.
  *
  * **The atomic swap is offloaded to Azure's blob conditions**: `ifNoneMatch: '*'` is create-only and
  * `ifMatch: <etag>` is compare-and-swap — the same pair S3 spells `If-None-Match: *` / `If-Match: <etag>`,
@@ -74,10 +77,26 @@ interface AzureBlobRegistryDriverOptions {
    */
   readonly readTimeoutMs?: number;
   /**
-   * Whether a delete removes a row for good, by a Delete Blob sent with `ifMatch: <the ETag it read>`, rather than
-   * leaving a tombstone. Defaults to `true`: Azure Blob applies `If-Match` on a delete, and Azurite does too.
+   * Whether the service applies `ifMatch` on a Delete Blob. Defaults to `true`: Azure Blob applies it, and Azurite
+   * does too. A row is removed for good only when this and {@link removeRows} are both on.
    */
   readonly conditionalDelete?: boolean;
+  /**
+   * Whether a delete removes a row for good, by a Delete Blob sent with `ifMatch: <the ETag it read>`, rather than
+   * leaving a `deleted: true` tombstone. Defaults to `false`, and takes effect only with `conditionalDelete` on, so
+   * the registry reports `conditionalDelete: true` only when both are.
+   *
+   * **Why the default keeps the tombstone.** The Azure client retries a create it got no answer to. A retention
+   * sweep purges a retired segment's row after its grace, and a create that is replayed after the purge finds the
+   * name absent and writes the row again under its old token, with the wrapped key a crypto-shred had removed: the
+   * shred is undone for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the
+   * key-encryption key is held for other segments. A tombstone makes the replayed create-only write lose. The cost: a
+   * full listing reads one request per tombstone, forever. Turn this on only when that cost matters more to you than
+   * the replay window; the purge then judges its grace by the service's clock (see
+   * {@link AzureBlobRegistryDriver.rowAgeMs}), so a skewed sweeper cannot shorten it, and a replay more than the grace
+   * late is the one case left.
+   */
+  readonly removeRows?: boolean;
 }
 
 /** The calls {@link ObjectStoreRegistry} needs, in Azure's dialect. Exported for the tests that drive one directly. */
@@ -89,6 +108,30 @@ export class AzureBlobRegistryStore implements ObjectRegistryStore {
     private readonly readTimeoutMs: number,
     readonly conditionalDelete: boolean,
   ) {}
+
+  /**
+   * How long ago the row at `key` was last written, by the service's own clock: the blob's `Last-Modified` against the
+   * `Date` of the response that reports it, so neither this process's clock nor the clock of the process that wrote the
+   * row enters. `null` when there is no blob. A response with either header missing is refused with
+   * {@link IntegrityError}, which a caller never reads as an age.
+   */
+  async ageMs(key: string): Promise<number | null> {
+    let props;
+    try {
+      props = await this.container.getBlockBlobClient(key).getProperties();
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw mapError(err, this.container.containerName);
+    }
+    const modified = props.lastModified?.getTime();
+    const served = props.date?.getTime();
+    if (modified === undefined || served === undefined || Number.isNaN(modified + served)) {
+      throw new IntegrityError(
+        `registry row age: the answer carries no Date or Last-Modified: ${key}`,
+      );
+    }
+    return Math.max(0, served - modified);
+  }
 
   async read(key: string): Promise<ObjectRow | null> {
     const blob = this.container.getBlockBlobClient(key);
@@ -261,11 +304,13 @@ function mapError(err: unknown, container: string): unknown {
 
 export class AzureBlobRegistryDriver extends ObjectStoreRegistry {
   constructor(options: AzureBlobRegistryDriverOptions) {
+    const conditionalDelete = requireBool('conditionalDelete', options.conditionalDelete) ?? true;
+    const removeRows = requireBool('removeRows', options.removeRows) ?? false;
     super(
       new AzureBlobRegistryStore(
         options.containerClient,
         resolveReadTimeoutMs(options.readTimeoutMs),
-        requireBool('conditionalDelete', options.conditionalDelete) ?? true,
+        conditionalDelete && removeRows,
       ),
       normalizeObjectPrefix(options.prefix),
       options.now ?? ((): number => Date.now()),

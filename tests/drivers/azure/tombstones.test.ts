@@ -1,0 +1,294 @@
+import { Readable } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import type { ContainerClient } from '@azure/storage-blob';
+import { AzureBlobStorage, AZURE_BLOB_STORAGE_OPTION_KEYS } from '@/azure-blob/backend';
+import { AzureBlobRegistryDriver, AzureBlobRegistryStore } from '@/azure-blob/registry';
+import { registryObjectKey } from '@/drivers/_shared/object-registry-keys';
+import { IntegrityError, ValidationError, WriteConflictError } from '@/core/errors';
+import type { GenKey } from '@/core/ports';
+
+/**
+ * What an Azure deployment does with a purged registry row, and with an object delete, under each option value.
+ *
+ * The Azure client retries a create it got no answer to. A row removed for good lets a retried first create that
+ * arrives after the purge write the row again under its old token, wrapped key included. So the default keeps a
+ * `deleted: true` tombstone, which a create-only write meets and loses to, and removing the row is an opt-out.
+ * The object store's own delete stays conditional either way. A fake container applies the conditions as Azure does
+ * (409 for a lost create-only write, 412 for a lost `ifMatch`) and stamps each blob and each answer with the
+ * service's time, which a test moves.
+ */
+
+const restError = (statusCode: number, code: string): Error =>
+  Object.assign(new Error(code), { statusCode, code });
+
+interface FakeBlob {
+  bytes: Uint8Array;
+  etag: string;
+  lastModified: number;
+}
+
+class FakeContainer {
+  readonly blobs = new Map<string, FakeBlob>();
+  /** The service's clock: stamps every write, and is the `Date` of every answer. */
+  serviceNow = 1_800_000_000_000;
+  readonly deletes: Array<{ name: string; ifMatch?: string }> = [];
+  lastName = '';
+  /** Leave the `Date` out of properties answers. */
+  omitDate = false;
+  private seq = 0;
+  readonly containerName = 'c';
+
+  put(name: string, bytes: Uint8Array): void {
+    this.blobs.set(name, { bytes, etag: `"etag-${++this.seq}"`, lastModified: this.serviceNow });
+  }
+
+  getBlockBlobClient(name: string): unknown {
+    this.lastName = name;
+    return {
+      url: `https://acct.blob.core.windows.net/c/${name}`,
+      download: async () => {
+        const blob = this.blobs.get(name);
+        if (blob === undefined) throw restError(404, 'BlobNotFound');
+        return {
+          etag: blob.etag,
+          contentLength: blob.bytes.length,
+          readableStreamBody: Readable.from([Buffer.from(blob.bytes)]),
+          _response: { status: 200 },
+        };
+      },
+      getProperties: async () => {
+        const blob = this.blobs.get(name);
+        if (blob === undefined) throw restError(404, 'BlobNotFound');
+        return {
+          etag: blob.etag,
+          contentLength: blob.bytes.length,
+          lastModified: new Date(blob.lastModified),
+          ...(this.omitDate ? {} : { date: new Date(this.serviceNow) }),
+        };
+      },
+      upload: async (
+        body: Uint8Array,
+        length: number,
+        opts?: { conditions?: { ifNoneMatch?: string; ifMatch?: string } },
+      ) => {
+        const cur = this.blobs.get(name);
+        const c = opts?.conditions ?? {};
+        if (c.ifNoneMatch === '*' && cur !== undefined) throw restError(409, 'BlobAlreadyExists');
+        if (c.ifMatch !== undefined && (cur === undefined || cur.etag !== c.ifMatch)) {
+          throw restError(412, 'ConditionNotMet');
+        }
+        this.put(name, Uint8Array.from(body.subarray(0, length)));
+      },
+      delete: async (opts?: { conditions?: { ifMatch?: string } }) => {
+        const ifMatch = opts?.conditions?.ifMatch;
+        this.deletes.push({ name, ifMatch });
+        const cur = this.blobs.get(name);
+        if (cur === undefined) throw restError(404, 'BlobNotFound');
+        if (ifMatch !== undefined && cur.etag !== ifMatch) throw restError(412, 'ConditionNotMet');
+        this.blobs.delete(name);
+      },
+      deleteIfExists: async () => ({ succeeded: this.blobs.delete(name) }),
+    };
+  }
+
+  async *listBlobsFlat(opts?: { prefix?: string }): AsyncIterable<{ name: string }> {
+    for (const name of [...this.blobs.keys()].sort()) {
+      if (name.startsWith(opts?.prefix ?? '')) yield { name };
+    }
+  }
+
+  client(): ContainerClient {
+    return this as unknown as ContainerClient;
+  }
+}
+
+const ref = { segment: 's:v1' };
+const ROW = registryObjectKey(undefined, ref);
+const rowText = (c: FakeContainer): string => new TextDecoder().decode(c.blobs.get(ROW)!.bytes);
+
+describe('Azure Blob: the options that decide what a delete does', () => {
+  it('by default the storage half deletes conditionally and the registry leaves a tombstone', () => {
+    const backend = new AzureBlobStorage({ containerClient: new FakeContainer().client() });
+    expect(backend.storage.capabilities().conditionalDelete).toBe(true);
+    expect(backend.registry.capabilities().conditionalDelete).toBe(false);
+  });
+
+  it('`removeRows: true` makes the registry remove rows and leaves the storage half as it was', () => {
+    const backend = new AzureBlobStorage({
+      containerClient: new FakeContainer().client(),
+      removeRows: true,
+    });
+    expect(backend.registry.capabilities().conditionalDelete).toBe(true);
+    expect(backend.storage.capabilities().conditionalDelete).toBe(true);
+  });
+
+  it('`conditionalDelete: false` turns off both halves, whatever `removeRows` says', () => {
+    for (const removeRows of [undefined, true, false]) {
+      const backend = new AzureBlobStorage({
+        containerClient: new FakeContainer().client(),
+        conditionalDelete: false,
+        ...(removeRows === undefined ? {} : { removeRows }),
+      });
+      expect(backend.storage.capabilities().conditionalDelete).toBe(false);
+      expect(backend.registry.capabilities().conditionalDelete).toBe(false);
+    }
+  });
+
+  it('`removeRows: false` with the storage half conditional: rows stay, deletes stay conditional', () => {
+    const backend = new AzureBlobStorage({
+      containerClient: new FakeContainer().client(),
+      removeRows: false,
+    });
+    expect(backend.registry.capabilities().conditionalDelete).toBe(false);
+    expect(backend.storage.capabilities().conditionalDelete).toBe(true);
+  });
+
+  it('refuses a `removeRows` that is not a boolean, and names the option among the keys it takes', () => {
+    expect(AZURE_BLOB_STORAGE_OPTION_KEYS).toContain('removeRows');
+    for (const bad of ['yes', 1, null]) {
+      expect(
+        () =>
+          new AzureBlobStorage({
+            containerClient: new FakeContainer().client(),
+            removeRows: bad as never,
+          }),
+      ).toThrow(ValidationError);
+      expect(
+        () =>
+          new AzureBlobRegistryDriver({
+            containerClient: new FakeContainer().client(),
+            removeRows: bad as never,
+          }),
+      ).toThrow(/^removeRows must be a boolean; got /);
+    }
+  });
+});
+
+describe('Azure Blob: an object delete stays conditional under the default', () => {
+  const KEY: GenKey = { segment: 's', generation: 1 };
+
+  it('a stale version is a WriteConflictError and the blob stays', async () => {
+    const container = new FakeContainer();
+    const { storage } = new AzureBlobStorage({ containerClient: container.client() });
+    await storage.delete(KEY, { ifVersion: '"v0"' }); // learns the blob name from the request
+    container.put(container.lastName, new Uint8Array([1]));
+    await expect(storage.delete(KEY, { ifVersion: '"stale"' })).rejects.toBeInstanceOf(
+      WriteConflictError,
+    );
+    expect(container.blobs.has(container.lastName)).toBe(true);
+    const etag = container.blobs.get(container.lastName)!.etag;
+    await storage.delete(KEY, { ifVersion: etag });
+    expect(container.blobs.size).toBe(0);
+    expect(container.deletes.at(-1)).toEqual({ name: container.lastName, ifMatch: etag });
+  });
+});
+
+describe('Azure Blob: a purged row under the default', () => {
+  it('stays as a deleted tombstone: no Delete Blob is sent, and a read finds no row', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const { token } = await registry.create(ref, { currentGen: 0 });
+    await registry.delete(ref, token);
+    expect(container.deletes).toEqual([]);
+    expect(container.blobs.has(ROW)).toBe(true);
+    expect(JSON.parse(rowText(container))).toMatchObject({ deleted: true });
+    expect(await registry.get(ref)).toBeNull();
+  });
+
+  it('refuses the replayed create: a create-only write over it conflicts and writes nothing', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const first = await registry.create(ref, { currentGen: 0 });
+    const original = container.blobs.get(ROW)!.bytes;
+    await registry.delete(ref, first.token);
+    const tombstone = container.blobs.get(ROW)!;
+    // The retried request: the same bytes the first create sent, create-only, arriving after the purge.
+    const replay = new AzureBlobRegistryStore(container.client(), 0, false);
+    await expect(replay.write(ROW, original, 'absent')).rejects.toBeInstanceOf(WriteConflictError);
+    expect(container.blobs.get(ROW)).toBe(tombstone);
+    expect(await registry.get(ref)).toBeNull();
+  });
+
+  it('still lets a new create reuse the name, over the tombstone and under its version', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const first = await registry.create(ref, { currentGen: 0 });
+    await registry.delete(ref, first.token);
+    const again = await registry.create(ref, { currentGen: 0 });
+    expect(again.token).not.toBe(first.token);
+    expect(await registry.get(ref)).toMatchObject({ token: again.token });
+  });
+});
+
+describe('Azure Blob: a purged row with `removeRows: true`', () => {
+  it('is removed for good, by a Delete Blob under the ETag it read', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    const { token } = await registry.create(ref, { currentGen: 0 });
+    const etag = container.blobs.get(ROW)!.etag;
+    await registry.delete(ref, token);
+    expect(container.deletes).toEqual([{ name: ROW, ifMatch: etag }]);
+    expect(container.blobs.has(ROW)).toBe(false);
+  });
+
+  it('is the case the default closes: the replayed create-only write succeeds once the row is gone', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    const first = await registry.create(ref, { currentGen: 0 });
+    const original = container.blobs.get(ROW)!.bytes;
+    await registry.delete(ref, first.token);
+    const replay = new AzureBlobRegistryStore(container.client(), 0, true);
+    await expect(replay.write(ROW, original, 'absent')).resolves.toBeUndefined();
+    expect(await registry.get(ref)).toMatchObject({ token: first.token });
+  });
+});
+
+describe("Azure Blob: a row's age by the service's clock", () => {
+  it('is the service Date less the blob Last-Modified, from one properties request', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    await registry.create(ref, { currentGen: 0 });
+    container.serviceNow += 7_000;
+    expect(await registry.rowAgeMs!(ref)).toBe(7_000);
+  });
+
+  it('is not the local clock: a `now` set far ahead changes nothing', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+      now: () => Date.now() + 10 * 3_600_000,
+    });
+    await registry.create(ref, { currentGen: 0 });
+    container.serviceNow += 1_000;
+    expect(await registry.rowAgeMs!(ref)).toBe(1_000);
+  });
+
+  it('is null when there is no blob', async () => {
+    const { registry } = new AzureBlobStorage({
+      containerClient: new FakeContainer().client(),
+      removeRows: true,
+    });
+    expect(await registry.rowAgeMs!(ref)).toBeNull();
+  });
+
+  it('is refused, not read as zero, when the answer carries no Date', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    await registry.create(ref, { currentGen: 0 });
+    container.omitDate = true;
+    await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
+  });
+});

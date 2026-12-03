@@ -7,8 +7,9 @@
  *
  * What the emulators do with it differs, and the drivers' defaults follow from that:
  *
- * - **Azurite applies it.** A stale ETag is a 412 and the blob stays. The Azure Blob registry removes rows by default,
- *   and this lane proves the fenced path end to end.
+ * - **Azurite applies it.** A stale ETag is a 412 and the blob stays. The Azure Blob storage half deletes conditionally
+ *   by default; its registry keeps tombstones by default (`removeRows` is off, so a late replayed create meets the
+ *   tombstone) and removes rows with `removeRows: true`, and this lane proves the fenced path end to end for both.
  * - **MinIO and fake-gcs-server ignore it.** A delete with a stale ETag or generation deletes the object anyway. So S3
  *   with a custom endpoint, and GCS everywhere, keep tombstones by default, and the cases below that run a stale precondition
  *   against them record that they ignore it: if a pinned image starts applying it, they fail, and the default can be
@@ -187,9 +188,23 @@ registryDeleteConformance(
   ),
 );
 registryDeleteConformance(
-  'AzureBlobRegistryDriver (Azurite, default: removes)',
+  'AzureBlobRegistryDriver (Azurite, default: tombstones)',
   harness(
     (p) => new AzureBlobRegistryDriver({ containerClient: container, prefix: p, now: ticking() }),
+    azureExists,
+    azurePut,
+  ),
+);
+registryDeleteConformance(
+  'AzureBlobRegistryDriver (Azurite, removeRows: true: removes)',
+  harness(
+    (p) =>
+      new AzureBlobRegistryDriver({
+        containerClient: container,
+        prefix: p,
+        now: ticking(),
+        removeRows: true,
+      }),
     azureExists,
     azurePut,
   ),
@@ -340,11 +355,13 @@ describe('GCS (fake-gcs-server): the driver sends ifGenerationMatch; the emulato
 });
 
 describe('Azure Blob (Azurite): the precondition is applied', () => {
-  it('the gate is on by default', () => {
-    expect(
-      new AzureBlobStorage({ containerClient: container }).registry.capabilities()
-        .conditionalDelete,
-    ).toBe(true);
+  it('the registry gate is off by default and on with removeRows; the storage half is on either way', () => {
+    const byDefault = new AzureBlobStorage({ containerClient: container });
+    expect(byDefault.registry.capabilities().conditionalDelete).toBe(false);
+    expect(byDefault.storage.capabilities().conditionalDelete).toBe(true);
+    const removing = new AzureBlobStorage({ containerClient: container, removeRows: true });
+    expect(removing.registry.capabilities().conditionalDelete).toBe(true);
+    expect(removing.storage.capabilities().conditionalDelete).toBe(true);
   });
 
   it('a stale ETag is a 412: WriteConflictError, and the blob stays', async () => {
@@ -400,49 +417,69 @@ describe('Azure Blob (Azurite): the precondition is applied', () => {
     expect(await b.get(ref)).toMatchObject({ currentGen: 1, token: written });
   });
 
-  it('a retention purge on Azurite removes the row for good', async () => {
+  it('a retention purge on Azurite leaves a deleted tombstone by default, which a create-only write cannot go over', async () => {
     const p = prefix('sweep');
     const backend = new AzureBlobStorage({ containerClient: container, prefix: p });
-    await expectPurgeLeaves(backend, false, (ref) => azureExists(registryObjectKey(p, ref)));
+    await expectPurgeLeaves(backend, true, (ref) => azureExists(registryObjectKey(p, ref)));
+    const name = registryObjectKey(p, { namespace: 'sends', segment: 'copy' });
+    const replay = new AzureBlobRegistryStore(container, 0, false);
+    await expect(replay.write(name, encoder.encode('{}'), 'absent')).rejects.toBeInstanceOf(
+      WriteConflictError,
+    );
   });
 
-  it('a row blob that has a snapshot refuses the purge: a purge fault in the result, retirements unharmed, and the next sweep purges once it is gone', async () => {
-    // Delete Blob without `deleteSnapshots` answers 409 SnapshotsPresent for a blob that has one. It is no lost race, so
-    // it is not read as one: the ledger says why, the result counts it, and the sweep goes on to retire what is behind it.
-    const p = prefix('snapshot');
-    const backend = new AzureBlobStorage({ containerClient: container, prefix: p });
+  it('with removeRows a purge waits for the service’s own clock, whatever the sweeper’s clock says', async () => {
+    // The sweeper's clock is injected and moved a day on; Azurite's `Last-Modified` and `Date` are not, and say the
+    // tombstone is seconds old, so the grace (an hour at the least) has not passed there.
+    const p = prefix('service-clock');
+    const backend = new AzureBlobStorage({
+      containerClient: container,
+      prefix: p,
+      removeRows: true,
+    });
     let t = 1_800_000_000_000;
     const clock = { now: () => t, sleep: () => Promise.resolve() };
     const store = new CloudRoaring({ storage: backend, seams: { clock } });
-    const stuck = { namespace: 'sends', segment: 'a-stuck' };
-    const behind = { namespace: 'sends', segment: 'z-behind' };
-    await store.load(stuck, [1]);
-    await store.setRetention(stuck, { expiresAt: t + 1 });
+    const ref = { namespace: 'sends', segment: 'copy' };
+    await store.load(ref, [1, 2, 3]);
+    await store.setRetention(ref, { expiresAt: t + 1 });
     t += 2;
     expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).retired).toBe(1);
-    const row = container.getBlockBlobClient(registryObjectKey(p, stuck));
-    const { snapshot } = await row.createSnapshot();
-    await store.load(behind, [2]);
-    await store.setRetention(behind, { expiresAt: t + 1 });
-    t += 3_600_002; // the stuck tombstone is due, and `behind` has expired
-
-    const res = await store.retireExpired({ tombstoneGraceMs: 3_600_000, limit: 1 });
-    expect(res.retired).toBe(1); // not held back by the refused purge, though the limit is 1
+    t += 86_400_000;
+    const res = await store.retireExpired({ tombstoneGraceMs: 3_600_000 });
     expect(res.tombstonesPurged).toBe(0);
-    expect(res.entries[0]).toMatchObject({
-      segment: 'a-stuck',
-      action: 'skipped',
-      reason: expect.stringMatching(/^failed: .*snapshot/i),
+    expect(await azureExists(registryObjectKey(p, ref))).toBe(true);
+    const age = await backend.registry.rowAgeMs!(ref);
+    expect(age).not.toBeNull();
+    expect(age!).toBeLessThan(3_600_000);
+  });
+
+  it('with removeRows a row blob that has a snapshot refuses the delete (409, no lost race), the row stays, and it goes once the snapshot does', async () => {
+    // Delete Blob without `deleteSnapshots` answers 409 SnapshotsPresent for a blob that has one. It is no lost race, so
+    // it is not read as one: the registry throws it as it came.
+    const p = prefix('snapshot');
+    const backend = new AzureBlobStorage({
+      containerClient: container,
+      prefix: p,
+      removeRows: true,
     });
-    expect(res.purgeFaults).toBeGreaterThanOrEqual(1);
-    expect(res.firstPurgeFault).toMatch(/snapshot/i);
-    expect(await backend.registry.get(stuck)).toMatchObject({ status: 'destroyed' });
+    const ref = { namespace: 'sends', segment: 'a-stuck' };
+    const { token } = await backend.registry.create(ref, { currentGen: 0 });
+    const row = container.getBlockBlobClient(registryObjectKey(p, ref));
+    const { snapshot } = await row.createSnapshot();
+    const err = await backend.registry.delete(ref, token).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(WriteConflictError);
+    expect((err as Error).message).toMatch(/snapshot/i);
+    expect(await backend.registry.get(ref)).toMatchObject({ token });
 
     await row.withSnapshot(snapshot!).delete();
-    const next = await store.retireExpired({ tombstoneGraceMs: 3_600_000 });
-    expect(next.purgeFaults).toBe(0);
-    expect(await backend.registry.get(stuck)).toBeNull();
-    expect(await azureExists(registryObjectKey(p, stuck))).toBe(false);
+    await backend.registry.delete(ref, token);
+    expect(await backend.registry.get(ref)).toBeNull();
+    expect(await azureExists(registryObjectKey(p, ref))).toBe(false);
   });
 });
 
