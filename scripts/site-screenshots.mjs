@@ -11,6 +11,11 @@
  * the viewport only; a design brief needs the whole page, which this gets by sizing the viewport to the document
  * over the protocol.
  *
+ * Two devices, so the brief shows what each reader sees: a mouse at 1440 px, where the site renders at its 0.75 desktop
+ * scale, and a touch screen at 390 px, at 100%. Every image is the whole page down to the end of the footer, and the
+ * run fails if an image's height is not the page's rendered height: a capture that stops short, or runs past the
+ * end, is an error and never a quietly wrong picture.
+ *
  * Usage:  node scripts/site-screenshots.mjs [outDir]
  */
 import { spawn } from 'node:child_process';
@@ -41,8 +46,15 @@ const PAGES = readdirSync(SITE, { withFileTypes: true, recursive: true })
  * `localStorage` before the page loads, which is the same path a returning visitor takes.
  */
 const THEMES = ['dark', 'light'];
-/** Desktop width a reviewer actually uses; height only seeds the viewport before the full-page override. */
-const WIDTH = 1440;
+/**
+ * The two devices. A mouse window is 1440 px wide and the page renders at the site's desktop scale (the page's own
+ * zoom of 0.75, applied because the pointer is fine); a touch screen is 390 px wide at a zoom of 1. Height only seeds
+ * the viewport before the full-page override.
+ */
+const DEVICES = [
+  { name: 'mouse', width: 1440, touch: false },
+  { name: 'touch', width: 390, touch: true },
+];
 const PORT = 9222;
 
 const CHROME_CANDIDATES = [
@@ -60,6 +72,12 @@ if (chrome === undefined) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** A PNG's height, read from the header chunk that follows its 8-byte signature (the height field is at byte 20). */
+function pngHeight(png) {
+  if (png.length < 24 || png.toString('latin1', 1, 4) !== 'PNG') throw new Error('not a PNG');
+  return png.readUInt32BE(20);
+}
 
 /** Poll the DevTools endpoint rather than guessing a startup delay. */
 async function waitForDevtools(timeoutMs = 15_000) {
@@ -158,7 +176,9 @@ const proc = spawn(
     '--hide-scrollbars',
     '--no-first-run',
     '--no-default-browser-check',
-    `--window-size=${WIDTH},900`,
+    // A headless Chrome with no input device reports no pointer, so the site's mouse scale would not apply. This
+    // gives it a fine pointer that can hover; a touch device's emulation overrides it.
+    '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2',
     'about:blank',
   ],
   { stdio: 'ignore' },
@@ -166,7 +186,10 @@ const proc = spawn(
 
 try {
   await waitForDevtools();
-  for (const { page, theme } of PAGES.flatMap((page) => THEMES.map((theme) => ({ page, theme })))) {
+  const RUNS = PAGES.flatMap((page) =>
+    DEVICES.flatMap((device) => THEMES.map((theme) => ({ page, device, theme }))),
+  );
+  for (const { page, device, theme } of RUNS) {
     // Open a BLANK target and navigate over CDP rather than passing the URL to `/json/new?<url>`. That query
     // form does not reliably honour a `file://` URL, and the failure is silent: the target exists, the socket
     // opens, `Page.enable` succeeds, and then `Page.getLayoutMetrics` simply never returns because the page is
@@ -178,6 +201,20 @@ try {
     const cdp = connect(target.webSocketDebuggerUrl);
     await cdp.ready;
     await cdp.send('Page.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: device.width,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: device.touch,
+    });
+    await cdp.send(
+      'Emulation.setTouchEmulationEnabled',
+      device.touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false },
+    );
+    // The stepper plays by itself; reduced motion holds it on its last step so a run captures the same page every time.
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
     // Seed the stored preference before any document loads, so the page's own head script picks it up and
     // paints the right theme first time — exactly as it would for a returning visitor.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -188,31 +225,48 @@ try {
     await loaded;
     await sleep(400); // let webfonts and the logo SVG paint before capturing
 
-    // Height from the DOM rather than `Page.getLayoutMetrics`, which hangs without replying on Chrome 150.
-    const { result } = await cdp.send('Runtime.evaluate', {
-      expression: 'Math.ceil(document.documentElement.scrollHeight)',
-      returnByValue: true,
-    });
-    const height = result.value;
+    const evaluate = async (expression) =>
+      (await cdp.send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+    // The page's rendered height, in the screenshot's own units: screen pixels, from where the root element's box
+    // ends. `scrollHeight` is not that: under the page's 0.75 zoom it is measured in the element's own, unzoomed
+    // pixels, so a viewport sized from it is the wrong size (the capture stops short of the footer). Chrome 150 also
+    // never answers `Page.getLayoutMetrics`, so the measure is taken from the DOM.
+    const renderedHeight = () =>
+      evaluate(
+        'Math.ceil(document.documentElement.getBoundingClientRect().bottom + window.scrollY)',
+      );
+    const height = await renderedHeight();
     // Resize the viewport to the full document, so `captureBeyondViewport` has nothing left to stitch.
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: WIDTH,
+      width: device.width,
       height,
       deviceScaleFactor: 1,
-      mobile: false,
+      mobile: device.touch,
     });
     await sleep(250);
+    // A layout that depends on the viewport's height can move the end of the page when the viewport grows, so the
+    // height is measured again, and the zoom the page really ran at is read, to name it in the output.
+    const settled = await renderedHeight();
+    const zoom = await evaluate('document.documentElement.currentCSSZoom ?? 1');
 
     // The viewport override above already spans the whole document, so `captureBeyondViewport` has nothing to
     // add — and asking for both makes `Page.captureScreenshot` hang on a tall page. Generous deadline because a
     // ~5,000px surface genuinely takes a few seconds to encode.
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }, 60_000);
+    const png = Buffer.from(data, 'base64');
     // A nested page (`flavors/roaring`) flattens into the filename: written as a path, it would throw ENOENT on
     // a directory nobody created and kill the run.
-    const label = `${page.replace(/\//g, '-')}-${theme}`;
+    const label = `${page.replace(/\//g, '-')}-${device.name}-${device.width}-${theme}`;
     const file = `${OUT}/${label}.png`;
-    writeFileSync(file, Buffer.from(data, 'base64'));
-    console.log(`${label.padEnd(24)} ${WIDTH}x${height}  →  ${file}`);
+    writeFileSync(file, png);
+    // The check: the image is exactly as tall as the page, measured with the viewport at its final size.
+    const imageHeight = pngHeight(png);
+    if (imageHeight !== settled || settled !== height) {
+      throw new Error(
+        `${label}: the image is ${imageHeight} px tall but the page renders ${settled} px tall (${height} px before the resize)`,
+      );
+    }
+    console.log(`${label.padEnd(34)} ${device.width}x${imageHeight} zoom ${zoom}  →  ${file}`);
     cdp.close();
     await fetch(`http://127.0.0.1:${PORT}/json/close/${target.id}`);
   }

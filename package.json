@@ -29,6 +29,8 @@
     "site:screenshots": "node scripts/site-screenshots.mjs",
     "site:replay:check": "node scripts/site-replay.cjs --check",
     "site:figures": "node scripts/site-figures.cjs",
+    "site:layout": "node scripts/site-layout.mjs",
+    "site:layout:selftest": "node scripts/site-layout.mjs --selftest",
     "site:check": "python3 scripts/site-classes.py && python3 scripts/site-links.py && node scripts/site-figures.cjs",
     "docs:ties": "node scripts/summary-ties.cjs",
     "lint": "eslint . && pnpm run lint:fn-length",

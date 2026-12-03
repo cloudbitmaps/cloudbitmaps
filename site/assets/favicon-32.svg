@@ -1,18 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="253 210 798 798" width="32" height="32" role="img" aria-label="CloudBitmaps">
-  <style>
-    /* A favicon is loaded as its own document and cannot see the page's theme, so the letterform
-       switches on the OS preference — the only signal that reaches here. Without this it renders
-       black, which is invisible in every dark browser chrome. */
-    .glyph { fill: #12151A; }
-    @media (prefers-color-scheme: dark) {
-      .glyph { fill: #E6E9EE; }
-    }
-  </style>
-
-  <path class="glyph" d="M484 230H819C914 238 975 304 981 394C986 472 946 529 885 571C946 603 987 650 1010 709C1031 789 1001 866 942 931C905 972 859 987 809 987H563V853H634V789H716V664H602V535H702V420H593V477H567V371H481L484 230Z"></path>
-  <rect x="421" y="433" width="97" height="91" rx="7" fill="#19B7FF"></rect>
-  <rect x="273" y="541" width="130" height="127" rx="7" fill="#178CFF"></rect>
-  <rect x="416" y="703" width="89" height="90" rx="6" fill="#176FFF"></rect>
-  <rect x="616" y="705" width="68" height="68" rx="6" fill="#19C5F4"></rect>
-  <rect x="414" y="900" width="72" height="74" rx="6" fill="#176FFF"></rect>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="CloudBitmaps">
+  <title>CloudBitmaps</title>
+  <mask id="cb-b" maskUnits="userSpaceOnUse" x="-2" y="-2" width="36" height="36">
+    <rect x="0" y="0" width="32" height="32" fill="#000"></rect>
+    <g fill="#fff">
+      <rect x="13" y="5" width="4.6" height="22"></rect>
+      <path d="M17 5h3.5c3.7 0 5.8 2.2 5.8 5.5S24.2 16 20.5 16H17Z"></path>
+      <path d="M17 16h4.6c4 0 6.2 2.4 6.2 5.5S25.6 27 21.6 27H17Z"></path>
+    </g>
+    <g fill="#000">
+      <rect x="17.6" y="8.4" width="4.2" height="4.6" rx="0.6"></rect>
+      <rect x="17.6" y="19.2" width="5.2" height="5.4" rx="0.6"></rect>
+    </g>
+  </mask>
+  <g transform="translate(0.9 -0.5)">
+    <rect x="10.9" y="6.4" width="1.9" height="1.9" rx="0.5" fill="#18A8FF"></rect>
+    <rect x="4" y="8" width="2.2" height="2.2" rx="0.6" fill="#19C5F4"></rect>
+    <rect x="7.4" y="10.4" width="3.6" height="3.6" rx="0.9" fill="#19B7FF"></rect>
+    <rect x="2.4" y="14" width="5" height="5" rx="1.2" fill="#18A8FF"></rect>
+    <rect x="8.2" y="14.6" width="4" height="4" rx="1" fill="#178CFF"></rect>
+    <rect x="6.9" y="19.6" width="4.4" height="4.4" rx="1.1" fill="#1676FF"></rect>
+    <rect x="2.8" y="21.2" width="3" height="3" rx="0.8" fill="#176FFF"></rect>
+    <rect x="5.6" y="24.6" width="3.4" height="3.4" rx="0.9" fill="#1676FF"></rect>
+    <rect x="0" y="0" width="32" height="32" fill="#111111" mask="url(#cb-b)"></rect>
+    <rect x="18.4" y="19.9" width="2.6" height="2.6" rx="0.7" fill="#19C5F4"></rect>
+  </g>
 </svg>

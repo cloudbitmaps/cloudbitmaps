@@ -128,6 +128,23 @@ const isRelative = (t: string): boolean =>
   !/^[a-z][a-z0-9+.-]*:/i.test(t) && !t.startsWith('#') && !t.startsWith('//');
 
 /**
+ * Where a root-absolute link (`/x`) points, for the file `rel` that holds it.
+ *
+ * In a doc, `/x` means the repository root. The one exception, a known one: `site/404.html` is served by the host at
+ * ANY path depth, so a relative link there would resolve against the address the reader mistyped, and its links are
+ * root-absolute on purpose. They name the deployed site, so they resolve against `site/` with the host's clean-URL
+ * rule (`/x` is `x.html`, else `x/index.html`; `/` is `index.html`), and the target must still exist.
+ */
+function rootAbsolute(rel: string, path: string): string {
+  if (rel !== join('site', '404.html')) return join(ROOT, normalize(path));
+  const clean = path.replace(/^\/+|\/+$/g, '');
+  const candidates =
+    clean === '' ? ['index.html'] : [`${clean}.html`, join(clean, 'index.html'), clean];
+  const hit = candidates.map((c) => join(ROOT, 'site', normalize(c))).find((c) => existsSync(c));
+  return hit ?? join(ROOT, 'site', normalize(clean));
+}
+
+/**
  * GitHub's heading→fragment algorithm: lowercase, drop everything that isn't a letter/number/mark/underscore/
  * space/hyphen, then map **each** space to a hyphen.
  *
@@ -220,7 +237,7 @@ describe('docs & site links', () => {
         const path = raw.split('#')[0]?.split('?')[0] ?? '';
         if (path === '') return false;
         const abs = path.startsWith('/')
-          ? join(ROOT, normalize(path))
+          ? rootAbsolute(rel, path)
           : resolve(ROOT, dirname(rel), path);
         return abs.startsWith(join(ROOT, 'docs', 'internal'));
       });
@@ -236,7 +253,7 @@ describe('docs & site links', () => {
       const path = raw.split('#')[0]?.split('?')[0] ?? '';
       if (path === '') continue;
       const abs = path.startsWith('/')
-        ? join(ROOT, normalize(path))
+        ? rootAbsolute(rel, path)
         : resolve(ROOT, dirname(rel), path);
       if (!existsSync(abs)) dead.push(raw);
     }
@@ -275,7 +292,7 @@ describe('docs & site links', () => {
         path === ''
           ? join(ROOT, rel)
           : path.startsWith('/')
-            ? join(ROOT, normalize(path))
+            ? rootAbsolute(rel, path)
             : resolve(ROOT, dirname(rel), path);
       if (!abs.endsWith('.md') || !existsSync(abs)) continue;
       if (!anchorsFor(abs).has(frag)) broken.push(raw);
