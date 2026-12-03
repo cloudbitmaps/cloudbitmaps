@@ -1738,9 +1738,10 @@ describe('what a pin found out about its object, and how it forgets', () => {
   /**
    * A backend holding OLD as generation 0 of `s` with its registry, and a store over it whose calls are recorded. The
    * row of `s` carries no summary and no ledger, so it names no object, as in `stored`. A pin of a generation the ledger
-   * does not name is checked by reading the row and the object's footer, so each check costs both.
+   * does not name is checked by reading the row and the object's footer, so each check costs both. With `ledger`, the
+   * row keeps its ledger (and still no summary), which names the generation.
    */
-  async function recorded(cache?: CacheOptions) {
+  async function recorded(cache?: CacheOptions, ledger = false) {
     const backend = new MemoryStorage();
     await bulkLoadCrbmGeneration(backend.storage, { ...REF, generation: 0 }, OLD, {
       registry: backend.registry,
@@ -1748,7 +1749,7 @@ describe('what a pin found out about its object, and how it forgets', () => {
     const row = (await backend.registry.get(REF))!;
     await backend.registry.compareAndSwap(REF, row.token, {
       summary: undefined,
-      knownGens: undefined,
+      ...(ledger ? {} : { knownGens: undefined }),
     });
     await bulkLoadCrbmGeneration(backend.storage, { segment: 'other', generation: 0 }, [7], {
       registry: backend.registry,
@@ -1816,6 +1817,14 @@ describe('what a pin found out about its object, and how it forgets', () => {
     calls.length = 0;
     await expect(first.has(2 * C + 1)).rejects.toThrow(NOT_PINNED);
     expect(calls).toEqual([]); // what the check found was kept
+  });
+
+  it('with the ledger kept and no summary, the ledger vouches for the pin: its first read is a chunk read with no footer read', async () => {
+    const { calls, store } = await recorded(undefined, true);
+    const snap = await store.segment('s').pin();
+    calls.length = 0;
+    expect(await snap.has(C + 1)).toBe(true);
+    expect(calls).toEqual(['storage.getRange']);
   });
 
   it("keeps the reader a pin shares with a replaced pin's reopen, so its first read is a chunk read beside its one check", async () => {

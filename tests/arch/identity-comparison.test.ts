@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -9,9 +9,10 @@ import ts from 'typescript';
  * exists to stop. This test fails on any comparison (`===`, `!==`, `==`, `!=`) with an operand that reads a name
  * containing `footerCrc` (a variable, a property, or a call's result such as `fingerprintParts(x)?.footerCrc`), and on
  * a membership lookup (`has`, `includes`, `indexOf`, `get`) or a destructuring rename of such a name, unless the
- * function that holds it is one of two named ones: `sameIdentity`, which compares the CRC and the write id together,
- * and `checkedFooter`, which checks a footer's stored CRC against the bytes it covers. The allowance is the function's
- * own name, never what else it mentions, so a function that merely names `writeId` is still checked.
+ * function that holds it is one of two named ones, each in its own file: `sameIdentity` in `crbm/fingerprint.ts`, which
+ * compares the CRC and the write id together, and `checkedFooter` in `crbm/reader.ts`, which checks a footer's stored
+ * CRC against the bytes it covers. The allowance is the file and the function's own name, never what else it mentions,
+ * so a function that merely names `writeId`, or one of those names in another file, is still checked.
  *
  * The file is parsed, so comments and strings are not read. It passes: a comparison of whole fingerprints, a
  * comparison of another CRC (`indexCrc`, a payload's CRC), a comparison of a size, and the two allowed functions.
@@ -41,15 +42,22 @@ const isFunctionLike = (n: ts.Node): n is ts.FunctionLikeDeclaration =>
   ts.isConstructorDeclaration(n) ||
   ts.isGetAccessorDeclaration(n);
 
-/** The functions that may compare a footer CRC: see the test's header. */
-export const ALLOWED_FUNCTIONS: readonly string[] = ['sameIdentity', 'checkedFooter'];
+/** The functions that may compare a footer CRC, each in its own file (relative to the repo root): see the test's header. */
+export interface AllowedFunction {
+  readonly file: string;
+  readonly name: string;
+}
+export const ALLOWED_FUNCTIONS: readonly AllowedFunction[] = [
+  { file: 'packages/core/src/core/crbm/fingerprint.ts', name: 'sameIdentity' },
+  { file: 'packages/core/src/core/crbm/reader.ts', name: 'checkedFooter' },
+];
 
 const MEMBERSHIP = new Set(['has', 'includes', 'indexOf', 'get']);
 
 export function findCrcOnlyComparisons(
   source: string,
   fileName = 'file.ts',
-  allowed: readonly string[] = ALLOWED_FUNCTIONS,
+  allowed: readonly AllowedFunction[] = ALLOWED_FUNCTIONS,
 ): Finding[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
   const found: Finding[] = [];
@@ -86,7 +94,7 @@ export function findCrcOnlyComparisons(
   };
   const report = (node: ts.Node, why: string): void => {
     const name = functionNameOf(node);
-    if (name !== undefined && allowed.includes(name)) return;
+    if (name !== undefined && allowed.some((a) => a.file === fileName && a.name === name)) return;
     found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, why });
   };
   const visit = (node: ts.Node): void => {
@@ -146,7 +154,7 @@ describe('an object identity is never compared by its footer CRC alone', () => {
   it('finds no such comparison under packages/*/src', () => {
     expect(files.length).toBeGreaterThan(50);
     const offenders = files.flatMap((f) =>
-      findCrcOnlyComparisons(readFileSync(f, 'utf8'), f).map(
+      findCrcOnlyComparisons(readFileSync(f, 'utf8'), relative(ROOT, f).split(sep).join('/')).map(
         (x) => `${relative(ROOT, f)}:${x.line} ${x.why}`,
       ),
     );
@@ -184,6 +192,14 @@ describe('an object identity is never compared by its footer CRC alone', () => {
       expect(findCrcOnlyComparisons(source).length).toBeGreaterThan(0);
     });
 
+    it('fails on sameIdentity compared by CRC alone in a file that is not the allowed one', () => {
+      const source = 'function sameIdentity(a, b) { return a.footerCrc === b.footerCrc; }';
+      expect(
+        findCrcOnlyComparisons(source, 'packages/core/src/core/other.ts').length,
+      ).toBeGreaterThan(0);
+      expect(findCrcOnlyComparisons(source, ALLOWED_FUNCTIONS[0]!.file)).toEqual([]);
+    });
+
     it.each([
       [
         'a whole-fingerprint comparison',
@@ -212,7 +228,10 @@ describe('an object identity is never compared by its footer CRC alone', () => {
         'function f(e) { const { footerCrc } = e; return footerCrc; }',
       ],
     ])('passes %s', (_name, source) => {
-      expect(findCrcOnlyComparisons(source)).toEqual([]);
+      const file = /checkedFooter/.test(source)
+        ? ALLOWED_FUNCTIONS[1]!.file
+        : ALLOWED_FUNCTIONS[0]!.file;
+      expect(findCrcOnlyComparisons(source, file)).toEqual([]);
     });
   });
 });
