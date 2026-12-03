@@ -634,7 +634,7 @@ video:focus-visible {
 .moved-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 4px 20px;
   padding: 0;
   list-style: none;
 }
