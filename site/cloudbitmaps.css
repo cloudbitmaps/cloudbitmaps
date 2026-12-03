@@ -753,6 +753,23 @@ pre code {
     color: var(--muted);
   }
 }
+.steps-box {
+  container-type: inline-size;
+}
+.steps-4 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 520px) {
+  .steps-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 900px) {
+  .steps-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 @media (pointer: coarse) {
   .nav-tab {
     display: inline-flex;
