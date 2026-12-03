@@ -49,10 +49,18 @@ export interface PrefixCase {
   readonly croaringAcceptedLengths: readonly number[];
 }
 
+/** `optimized` operands are run-optimized before they are combined; `plain` ones are built from their ids. */
+export interface OpOperand {
+  readonly name: string;
+  readonly recipe: Recipe;
+  readonly form: 'plain' | 'optimized';
+  readonly count: number;
+}
+
 export interface OpCase {
   readonly id: string;
-  readonly left: { readonly name: string; readonly recipe: Recipe; readonly count: number };
-  readonly right: { readonly name: string; readonly recipe: Recipe; readonly count: number };
+  readonly left: OpOperand;
+  readonly right: OpOperand;
   readonly results: Record<'and' | 'or' | 'andNot' | 'xor', Stored & { readonly count: number }>;
 }
 

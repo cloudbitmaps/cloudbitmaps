@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { IntegrityError } from '@cloudbitmaps/core';
+import { RoaringBitmap, ValidationError } from '@/index';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { describeDifference, firstDifference } from '../helpers/corpus';
 import { naiveDecode, NaiveDecodeError } from '../helpers/format-rule';
 import { idsOf, idsSha256, manifest, readGolden } from '../helpers/roaring-goldens';
 
 /**
- * The golden reads (`tests/golden/roaring/reads/`): bytes judged by what the format requires of a reader handed exactly
- * one bitmap, with what CRoaring 4.5.0 did with the same bytes recorded beside the verdict.
+ * The golden reads (`tests/golden/roaring/reads/`): bytes judged by what the Roaring format specification and
+ * `docs/format.md` section 3 require of a reader handed one whole bitmap, with what CRoaring 4.5.0 did with the same bytes recorded beside the verdict.
  *
  * Both readers, the TypeScript codec's (`safeDeserialize` with `whole: true`) and the naive one (`helpers/format-rule.ts`),
  * must read each accepted case to its set, given as a recipe or, where none fits, a count and a SHA-256 of the ids, and
@@ -19,6 +20,8 @@ import { idsOf, idsSha256, manifest, readGolden } from '../helpers/roaring-golde
  * Regenerate them with `node scripts/oracle/generate-goldens.cjs` (see `tests/golden/roaring/README.md`).
  */
 const CAP = 1 << 24;
+/** Rejected shapes CRoaring 4.5.0 accepts, as recorded; it changes only when the cases or the pinned CRoaring do. */
+const LAX_SHAPES = 31;
 const reads = manifest.reads.map((c) => [c.name, c] as const);
 
 function tsRead(bytes: Uint8Array): number[] | 'refused' {
@@ -44,14 +47,66 @@ function naiveRead(bytes: Uint8Array): number[] | 'refused' {
   }
 }
 
+/**
+ * What the naive reader says when it refuses a case for the rule the case names. A rejected case must be refused with
+ * a message matching its rule's pattern, so a case that is refused for some other reason (a truncated body, a wrong
+ * count) does not pass for the rule it claims to hold; a rule missing here fails.
+ */
+const REFUSED_BY: Record<string, RegExp> = {
+  'the cookie must be 12346 or 12347': /^cookie \d+ is neither 12346 nor 12347$/,
+  'a bitmap holds at most 65,536 containers': /^a bitmap holds at most 65,536 containers/,
+  'the header must fit the bytes': /^the (header|run flags|container count) runs past the end/,
+  'a run cookie over four or more containers has an offset header, so without one the header does not fit the bytes':
+    /^the header runs past the end/,
+  'container keys must ascend': /^container keys must strictly ascend$/,
+  'an offset must be where its container starts':
+    /^the offset of container \d+ is not where it starts/,
+  'array values must ascend': /^array \d+ does not strictly ascend$/,
+  'a bitset must hold as many values as it states': /^bitset \d+ states \d+ values and holds \d+$/,
+  'a run container holds at least one run': /^run container \d+ holds no runs$/,
+  'runs must ascend': /^runs of container \d+ overlap or are out of order$/,
+  'runs must not overlap': /^runs of container \d+ overlap or are out of order$/,
+  'runs must not touch': /^runs of container \d+ touch$/,
+  'a run must stay inside its container': /^a run of container \d+ leaves its container$/,
+  'a run container must state what its runs cover':
+    /^run container \d+ states \d+ values and its runs cover \d+$/,
+  'no bytes may follow the bitmap': /^\d+ bytes follow the bitmap$/,
+  'an empty bitmap is its 8-byte header (cookie 12346, count 0), not zero bytes':
+    /^the cookie runs past the end of the 0 bytes$/,
+};
+
+function naiveMessage(bytes: Uint8Array): string {
+  try {
+    naiveDecode(bytes);
+  } catch (err) {
+    return (err as Error).message;
+  }
+  return '';
+}
+
 describe('the golden reads', () => {
+  it.each(manifest.reads.filter((c) => c.format === 'rejected').map((c) => [c.name, c] as const))(
+    '%s: is refused for the rule it names',
+    (_name, c) => {
+      const pattern = REFUSED_BY[c.rule ?? ''];
+      expect(
+        pattern,
+        `${c.name}: no message pattern is listed for the rule "${c.rule}"`,
+      ).toBeDefined();
+      expect(
+        naiveMessage(readGolden(c.file)),
+        `${c.name}: the naive reader must refuse it for "${c.rule}"`,
+      ).toMatch(pattern!);
+    },
+  );
+
   it('holds accepted and rejected shapes, and records where CRoaring is lax', () => {
     expect(manifest.reads.filter((c) => c.format === 'accepted').length).toBeGreaterThanOrEqual(25);
     expect(manifest.reads.filter((c) => c.format === 'rejected').length).toBeGreaterThanOrEqual(25);
     const lax = manifest.reads.filter(
       (c) => c.format === 'rejected' && c.croaring.verdict === 'accepted',
     );
-    expect(lax.length, 'shapes the format forbids that CRoaring accepts').toBeGreaterThan(0);
+    expect(lax.length, 'shapes the format forbids that CRoaring accepts').toBe(LAX_SHAPES);
     for (const c of manifest.reads) {
       if (c.format === 'accepted') {
         expect(c.croaring.verdict, `${c.name}: CRoaring must accept what the format accepts`).toBe(
@@ -61,13 +116,29 @@ describe('the golden reads', () => {
     }
   });
 
+  it('refuses zero bytes at the public door, where the codec reads them as the empty bitmap', () => {
+    const zero = manifest.reads.find((c) => c.length === 0);
+    expect(zero, 'the reads hold a zero-byte case').toBeDefined();
+    expect(readGolden(zero!.file).length, 'zero bytes').toBe(0);
+    expect(() => RoaringBitmap.deserialize(new Uint8Array(0))).toThrow(ValidationError);
+    expect(() => RoaringBitmap.deserialize(new Uint8Array(0))).toThrow(
+      /empty buffer is not a bitmap/,
+    );
+  });
+
   describe.each([
-    ['the TypeScript reader', tsRead],
-    ['the naive reader', naiveRead],
-  ])('%s', (_who, read) => {
+    ['the TypeScript reader', tsRead, true],
+    ['the naive reader', naiveRead, false],
+  ])('%s', (_who, read, readsZeroBytesAsEmpty) => {
     it.each(reads)('%s', (_name, c) => {
       const bytes = readGolden(c.file);
       const got = read(bytes);
+      if (c.format === 'rejected' && bytes.length === 0 && readsZeroBytesAsEmpty) {
+        // The codec's layout-level read, which a store load makes, takes zero bytes for "nothing stored"
+        // (docs/format.md section 3); the naive reader and the public door refuse them.
+        expect(got, `${c.name}: the codec reads zero bytes as the empty bitmap`).toEqual([]);
+        return;
+      }
       if (c.format === 'rejected') {
         expect(got, `${c.name}: must be refused (${c.rule})`).toBe('refused');
         return;

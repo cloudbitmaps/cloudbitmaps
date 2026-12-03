@@ -13,7 +13,9 @@
  *   - a chunk is the ids that share their high 16 bits (its key); its values are the low 16 bits;
  *   - a run is a maximal sequence of consecutive values; a run body is `2 + 4 * runs` bytes;
  *   - the plain body is `2 * cardinality` (an array) up to 4,096 values, else 8,192 (a bitset);
- *   - the stored form is a run only when its body is strictly smaller than the plain body, so a tie stays an array;
+ *   - the stored form is a run only when its body is strictly smaller than the plain body, so a tie stays an array
+ *     (the specification recommends a run only when it is "no larger than" the other forms; this repository and
+ *     CRoaring 4.5.0 keep the array at a tie);
  *   - without a run container the cookie is 12346, followed by the container count and an offset for every container;
  *   - with one it is 12347 with `count - 1` in its high half, then one flag bit per container (bit `i` of byte
  *     `i / 8`) marking the runs, and the offset header is present only from four containers up;
