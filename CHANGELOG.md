@@ -39,6 +39,14 @@ so, and so do the module headers in the code.
 
 ### Added
 
+- **The test suite holds the codec to CRoaring's recorded answers as files.** `tests/golden/roaring/` records what CRoaring
+  4.5.0 (through `roaring` 2.7.0) writes for 145 seeded cases (plain and run-optimized), reads for 72 byte shapes (with the
+  verdict the format requires beside CRoaring's own), and answers for 35 operand pairs (`and`, `or`, `andNot`, `xor`), with
+  the Roaring format specification's two Java-written sample files and a manifest of versions, recipes and SHA-256
+  digests; `scripts/oracle/generate-goldens.cjs` writes it, deterministically. Four new test files hold the written format
+  rule (now covering whole bitmaps with run containers), the TypeScript codec and a naive reader to the files. No package
+  changes, and nothing is removed: `roaring` stays a dev dependency and every existing oracle test stays.
+
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
   ran the bench at once, so its first minutes were timed while the build's load was still on the machine. The bench now waits at
   least 3 minutes, and until the 1-minute load reads under 2.5 at two readings a minute apart, both taken at or after the 3
