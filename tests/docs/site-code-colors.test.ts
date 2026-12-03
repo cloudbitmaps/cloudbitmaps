@@ -42,7 +42,7 @@ describe('site code colours: the roles', () => {
   });
 
   it('colours a shell line: the command, a flag, a comment and the prompt', () => {
-    const out = lib.coloured('$ git clone --depth 1 repo # now\npnpm install && pnpm test', 'sh');
+    const out = lib.coloured('$ git clone --depth 1 repo # now\n$ pnpm install && pnpm test', 'sh');
     expect(out).toContain(span('prompt', '$'));
     expect(out).toContain(span('fn', 'git'));
     expect(out).toContain(span('kw', '--depth'));
@@ -55,6 +55,95 @@ describe('site code colours: the roles', () => {
     const out = lib.coloured('$ npm i x\n\nconst a = 1;', 'js');
     expect(out).toContain(span('fn', 'npm'));
     expect(out).toContain(span('kw', 'const'));
+  });
+});
+
+describe('site code colours: the terminal samples', () => {
+  const roles = (body: string): Array<[string, string]> =>
+    [...lib.coloured(body, 'sh').matchAll(/<span class="tok-([a-z]+)">([^<]*)<\/span>/g)].map(
+      (m) => [m[1]!, m[2]!.replace(/&amp;/g, '&')],
+    );
+
+  it('colours flags, strings, URLs, packages and numbers, each as a whole word', () => {
+    expect(
+      roles('$ npm i -g @scope/name left-pad@1.2 --save-dev --tag="a b" https://x.io/a#b 12 3.5'),
+    ).toEqual([
+      ['prompt', '$'],
+      ['fn', 'npm'],
+      ['kw', '-g'],
+      ['cls', '@scope/name'],
+      ['cls', 'left-pad@1.2'],
+      ['kw', '--save-dev'],
+      ['kw', '--tag='],
+      ['str', '"a b"'],
+      ['str', 'https://x.io/a#b'],
+      ['num', '12'],
+      ['num', '3.5'],
+    ]);
+  });
+
+  it('takes a bare package name only as an argument of an install', () => {
+    expect(roles('pnpm add -D typescript')).toContainEqual(['cls', 'typescript']);
+    expect(roles('yarn add typescript')).toContainEqual(['cls', 'typescript']);
+    expect(roles('pnpm test typescript')).not.toContainEqual(['cls', 'typescript']);
+    expect(roles('git clone repo')).not.toContainEqual(['cls', 'repo']);
+    expect(roles('pnpm add a && git add b')).not.toContainEqual(['cls', 'b']);
+  });
+
+  it('colours the packages the same way in every install variant', () => {
+    for (const cmd of Object.values(lib.PM_COMMANDS))
+      expect(roles(cmd).filter(([role]) => role === 'cls')).toEqual([
+        ['cls', '@cloudbitmaps/roaring'],
+        ['cls', '@cloudbitmaps/s3'],
+      ]);
+  });
+
+  it('never colours inside a comment', () => {
+    const out = lib.coloured('npm i x # -g @a/b "c" 12 https://x.io', 'sh');
+    expect(out.slice(out.indexOf('tok-comment'))).not.toMatch(/tok-(kw|str|num|cls)/);
+  });
+
+  it('escapes every token', () => {
+    const out = lib.coloured('echo "&lt;b&gt;" &amp;&amp; cat a', 'sh');
+    expect(out).toContain(span('str', '"&lt;b&gt;"'));
+    expect(out).not.toContain('<b>');
+    expect(out).toContain('&amp;&amp;');
+  });
+
+  it('leaves output lines after a prompt plain', () => {
+    const out = lib.coloured(
+      '$ npm i x\nadded 3 packages in 2s\n12 packages are looking for funding',
+      'sh',
+    );
+    expect(out).toContain('\nadded 3 packages in 2s\n12 packages are looking for funding');
+  });
+
+  it("keeps a continuation line as the command's arguments", () => {
+    const out = roles('$ npm i -g foo \\\n  --save bar \\\n  baz\nsaved');
+    expect(out).toContainEqual(['kw', '--save']);
+    expect(out).toContainEqual(['cls', 'baz']);
+    expect(out).not.toContainEqual(['fn', '--save']);
+    expect(out.filter(([role]) => role === 'fn')).toEqual([['fn', 'npm']]);
+    expect(roles('$ echo a \\\nb')).not.toContainEqual(['fn', 'b']);
+  });
+
+  it('reads a continuation of a prompt line inside a script sample as shell', () => {
+    const out = lib.coloured('$ npm i -g foo \\\n  --save\nconst a = 1;', 'js');
+    expect(out).toContain(span('kw', '--save'));
+    expect(out).toContain(span('kw', 'const'));
+  });
+
+  it('skips an assignment before the command word', () => {
+    expect(roles('FOO=1 cmd')).toEqual([['fn', 'cmd']]);
+  });
+
+  it('colours every line of a sample that has no prompt, as a list of commands', () => {
+    const out = roles('git clone https://x.io/a\npnpm install\n\n# note\npnpm bench');
+    expect(out.filter(([role]) => role === 'fn').map(([, w]) => w)).toEqual([
+      'git',
+      'pnpm',
+      'pnpm',
+    ]);
   });
 });
 
@@ -203,7 +292,7 @@ describe('site code colours: the check', () => {
 
 describe('site code colours: the palette', () => {
   const css = readFileSync(resolve(ROOT, 'site/cloudbitmaps.css'), 'utf8');
-  const token = (name: string): string => {
+  const colour = (name: string): string => {
     const m = new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`).exec(css);
     if (!m) throw new Error(`--${name} is not a six-digit hex colour in the stylesheet`);
     return m[1]!;
@@ -229,7 +318,28 @@ describe('site code colours: the palette', () => {
     'code-fn',
     'code-comment',
   ])('%s reads on the frame at 4.5:1 or more', (name) => {
-    expect(contrast(token(name), token('code-bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(colour(name), colour('code-bg'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('reads at 4.5:1 for every role a sample of all of them writes, and the colouring is stable', () => {
+    const sh = lib.coloured('$ npm i -g @scope/name --tag="a b" https://x.io 12 # note', 'sh');
+    const js = lib.coloured("const a = new Map(); // x\nf('s', 5);", 'js');
+    const used = new Set([...(sh + js).matchAll(/class="tok-([a-z]+)"/g)].map((m) => m[1]!));
+    expect([...used].sort()).toEqual(['cls', 'comment', 'fn', 'kw', 'num', 'prompt', 'str']);
+    const token: Record<string, string> = {
+      kw: 'code-keyword',
+      str: 'code-string',
+      num: 'code-number',
+      cls: 'code-class',
+      fn: 'code-fn',
+      comment: 'code-comment',
+      prompt: 'code-comment',
+    };
+    for (const role of used)
+      expect(contrast(colour(token[role]!), colour('code-bg')), role).toBeGreaterThanOrEqual(4.5);
+    expect(lib.colourPage(lib.colourPage(sample('sh', '$ npm i @a/b -g 1 "x"')))).toBe(
+      lib.colourPage(sample('sh', '$ npm i @a/b -g 1 "x"')),
+    );
   });
 
   it('styles every role the script can write', () => {

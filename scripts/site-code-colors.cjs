@@ -15,16 +15,20 @@
  * Roles (class suffix, then what takes it):
  *   kw       js/ts: reserved words and `from`, `of`, `as`, `async`, `await`, and true/false/null/undefined.
  *            sh: a flag (`-x`, `--long`).
- *   str      a string or template literal without substitutions; sh: a quoted word.
+ *   str      a string or template literal without substitutions; sh: a quoted word or a URL.
  *   num      a numeric literal (digit separators included); sh: a bare number.
  *   cls      js/ts: a PascalCase name and the built-in type names (`string`, `number`, ...).
+ *            sh: a package name (`@scope/name`, or a bare name after `npm i`, `pnpm add`, `yarn add`).
  *   fn       js/ts: a name directly followed by `(`; sh: the command word that starts a command.
  *   comment  `//` and block comments; sh: `#` at the start of a word. Drawn grey and italic.
  *   prompt   sh: the `$` that starts a line.
  *   (none)   everything else, in the frame's own light text.
  *
+ * In shell, a line is a command after a `$ ` prompt (a `\` continuation keeps the command's arguments) or, in a
+ * sample with no prompt, every line; with a prompt anywhere, the other lines are output and stay plain.
+ *
  * A `js` or `ts` sample may hold a `$ command` line (Home's closing card does): a line that starts with `$ ` is read
- * as shell and the lines around it as script.
+ * as shell, with the lines its `\` continues, and the lines around it as script.
  *
  * Every `pre` must say what it holds: `data-code`, or `data-plain` for output that is not code. A `pre` that says
  * neither fails the check, so a new sample cannot ship uncoloured.
@@ -173,47 +177,95 @@ function jsTokens(text) {
   return out;
 }
 
-/** One line of shell. `start` is whether a command word comes first. */
-function shellLine(line) {
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
+const INSTALL_WORDS = new Set(['i', 'install', 'add']);
+const SCOPED_PACKAGE = /^@[a-z0-9][\w.-]*\/[\w.-]+(?:@[\w.^~*<>=-]+)?$/i;
+const BARE_PACKAGE = /^[a-z0-9][\w.-]*(?:@[\w.^~*<>=-]+)?$/i;
+const URL_WORD = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+const NUMBER_WORD = /^\d+(?:\.\d+)?$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** Where a command is: whether its word comes next, which it is, and whether its arguments are packages to install. */
+const freshCommand = () => ({ atCommand: true, cmd: '', sawSub: false, packages: false });
+
+/**
+ * One line of a command, read from `state` (a `\` continuation keeps the command's state, so its arguments stay
+ * arguments). Words are whole: split on whitespace and quotes, so a `#` inside a word or a URL starts no comment.
+ * Returns the tokens and whether the line ends in a `\` that continues the command.
+ */
+function shellLine(line, state) {
   const out = [];
   const re = /(\s+)|(#.*)|('[^']*'|"[^"]*")|(&&|\|\||[|;])|([^\s'"|;&]+|.)/gy;
-  let atCommand = true;
+  let comment = false;
   for (let m; (m = re.exec(line)) !== null;) {
     if (m[1]) out.push(['', m[1]]);
-    else if (m[2]) out.push(['comment', m[2]]);
-    else if (m[3]) {
+    else if (m[2]) {
+      out.push(['comment', m[2]]);
+      comment = true;
+    } else if (m[3]) {
       out.push(['str', m[3]]);
-      atCommand = false;
+      state.atCommand = false;
     } else if (m[4]) {
       out.push(['', m[4]]);
-      atCommand = true;
+      Object.assign(state, freshCommand());
     } else {
       const w = m[5];
       let role = '';
-      if (atCommand) role = 'fn';
-      else if (/^-/.test(w)) role = 'kw';
-      else if (/^\d+$/.test(w)) role = 'num';
+      if (state.atCommand) {
+        if (!ASSIGNMENT.test(w)) {
+          role = 'fn';
+          Object.assign(state, freshCommand(), { atCommand: false, cmd: w });
+        }
+      } else if (/^-/.test(w)) role = 'kw';
+      else if (URL_WORD.test(w)) role = 'str';
+      else if (NUMBER_WORD.test(w)) role = 'num';
+      else if (SCOPED_PACKAGE.test(w)) role = 'cls';
+      else if (state.packages && BARE_PACKAGE.test(w)) role = 'cls';
+      else if (PACKAGE_MANAGERS.has(state.cmd) && !state.sawSub) {
+        state.sawSub = true;
+        state.packages = INSTALL_WORDS.has(w);
+      }
       out.push([role, w]);
-      atCommand = false;
     }
   }
-  return out;
+  return { tokens: out, continues: !comment && /\\\s*$/.test(line) };
 }
 
+/**
+ * A sample of shell. A line is a command after a `$ ` prompt, or, when the sample has no prompt at all, every line (a
+ * list of commands, which has no output to tell from them). With a prompt anywhere, only the prompt lines are
+ * commands, with their `\` continuations; every other line is output and stays plain.
+ */
 function shellTokens(text) {
   const out = [];
-  text.split('\n').forEach((line, i, lines) => {
+  const lines = text.split('\n');
+  const prompted = lines.some((line) => /^\s*\$ /.test(line));
+  let state = freshCommand();
+  let continued = false;
+  lines.forEach((line, i) => {
     const prompt = /^(\s*)\$ /.exec(line);
+    let command = continued || !prompted;
+    let body = line;
     if (prompt) {
       out.push(['', prompt[1]], ['prompt', '$'], ['', ' ']);
-      out.push(...shellLine(line.slice(prompt[0].length)));
-    } else out.push(...shellLine(line));
+      body = line.slice(prompt[0].length);
+      command = true;
+    }
+    if (command) {
+      if (!continued) state = freshCommand();
+      const read = shellLine(body, state);
+      out.push(...read.tokens);
+      continued = read.continues;
+    } else {
+      out.push(['', line]);
+      continued = false;
+    }
     if (i < lines.length - 1) out.push(['', '\n']);
   });
   return out;
 }
 
-/** Script lines in runs, with each `$ ` line read as shell. */
+/** Script lines in runs, with each `$ ` line, and the lines its `\` continues, read as shell. */
 function mixedTokens(text) {
   const out = [];
   let run = [];
@@ -221,12 +273,20 @@ function mixedTokens(text) {
     if (run.length) out.push(...jsTokens(run.join('\n')), ['', '\n']);
     run = [];
   };
-  text.split('\n').forEach((line) => {
-    if (/^\s*\$ /.test(line)) {
-      flush();
-      out.push(...shellTokens(line), ['', '\n']);
-    } else run.push(line);
-  });
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/^\s*\$ /.test(lines[i])) {
+      run.push(lines[i]);
+      continue;
+    }
+    flush();
+    const chunk = [lines[i]];
+    while (/\\\s*$/.test(lines[i]) && i + 1 < lines.length) {
+      i += 1;
+      chunk.push(lines[i]);
+    }
+    out.push(...shellTokens(chunk.join('\n')), ['', '\n']);
+  }
   flush();
   out.pop();
   return out;
