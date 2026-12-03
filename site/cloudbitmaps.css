@@ -463,6 +463,7 @@ video:focus-visible {
   margin-top: 12px;
 }
 .hwp-box {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -485,6 +486,13 @@ video:focus-visible {
   grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 16px;
   align-items: end;
+}
+/* Stacked in one column, the note's arrow and the version it names come first and the older version last, so the arrow
+   never reads as "6 leads to 7"; side by side (a row that holds two 140 px cards and the gap), the order is the page's. */
+@container (max-width: 295.9px) {
+  .hwp-row > :first-child {
+    order: 1;
+  }
 }
 .hwp-cur {
   display: flex;
