@@ -224,6 +224,9 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   the erasure read, on a storage driver that reports
   `conditionalDelete` (in-memory, Azure Blob, S3 on an AWS host, GCS when set), so a load that took its number since
   keeps its generation ([the limits](guide/correctness.md#how-an-erasure-stays-correct)); the local-filesystem driver cannot.
+  The collection passes (a tombstoned segment's, an ordinary one, an erasure's on an active row) are held the same
+  way: `list` reports each object's version, and each pass passes the version from its one listing, taken before it
+  re-proves the row, to its delete.
 - **Crypto-shred erasure** — `destroySegment` / `eraseNamespace` remove the wrapped DEK from the segment's current
   registry row in one compare-and-swap, which reaches immutable backups and WORM copies of the objects once no
   retained copy of the row holds it, or once every KEK that wrapped it is destroyed

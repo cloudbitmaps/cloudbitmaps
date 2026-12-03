@@ -1003,17 +1003,27 @@ repaired. These limits hold on every driver:
   takes the number again. Under a row that is unchanged or changed only in its leases, the round trip between the
   load's read of the row and its delete remains: if another erasure deletes that object as a holder and a load takes
   its number in it, that delete removes the load's generation.
-- Generation collection, the `keep: 0` collection an erasure runs among it, deletes by number what a listing or the
-  row's ledger names, below the pointer, with no object read behind the decision. A number below the
-  pointer is taken again only after the pointer moves down (a rollback, or a purge and re-create), inside the round
-  trip between the collection's re-read of the row and its delete, which is the rollback case above.
+- Generation collection, and the `keep: 0` collection an erasure runs among it, delete by number what a listing names,
+  below the pointer. Each pass takes the listing's version of every object with the listing, before it reads the row
+  again, and passes it to each delete, so on a storage driver that reports `conditionalDelete` an object put under a
+  number since the listing is kept: the delete is refused, the pass leaves that number and goes on, and its next
+  re-proof of the row says whether the segment itself was replaced. The versions are taken before the re-proof on
+  purpose: one read after it would name whatever is under the number by then. A number below the pointer is taken again
+  only after the pointer moves down (a rollback, or a purge and re-create). Where the driver ignores the condition (the
+  local-filesystem driver, an S3-compatible store, GCS unless set), the pass deletes whatever is under the number, and
+  the round trip between its last re-read of the row and the delete stays open there, which is the rollback case above.
+  A collection that deletes by the names a load's publish evicted from the row's ledger reads no listing, and is held
+  by the row only.
 - `dropSegment`'s sweep, the retention sweep's collection of a tombstoned segment and an erasure's collection under a
   tombstone delete by number every object a listing names under a `destroyed` row. Every writer refuses that row, so a
   number there is taken again only once the row is purged and the name re-created. The retention sweep's collection and
   an erasure's are held to the row they worked from: a row purged and created again before the pass reads it, or while
   it lists, is refused and loses nothing, and so is one re-created before a delete, at the read before it. One
-  re-created inside the round trip between that read and the delete can lose the generation under that number, which is
-  the rollback case above; and no read of the row follows the last delete, so the pass does not see it. On a registry whose tokens carry no incarnation id (none this library ships), a name
+  re-created inside the round trip between that read and the delete loses nothing either, on a storage driver that
+  reports `conditionalDelete`: each delete carries the version its object had in the pass's one listing, so the new
+  incarnation's object under the same number is refused and kept, and the pass's next read of the row refuses the
+  incarnation. Where the driver ignores the condition, that round trip can lose the generation under the number, which
+  is the rollback case above, and no read of the row follows the last delete, so the pass does not see it. On a registry whose tokens carry no incarnation id (none this library ships), a name
   purged, created again and itself destroyed, sharing one creation stamp, is accepted as the tombstone the pass was asked
   for: its leftovers are deleted, which the collection rule allows, but an erasure's event names them as the asked-for
   row's, since the event carries no incarnation to tell the two apart. `dropSegment`'s

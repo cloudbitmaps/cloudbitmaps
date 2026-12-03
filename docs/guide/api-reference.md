@@ -992,7 +992,7 @@ nothing can compare one. Branding them is you taking that on.
 |---|---|
 | `IStorageDriver` · `IRegistryDriver` | the two ports a driver implements — the object tier and the pointer row. A registry driver that does NOT extend `ObjectStoreRegistry` also needs `Token`, `RegCaps`, `RegistryRecord`, `NewRegistryRecord`, `RegistryPatch` and `RegistryWriteOptions` to write its method signatures; `driver-kit` exports them, with every type a row's fields name, so a driver imports nothing from `@cloudbitmaps/core`'s main entry. A registry may set `reportsWriteTokens` and call the `onToken` of `RegistryWriteOptions` before each write it sends, so a publish can tell its own write from another writer's (above). |
 | `StorageBackend` · `StorageCaps` · `SegmentRef` · `GenKey` | the backend pair, a driver's declared capabilities, and the two key shapes. A backend may also carry an optional `attachMetrics(sink)`: a store given a `metrics` sink calls it once, as it is built, so the backend can send that sink an `advisory` event about its own setup (the S3 backend's socket pool does). A backend without it is never told. It must not throw: an exception propagates from the store's constructor. A backend may also carry an optional `checkLifecycle()`, which resolves to a `LifecycleVerdict` and never rejects: it reads the bucket's lifecycle rules (S3 and GCS, one request plus the SDK's own retries, under `readTimeoutMs`) and says whether one would delete or archive what the store keeps. Azure Blob is always `unchecked` (its policy is on the management plane), `MemoryStorage` and `LocalFsStorage` are `ok`; a backend without the method offers no lifecycle check, and `store.preflight()` reads it as `unchecked`. See [check the lifecycle rules from code](production.md#check-the-lifecycle-rules-from-code) |
-| `TailRead` · `StorageDeleteOptions` | what `getTail` answers (`{ bytes, size, version? }`, `version` being the object's as the backend names it: an ETag, a GCS object generation) and what `delete` takes (`{ ifVersion? }`); see `StorageCaps.conditionalDelete` below |
+| `TailRead` · `StorageDeleteOptions` | what `getTail` answers (`{ bytes, size, version? }`, `version` being the object's as the backend names it: an ETag, a GCS object generation) and what `delete` takes (`{ ifVersion? }`); `list` yields `GenKey & { version? }`, the same version taken from the listing; see `StorageCaps.conditionalDelete` below |
 | `LifecycleVerdict` | what `checkLifecycle()` resolves to: `{ status: 'ok' \| 'problem' \| 'unchecked', detail: string }`. Act on `status`; `detail` is a sentence for a person and carries no credential. `ok` can still carry advice (a missing abort rule for incomplete S3 uploads); `problem` is a rule that would delete or archive current objects, or one the check cannot tell apart from it; `unchecked` is a check that could not be made (no permission, an error, or Azure Blob) |
 | `IMetricsSink` · `MetricEvent` · `MetricOpName` | the sink `attachMetrics` receives, the event union it emits to, and the operation names an event carries |
 | `Entropy` | `(length) => Uint8Array`, the randomness `ObjectStoreRegistry` draws its tokens from when one is injected (below) |
@@ -1057,6 +1057,13 @@ driver to them (`IStorageDriver`'s doc comment states the same list):
 - A driver that wraps another forwards `ifVersion` and the `version` of a tail read, or reports
   `conditionalDelete: false`: a wrapper that hands `delete` the key alone, and reports the inner driver's capability,
   makes every conditional delete through it unconditional without a word.
+- `list` reports each object's `version` where the driver has one: the string `getTail` of the same object reports,
+  read from the listing itself. With `conditionalDelete: true` it must fill it on every entry, and the conformance
+  suite's `conditional delete` case fails a driver that does not. The collection passes (a tombstone's, an ordinary
+  one, an erasure's on an active row) hold the versions from their one listing, taken before they re-prove the row,
+  and pass each as `ifVersion` to its delete, so an object stored under the number since is refused and kept. A
+  wrapper forwards each entry as it came; a wrapper that rebuilds the entries without `version` leaves those deletes
+  unconditional.
 - `list` is strongly consistent, read-after-delete: once `delete` resolves, the generation is no longer listed. The
   erasure's re-check for a generation still holding the id, `generationsRemaining`, the retention sweep's check that a
   tombstone's storage is gone prove a deletion or a presence by listing.
@@ -1119,11 +1126,11 @@ row made after that read has landed, and a refused load the version of the foote
 it wrote. `false` or absent: the version is ignored. A driver that learns this
 from its client may report `false` until its first delete given `ifVersion`; what the delete does is what it states,
 and the S3 driver is one. The in-memory driver reports `true`, the local-filesystem one `false`, the cloud ones as their
-backend's `conditionalDelete` option says. A version names the object, not the key, except where the backend computes it
+backend's `conditionalDelete` option says. The listing carries the same version: `true` means `list` fills `version` on every entry too, taken from the listing's own response (an S3 `ETag`, a GCS object generation, an Azure Blob ETag), with no further request, and a driver that reports `true` and lists without it fails the conformance suite. A version names the object, not the key, except where the backend computes it
 from the bytes, as an S3 ETag of an object stored without SSE-KMS or SSE-C is: two objects with the same bytes, each
 stored whole in one request, or each in parts of the same sizes, share one there. It is optional and additive: a driver
 of your own that omits it is read as `false`, and keeps deleting unconditionally. A driver that wraps another forwards
-`ifVersion` and the `version` of a tail read, or reports `conditionalDelete: false`. In this repository
+`ifVersion`, the `version` of a tail read and the `version` of each listing entry, or reports `conditionalDelete: false`. In this repository
 `tests/arch/storage-delete-forwarding.test.ts` checks the first half, that a storage wrapper's `delete` takes and
 forwards the options, for the wrapper shapes it recognises; its header lists the shapes it does not see, and nothing
 checks that a wrapper hands on the tail read's `version`. The in-repo conformance suite's `conditional delete` case holds a driver to what it reports, and
