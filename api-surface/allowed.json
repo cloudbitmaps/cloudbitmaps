@@ -57,6 +57,6 @@
   },
   {
     "entry": "@cloudbitmaps/core/driver-kit IRegistryDriver.rowAgeMs",
-    "reason": "adds the optional `rowAgeMs(ref)`: how long ago a row was last written by the backend's own clock, which the retention sweep asks before a purge that removes a row for good; a registry without it is judged by the sweeper's clock"
+    "reason": "adds the optional `rowAgeMs(ref)`: how long ago a row was last written by the backend's own clock, which the retention sweep asks before a purge, whether the purge removes the row or leaves a tombstone; a registry without it is judged by the sweeper's clock"
   }
 ]

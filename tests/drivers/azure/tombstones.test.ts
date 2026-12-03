@@ -52,6 +52,8 @@ class FakeContainer {
    * answers `409 BlobAlreadyExists`, as the SDK's retry does when the first copy landed and its answer was lost.
    */
   afterFirstCreate?: (name: string) => Promise<void>;
+  /** Fails the next download of any blob with this error, once. */
+  failNextDownload?: Error;
   private seq = 0;
   readonly containerName = 'c';
 
@@ -64,6 +66,11 @@ class FakeContainer {
     return {
       url: `https://acct.blob.core.windows.net/c/${name}`,
       download: async () => {
+        const fault = this.failNextDownload;
+        if (fault !== undefined) {
+          this.failNextDownload = undefined;
+          throw fault;
+        }
         const blob = this.blobs.get(name);
         if (blob === undefined) throw restError(404, 'BlobNotFound');
         return {
@@ -410,6 +417,27 @@ describe("Azure Blob: a first create's own retry meets the purge of its row", ()
     const again = await registry.create(ref, { currentGen: 0, wrappedDeks: [W] }, { held: null });
     expect(again.token).not.toBe(first.token);
     expect(await registry.get(ref)).toMatchObject({ token: again.token, wrappedDeks: [W] });
+  });
+
+  it('a first load over a name purged earlier, whose read of the row then faults, is refused and not retried', async () => {
+    // The conflict is the create-only write's own answer, and the tombstone it met is from before the call: the read
+    // that would say so is the one that faulted. A retry could not tell that tombstone from the purge of its own row,
+    // so the call ends refused, with the tombstone as it was, and the caller loads again.
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const first = await registry.create(ref, { currentGen: 0 });
+    await registry.delete(ref, first.token);
+    const uploadsBefore = container.uploads.length;
+    container.failNextDownload = restError(503, 'ServerBusy');
+    const out = await publishGenerationKept(
+      registry,
+      { ...ref, generation: 0 },
+      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1 },
+    );
+    expect(out.published).toBe(false);
+    expect(container.uploads.slice(uploadsBefore)).toEqual([{ name: ROW, ifNoneMatch: '*' }]);
+    expect(JSON.parse(rowText(container))).toMatchObject({ deleted: true });
+    expect(await registry.get(ref)).toBeNull();
   });
 
   it('is refused by the publish too, which leaves the tombstone and reports not published', async () => {

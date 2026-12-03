@@ -682,10 +682,6 @@ describe('Azure Blob storage (Azurite): the condition is applied', () => {
 });
 
 /**
- * Load a segment, give it a policy, retire it and purge its tombstone through the store, then check whether the
- * backend still holds an object for its row.
- */
-/**
  * The container with each properties answer's `Date` two hours later, as a service clock two hours ahead of the one
  * that stamped the blobs would answer: the sweep then finds a tombstone older than its grace by the service's clock.
  */
@@ -714,6 +710,10 @@ function serviceTwoHoursLater(): ContainerClient {
   });
 }
 
+/**
+ * Load a segment, give it a policy, retire it and purge its tombstone through the store, then check whether the
+ * backend still holds an object for its row.
+ */
 async function expectPurgeLeaves(
   backend: StorageBackend,
   tombstone: boolean,
