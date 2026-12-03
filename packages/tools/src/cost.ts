@@ -308,7 +308,7 @@ export interface Workload {
   readonly purgesPerMonth?: number;
   /**
    * Whether the registry's deletes remove a row for good (`RegCaps.conditionalDelete`), which the shipped registries
-   * do where the backend applies a delete precondition. Default **true**. `false` prices the sweep of a registry that
+   * do where the backend applies a delete precondition (Azure Blob's only with `removeRows: true`). Default **true**. `false` prices the sweep of a registry that
    * only tombstones: a purge rewrites the row instead of deleting it, and every later full sweep reads each tombstone
    * left (two reads per purged segment), which this term does not price.
    */

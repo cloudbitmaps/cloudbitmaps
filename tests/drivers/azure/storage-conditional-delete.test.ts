@@ -316,7 +316,11 @@ describe('AzureBlobStorageDriver: with conditionalDelete off the version is not 
     expect(off.registry.capabilities().conditionalDelete).toBe(false);
     const on = new AzureBlobStorage({ containerClient });
     expect(on.storage.capabilities().conditionalDelete).toBe(true);
-    expect(on.registry.capabilities().conditionalDelete).toBe(true);
+    // The registry also needs `removeRows`, which is off by default.
+    expect(on.registry.capabilities().conditionalDelete).toBe(false);
+    const removing = new AzureBlobStorage({ containerClient, removeRows: true });
+    expect(removing.storage.capabilities().conditionalDelete).toBe(true);
+    expect(removing.registry.capabilities().conditionalDelete).toBe(true);
   });
 });
 

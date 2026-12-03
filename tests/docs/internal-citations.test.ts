@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pageText } from './page-text';
 
 // Guards the rule that this repository carries NO pointer the public cannot reach — not a link, and not a
 // bare citation either. An id like `Phase 4e`, `gap #1`, `finding S2` or `test-strategy T3` refers to a
@@ -244,7 +245,7 @@ describe('no pointer the public cannot reach', () => {
   });
 
   it.each(files)('%s — cites nothing that lives only in the private corpus', (rel) => {
-    const src = readFileSync(join(ROOT, rel), 'utf8');
+    const src = pageText(rel, readFileSync(join(ROOT, rel), 'utf8'));
     const { text: line, map } = normalize(src);
     const hits: string[] = [];
     const lineOf = (idx: number): number => {

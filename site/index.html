@@ -277,13 +277,13 @@
           <a href="usage.html#k-start" class="btn-primary">Read the quickstart →</a>
         </div>
       </div>
-      <div class="next-code"><div class="code-card"><pre tabindex="0" style="margin: 0; color: #e8edf5; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span style="color: #9ca6b4">$ npm i @cloudbitmaps/roaring</span>
+      <div class="next-code"><div class="code-card"><pre data-code="js" tabindex="0" style="margin: 0; color: #e8edf5; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span class="tok-prompt">$</span> <span class="tok-fn">npm</span> i <span class="tok-cls">@cloudbitmaps/roaring</span>
 
-import { CloudRoaring, MemoryStorage } from '@cloudbitmaps/roaring';
+<span class="tok-kw">import</span> { <span class="tok-cls">CloudRoaring</span>, <span class="tok-cls">MemoryStorage</span> } <span class="tok-kw">from</span> <span class="tok-str">'@cloudbitmaps/roaring'</span>;
 
-const store = new CloudRoaring({ storage: new MemoryStorage() });
-await store.load({ segment: 'vips' }, [75, 99_999, 1_234_567_890]);
-await store.segment('vips').has(1_234_567_890); <span style="color: #9ca6b4">// true</span></code></pre></div></div>
+<span class="tok-kw">const</span> store = <span class="tok-kw">new</span> <span class="tok-cls">CloudRoaring</span>({ storage: <span class="tok-kw">new</span> <span class="tok-cls">MemoryStorage</span>() });
+<span class="tok-kw">await</span> store.<span class="tok-fn">load</span>({ segment: <span class="tok-str">'vips'</span> }, [<span class="tok-num">75</span>, <span class="tok-num">99_999</span>, <span class="tok-num">1_234_567_890</span>]);
+<span class="tok-kw">await</span> store.<span class="tok-fn">segment</span>(<span class="tok-str">'vips'</span>).<span class="tok-fn">has</span>(<span class="tok-num">1_234_567_890</span>); <span class="tok-comment">// true</span></code></pre></div></div>
     </div>
   </section>
 

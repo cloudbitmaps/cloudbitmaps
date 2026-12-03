@@ -54,5 +54,13 @@
   {
     "entry": "@cloudbitmaps/core/driver-kit IStorageDriver.list",
     "reason": "`list` yields `GenKey & { version? }`, the version a `getTail` of the same object reports; a storage driver that reports `conditionalDelete: true` fills it on every entry, and the collection passes hold each delete to it. An optional field, so a driver that omits it still compiles"
+  },
+  {
+    "entry": "@cloudbitmaps/azure-blob AzureBlobStorageOptions.removeRows",
+    "reason": "adds the `removeRows` option (default false): whether the registry removes a purged row for good, apart from `conditionalDelete`, which now means the storage half alone; the Azure registry keeps a deleted tombstone by default so a replayed create cannot restore a purged row"
+  },
+  {
+    "entry": "@cloudbitmaps/core/driver-kit IRegistryDriver.rowAgeMs",
+    "reason": "adds the optional `rowAgeMs(ref)`: how long ago a row was last written by the backend's own clock, which the retention sweep asks before a purge, whether the purge removes the row or leaves a tombstone; a registry without it is judged by the sweeper's clock"
   }
 ]

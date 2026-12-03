@@ -1828,6 +1828,7 @@
                   ><span class="code-cap">no setup</span>
                 </figcaption>
                 <pre
+                  data-code="js"
                   tabindex="0"
                   style="
                     margin: 0;
@@ -1838,15 +1839,15 @@
                     line-height: 1.7;
                     color: #e8edf5;
                   "
-                ><code>import { CloudRoaring, MemoryStorage }
-  from '@cloudbitmaps/roaring';
+                ><code><span class="tok-kw">import</span> { <span class="tok-cls">CloudRoaring</span>, <span class="tok-cls">MemoryStorage</span> }
+  <span class="tok-kw">from</span> <span class="tok-str">'@cloudbitmaps/roaring'</span>;
 
-const store = new CloudRoaring({ storage: new MemoryStorage() });
+<span class="tok-kw">const</span> store = <span class="tok-kw">new</span> <span class="tok-cls">CloudRoaring</span>({ storage: <span class="tok-kw">new</span> <span class="tok-cls">MemoryStorage</span>() });
 
-<span style="color: #9ca6b4">// the whole set, as one immutable generation</span>
-await store.load({ segment: 'high-value-shoppers' },
-  [75, 99_999, 1_234_567_890]);
-await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="color: #9ca6b4">// true</span></code></pre>
+<span class="tok-comment">// the whole set, as one immutable generation</span>
+<span class="tok-kw">await</span> store.<span class="tok-fn">load</span>({ segment: <span class="tok-str">'high-value-shoppers'</span> },
+  [<span class="tok-num">75</span>, <span class="tok-num">99_999</span>, <span class="tok-num">1_234_567_890</span>]);
+<span class="tok-kw">await</span> store.<span class="tok-fn">segment</span>(<span class="tok-str">'high-value-shoppers'</span>).<span class="tok-fn">has</span>(<span class="tok-num">1_234_567_890</span>);  <span class="tok-comment">// true</span></code></pre>
               </figure>
             </div>
           </div>

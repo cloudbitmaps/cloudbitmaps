@@ -272,6 +272,7 @@ describe('a purge over a store that turns the resend of a landed delete into a c
       const registry = new AzureBlobRegistryDriver({
         containerClient: stub.client({ retryOptions: { retryDelayInMs: 1, maxRetryDelayInMs: 2 } }),
         now: () => T0,
+        removeRows: true,
       });
       await registry.create(ref, staleTombstone);
       let deletes = 0;
