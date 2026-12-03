@@ -43,7 +43,7 @@ import {
   requireBool,
   toTransient,
 } from '@cloudbitmaps/core/driver-kit';
-import type { ObjectRegistryStore, ObjectRow } from '@cloudbitmaps/core/driver-kit';
+import type { ObjectRegistryStore, ObjectRow, SegmentRef } from '@cloudbitmaps/core/driver-kit';
 import type { Storage } from '@google-cloud/storage';
 import {
   asMissingBucket,
@@ -58,7 +58,7 @@ import { crc32cBase64 } from './crc32c';
 import { retryDownload } from './download-retry';
 import { scrubCredentials } from './scrub-error';
 import { downloadFile, readOnce, singleHeader } from './read-once';
-import { ReadTimedOut, resolveReadTimeoutMs, startDeadline } from './read-timeout';
+import { ReadTimedOut, resolveReadTimeoutMs, startDeadline, withDeadline } from './read-timeout';
 import { saveOnce } from './send-once';
 
 interface GcsRegistryDriverOptions {
@@ -110,6 +110,39 @@ export class GcsRegistryStore implements ObjectRegistryStore {
   /** The same file handle on the download client, off the SDK's shared agent ({@link downloadFile}). */
   private downloadable(name: string) {
     return downloadFile(this.readStorage, this.bucket, name);
+  }
+
+  /**
+   * How long ago the row at `key` was last written, by the service's own clock: the object's metadata `updated` against
+   * the `Date` of the response that reports it, so neither this process's clock nor the clock of the process that wrote
+   * the row enters. `null` when there is no object. A response with either value missing or unparsable is refused with
+   * {@link IntegrityError}, which a caller never reads as an age.
+   */
+  async ageMs(key: string): Promise<number | null> {
+    let meta: { updated?: unknown };
+    let response: unknown;
+    try {
+      const deadline = startDeadline(this.readTimeoutMs, `registry row age of ${key}`);
+      [meta, response] = await retryDownload(
+        () => withDeadline(() => this.downloadable(key).getMetadata(), deadline),
+        deadline,
+      );
+    } catch (err) {
+      if (isNotFound(err)) {
+        await this.presence.confirm(); // a missing bucket is an error, not an absent row
+        return null;
+      }
+      throw mapReadError(err, this.bucket);
+    }
+    const modified = typeof meta.updated === 'string' ? Date.parse(meta.updated) : Number.NaN;
+    const date = headerOf(response, 'date');
+    const answered = date === undefined ? Number.NaN : Date.parse(date);
+    if (Number.isNaN(modified) || Number.isNaN(answered)) {
+      throw new IntegrityError(
+        `registry row age: the answer carries no usable Date or updated time: ${key}`,
+      );
+    }
+    return Math.max(0, answered - modified);
   }
 
   async read(key: string): Promise<ObjectRow | null> {
@@ -233,6 +266,20 @@ export class GcsRegistryStore implements ObjectRegistryStore {
 }
 
 /**
+ * A header of the response the SDK hands back beside an object's metadata, as a string, or `undefined` when it is not
+ * there: the SDK's response carries a plain record or a `Headers` object, by version.
+ */
+function headerOf(response: unknown, name: string): string | undefined {
+  const headers = (response as { headers?: unknown } | null | undefined)?.headers;
+  if (headers === undefined || headers === null) return undefined;
+  const value =
+    typeof (headers as { get?: unknown }).get === 'function'
+      ? (headers as { get: (n: string) => unknown }).get(name)
+      : (headers as Record<string, unknown>)[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
  * Narrow a version fence back to the number `ifGenerationMatch` takes. The fence always originates as
  * the `x-goog-generation` header in {@link GcsRegistryStore.read}, so this cannot fire in practice — but `Number()` answers `NaN`
  * for anything non-numeric, and `ifGenerationMatch: NaN` serializes to a precondition GCS ignores. That
@@ -270,17 +317,52 @@ function mapError(err: unknown, bucket: string): unknown {
 }
 
 export class GcsRegistryDriver extends ObjectStoreRegistry {
+  private readonly gcsStore: GcsRegistryStore;
+  private readonly keyPrefix: string | undefined;
+
   constructor(options: GcsRegistryDriverOptions) {
-    super(
-      new GcsRegistryStore(
-        options.storage,
-        options.readStorage ?? options.storage,
-        options.bucket,
-        resolveReadTimeoutMs(options.readTimeoutMs),
-        requireBool('conditionalDelete', options.conditionalDelete) ?? false,
-      ),
-      normalizeObjectPrefix(options.prefix),
-      options.now ?? ((): number => Date.now()),
+    const store = new GcsRegistryStore(
+      options.storage,
+      options.readStorage ?? options.storage,
+      options.bucket,
+      resolveReadTimeoutMs(options.readTimeoutMs),
+      requireBool('conditionalDelete', options.conditionalDelete) ?? false,
     );
+    const prefix = normalizeObjectPrefix(options.prefix);
+    super(store, prefix, options.now ?? ((): number => Date.now()));
+    this.gcsStore = store;
+    this.keyPrefix = prefix;
+  }
+
+  /**
+   * How long ago the row of `ref`, a tombstone included, was last written, by the service's own clock (see
+   * {@link GcsRegistryStore.ageMs}), or `null` when there is no object. The retention sweep asks it before a purge so
+   * that a sweeper whose clock runs ahead cannot shorten a row's grace. A `ref` the registry would not take is refused
+   * as it is for every other call.
+   */
+  async rowAgeMs(ref: SegmentRef): Promise<number | null> {
+    return this.gcsStore.ageMs(await this.rowKey(ref));
+  }
+
+  /** The object name the registry keeps `ref`'s row under, derived by the one layout the base class owns. */
+  private async rowKey(ref: SegmentRef): Promise<string> {
+    let key: string | undefined;
+    // A registry over a store that records the key it is asked to read and holds nothing: `get` validates the ref and
+    // derives the key, then asks the store for it.
+    const probe = new ObjectStoreRegistry(
+      {
+        label: 'key probe',
+        read: (k): Promise<ObjectRow | null> => {
+          key = k;
+          return Promise.resolve(null);
+        },
+        write: (): Promise<void> => Promise.resolve(),
+        listKeys: async function* (): AsyncIterable<string> {},
+      },
+      this.keyPrefix,
+      () => 0,
+    );
+    await probe.get(ref);
+    return key!;
   }
 }

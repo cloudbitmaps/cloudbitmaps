@@ -43,10 +43,11 @@ import {
   requireBool,
   toTransient,
 } from '@cloudbitmaps/core/driver-kit';
-import type { ObjectRegistryStore, ObjectRow } from '@cloudbitmaps/core/driver-kit';
+import type { ObjectRegistryStore, ObjectRow, SegmentRef } from '@cloudbitmaps/core/driver-kit';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   type S3Client,
@@ -156,6 +157,49 @@ export class S3RegistryStore implements ObjectRegistryStore {
           `@aws-sdk/client-s3; the registry sent nothing`,
       );
     }
+  }
+
+  /**
+   * How long ago the row at `key` was last written, by the service's own clock: the object's `Last-Modified` against
+   * the `Date` of the response that reports it, so neither this process's clock nor the clock of the process that wrote
+   * the row enters. `null` when there is no object. A response with either header missing or unparsable is refused with
+   * {@link IntegrityError}, which a caller never reads as an age. `Last-Modified` is whole seconds, so the age is
+   * accurate to a second.
+   */
+  async ageMs(key: string): Promise<number | null> {
+    await this.settle();
+    return timedRead('HeadObject', this.readTimeoutMs, async (options) => {
+      const command = new HeadObjectCommand({ Bucket: this.bucket, Key: key });
+      // The response's `Date` is not in the typed output, so it is taken off the raw response on its way back.
+      let served: string | undefined;
+      command.middlewareStack.add(
+        (next) => async (args) => {
+          const result = await next(args);
+          const headers = (result.response as { headers?: Record<string, unknown> }).headers;
+          const date = headers?.['date'];
+          served = typeof date === 'string' ? date : undefined;
+          return result;
+        },
+        { name: 'serviceDate', step: 'deserialize', priority: 'high' },
+      );
+      let res;
+      try {
+        // Given options, even empty ones, so a client built with `cacheMiddleware: true` resolves its handler afresh
+        // and the capture above is in it.
+        res = await this.client.send(command, options ?? {});
+      } catch (err) {
+        if (isNotFound(err)) return null;
+        throw mapError(err, this.bucket);
+      }
+      const modified = res.LastModified?.getTime();
+      const answered = served === undefined ? Number.NaN : Date.parse(served);
+      if (modified === undefined || Number.isNaN(modified) || Number.isNaN(answered)) {
+        throw new IntegrityError(
+          `registry row age: the answer carries no usable Date or Last-Modified: ${key}`,
+        );
+      }
+      return Math.max(0, answered - modified);
+    });
   }
 
   async read(key: string): Promise<ObjectRow | null> {
@@ -288,16 +332,54 @@ function mapError(err: unknown, bucket: string): unknown {
 }
 
 export class S3RegistryDriver extends ObjectStoreRegistry {
+  private readonly s3Store: S3RegistryStore;
+  private readonly keyPrefix: string | undefined;
+
   constructor(options: S3RegistryDriverOptions) {
-    super(
-      new S3RegistryStore(
-        options.client,
-        options.bucket,
-        resolveReadTimeoutMs(options.readTimeoutMs),
-        requireBool('conditionalDelete', options.conditionalDelete),
-      ),
-      normalizeObjectPrefix(options.prefix),
-      options.now ?? ((): number => Date.now()),
+    const store = new S3RegistryStore(
+      options.client,
+      options.bucket,
+      resolveReadTimeoutMs(options.readTimeoutMs),
+      requireBool('conditionalDelete', options.conditionalDelete),
     );
+    const prefix = normalizeObjectPrefix(options.prefix);
+    super(store, prefix, options.now ?? ((): number => Date.now()));
+    this.s3Store = store;
+    this.keyPrefix = prefix;
+  }
+
+  /**
+   * How long ago the row of `ref`, a destroyed row included, was last written, by the service's own clock (see
+   * {@link S3RegistryStore.ageMs}), or `null` when there is no object. The retention sweep asks it before a purge so that
+   * a sweeper whose clock runs ahead cannot shorten a row's grace. A `ref` the registry would not take is refused as it
+   * is for every other call.
+   *
+   * It is the same service clock only where the host serves `Last-Modified` and `Date` from one clock, as AWS S3 does;
+   * an S3-compatible host is trusted as far as its own clocks agree.
+   */
+  async rowAgeMs(ref: SegmentRef): Promise<number | null> {
+    return this.s3Store.ageMs(await this.rowKey(ref));
+  }
+
+  /** The object key the registry keeps `ref`'s row under, derived by the one layout the base class owns. */
+  private async rowKey(ref: SegmentRef): Promise<string> {
+    let key: string | undefined;
+    // A registry over a store that records the key it is asked to read and holds nothing: `get` validates the ref and
+    // derives the key, then asks the store for it.
+    const probe = new ObjectStoreRegistry(
+      {
+        label: 'key probe',
+        read: (k): Promise<ObjectRow | null> => {
+          key = k;
+          return Promise.resolve(null);
+        },
+        write: (): Promise<void> => Promise.resolve(),
+        listKeys: async function* (): AsyncIterable<string> {},
+      },
+      this.keyPrefix,
+      () => 0,
+    );
+    await probe.get(ref);
+    return key!;
   }
 }

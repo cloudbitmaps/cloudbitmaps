@@ -9,6 +9,10 @@ import { S3Client } from '@aws-sdk/client-s3';
  * and runs multipart uploads. A test arms faults on the requests it chooses, by operation and key: a throttle answer
  * (`503 SlowDown`) with the request applied first, applied later, or not at all; a lost response after applying it;
  * or any S3 error code.
+ *
+ * The service has a clock a test moves (`serviceNow`, whole seconds): it stamps each stored object, and it is the
+ * `Date` of every `HeadObject` answer beside the object's `Last-Modified`. `omitDate` and `omitLastModified` leave
+ * either header out of those answers.
  */
 
 export const STUB_BUCKET = 'b';
@@ -61,6 +65,8 @@ export interface StoredObject {
   readonly body: Buffer;
   readonly etag: string;
   readonly metadata: Record<string, string>;
+  /** The service's clock when the object was stored; absent for an object a test put there directly. */
+  readonly modified?: number;
 }
 
 function operationOf(req: StubRequest): Operation {
@@ -111,6 +117,14 @@ export class StubS3Bucket {
   /** Every request, in order: its operation and its key. */
   readonly sent: Array<{ op: Operation; key: string }> = [];
   private seq = 0;
+  /** The service's clock, in ms: stamps each stored object, and is the `Date` of a `HeadObject` answer. */
+  serviceNow = 1_800_000_000_000;
+  /** Leave the `Date` out of `HeadObject` answers. */
+  omitDate = false;
+  /** Leave the `Last-Modified` out of `HeadObject` answers. */
+  omitLastModified = false;
+  /** Answer `HeadObject` with this `Date` text instead of the service's clock. */
+  dateText: string | undefined;
   private faults: Fault[] = [];
   private held: Array<() => Promise<void>> = [];
   /** How a re-sent completion of an upload that already completed is answered: its precondition, or its upload id. */
@@ -205,7 +219,7 @@ export class StubS3Bucket {
     };
     const store = (bytes: Buffer, metadata: Record<string, string>): string => {
       const etag = `"e${++this.seq}"`;
-      this.objects.set(key, { body: bytes, etag, metadata });
+      this.objects.set(key, { body: bytes, etag, metadata, modified: this.serviceNow });
       return etag;
     };
     switch (op) {
@@ -222,6 +236,12 @@ export class StubS3Bucket {
           'content-length': String(current.body.length),
         };
         for (const [k, v] of Object.entries(current.metadata)) headers[`x-amz-meta-${k}`] = v;
+        if (!this.omitLastModified) {
+          headers['last-modified'] = new Date(current.modified ?? this.serviceNow).toUTCString();
+        }
+        if (!this.omitDate) {
+          headers['date'] = this.dateText ?? new Date(this.serviceNow).toUTCString();
+        }
         return { statusCode: 200, headers, body: Readable.from([Buffer.alloc(0)]) };
       }
       case 'CreateMultipartUpload': {

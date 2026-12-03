@@ -12,6 +12,9 @@ import { CRC32C, Storage } from '@google-cloud/storage';
  * uploads, object metadata, downloads (whole, ranged and suffix), deletes and listings. A test arms faults on the
  * uploads it chooses, by object name: a throttle answer (`429 rateLimitExceeded`, `503 backendError`) given before the
  * upload is applied, after it, or before it with the upload applied later.
+ *
+ * The service has a clock a test moves (`serviceNow`, whole seconds): it stamps each stored object's `updated`, and it
+ * is the `Date` of every answer. `omitDate` and `omitUpdated` leave either out of an object's metadata answer.
  */
 
 export const STUB_GCS_BUCKET = 'b';
@@ -20,6 +23,8 @@ export interface StoredGcsObject {
   readonly body: Buffer;
   readonly generation: number;
   readonly metadata?: Record<string, string>;
+  /** The service's clock when the object was stored; absent for an object a test put there directly. */
+  readonly updated?: number;
 }
 
 /** What an armed upload fault does. */
@@ -100,6 +105,12 @@ export class StubGcsService {
     void this.serve(req, res);
   });
   endpoint = '';
+  /** The service's clock, in ms: stamps each stored object's `updated`, and is the `Date` of every answer. */
+  serviceNow = 1_800_000_000_000;
+  /** Leave the `Date` out of every answer. */
+  omitDate = false;
+  /** Leave `updated` out of an object's metadata. */
+  omitUpdated = false;
 
   async start(): Promise<void> {
     await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
@@ -201,7 +212,12 @@ export class StubGcsService {
   }
 
   private send(res: ServerResponse, [status, headers, payload]: Answer): void {
-    res.writeHead(status, headers);
+    // Node adds a `Date` of its own unless told not to.
+    if (this.omitDate) res.sendDate = false;
+    res.writeHead(
+      status,
+      this.omitDate ? headers : { date: new Date(this.serviceNow).toUTCString(), ...headers },
+    );
     res.end(payload);
   }
 
@@ -225,6 +241,9 @@ export class StubGcsService {
       size: String(object.body.length),
       crc32c: crc32c(object.body),
       md5Hash: md5(object.body),
+      ...(this.omitUpdated
+        ? {}
+        : { updated: new Date(object.updated ?? this.serviceNow).toISOString() }),
       ...(object.metadata === undefined ? {} : { metadata: object.metadata }),
     };
   }
@@ -251,6 +270,7 @@ export class StubGcsService {
         const stored: StoredGcsObject = {
           body: bytes,
           generation: ++this.seq,
+          updated: this.serviceNow,
           ...(custom === undefined ? {} : { metadata: custom }),
         };
         this.objects.set(name, stored);
