@@ -17,13 +17,15 @@ interface GenerationListing {
  * A number the listing yields twice keeps the first version it saw: a delete of the other object is refused as a lost
  * race, which is the safe side.
  */
-export async function listGenerations(
+export async function listWithVersions(
   storage: IStorageDriver,
   ref: SegmentRef,
 ): Promise<GenerationListing> {
   const versions = new Map<number, string>();
   const present = new Set<number>();
   for await (const key of storage.list(ref)) {
+    // A number whose first listed entry carries no version is deleted with none: only a driver that breaks the port's
+    // rule (every entry carries a version when deletes are conditional) produces it.
     if (!present.has(key.generation) && key.version !== undefined) {
       versions.set(key.generation, key.version);
     }
@@ -39,5 +41,5 @@ export async function listGenerations(
  * reads the listing itself.
  */
 export async function generationsOf(storage: IStorageDriver, ref: SegmentRef): Promise<number[]> {
-  return (await listGenerations(storage, ref)).generations;
+  return (await listWithVersions(storage, ref)).generations;
 }

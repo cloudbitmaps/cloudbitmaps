@@ -1,4 +1,6 @@
+import { loadSegment } from '@/core/load';
 import {
+  collectAfterLoad,
   collectBelowPointer,
   gcOrphanGenerations,
   listingPass,
@@ -9,6 +11,8 @@ import type { SegmentRef } from '@/index';
 import type { GenKey, IStorageDriver, StorageDeleteOptions } from '@cloudbitmaps/core/driver-kit';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
+import { storeCodec } from '../helpers/store-codec';
+import { testEntropy } from '../helpers/entropy';
 
 /**
  * A delete decided from a listing is conditioned on the version the listing reported.
@@ -114,7 +118,7 @@ function world() {
   return { storage, registry, seed, present, reborn, retire };
 }
 
-describe('a delete decided from a listing is conditioned on the listed version', () => {
+describe('a delete decided from a listing is conditioned on the listed version (invariant 2)', () => {
   it('memory lists the version its tail read reports', async () => {
     const { storage, seed } = world();
     await seed([1]);
@@ -201,6 +205,152 @@ describe('a delete decided from a listing is conditioned on the listed version',
       ).rejects.toBeInstanceOf(WriteConflictError);
       expect(await w.present()).toEqual([0, 1]);
       expect(hooks.deletes[0]!.options?.ifVersion).toEqual(expect.any(String));
+    });
+  });
+
+  describe("an erasure's collection on an active row, after the listing", () => {
+    it('before the re-proof: the new incarnation keeps its objects', async () => {
+      const w = world();
+      for (let i = 0; i < 3; i++) await w.seed([i]);
+      const hooks: Hooks = {
+        deletes: [],
+        afterList: async () => {
+          await w.reborn(2);
+          // A row that names nothing, so the pass has nothing to spare and goes on to delete.
+          const row = (await w.registry.get(SEG))!;
+          await w.registry.compareAndSwap(SEG, row.token, { knownGens: undefined });
+        },
+      };
+      await expect(
+        collectBelowPointer(SEG, rigged(w, hooks), { keep: 0, skipKnown: true }),
+      ).rejects.toBeInstanceOf(WriteConflictError);
+      expect(await w.present()).toEqual([0, 1]);
+      expect(hooks.deletes[0]!.options?.ifVersion).toEqual(expect.any(String));
+    });
+  });
+
+  describe('a number the listing yields twice', () => {
+    it('is held to the first version it carried, so a stale first entry refuses the delete and the object stays', async () => {
+      const w = world();
+      for (let i = 0; i < 3; i++) await w.seed([i]);
+      const deletes: Hooks['deletes'] = [];
+      const storage = new Proxy(w.storage, {
+        get(target, prop, rx) {
+          if (prop === 'list') {
+            return async function* (ref: SegmentRef) {
+              // A listing that spans a purge and a re-create: generation 0 as it was, then as it is stored.
+              yield { generation: 0, version: 'stale' };
+              yield* target.list(ref);
+            };
+          }
+          if (prop === 'delete') {
+            return (key: GenKey, options?: StorageDeleteOptions) => {
+              deletes.push({ key, options });
+              return target.delete(key, options);
+            };
+          }
+          return Reflect.get(target, prop, rx) as unknown;
+        },
+      }) as IStorageDriver;
+      await expect(
+        gcOrphanGenerations(SEG, { storage, registry: w.registry }, { keep: 0 }),
+      ).rejects.toBeInstanceOf(WriteConflictError);
+      expect(await w.present()).toContain(0);
+      expect(deletes.find((d) => d.key.generation === 0)?.options?.ifVersion).toBe('stale');
+    });
+  });
+
+  describe("a load's collection", () => {
+    /** A storage whose delete of `generation` finds another object stored under that number first. */
+    function replacingOnDelete(
+      w: ReturnType<typeof world>,
+      generation: number,
+      hit: { replaced: boolean } = { replaced: false },
+    ): IStorageDriver {
+      let done = false;
+      return new Proxy(w.storage, {
+        get(target, prop, rx) {
+          if (prop !== 'delete') return Reflect.get(target, prop, rx) as unknown;
+          return async (key: GenKey, options?: StorageDeleteOptions) => {
+            if (!done && key.generation === generation) {
+              done = true;
+              hit.replaced = true;
+              const stored = { ...key };
+              await target.delete(stored);
+              await bulkLoadCrbmGeneration(target, key, [77]);
+            }
+            return target.delete(key, options);
+          };
+        },
+      }) as IStorageDriver;
+    }
+
+    const depsOf = (w: ReturnType<typeof world>, storage: IStorageDriver = w.storage) => ({
+      storage,
+      registry: w.registry,
+      entropy: testEntropy,
+      codec: storeCodec,
+    });
+
+    it('by the periodic listing meets a replaced object: the load still resolves and the object stays', async () => {
+      const w = world();
+      // Sixteen loads, so the next load's number is a multiple of the listing cadence.
+      for (let g = 0; g < 16; g++) {
+        await loadSegment(
+          SEG,
+          Array.from({ length: g + 1 }, (_, i) => i),
+          depsOf(w),
+          {},
+        );
+      }
+      const storage = replacingOnDelete(w, 14);
+      const r = await loadSegment(
+        SEG,
+        Array.from({ length: 17 }, (_, i) => i),
+        depsOf(w, storage),
+        {},
+      );
+      expect(r).toMatchObject({ generation: 16, published: true });
+      expect(await w.present()).toContain(14);
+      expect(await w.storage.getRange({ ...SEG, generation: 14 }, 0, 1)).toHaveLength(1);
+    });
+
+    it('with no ledger to go by, reconciles by a listing, meets a replaced object, and still resolves', async () => {
+      const w = world();
+      // An object no row names, below the pointer: the reconciling pass collects it.
+      await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [9]);
+      for (let i = 0; i < 3; i++) await w.seed([i]);
+      const hit = { replaced: false };
+      const storage = replacingOnDelete(w, 0, hit);
+      const deleted = await collectAfterLoad(SEG, depsOf(w, storage), {
+        generation: 3,
+        keep: 1,
+        byName: false,
+        kept: undefined,
+        previous: 2,
+      });
+      expect(hit.replaced).toBe(true);
+      expect(deleted).toEqual([]);
+      expect(await w.present()).toContain(0);
+      expect(await w.storage.getRange({ ...SEG, generation: 0 }, 0, 1)).toHaveLength(1);
+    });
+
+    it('by the reconciling listing meets a replaced object: the load still resolves and the object stays', async () => {
+      const w = world();
+      for (let g = 0; g < 3; g++) {
+        await loadSegment(
+          SEG,
+          Array.from({ length: g + 1 }, (_, i) => i),
+          depsOf(w),
+          {},
+        );
+      }
+      // A crashed load's object above the pointer: the next load lists, numbers past it, and its collection is by a listing.
+      await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 3 }, [7]);
+      const storage = replacingOnDelete(w, 3);
+      const r = await loadSegment(SEG, [1, 2, 3, 4, 5], depsOf(w, storage), {});
+      expect(r).toMatchObject({ generation: 4, published: true });
+      expect(await w.present()).toContain(3);
     });
   });
 

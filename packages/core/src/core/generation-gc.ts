@@ -24,7 +24,7 @@ import {
   isNotFoundError,
   isWriteConflictError,
 } from './errors';
-import { listGenerations } from './generation-list';
+import { listWithVersions } from './generation-list';
 import { KNOWN_SPAN, keptWindow, windowOf, usableKnownGens } from './known-generations';
 import { heldGenerations } from './leases';
 import { NO_STRAYS, STRAY_MARGIN, type Strays, floorOf, reportStrays } from './generation-floor';
@@ -400,8 +400,10 @@ export const LIST_COLLECTION_CADENCE = 16;
  * that reads another incarnation of it, or a row of the other kind, at its first read, after the listing or before a
  * delete, throws {@link WriteConflictError} and deletes nothing more: the name was purged and loaded again, and what the
  * new row holds is not what the caller searched. A delete it had already made stays made, and one round trip remains
- * between the last read before a delete and the delete itself, which goes by number: a row purged and created again
- * inside it can lose the generation under that number. It matters most under a tombstone, whose pass deletes every
+ * between the last read before a delete and the delete itself: each delete carries the version the pass's listing
+ * reported, so on a storage driver that applies the condition a row purged and created again inside it keeps its new
+ * object and the pass throws {@link WriteConflictError}; on one that ignores it the delete goes by number and can take
+ * the new row's generation. It matters most under a tombstone, whose pass deletes every
  * object it lists, and the erasure's collection there and the retention sweep's pass both pass it. Without it the pass
  * collects whichever row it reads.
  *
@@ -600,7 +602,7 @@ export async function listingPass(
   const current = record.currentGen;
   // Each number once (a duplicate would consume a slot of the `keep` window), and each object's version from this one
   // listing, before the row is read again: a version read after the re-proof would name what is under the number then.
-  const { generations: gens, versions } = await listGenerations(deps.storage, ref);
+  const { generations: gens, versions } = await listWithVersions(deps.storage, ref);
   // Everything above was read BEFORE the listing and is acted on after it, and the listing is paginated —
   // seconds wide on a real object store. So re-read the row and reconcile, because BOTH branches can otherwise
   // delete an object the live pointer names, which is the forbidden `missing-storage-generation` state.

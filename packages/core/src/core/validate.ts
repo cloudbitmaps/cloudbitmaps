@@ -117,7 +117,8 @@ function requireRefObject(ref: unknown, hint = ''): void {
  * Throws `ValidationError` unless `ref` is an object whose `segment` and, when given, `namespace` are valid names, and
  * which holds no other key: a misspelt `namespace` would otherwise address the segment of that name in the default
  * namespace. The keys it takes are a port's: `segment`, `namespace`, a `GenKey`'s `generation`, a `ChunkRef`'s
- * `chunkKey`, and a registry row's own fields and a `segments()` row's, so a row a driver listed can be passed back.
+ * `chunkKey`, a listed key's `version`, and a registry row's own fields and a `segments()` row's, so a row a driver
+ * listed can be passed back.
  * It does not refuse a reserved namespace, which a driver must be able to store.
  */
 export function validateSegmentRef(ref: SegmentRef): void {
@@ -206,8 +207,8 @@ function refuseUnknownKeys(ref: object): void {
   const list = unknown.map((k) => `"${k}"`).join(', ');
   throw new ValidationError(
     `a driver port: unknown ${unknown.length === 1 ? 'key' : 'keys'} ${list} in the segment ref; it takes ` +
-      `{ segment, namespace } and a generation key's \`generation\`, a chunk ref's \`chunkKey\`, a \`segments()\` ` +
-      `row's \`currentGen\` and \`status\`, or a registry row's own fields (a segment addressed without its ` +
+      `{ segment, namespace } and a generation key's \`generation\`, a chunk ref's \`chunkKey\`, a listed key's \`version\`, ` +
+      `a \`segments()\` row's \`currentGen\` and \`status\`, or a registry row's own fields (a segment addressed without its ` +
       `namespace is a different segment)`,
   );
 }

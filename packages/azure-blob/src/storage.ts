@@ -353,7 +353,8 @@ export class AzureBlobStorageDriver implements IStorageDriver {
         const generation = parseGenerationFromKey(prefix, item.name);
         if (generation !== null) {
           // The listing's ETag, spelled as a read of the blob reports it (in quotes), so a delete by number can be
-          // held to it.
+          // held to it; the conformance suite's `conditional delete` case, run against Azurite, holds it to the
+          // read's.
           const etag = item.properties.etag;
           yield {
             namespace: ref.namespace,
