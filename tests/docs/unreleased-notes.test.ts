@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
+import { pageText } from './page-text';
 
 // A page that marks a version "unreleased", or says a block needs a build of `main` "until it is published", is
 // true only until that version is published. Cutting the release bumps the manifests; this fails on every page
@@ -164,7 +165,9 @@ describe('unreleased notes', () => {
 
   it(`no page still marks ${version}, or an older version, as unreleased or until-published`, () => {
     const bad = scannedFiles().flatMap((f) =>
-      staleNotes(readFileSync(join(ROOT, f), 'utf8'), version).map((p) => `${f}: ${p}`),
+      staleNotes(pageText(f, readFileSync(join(ROOT, f), 'utf8')), version).map(
+        (p) => `${f}: ${p}`,
+      ),
     );
     expect(bad, 'drop these notes with the cut').toEqual([]);
   });
