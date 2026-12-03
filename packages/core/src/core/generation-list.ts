@@ -5,7 +5,7 @@ import type { IStorageDriver, SegmentRef } from './ports';
 import { ascending } from './order';
 
 /** What one listing of a segment found: each generation once, in ascending order, and the versions it reported. */
-export interface GenerationListing {
+interface GenerationListing {
   readonly generations: number[];
   /** The version the listing reported for a generation, where the driver reports one. */
   readonly versions: ReadonlyMap<number, string>;

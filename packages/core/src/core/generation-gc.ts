@@ -64,6 +64,28 @@ function deleteGeneration(
   );
 }
 
+/**
+ * {@link deleteGeneration} of an object a listing named, held to the version it reported. A delete that meets another
+ * object under the number since the listing leaves it and is a lost race: a quiet pass (a load's, after its publish
+ * landed) answers `false` and stops, as it does when the row moved, and any other pass throws the
+ * {@link WriteConflictError}, as it does when the row changed.
+ */
+async function deleteListed(
+  deps: GenerationDeps,
+  ref: SegmentRef,
+  generation: number,
+  versions: ReadonlyMap<number, string>,
+  quiet: boolean,
+): Promise<boolean> {
+  try {
+    await deleteGeneration(deps, ref, generation, versions.get(generation));
+    return true;
+  } catch (err) {
+    if (quiet && isWriteConflictError(err)) return false;
+    throw err;
+  }
+}
+
 /** The two ports generation bookkeeping needs: the objects, and the pointer that says which one is current. */
 interface GenerationDeps {
   readonly storage: IStorageDriver;
@@ -576,9 +598,8 @@ export async function listingPass(
   const record = await readHeldRow(deps, ref, options.incarnation);
   if (record === null) return { deleted: [] }; // no authoritative pointer → don't delete anything
   const current = record.currentGen;
-  // Each number once: a duplicate would silently consume a slot of the `keep` window and evict a live generation. The
-  // versions are taken from this one listing, before the row is read again, so every delete below is held to the object
-  // that was listed: a version read after the row is proved would name whatever is under the number by then.
+  // Each number once (a duplicate would consume a slot of the `keep` window), and each object's version from this one
+  // listing, before the row is read again: a version read after the re-proof would name what is under the number then.
   const { generations: gens, versions } = await listGenerations(deps.storage, ref);
   // Everything above was read BEFORE the listing and is acted on after it, and the listing is paginated —
   // seconds wide on a real object store. So re-read the row and reconcile, because BOTH branches can otherwise
@@ -740,14 +761,7 @@ export async function listingPass(
       leasedSpared.add(generation);
       continue;
     }
-    try {
-      await deleteGeneration(deps, ref, generation, versions.get(generation));
-    } catch (err) {
-      // Another object is under the number since the listing: not the one this pass chose, so it stays, and nothing
-      // was deleted. The next re-proof of the row says whether the segment itself was replaced.
-      if (isWriteConflictError(err)) continue;
-      throw err;
-    }
+    if (!(await deleteListed(deps, ref, generation, versions, quiet))) return { deleted: done };
     done.push(generation);
     options.onDeleted?.(generation);
     watch.deleted(generation);

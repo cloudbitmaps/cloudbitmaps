@@ -166,12 +166,14 @@ export function validateUserNamespace(namespace: string): void {
 
 /**
  * The keys a driver port takes beyond a ref's own. The store hands its ports a generation key (a ref and a
- * `generation`) or a chunk ref (a ref and a `chunkKey`) wherever they name a segment, and an operator repairing a
- * registry hands them a row from `registry.list()` or `get()`, whose fields are fixed and listed here. A test holds
- * the row fields to `RegistryRecord`'s.
+ * `generation`) or a chunk ref (a ref and a `chunkKey`) wherever they name a segment, an operator repairing a
+ * registry hands them a row from `registry.list()` or `get()`, whose fields are fixed and listed here, and a key
+ * taken from `storage.list()` carries its object's `version` and can be passed straight back. A test holds the row
+ * fields to `RegistryRecord`'s.
  */
 export const PORT_KEYS: readonly string[] = [
   'generation',
+  'version',
   'chunkKey',
   'wrappedDeks',
   'sealVersion',

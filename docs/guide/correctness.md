@@ -1006,8 +1006,8 @@ repaired. These limits hold on every driver:
 - Generation collection, and the `keep: 0` collection an erasure runs among it, delete by number what a listing names,
   below the pointer. Each pass takes the listing's version of every object with the listing, before it reads the row
   again, and passes it to each delete, so on a storage driver that reports `conditionalDelete` an object put under a
-  number since the listing is kept: the delete is refused, the pass leaves that number and goes on, and its next
-  re-proof of the row says whether the segment itself was replaced. The versions are taken before the re-proof on
+  number since the listing is kept: the delete is refused with `WriteConflictError` and the pass stops, as it does when
+  its re-proof finds the row changed (a load's own pass, run after its publish landed, stops without failing the load). The versions are taken before the re-proof on
   purpose: one read after it would name whatever is under the number by then. A number below the pointer is taken again
   only after the pointer moves down (a rollback, or a purge and re-create). Where the driver ignores the condition (the
   local-filesystem driver, an S3-compatible store, GCS unless set), the pass deletes whatever is under the number, and
