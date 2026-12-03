@@ -755,11 +755,11 @@ the default `'fleet'` scan, which reads every row, retires it. An index-only dep
 schedules a fleet scan, which is why the index is the fast half of a pair.
 
 <a id="retention-cost"></a>**What it costs.** Per segment, counted with a store that counts requests. Where the registry removes rows, a
-retirement is 7 reads, 2 writes and a delete, and a purge 4 reads and 2 deletes: the pointer is filed with a create,
+retirement is 8 reads, 2 writes and a delete, and a purge 4 reads and 2 deletes: the pointer is filed with a create,
 which is the one write the removal of the expiry pointer would otherwise have been, and the purge removes the row and
 the pointer where a tombstone would have been written. On S3 a `DeleteObject` is not billed, and a `PutObject` is.
 Where the registry only tombstones (`conditionalDelete: false`, or a backend that does not report it), no purge pointer
-is filed or removed: a retirement is 6 reads and 2 writes, a purge 3 reads and 1 write, and two small objects stay per
+is filed or removed: a retirement is 7 reads and 2 writes, a purge 3 reads and 1 write, and two small objects stay per
 segment, which every full scan reads (100 reads for 50 segments). The registry needs delete permission on its prefix
 (`s3:DeleteObject`, `storage.objects.delete`, or a role that may delete blobs); without it a purge fails, the row stays,
 the ledger entry and `purgeFaults` say why, and the retirements behind it still go on.
@@ -1038,11 +1038,13 @@ repaired. These limits hold on every driver:
   purged, created again and itself destroyed, sharing one creation stamp, is accepted as the tombstone the pass was asked
   for: its leftovers are deleted, which the collection rule allows, but an erasure's event names them as the asked-for
   row's, since the event carries no incarnation to tell the two apart. `dropSegment`'s
-  sweep never re-reads the row. Each of its deletes carries the version its pass's listing reported, so on a storage
+  sweep re-reads the row before every pass after the first and stops when its token is no longer the tombstone's (the
+  row purged, created again or otherwise changed), so a later listing never names another incarnation's object; what
+  is left is reported in `generationsRemaining`. Within a pass it reads no row. Each of its deletes carries the version its pass's listing reported, so on a storage
   driver that reports `conditionalDelete` an object stored under a number since that listing (the name purged and
   created again) is refused and left, like any other delete the sweep cannot make: it is orphaned, and the result
   names it in `generationsRemaining`. A sweep runs another pass only after one that deleted something, and that pass
-  lists again and takes what it then finds under each number, by the new listing's version. Where the driver ignores
+  lists again, once the row has been proved unchanged, and takes what it then finds under each number, by the new listing's version. Where the driver ignores
   the condition, the sweep deletes whatever is under each number it listed.
 
 <a id="erasure-results"></a>**The result of erasing one segment.** `eraseSubject` runs `eraseIdFromSegment` (an

@@ -455,7 +455,7 @@ between here and there:
      listing pages through every leftover probe and names the first few. A `LocalFsStorage` host path can appear in an
      `EACCES` detail. The steps that follow a failed write read `no object was written`, which a write that lost its response
      could contradict;
-   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete (for `dropSegment`'s sweep, which re-proves no row, between its listing and its delete), on a storage driver that ignores a [delete's condition](guide/correctness.md#erasure-number-taken-again) (the local-filesystem driver, an S3-compatible store, GCS unless `conditionalDelete` is set): a name
+   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete (for `dropSegment`'s sweep, which re-proves the row only before each pass after the first, between its listing and its delete), on a storage driver that ignores a [delete's condition](guide/correctness.md#erasure-number-taken-again) (the local-filesystem driver, an S3-compatible store, GCS unless `conditionalDelete` is set): a name
      purged and created again inside it can lose a generation there (the delete removes the new load's
      generation, a loss of that load's data and not an exposure of erased data), and the pass does not see it, since
      no read of the row follows its last delete. On a driver that applies the condition, each delete carries the version from the
