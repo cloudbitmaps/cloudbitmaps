@@ -436,9 +436,9 @@ video:focus-visible {
   color: #ffffff;
   border-color: #8793a6;
 }
-/* An upcoming request in the worked example: its text is the muted colour on the page, with a dashed edge, and
-   is not faded, so it keeps its contrast in both themes. */
-.req-later {
+/* An upcoming request in the worked example (data-req="later"): its text is the muted colour on the page, with a
+   dashed edge, and is not faded, so it keeps its contrast in both themes. */
+[data-req='later'] {
   color: var(--muted);
 }
 /* A code figure: a dark card (a bordered, rounded box that clips) with a caption bar over a block that scrolls

@@ -513,7 +513,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
           return {
             t: r.t,
             n: r.n,
-            cls: s < r.step ? 'req-later' : '',
+            state: s < r.step ? 'later' : '',
             style:
               s < r.step
                 ? 'background: transparent; border: 1px dashed var(--rule2)'
