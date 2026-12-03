@@ -211,6 +211,12 @@ animation for the poster as a still, because script cannot pause an animated ima
 prefers reduced motion, or has Save-Data on, keeps the poster and never causes the GIF to be requested, and a browser
 that plays the film never downloads it. Without the script the page is unchanged.
 
+For the next export of the film, two picture-only corrections are due (the caption tracks need no change):
+
+1. Chapter 1, the laptop's code: `intersect(a, b)` becomes `a.intersect([b])`.
+2. Optional, chapter 4's caption: "So only those chunks are downloaded: 100 of 2,000." becomes "So only those chunks are
+   downloaded here: 100 of 2,000.", to match the description track, whose fourth cue already says "here".
+
 The WebP was made from the film in two steps, frames at 12.5 a second scaled to 960 pixels wide with the Lanczos
 filter, then assembled looping forever with mixed lossless and lossy frames:
 
