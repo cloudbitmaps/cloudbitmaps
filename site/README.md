@@ -164,6 +164,20 @@ padding) faded out through a mask, so a block that fits loses nothing and a bloc
 Under 600 px of the card's width the right-hand caption takes a line of its own under the file name and the Copy button
 stays at the right of the first line. Code stays at `--t-code`; a line that is too long scrolls, it is not shrunk.
 
+Code is coloured by role, as in an editor, and the colours are written into the page, not drawn at load, so a page
+reads the same without JavaScript. Mark a sample `data-code="js"` (also `ts`, `json`, `sh`) on its `pre` (or on a
+standalone `code.code-line`), or `data-plain` on a `pre` of output that is not code, then run `pnpm site:code` and
+`pnpm exec prettier --write site`. `scripts/site-code-colors.cjs` wraps each token with a role in `span.tok-kw`
+(keyword; a shell flag), `tok-str`, `tok-num`, `tok-cls` (a PascalCase name or a built-in type), `tok-fn` (a name
+before `(`; a shell command), `tok-comment` (grey, italic) or `tok-prompt` (the `$`); everything else keeps the frame's
+light text. The stylesheet gives each role one `--code-*` token. A code frame is dark in both themes (`--code-bg`), so
+one palette serves both, and every colour holds at least 4.5:1 on that frame (`tests/docs/site-code-colors.test.ts`
+computes it; the layout check measures the rendered text as well). `code.code-line`, the one line of code on How it
+works that sits outside a card, takes the same dark frame for the same reason. The spans add no text, so the Copy
+button, which copies the block's text, still copies the plain code. The install command on the quickstart is swapped
+by the package-manager tabs, so the script writes the coloured command for each manager into the block as
+`data-cmd-html-npm`, `-pnpm` and `-yarn`, and `site.js` puts the chosen one in place.
+
 ## Fonts
 
 Manrope (400, 500, 600, 700, 800) and Geist Mono (400, 500, 600), Latin subset, as eight WOFF2 files in
@@ -294,6 +308,7 @@ against the files that produced them, and the pages against each other — with 
 | `scripts/site-links.py` | Links resolve; the crawler files exist; every page declares a canonical URL, and the sitemap and those URLs agree in both directions; external links open in a new tab, with `rel="noopener"` and an `aria-label`; a link to `page.html#id` names an id that page has; every page carries one each of the `og:image`, `og:image:width`, `og:image:height`, `og:image:alt`, `twitter:card`, `twitter:image` and `twitter:image:alt` tags, with the two images equal, on the page's own origin (from its `og:url`, else its canonical) and a whole PNG under `site/` whose real size is the declared one, and `twitter:card` equal to `summary_large_image`; and nothing a page loads — a script, a stylesheet, an image, a font, a preconnect, a `<base>`, a `url()` in any CSS — comes from another origin, and no script, the pages' inline ones included, holds an absolute URL. Also that the main navigation is the same on every page that carries it: the same tabs in the same order, each resolving to the same place from any depth, `aria-current="page"` on this page's own tab at most once and never on the home page. |
 | `scripts/site-classes.py` | Every class in a page's markup, nested pages included, and every class a script applies, in a `.js` file or a page's inline script, is defined in the stylesheet. |
 | `scripts/site-layout.mjs` | Every page, in a real Chrome at 14 touch widths and 6 mouse windows, in both themes: no box outside the box that draws it, no cut-off or sub-9.5 px text, no table or strip that scrolls sideways with nothing to say so, no touch target under 24 px. Any finding fails the run; there is no list of known findings. Detail: [`scripts/README.md`](../scripts/README.md#the-layout-check). |
+| `scripts/site-code-colors.cjs --check` | Every code sample (`pre` or `code` with `data-code`) is coloured exactly as the script would colour it, the coloured install command for each package manager is in the page, and no `pre` says neither `data-code` nor `data-plain`. |
 | `scripts/site-replay.cjs --check` | The worked example on `architecture.html` (the stepper) still matches the benchmark it replays: the stepper's figures, data attributes and drawing, and every figure it writes with thousands separators is one the benchmark accounts for. |
 | `pnpm bench:check` | The crossover chart on `benchmarks.html` (between its BENCH markers), `bench/crossover.svg`, `bench/results.json` and the BENCH regions of `docs/benchmarks.md` are what the shipped estimator renders now. |
 | `pnpm bench:scale:check` | The at-scale table in `docs/benchmarks.md` is what `bench/scale-results.json` renders, and the memory table and heap band of `benchmarks.html` (`#b-memory`) state its figures. |
