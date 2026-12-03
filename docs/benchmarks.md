@@ -6,11 +6,10 @@
 > sizes for the reference set. `pnpm bench:check` fails CI when either drifts from the estimator's own numbers. The
 > polished, shareable version lives on the [site](../site/benchmarks.html).
 
-> **Which figures are on which codec.** The soak ([limitation 04](../site/benchmarks.html#limits)) and the hard RSS
+> **Which figures are on which codec.** The soak ([at scale](#at-scale--measured-1k--10k--100k-segments)) and the hard RSS
 > ceiling were measured on the TypeScript codec, the one the store uses, on 2026-10-21; the file CI's gate wrote that day
 > is the ceiling's record. The in-region run and the large-operand run of 2026-11-03 (and the earlier pair of 2026-10-30) were measured on the TypeScript codec,
-> through the published packages (each run's evidence names the release, as `packageVersion`). The read and fleet-memory figures were measured on the native codec, in the release each
-> section names, and are to be re-measured. The at-scale figures were measured on the TypeScript codec on 2026-11-10. The cost model and the
+> through the published packages (each run's evidence names the release, as `packageVersion`). The at-scale figures were measured on the TypeScript codec on 2026-11-18. The cost model and the
 > crossover do not depend on the codec. [The TypeScript codec against native](#the-typescript-codec-against-native)
 > has the comparison, and [the public bitmap class against native, in memory](#the-public-bitmap-class-against-native-in-memory)
 > is a third body of figures, taken in a loop with no store.
@@ -585,7 +584,7 @@ above are not counted.
 
 ## At scale — measured (1K → 10K → 100K segments)
 
-> **Codec:** the TypeScript codec, the one the store uses, on 2026-11-10 (the commit, Node version and load are in the footnote under the table). The 1-minute load average rose from 1.9 at the start of the run to 3 at its end, so read the wall-clock columns (the discovery scan, the seed rate) with that in mind.
+> **Codec:** the TypeScript codec, the one the store uses, on 2026-11-18 (the commit, Node version and load are in the footnote under the table). The 1-minute load average was 2.1 at the start of the run and 2.4 at its end, so read the wall-clock columns (the discovery scan, the seed rate) with that in mind.
 >
 > **Measured, not modeled.** Unlike the cost curve above (which comes from the estimator), the numbers here are
 > wall-clock + memory from a real run of `pnpm bench:scale` that builds a fleet of up to 100K segments on local
@@ -662,8 +661,8 @@ number the kernel consults when a container hits its memory limit and something 
 ### Why RSS and not the JavaScript heap
 
 CloudBitmaps keeps a bitmap's containers in typed arrays, whose backing memory V8 allocates outside its JavaScript
-object heap, and a `Buffer` read from storage is the same kind of memory. (The read and fleet-memory figures on this page were measured on the native codec, whose containers sat in `malloc`
-memory outside V8 altogether; the soak and the RSS gate were measured on the TypeScript codec on 2026-10-21.) So a process holding a large bitmap looks like this:
+object heap, and a `Buffer` read from storage is the same kind of memory. (The read, at-scale, soak and RSS-gate figures on this page were measured on the TypeScript codec; the native codec kept its containers in `malloc`
+memory outside V8 altogether.) So a process holding a large bitmap looks like this:
 
 ```
 ┌──────────────── RSS — what the OS sees ────────────────┐
@@ -953,7 +952,7 @@ throughput on S3. These are not published yet:
   operands of about a million, five million and ten million ids are [measured](#large-operands--run-2026-11-03-fbbb8), with
   operands of 1,374 to 1,497 chunks, 20 % shared; operands that are run-encoded, or with other overlaps, are not.
 - **Other combine shapes** — an `intersect` and an `intersectCount` over three to ten operands are [measured](#the-multi-operand-suite--run-2026-11-29-17b36)
-  in seven shapes. Not measured: a `union` or an `andNot` over k operands, run-encoded containers, operands of unequal sizes, other
+  in seven shapes. Not measured: a `union` over k operands, an `andNot` of other shapes than the in-region run's one against ten, run-encoded containers, operands of unequal sizes, other
   overlaps than those shapes' and the sweep's, and a comparison with a pairwise fold, against a real object store.
 - **A steady `store.load()` at another `keep`.** The run above measured `keep: 12`; the requests at a `keep` of 1, or of 64, are counted by the engine and not measured on S3.
 - **GCS and Azure Blob in-region runs** — the run measured S3 only.
