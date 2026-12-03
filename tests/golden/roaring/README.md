@@ -22,8 +22,8 @@ disagree.
 |---|---|---|
 | `manifest.json` | The `roaring` and CRoaring versions and the `roaring` tarball's integrity, the generator command, the raw-size limit, and for every case its recipe, its answers and a SHA-256 and length for each. One case per line, so a regenerated manifest diffs case by case. | `golden-manifest.test.ts` holds every file to its digest and length |
 | `bytes/` | For each case, the portable bytes CRoaring writes in two forms: `optimized` (after `removeRunCompression()` and `runOptimize()`: what the store keeps, which depends on the set alone) and `plain` (a bitmap built from ids and never re-encoded: what the export path writes). Where both forms are the same bytes, one file serves both. | `golden-bytes.test.ts`: the written rule and the TypeScript codec must write exactly these bytes |
-| `reads/` | Bytes, each with `format` (what `docs/format.md` requires of a reader handed exactly one bitmap: `accepted` or `rejected` with the rule it breaks) and, beside it, what CRoaring did with the same bytes. An accepted case carries the set as a recipe, or a count and a SHA-256 of the ids where no recipe fits. A `prefixes` entry names a listed bitmap whose every proper prefix must be refused. | `golden-reads.test.ts`: the TypeScript reader and the naive reader must read each accepted case to its set and refuse each rejected one |
-| `ops/` | For a fixed list of operand pairs (every pair of container kinds, empty operands, and the ends of the id space), the count and the stored bytes of `and`, `or`, `andNot` and `xor`. | `golden-ops.test.ts`: the TypeScript codec's results must have the same count and, once optimized, the same bytes |
+| `reads/` | Bytes, each with `format` (what the Roaring format specification and `docs/format.md` section 3 require of a reader handed one whole bitmap: `accepted` or `rejected` with the rule it breaks) and, beside it, what CRoaring did with the same bytes. An accepted case carries the set as a recipe, or a count and a SHA-256 of the ids where no recipe fits. A `prefixes` entry names a listed bitmap whose every proper prefix must be refused. | `golden-reads.test.ts`: the TypeScript reader and the naive reader must read each accepted case to its set and refuse each rejected one |
+| `ops/` | For a fixed list of operand pairs (array, bitset and run operands, the run operands run-optimized so a run container reaches the combine, plus empty operands and the ends of the id space), the count and the stored bytes of `and`, `or`, `andNot` and `xor`. Each operand records its `form`, `plain` or `optimized`. | `golden-ops.test.ts`: the TypeScript codec's results must have the same count and, once optimized, the same bytes |
 | `spec/` | `bitmapwithoutruns.bin` and `bitmapwithruns.bin` from the Roaring format specification's `testdata/` (written by its Java implementation), and the specification's licence. | `golden-spec-files.test.ts`: both decode to the set the specification states |
 
 A case is stored as its **recipe**, how to build the set, never a dump of ids (`scripts/oracle/corpus.cjs` documents the
@@ -33,8 +33,17 @@ compares those. The folder is kept under about 1.5 MB (a test fails above that).
 
 `format` in a read is the expectation, not CRoaring's verdict. CRoaring accepts shapes the format forbids (runs that
 overlap or touch, offsets that point elsewhere, a bitset whose bits disagree with its stated count, bytes after the
-bitmap); the manifest records `croaring.verdict` beside `format` for each, so the difference stays visible, and a
-rejected case whose CRoaring verdict is `accepted` is one of them.
+bitmap, and zero bytes); the manifest records `croaring.verdict` beside `format` for each, so the difference stays
+visible, and a rejected case whose CRoaring verdict is `accepted` is one of them.
+
+Zero bytes is its own case. The specification writes the empty bitmap as an 8-byte header (cookie 12346, count 0), so a
+reader handed one whole bitmap refuses an empty buffer, as the naive reader and `RoaringBitmap.deserialize` do; the
+codec's layout-level read, which a store load makes, takes zero bytes for "nothing stored" and returns the empty bitmap
+(`docs/format.md` section 3), and CRoaring accepts it too. `golden-reads.test.ts` names that exception. The prefix sets
+start at one byte for the same reason: zero bytes is judged by its own case.
+
+The specification recommends a run container only when it is "no larger than" the other forms. This repository and
+CRoaring 4.5.0 keep the array at a tie (a strictly smaller run body wins), and the bytes cases pin every tie.
 
 ## The format specification's files
 
@@ -49,8 +58,9 @@ and against CRoaring's own decode of them, and does not download anything.
 
 ## Regenerating
 
-The generator reads the `roaring` it finds, refuses any version but 2.7.0, writes the folder, and is seeded and free of
-dates, so a second run writes byte-identical files.
+The generator reads the `roaring` it finds, refuses any version but 2.7.0, computes every answer, then replaces the
+generated parts of the folder, and is seeded and free of dates, so a second run writes byte-identical files. A refusal
+midway (CRoaring decoding a case to something other than its recipe, say) leaves the folder as it was.
 
 ```
 node scripts/oracle/generate-goldens.cjs
@@ -67,14 +77,25 @@ npm install --save-exact roaring@2.7.0
 node -e "console.log(require('./package-lock.json').packages['node_modules/roaring'].integrity)"
 ```
 
-Compare the printed integrity with `roaring.integrity` in `manifest.json` (they must be equal), then, from the
-repository, point the generator at that folder:
+Compare the printed integrity with `roaring.integrity` in `manifest.json` (they must be equal; with `--roaring-from` the
+generator reads that folder's `package-lock.json` and refuses a mismatch). The install script downloads a prebuilt
+binary, which the tarball's integrity does not cover: check the binary against the checksum list the repository keeps
+(`scripts/verify-roaring-prebuilt.cjs` and `scripts/roaring-prebuilt-checksums.json`) before running the generator. Then,
+from the repository, point the generator at that folder:
 
 ```
 node scripts/oracle/generate-goldens.cjs --roaring-from /tmp/regen
 ```
 
-`--out <dir>` writes elsewhere (to compare a run against the committed folder with `diff -r`). Moving to another `roaring`
+To check a regeneration against the committed folder, write it elsewhere and compare, one command per line:
+
+```
+node scripts/oracle/generate-goldens.cjs --out /tmp/goldens-check
+diff -r tests/golden/roaring /tmp/goldens-check
+```
+
+`--out` also copies `spec/` into the folder it writes. The only difference `diff` reports is `README.md`, which exists
+only in the committed folder. Moving to another `roaring`
 or CRoaring is a deliberate change: the generator refuses it, and the written rule in `docs/format.md` section 3, not the
 new library, decides whether the new bytes are right.
 
