@@ -3,7 +3,15 @@
  * The cases the goldens are generated for: what to build, never what CRoaring answered. The generator runs each case
  * against CRoaring and records the answers; the tests rebuild the same inputs from the recipes in the manifest.
  */
+const { createHash } = require('node:crypto');
+const { buildRecipe } = require('./corpus.cjs');
 const { craft, headerOnly } = require('./craft.cjs');
+
+/** A digest of the ids a recipe builds, so two recipes for one set are told apart from two sets. */
+const setDigest = (recipe) =>
+  `set:${createHash('sha256')
+    .update(Uint32Array.from(buildRecipe(recipe)))
+    .digest('hex')}`;
 
 const FOUR_GIB = 0xffffffff;
 const range = (from, count) => ({ k: 'range', from, count });
@@ -57,6 +65,8 @@ function byteCases() {
   cases.push(['tie: 5 values in two runs, 2 then 3', ids(10, 11, 40, 41, 42)]);
   for (const n of [1, 2, 3, 10, 100, 1_000, 2_000, 2_047]) {
     for (const delta of [-1, 0, 1, 2]) {
+      // One run with a stated cardinality two above its own is the set of three values in one run, already listed.
+      if (n === 1 && delta === 2) continue;
       cases.push([
         `${n} runs, cardinality 2 x runs ${delta < 0 ? 'minus 1' : `plus ${delta}`}`,
         shape({ kind: 'tie', seed: n * 7 + delta, runs: n, delta }),
@@ -187,8 +197,16 @@ function byteCases() {
       shape({ kind: 'band', seed: 2_048, runs: 2_048 }, 1),
     ),
   ]);
-  // A split that rounds to one already listed is the same set under the same name: keep the first.
-  return cases.filter(([name], i) => cases.findIndex(([other]) => other === name) === i);
+  // A split that rounds to one already listed is the same set under the same name, and a recipe that builds a set
+  // already listed is the same case under another name: keep the first.
+  const seen = new Set();
+  return cases.filter(([name, recipe]) => {
+    const key = setDigest(recipe);
+    if (seen.has(name) || seen.has(key)) return false;
+    seen.add(name);
+    seen.add(key);
+    return true;
+  });
 }
 
 /** The 25 bytes the format specification's README lists for its worked example, in the order it lists them. */
@@ -201,8 +219,8 @@ const SPEC_WORKED_EXAMPLE = Uint8Array.from(
 
 /**
  * The cases for reading: each gives its bytes, the set a reader must decode (a recipe, or none to record a count and a
- * digest), and `format`, what docs/format.md requires of a reader that is handed exactly one bitmap: `accepted`, or
- * `rejected` with the rule it breaks. CRoaring's verdict is recorded beside it. Where CRoaring accepts bytes the format
+ * digest), and `format`, what the Roaring format specification and docs/format.md section 3 require of a reader handed
+ * one whole bitmap: `accepted`, or `rejected` with the rule it breaks. CRoaring's verdict is recorded beside it. Where CRoaring accepts bytes the format
  * refuses, only `format` is the expectation.
  */
 function readCases(ctx) {
@@ -307,7 +325,7 @@ function readCases(ctx) {
     [1, 2, 3, 10, 11, 12, 13, 20, 70_000, 70_001, 70_002],
     'ranges',
   );
-  viaApi('written by addRange: a single value is a run', [42], 'ranges');
+  viaApi('written by addRange: a single value stays an array', [42], 'ranges');
   viaApi('written plain, never run-optimized', [0, 1, 2, 3, 4, 100, 200, 65_536, 70_000], 'plain');
 
   const hostile = (name, containers, rule, options) => no(name, craft(containers, options), rule);
@@ -415,8 +433,15 @@ function readCases(ctx) {
     'a bitset must hold as many values as it states',
   );
   hostile(
-    'a bitset whose cardinality is too high',
-    [{ key: 0, kind: 'bitset', values: [1, 2], cardinality: 3 }],
+    'a bitset stating 4,097 that holds 4,096',
+    [
+      {
+        key: 0,
+        kind: 'bitset',
+        values: Array.from({ length: 4_096 }, (_, i) => i * 2),
+        cardinality: 4_097,
+      },
+    ],
     'a bitset must hold as many values as it states',
   );
   hostile(
@@ -455,7 +480,7 @@ function readCases(ctx) {
   hostile(
     '12347 cookie, four arrays, offsets absent',
     four,
-    'a run cookie over four or more containers has an offset header',
+    'a run cookie over four or more containers has an offset header, so without one the header does not fit the bytes',
     { runCookie: true, offsets: false },
   );
   hostile(
@@ -464,10 +489,18 @@ function readCases(ctx) {
     'an offset must be where its container starts',
     { runCookie: true, offsets: [32, 99, 36, 40] },
   );
-  hostile('12347 cookie, a run flag set on an array', four, 'a run flag marks a run container', {
-    runCookie: true,
-    flags: [0b0000_0100],
-  });
+  hostile(
+    'a run flag set on an array whose bytes read as one run',
+    [array(0, [1, 2]), array(1, [3]), array(5, [1, 10, 20]), array(9, [7])],
+    'a run container must state what its runs cover',
+    { runCookie: true, flags: [0b0000_0100] },
+  );
+
+  no(
+    'zero bytes',
+    new Uint8Array(0),
+    'an empty bitmap is its 8-byte header (cookie 12346, count 0), not zero bytes',
+  );
 
   const valid = craft([array(0, [1, 2, 3])]);
   for (const cookie of [0, 1, 12_345, 12_348, 0x303a_0000, 0xffff_ffff, 12_346 | 0x1_0000]) {
@@ -542,17 +575,21 @@ function prefixCases() {
 
 /** Operand pairs, one of each container kind laid over another so a combine finds work, and the edges. */
 function opCases() {
+  const plain = ([name, recipe]) => [name, recipe, 'plain'];
+  const optimized = ([name, recipe]) => [name, recipe, 'optimized'];
+  // `[name, recipe, form]`: `plain` operands are built from their ids; `optimized` ones are run-optimized first, so a
+  // run container reaches the combine. A name starting `run:` must come out with a run container (the generator checks).
   const array = [
     ['array: every 7th from 5', spaced(300, 7, 5)],
     ['array: three consecutive', ids(1, 2, 3)],
     ['array: five and a stray', ids(100, 101, 102, 103, 104, 999)],
     ['array: 4,096 values', spaced(4_096, 3)],
-  ];
+  ].map(plain);
   const bitset = [
     ['bitset: every 11th from 3', spaced(5_000, 11, 3)],
     ['bitset: 4,097 consecutive', range(0, 4_097)],
     ['bitset: a long band', range(100, 60_000)],
-  ];
+  ].map(plain);
   const run = [
     ['run: 100-199 and 300-349', union(range(100, 100), range(300, 50))],
     ['run: 150-199', range(150, 50)],
@@ -561,7 +598,7 @@ function opCases() {
     ['run: three then a run of five', union(ids(1, 2, 3), range(100, 5))],
     ['run: a full container', range(0, 65_536)],
     ['run: six runs of mixed length', runs([30, 1, 200, 2, 60, 700], 1_000, 10)],
-  ];
+  ].map(optimized);
   const pairs = [];
   const pick = (listA, listB, ia, ib) =>
     pairs.push([listA[ia % listA.length], listB[ib % listB.length]]);
@@ -573,7 +610,10 @@ function opCases() {
       pick(a, b, 3, 4);
     }
   }
-  const named = (name, recipe) => [name, recipe];
+  pick(run, array, 5, 0);
+  pick(run, bitset, 5, 0);
+  pick(run, bitset, 6, 2);
+  const named = (name, recipe, form = 'plain') => [name, recipe, form];
   pairs.push(
     [named('empty', ids()), array[0]],
     [array[0], named('empty', ids())],
@@ -617,8 +657,8 @@ function opCases() {
       }),
     ],
     [
-      named('tie runs', shape({ kind: 'tie', seed: 99, runs: 1_000, delta: 1 })),
-      named('band runs', shape({ kind: 'band', seed: 2_047, runs: 2_047 })),
+      named('tie runs', shape({ kind: 'tie', seed: 99, runs: 1_000, delta: 1 }), 'optimized'),
+      named('band runs', shape({ kind: 'band', seed: 2_047, runs: 2_047 }), 'optimized'),
     ],
     [
       named('a set across the 2^31 boundary', range(2 ** 31 - 40, 80)),

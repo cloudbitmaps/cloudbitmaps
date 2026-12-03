@@ -5,7 +5,9 @@
  *
  *   node scripts/oracle/generate-goldens.cjs [--out <dir>] [--roaring-from <dir>]
  *
- * `--out` is the folder to write (default `tests/golden/roaring`). `--roaring-from` is a folder whose `node_modules`
+ * `--out` is the folder to write (default `tests/golden/roaring`); another folder gets a copy of `spec/` too, so
+ * `diff -r tests/golden/roaring <dir>` differs only by the committed `README.md`. Nothing in the folder is replaced until
+ * every answer is computed, so a refusal midway leaves it as it was. `--roaring-from` is a folder whose `node_modules`
  * holds `roaring` (default: wherever Node resolves it from this script, the repo's install today). It refuses any
  * `roaring` other than 2.7.0, which bundles CRoaring 4.5.0. Everything is seeded and nothing carries a date, so a second
  * run writes byte-identical files. The two format-specification sample files in `<out>/spec/` are read, never fetched:
@@ -51,17 +53,33 @@ const SPEC_RECIPE = {
   ],
 };
 
+/** With `--roaring-from`, the integrity npm recorded for the downloaded tarball must be the one the goldens name. */
+function checkIntegrity(dir) {
+  const lock = path.join(dir, 'package-lock.json');
+  if (!fs.existsSync(lock)) throw new Error(`${lock} is missing: install roaring there with npm`);
+  const got = JSON.parse(fs.readFileSync(lock, 'utf8')).packages?.['node_modules/roaring']
+    ?.integrity;
+  if (got !== ROARING_INTEGRITY) {
+    throw new Error(
+      `${lock} records roaring's integrity as ${got}; the goldens name ${ROARING_INTEGRITY}`,
+    );
+  }
+}
+
 function arg(name) {
   const at = process.argv.indexOf(name);
   return at === -1 ? undefined : process.argv[at + 1];
 }
 
-const out = path.resolve(
-  arg('--out') ?? path.join(__dirname, '..', '..', 'tests', 'golden', 'roaring'),
-);
+const COMMITTED = path.join(__dirname, '..', '..', 'tests', 'golden', 'roaring');
+const out = path.resolve(arg('--out') ?? COMMITTED);
+/** Everything is written here first and moved into `out` only once every answer is computed. */
+const stage = path.join(path.dirname(out), `.${path.basename(out)}.staging-${process.pid}`);
+process.on('exit', () => fs.rmSync(stage, { recursive: true, force: true }));
 const from = arg('--roaring-from');
 const requireRoaring = from ? createRequire(path.join(path.resolve(from), 'noop.js')) : require;
 const roaring = requireRoaring('roaring');
+if (from) checkIntegrity(path.resolve(from));
 const installed = requireRoaring('roaring/package.json');
 if (installed.version !== PINNED_ROARING || installed.roaring_version !== PINNED_CROARING) {
   throw new Error(
@@ -98,7 +116,7 @@ function store(dir, file, bytes, also = []) {
     if (twin) {
       record.file = twin.file;
     } else {
-      fs.writeFileSync(path.join(out, dir, file), bytes);
+      fs.writeFileSync(path.join(stage, dir, file), bytes);
       record.file = `${dir}/${file}`;
     }
   }
@@ -139,11 +157,9 @@ function decode(bytes) {
   }
 }
 
-fs.mkdirSync(out, { recursive: true });
-for (const dir of ['bytes', 'reads', 'ops']) {
-  fs.rmSync(path.join(out, dir), { recursive: true, force: true });
-  fs.mkdirSync(path.join(out, dir));
-}
+fs.rmSync(stage, { recursive: true, force: true });
+for (const dir of ['bytes', 'reads', 'ops'])
+  fs.mkdirSync(path.join(stage, dir), { recursive: true });
 
 // --- bytes ---------------------------------------------------------------------------------------------------------
 const bytes = byteCases().map(([name, recipe]) => {
@@ -204,21 +220,33 @@ for (const [name, data] of prefixCases()) {
 // --- operations ----------------------------------------------------------------------------------------------------
 used.clear();
 const OPS = ['and', 'or', 'andNot', 'xor'];
-const ops = opCases().map(([[aName, aRecipe], [bName, bRecipe]]) => {
+const RUN_COOKIE = [0x3b, 0x30];
+/** An operand built from its ids; an `optimized` one is then run-optimized, and a `run:` operand must come out with a run container. */
+function operand(name, list, form) {
+  const bitmap = crOf(list);
+  if (form === 'optimized') bitmap.runOptimize();
+  const head = portable(bitmap);
+  const hasRuns = head[0] === RUN_COOKIE[0] && head[1] === RUN_COOKIE[1];
+  if (name.startsWith('run:') && !hasRuns) {
+    throw new Error(`operand "${name}" does not serialize with the run cookie (form ${form})`);
+  }
+  return bitmap;
+}
+const ops = opCases().map(([[aName, aRecipe, aForm], [bName, bRecipe, bForm]]) => {
   const a = buildRecipe(aRecipe);
   const b = buildRecipe(bRecipe);
   const id = uniqueId(`${aName} with ${bName}`);
   const results = {};
   for (const op of OPS) {
-    const left = crOf(a);
-    left[`${op}InPlace`](crOf(b));
+    const left = operand(aName, a, aForm);
+    left[`${op}InPlace`](operand(bName, b, bForm));
     const stored = store('ops', `${id}.${op}.bin`, optimizedBytes(left), Object.values(results));
     results[op] = { count: left.size, ...stored };
   }
   return {
     id,
-    left: { name: aName, recipe: aRecipe, count: a.length },
-    right: { name: bName, recipe: bRecipe, count: b.length },
+    left: { name: aName, recipe: aRecipe, form: aForm, count: a.length },
+    right: { name: bName, recipe: bRecipe, form: bForm, count: b.length },
     results,
   };
 });
@@ -226,7 +254,7 @@ const ops = opCases().map(([[aName, aRecipe], [bName, bRecipe]]) => {
 // --- the format specification's sample files -----------------------------------------------------------------------
 const specRecipeIds = buildRecipe(SPEC_RECIPE);
 const spec = SPEC_FILES.map(({ file, sha256: want, form }) => {
-  const data = new Uint8Array(fs.readFileSync(path.join(out, 'spec', file)));
+  const data = new Uint8Array(fs.readFileSync(path.join(COMMITTED, 'spec', file)));
   if (sha256(data) !== want)
     throw new Error(`spec/${file} is not the file recorded for ${SPEC_COMMIT}`);
   const bitmap = decode(data);
@@ -281,7 +309,22 @@ const text = `{
   "ops": ${listed(ops)}
 }
 `;
-fs.writeFileSync(path.join(out, 'manifest.json'), text);
+fs.writeFileSync(path.join(stage, 'manifest.json'), text);
+
+// Every answer is computed: replace the generated parts of `out` (its README is not generated and stays).
+fs.mkdirSync(out, { recursive: true });
+for (const part of ['bytes', 'reads', 'ops']) {
+  fs.rmSync(path.join(out, part), { recursive: true, force: true });
+  fs.renameSync(path.join(stage, part), path.join(out, part));
+}
+fs.renameSync(path.join(stage, 'manifest.json'), path.join(out, 'manifest.json'));
+fs.rmSync(stage, { recursive: true, force: true });
+if (out !== COMMITTED) {
+  fs.mkdirSync(path.join(out, 'spec'), { recursive: true });
+  for (const file of [...SPEC_FILES.map((f) => f.file), 'LICENSE']) {
+    fs.copyFileSync(path.join(COMMITTED, 'spec', file), path.join(out, 'spec', file));
+  }
+}
 console.log(
   `wrote ${bytes.length} byte cases, ${reads.length} reads, ${prefixes.length} prefix sets, ${ops.length} operation pairs to ${out}`,
 );
