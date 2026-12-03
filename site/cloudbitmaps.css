@@ -370,6 +370,14 @@ video:focus-visible {
     margin-left: auto;
   }
 }
+.chart-plot {
+  height: 220px;
+}
+@media (max-width: 389px) {
+  .chart-plot {
+    height: 270px;
+  }
+}
 .skip {
   position: absolute;
   left: 12px;
