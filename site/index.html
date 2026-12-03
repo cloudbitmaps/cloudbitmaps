@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CloudBitmaps — big bitmaps on object storage</title>
-<meta name="description" content="Large id-sets kept as immutable objects in storage you already own, with no daemon, no second service and one bucket. Requests only the chunks a query can match — 100 of 2,000. 1.2 GiB at rest is $0.03 a month against $346 for a Redis cluster standing by, and past 329.15 GETs a second, every read a cache miss, the cluster is cheaper.">
+<meta name="description" content="Large id-sets kept as immutable objects in storage you already own, with no daemon, no second service and one bucket. An intersection skips the chunks that cannot match: it fetched 100 of 2,000 in the example. 1.2 GiB at rest is $0.03 a month against $346 for a Redis cluster standing by, and past 329.15 GETs a second, every read a cache miss, the cluster is cheaper.">
 <meta name="google-site-verification" content="UpdnyEE0wCiY5rHqUovfc-lRkEa9ZN9M-F67eTRNKhE">
 <link rel="canonical" href="https://cloudbitmaps.pages.dev/">
 <meta property="og:type" content="website">
@@ -115,42 +115,42 @@
       <div class="tbl" style="border-radius: 18px" tabindex="0" role="region" aria-label="Three ways to keep a big set, compared">
         <table class="tbl-top" role="table" style="--tbl-min: 760px; --tbl-pad: 16px 20px; --tbl-head-pad: 18px 20px; font-size: var(--t-small)">
           <thead role="rowgroup">
-            <tr style="text-align: left; color: var(--muted); font-size: var(--t-ui)" role="row"><th style="font-weight: 600" role="columnheader"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Question</span></th><th style="font-weight: 600" role="columnheader">Redis / ElastiCache HA</th><th style="font-weight: 600" role="columnheader">A tiered database on object storage</th><th style="font-weight: 800; color: var(--accent)" role="columnheader">CloudBitmaps</th></tr>
+            <tr style="text-align: left; color: var(--muted); font-size: var(--t-ui)" role="row"><th style="font-weight: 600" role="columnheader"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Question</span></th><th style="font-weight: 600" role="columnheader">Redis / ElastiCache HA</th><th style="font-weight: 600" role="columnheader">A typical tiered database on object storage</th><th style="font-weight: 800; color: var(--accent)" role="columnheader">CloudBitmaps</th></tr>
           </thead>
           <tbody role="rowgroup">
             
               <tr role="row">
                 <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">What you run</th>
                 <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">A primary and two replicas, always on, plus capacity planning</td>
-                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">A query layer, a metadata store, compaction jobs and a pointer store</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">A query layer, a metadata store, compaction jobs and a pointer store</td>
                 <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Nothing. Your code and your bucket.</td>
               </tr>
             
               <tr role="row">
                 <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Idle cost</th>
                 <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">$346/mo, read or not</td>
-                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Its services, standing</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Its services, standing</td>
                 <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">$0.03/mo for 1.2 GiB</td>
               </tr>
             
               <tr role="row">
                 <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">A read</th>
                 <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">From RAM: the sub-millisecond choice</td>
-                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Through its query layer</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Through its query layer</td>
                 <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Keys first, then only matching chunks: 100 of 2,000</td>
               </tr>
             
               <tr role="row">
                 <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Writes</th>
                 <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">Per id, per call (SETBIT)</td>
-                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Its own write path, plus scheduled compaction jobs</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Its own write path, plus scheduled compaction jobs</td>
                 <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">Whole generations, computed upstream</td>
               </tr>
             
               <tr role="row">
                 <th scope="row" style="--tbl-w: 18%; font-weight: 700" role="rowheader">Where data lives</th>
                 <td data-label="Redis / ElastiCache HA" style="color: var(--text)" role="cell">In the cluster</td>
-                <td data-label="A tiered database on object storage" style="color: var(--text)" role="cell">Behind its services</td>
+                <td data-label="A typical tiered database on object storage" style="color: var(--text)" role="cell">Behind its services</td>
                 <td class="tbl-hi" data-label="CloudBitmaps" style="color: var(--ink); font-weight: 600; background: var(--panel)" role="cell">In your own bucket</td>
               </tr>
             
@@ -198,7 +198,7 @@
           <span><span style="display: inline-block; width: 18px; height: 2px; background: var(--ink); vertical-align: 4px; margin-right: 8px"></span>Redis-HA cluster, $346/mo flat</span>
         </div>
       </div>
-      <p style="margin: 0; font-size: var(--t-body); color: var(--text); max-width: 46em"><strong style="color: var(--ink)">Where it stops paying:</strong> reads cost $0.40 per million GETs, so past 329.15 cache-miss GETs a second the cluster is cheaper. <a href="benchmarks.html#b-line">See the crossover →</a></p>
+      <p style="margin: 0; font-size: var(--t-body); color: var(--text); max-width: 46em"><strong style="color: var(--ink)">Where it stops paying:</strong> reads cost $0.40 per million GETs, so past 329.15 cache-miss GETs a second the cluster is cheaper. A cold intersect makes 6 GETs, so for intersects that is 54.9 a second. The cheapest cluster that holds these 1.2 GiB, $142.35/mo, is cheaper past 135.42. <a href="benchmarks.html#b-line">See the crossover →</a></p>
     </div>
   </section>
 
@@ -261,7 +261,7 @@
         
           <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--rule2)">
             <h3 style="margin: 0; padding-top: 2px; font-size: var(--t-card)">Which clouds does it run on?</h3>
-            <p style="margin: 0; color: var(--text); max-width: var(--measure)">Amazon S3, Google Cloud Storage and Azure Blob, plus the local filesystem. An S3-compatible store works through the S3 driver if it supports conditional writes; MinIO is what the integration suite runs against.</p>
+            <p style="margin: 0; color: var(--text); max-width: var(--measure)">Amazon S3 is the proven one; Google Cloud Storage and Azure Blob pass the same test suites. The local filesystem suits one process on one folder. An S3-compatible store works through the S3 driver if it supports conditional writes and is strongly consistent; MinIO is what the integration suite runs against.</p>
           </div>
         
       </div>
@@ -278,6 +278,8 @@
         </div>
       </div>
       <div class="next-code"><div class="code-card"><pre tabindex="0" style="margin: 0; color: #e8edf5; padding: 22px; overflow-x: auto; font-family: 'Geist Mono', monospace; font-size: var(--t-code); line-height: 1.75"><code><span style="color: #9ca6b4">$ npm i @cloudbitmaps/roaring</span>
+
+import { CloudRoaring, MemoryStorage } from '@cloudbitmaps/roaring';
 
 const store = new CloudRoaring({ storage: new MemoryStorage() });
 await store.load({ segment: 'vips' }, [75, 99_999, 1_234_567_890]);
