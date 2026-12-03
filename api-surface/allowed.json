@@ -52,6 +52,10 @@
     "reason": "a patch may now name `sealVersion`, only together with the new `wrappedDeks` it marks (the write that mints them); a registry refuses any other use"
   },
   {
+    "entry": "@cloudbitmaps/core/driver-kit KnownGeneration.writeId",
+    "reason": "adds the optional `writeId` of a ledger entry for an encrypted object (32 lower-case hex digits, not all zero): a registry of your own stores and returns it, and refuses a row's entry that has none on a row with wrapped keys"
+  },
+  {
     "entry": "@cloudbitmaps/core/driver-kit IStorageDriver.list",
     "reason": "`list` yields `GenKey & { version? }`, the version a `getTail` of the same object reports; a storage driver that reports `conditionalDelete: true` fills it on every entry, and the collection passes hold each delete to it. An optional field, so a driver that omits it still compiles"
   },

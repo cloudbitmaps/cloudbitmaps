@@ -1,6 +1,14 @@
 import fc from 'fast-check';
-import { keptWindow, nextKnown } from '@/core/known-generations';
+import { keptWindow, nextKnown as nextKnownOf } from '@/core/known-generations';
 import type { RegistryRecord } from '@/core/ports';
+
+const nextKnown = (
+  prev: Parameters<typeof nextKnownOf>[0],
+  generation: number,
+  footerCrc: number,
+  keep: number | undefined,
+  options?: Parameters<typeof nextKnownOf>[4],
+): ReturnType<typeof nextKnownOf> => nextKnownOf(prev, generation, { footerCrc }, keep, options);
 
 /**
  * The one rule for which generations below a new pointer a load keeps: the generation its publish superseded first,

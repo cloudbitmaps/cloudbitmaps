@@ -522,13 +522,15 @@ describe('the erasure deletes an object unsearched only on a seal mismatch', () 
     const row = (await w.registry.get(REF))!;
     const real = await w.keystore.openDek(row.wrappedDeks!, REF);
     const fault = new Error('the key service went away');
+    const failing = (): never => {
+      throw fault;
+    };
     const aead = {
       ...real,
       seal: real.seal.bind(real),
-      open: () => {
-        throw fault;
-      },
-      derive: real.derive.bind(real),
+      open: failing,
+      // The key an open uses is the one derived for the object's write, so it fails as well.
+      derive: (info: Uint8Array) => ({ ...real.derive(info), open: failing }),
       newWriteId: real.newWriteId.bind(real),
     };
     await expect(
@@ -541,7 +543,7 @@ describe('the erasure deletes an object unsearched only on a seal mismatch', () 
     await loadSegment(REF, [1, 2], w.deps, KEEP);
     await loadSegment(REF, [1, 2, X], w.deps, KEEP);
     await rollbackSegment(REF, 0, w.deps); // 1, the segment's own object, is above the pointer
-    await rewriteObject(w.storage, 1, (bytes) => plant(bytes, { minor: 1 })); // header and checksums repaired
+    await rewriteObject(w.storage, 1, (bytes) => plant(bytes, { minor: 2 })); // header and checksums repaired
     await expect(eraseIdFromSegment(REF, X, w.deps)).rejects.toBeInstanceOf(UnsupportedError);
     expect(await generations(w.storage)).toEqual([0, 1]);
   });

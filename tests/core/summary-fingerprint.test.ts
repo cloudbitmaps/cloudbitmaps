@@ -62,8 +62,8 @@ describe.each([
     if (encrypted) {
       expect(row.summary).not.toHaveProperty('fingerprint');
       expect(row.summary).not.toHaveProperty('cardinality');
-      // A nonce, the count, the size and the checksum, and a tag: no metadata.
-      expect(Buffer.from((row.summary as { sealed: string }).sealed, 'base64')).toHaveLength(52);
+      // A nonce, the count, the size, the checksum, the tail size and the write id, and a tag: no metadata.
+      expect(Buffer.from((row.summary as { sealed: string }).sealed, 'base64')).toHaveLength(68);
     } else {
       expect(row.summary).toMatchObject({ fingerprint: expect.stringMatching(/^\d+:\d+$/) });
     }

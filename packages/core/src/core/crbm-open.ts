@@ -2,7 +2,7 @@
  * Opening and proving a stored `.crbm` generation: the blob reader over a driver's object, the checked and noting opens, the
  * identity checks that tie an open to the object it read, and generation verification.
  */
-import { IntegrityError, NotFoundError, isNotFoundError } from './errors';
+import { IntegrityError, NotFoundError, SealMismatchError, isNotFoundError } from './errors';
 import type { BlobReader } from './blob';
 import { ascending } from './order';
 import type { CrbmCrypto } from './crypto';
@@ -16,6 +16,7 @@ import {
   PREAMBLE_BYTES,
 } from './crbm/format';
 import { fingerprintParts } from './crbm/fingerprint';
+import { isOldEncryptedFormat } from './crbm/version';
 import {
   CrbmReader,
   footerSaysEncrypted,
@@ -124,22 +125,30 @@ export function sameObjectUnder(
  * the version the driver reported on that read, when it reported one: a caller that deletes the object for what its
  * footer says passes it as the delete's `ifVersion`.
  */
-export function objectIsEncrypted(
+export async function objectIsEncrypted(
   storage: IStorageDriver,
   key: GenKey,
   noteVersion?: (version: string) => void,
 ): Promise<boolean> {
-  return footerSaysEncrypted(
-    storageBlobReader(
-      storage,
-      key,
-      noteVersion === undefined
-        ? undefined
-        : (tail) => {
-            if (tail.version !== undefined) noteVersion(tail.version);
-          },
-    ),
-  );
+  try {
+    return await footerSaysEncrypted(
+      storageBlobReader(
+        storage,
+        key,
+        noteVersion === undefined
+          ? undefined
+          : (tail) => {
+              if (tail.version !== undefined) noteVersion(tail.version);
+            },
+      ),
+      key.generation,
+    );
+  } catch (err) {
+    // An encrypted object of the earlier format is encrypted: whether a footer is encrypted is answered before its
+    // version is judged, so a caller that only asks that question, such as an erasure under a tombstone, is not stopped.
+    if (isOldEncryptedFormat(err)) return true;
+    throw err;
+  }
 }
 
 /**
@@ -173,6 +182,8 @@ function rememberingTail(blob: BlobReader): BlobReader {
 interface RollbackTargetFooter {
   readonly encrypted: boolean;
   readonly footerCrc: number;
+  /** The write id in hex when the footer says the object is encrypted; absent otherwise. */
+  readonly writeId?: string;
   readonly blob: BlobReader;
 }
 
@@ -186,7 +197,7 @@ export async function readRollbackTargetFooter(
 ): Promise<RollbackTargetFooter> {
   const blob = rememberingTail(storageBlobReader(storage, key));
   await blob.getTail(DEFAULT_TAIL_BYTES);
-  return { ...(await readFooter(blob)), blob };
+  return { ...(await readFooter(blob, key.generation)), blob };
 }
 
 /**
@@ -211,12 +222,17 @@ export async function openRollbackTargetFrom(
 }
 
 /**
- * The footer CRC of the object under `key` ({@link CrbmReader.fingerprint} carries it), from one read of a footer's
- * worth, so it reads an encrypted object's CRC as it does a cleartext one's, with no key. {@link NotFoundError} when
- * the key holds no object; a footer that fails its own checks is an {@link IntegrityError}.
+ * The identity beyond its size of the object under `key` ({@link CrbmReader.fingerprint} carries it): the footer CRC and,
+ * for an encrypted object, the write id in hex, from one read of a footer's worth with no key. The footer's generation
+ * must be `key`'s. {@link NotFoundError} when the key holds no object; a footer that fails its own checks, or says
+ * another generation, is an {@link IntegrityError}.
  */
-export async function footerCrcUnder(storage: IStorageDriver, key: GenKey): Promise<number> {
-  return (await readFooter(storageBlobReader(storage, key))).footerCrc;
+export async function footerIdentityUnder(
+  storage: IStorageDriver,
+  key: GenKey,
+): Promise<{ readonly footerCrc: number; readonly writeId?: string }> {
+  const { footerCrc, writeId } = await readFooter(storageBlobReader(storage, key), key.generation);
+  return writeId === undefined ? { footerCrc } : { footerCrc, writeId };
 }
 
 /**
@@ -325,6 +341,15 @@ export async function openNamedGeneration(
 }
 
 /**
+ * What a row's ledger records of the current generation's object: its footer CRC and, for an encrypted object, its write
+ * id in hex. A live open of a row with no usable summary is held to it, from the footer alone.
+ */
+export interface HeldIdentity {
+  readonly footerCrc: number;
+  readonly writeId?: string;
+}
+
+/**
  * Open a reader on `key`, refusing an object whose footer names another generation. Every writer stamps the key's
  * number, and the chunk cache, the load guard and the erasure rewrite all trust it, so an object that disagrees
  * was written under another key or altered. Every open, the live read's, a pin's and the write paths', comes here.
@@ -336,7 +361,7 @@ export async function openChecked(
   key: GenKey,
   options: CrbmReaderOptions,
   keepChunkBytesUpTo?: number,
-  named?: string,
+  named?: string | HeldIdentity,
   noteTail?: (tail: TailRead) => void,
   early?: Promise<TailRead>,
 ): Promise<CrbmReader> {
@@ -442,7 +467,39 @@ async function openHeldTo(
   key: GenKey,
   options: CrbmReaderOptions,
   keepChunkBytesUpTo: number | undefined,
-  named: string | undefined,
+  named: string | HeldIdentity | undefined,
+  noteTail?: (tail: TailRead) => void,
+  early?: Promise<TailRead>,
+): Promise<CrbmReader | undefined> {
+  try {
+    return await openHeldToRaw(storage, key, options, keepChunkBytesUpTo, named, noteTail, early);
+  } catch (err) {
+    // A key is only ever handed to an open by a store reading a row that carries `sealVersion`.
+    throw oldFormatUnderSealedRow(err, key, options.crypto !== undefined);
+  }
+}
+
+/**
+ * What a footer read of an earlier-format encrypted object means under a row that carries `sealVersion`: no release
+ * wrote such an object there, so it is not the row's, whatever it claims to be, and it is a
+ * {@link SealMismatchError} with reason `old-format`. Any other error, and any error under a row without `sealVersion`
+ * (where the operator can still be told to export), comes back unchanged.
+ */
+export function oldFormatUnderSealedRow(err: unknown, key: GenKey, sealed: boolean): unknown {
+  if (!sealed || !isOldEncryptedFormat(err)) return err;
+  return new SealMismatchError(
+    `segment "${key.segment}" generation ${key.generation} is an encrypted object of an earlier format under a ` +
+      'row that only holds the current one',
+    { cause: err, reason: 'old-format' },
+  );
+}
+
+async function openHeldToRaw(
+  storage: IStorageDriver,
+  key: GenKey,
+  options: CrbmReaderOptions,
+  keepChunkBytesUpTo: number | undefined,
+  named: string | HeldIdentity | undefined,
   noteTail?: (tail: TailRead) => void,
   early?: Promise<TailRead>,
 ): Promise<CrbmReader | undefined> {
@@ -475,7 +532,11 @@ async function openHeldTo(
       },
     };
     try {
-      if (!(await CrbmReader.sameObject(blob, named))) return undefined;
+      const same =
+        typeof named === 'string'
+          ? await CrbmReader.sameObject(blob, named)
+          : await CrbmReader.sameIdentityAs(blob, named);
+      if (!same) return undefined;
       reader = await openCrbmReaderKeeping(blob, options, keepChunkBytesUpTo);
     } finally {
       tail = undefined;

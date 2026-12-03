@@ -929,6 +929,43 @@ const REFUSED_CLAIMS: ReadonlyArray<{ readonly claim: RegExp; readonly why: stri
     ),
     why: 'a destroyed row is also written by a cleartext destroy (its objects stay readable): name all three, "crypto-shredded, destroyed in the clear or dropped", or say "destroyed"',
   },
+  // An encrypted object put back under a number taken again is a genuine write and opens under its own key; a read
+  // refuses it by the write id the row's summary or ledger records, and a row that records neither does not.
+  {
+    claim: new RegExp(g('does not open, with or without a summary'), 'i'),
+    why: 'an old object put back under a reused number opens under its own key; a read refuses it by the write id its row records, and a row that records none does not refuse it',
+  },
+  {
+    claim: new RegExp(g('even with no summary the index fails to authenticate'), 'i'),
+    why: 'an old object put back under a reused number opens under its own key; only a row that records its write id refuses it',
+  },
+  // Every byte of an encrypted footer is authenticated or checked at an open; a chosen checksum is no chance event.
+  {
+    claim: new RegExp(g('only free bit is the extension flag'), 'i'),
+    why: 'an encrypted footer has no free byte at an open: the interpretation header and the write id are authenticated, and the rest is zero, derived or checked',
+  },
+  {
+    claim: new RegExp(g(String.raw`about 2\^-31`), 'i'),
+    why: 'a write id is compared in full (128 bits) with the one a row records, not matched by a chance of a checksum',
+  },
+  // An encrypted object's header declares its sealed metadata.
+  {
+    claim: new RegExp(
+      g('Whether an encrypted object has a metadata block is not authenticated'),
+      'i',
+    ),
+    why: 'the sealed-metadata flag is in the authenticated header of an encrypted object, so removing the block or hiding the section is refused',
+  },
+  // A known generation records the write id of an encrypted object beside the checksum.
+  {
+    claim: new RegExp(g(String.raw`\`?KnownGeneration\`? \(\`?\{ generation, footerCrc \}`), 'i'),
+    why: 'a `KnownGeneration` is `{ generation, footerCrc, writeId? }`: an encrypted object records its write id too',
+  },
+  // The footer's 16-byte field holds the write id of an encrypted object, not zeros.
+  {
+    claim: new RegExp(g(String.raw`16-byte \`?key_?id\`? field`), 'i'),
+    why: 'the footer field is the 16-byte write id of the object: a random identity of the write on an encrypted object, zero on a cleartext one',
+  },
 ];
 
 /**

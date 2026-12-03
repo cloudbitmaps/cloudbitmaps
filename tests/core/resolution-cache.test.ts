@@ -268,12 +268,16 @@ describe('what a resolution holds', () => {
     await x.open(A);
     const row = (await x.base.get(A))!;
     const resolved = await x.resolution(A)!.resolved;
+    // The identity is the footer checksum and write id the ledger records for the current generation: what a live
+    // open of a row with no usable summary is held to.
+    const last = row.knownGens![row.knownGens!.length - 1]!;
     expect(resolved).toStrictEqual({
       generation: 0,
       lineage: row.pointerId,
       wrappedDeks: row.wrappedDeks,
       sealVersion: row.sealVersion,
       summary: row.summary,
+      identity: { footerCrc: last.footerCrc, writeId: last.writeId },
     });
     expect(JSON.parse(JSON.stringify(resolved))).toStrictEqual(resolved);
   });

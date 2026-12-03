@@ -9,7 +9,7 @@
 import { IntegrityError, UnsupportedError, ValidationError } from '@/core/errors';
 import type { Entropy } from '@/core/determinism';
 import { canonicalMetadataJson, MAX_METADATA_BYTES } from '@/core/metadata';
-import { fingerprintParts } from '@/core/crbm/fingerprint';
+import { fingerprintParts, sameIdentity } from '@/core/crbm/fingerprint';
 import { INCARNATION_TOKEN, incarnationOf } from '@/core/token';
 import { renewsPointer } from '@/core/pointer-id';
 import { SEAL_VERSION } from '@/core/crypto';
@@ -70,7 +70,7 @@ const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
  * A sealed summary's fixed part: a 12-byte nonce, the u64 count, the object's fingerprint (a u64 size and a u32 footer
  * checksum), the u32 `tailBytes`, and a 16-byte tag.
  */
-const SEALED_SUMMARY_MIN_BYTES = 12 + 8 + 8 + 4 + 4 + 16;
+const SEALED_SUMMARY_MIN_BYTES = 12 + 8 + 8 + 4 + 4 + 16 + 16;
 /** The fixed part plus metadata at its cap. */
 const SEALED_SUMMARY_MAX_BYTES = SEALED_SUMMARY_MIN_BYTES + MAX_METADATA_BYTES;
 /** Padded standard base64; canonical once its pad bits are checked too (see {@link base64PadBitsAreZero}). */
@@ -261,9 +261,9 @@ function validateSummary(
   }
   const fingerprint = s.fingerprint;
   const parts = fingerprintParts(fingerprint);
-  if (parts === undefined) {
+  if (parts === undefined || parts.writeId !== undefined) {
     fail(
-      `fingerprint must be an object's, <size>:<footer checksum> in decimal (got ${shown(JSON.stringify(fingerprint))})`,
+      `fingerprint must be a cleartext object's, <size>:<footer checksum> in decimal, with no write id (got ${shown(JSON.stringify(fingerprint))})`,
     );
   }
   const tailBytes = s.tailBytes;
@@ -365,7 +365,15 @@ function validateKnownGens(
     out.push(
       origin === 'stored'
         ? entry
-        : Object.freeze({ generation: entry.generation, footerCrc: entry.footerCrc }),
+        : Object.freeze(
+            entry.writeId === undefined
+              ? { generation: entry.generation, footerCrc: entry.footerCrc }
+              : {
+                  generation: entry.generation,
+                  footerCrc: entry.footerCrc,
+                  writeId: entry.writeId,
+                },
+          ),
     );
   }
   return origin === 'stored' ? out : Object.freeze(out);
@@ -448,14 +456,28 @@ function validateLeasesPointer(
  * A ledger given at a write must fit the row it makes: none on a row with no pointer, its last entry the row's resulting
  * `currentGen`, and, where the row's resulting summary is in the clear and describes that generation, its checksum the
  * one the summary's fingerprint carries. A registry cannot check a sealed summary's: the library's writers take both
- * values from one object.
+ * values from one object. On a row with wrapped keys every entry carries its write id, and on a row without none does.
  */
 function validateKnownGensFit(
   knownGens: readonly KnownGeneration[] | undefined,
   currentGen: number | null,
   summary: RegistrySummary | undefined,
+  wrappedDeks: readonly unknown[] | undefined,
 ): void {
   if (knownGens === undefined) return;
+  // A segment is never half-encrypted: on a row with wrapped keys every entry names its object's write id, and on a row
+  // without, none does. A registry that dropped the field would make every encrypted segment's live opens and rollbacks
+  // refuse the object they should accept.
+  const encrypted = wrappedDeks !== undefined && wrappedDeks.length > 0;
+  for (const entry of knownGens) {
+    if (encrypted !== (entry.writeId !== undefined)) {
+      throw new ValidationError(
+        encrypted
+          ? `knownGens: generation ${entry.generation} of a row with wrapped keys has no writeId`
+          : `knownGens: generation ${entry.generation} of a row with no wrapped keys carries a writeId`,
+      );
+    }
+  }
   if (currentGen === null) {
     throw new ValidationError('knownGens: a row with no pointer has no generation to know');
   }
@@ -466,16 +488,14 @@ function validateKnownGensFit(
         `(its last entry is ${last === undefined ? 'missing' : last.generation})`,
     );
   }
-  if (
-    summary !== undefined &&
-    summary.generation === currentGen &&
-    'fingerprint' in summary &&
-    fingerprintParts(summary.fingerprint)?.footerCrc !== last.footerCrc
-  ) {
-    throw new ValidationError(
-      `knownGens records footerCrc ${last.footerCrc} for generation ${currentGen}, but the summary's ` +
-        `fingerprint ${summary.fingerprint} carries another: both describe the one current object`,
-    );
+  if (summary !== undefined && summary.generation === currentGen && 'fingerprint' in summary) {
+    const parts = fingerprintParts(summary.fingerprint);
+    if (parts === undefined || !sameIdentity(parts, last)) {
+      throw new ValidationError(
+        `knownGens records footerCrc ${last.footerCrc} for generation ${currentGen}, but the summary's ` +
+          `fingerprint ${summary.fingerprint} carries another identity: both describe the one current object`,
+      );
+    }
   }
 }
 
@@ -539,7 +559,7 @@ export function validateNewRegistryRecord(rec: NewRegistryRecord): NewRegistryRe
   const knownGens = validateKnownGens(rec.knownGens, 'caller');
   const withKnown = knownGens === undefined ? rec : { ...rec, knownGens };
   const summary = 'summary' in rec ? validateSummary(rec.summary, 'caller') : undefined;
-  validateKnownGensFit(knownGens, rec.currentGen, summary);
+  validateKnownGensFit(knownGens, rec.currentGen, summary, rec.wrappedDeks);
   if (!('summary' in rec)) return withKnown;
   validateSummaryNames(summary, rec.currentGen);
   validateSummaryKeys(summary, rec.wrappedDeks);
@@ -1059,7 +1079,7 @@ export function applyRegistryPatch(
   // dropped when it moves without the patch naming the ledger, and checked against the pointer and summary it gets.
   let knownGens: readonly KnownGeneration[] | undefined;
   if ('knownGens' in patch) {
-    validateKnownGensFit(patch.knownGens, currentGen, summary);
+    validateKnownGensFit(patch.knownGens, currentGen, summary, wrappedDeks);
     knownGens = patch.knownGens;
   } else {
     knownGens = currentGen === prev.currentGen ? prev.knownGens : undefined;

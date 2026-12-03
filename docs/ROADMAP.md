@@ -398,7 +398,7 @@ between here and there:
    nonce on an encrypted generation and 12 bytes its writer drew on a cleartext one, covered by the footer checksum, so
    two loads of the same ids are two objects with two fingerprints.
 
-   How encrypted data is sealed, as the freeze review decides it. Two of its questions are answered and built:
+   How encrypted data is sealed, answered and built for the `1.0` format:
    - *The wrapped key's binding.* The in-process keystore seals each wrapped data key with associated data that names
      its key id, the store id, the namespace and the segment, and the keystore port passes every keystore the namespace
      and segment (`KeyContext`), so a registry writer cannot move one segment's wrapping onto another segment's row. An
@@ -410,14 +410,13 @@ between here and there:
      unwrap in another store opens nothing there, so no object's associated data carries it. The default, `''`,
      separates no stores.
 
-   Still open, and not built:
-   - *A key per generation, or a sealing counter.* Either a key derived for each generation (see "A data key per
-     generation" below) or a count of the seals under one key that the writer keeps and refuses past a
-     limit. The first changes how a generation is sealed and the keystore port; the second keeps the sealing and adds a
-     stored counter and a refusal. A per-write value in the associated data, which [the format reference](format.md#11-versioning-and-compatibility)
-     also asks about, belongs to the same weighing.
-   - *Decided together?* Should these be settled with one format change, so that encrypted segments are reloaded once
-     rather than once per change?
+   - *A write id and a key per write.* An encrypted object carries a 16-byte write id in its footer, is sealed under a key
+     derived for that write from the segment's data key (which seals nothing itself), and has its whole interpretation
+     header and the write id in its associated data. The fingerprint, the sealed summary, the ledger, a pin, a rollback and
+     an erasure's receipt all hold an encrypted object to its write id, so an old object put back under a number taken again
+     is refused wherever the row records the write (its summary or its `knownGens`), and a key's seal count is bounded to one object, which ends the old "about 65,500 loads" limit. Encrypted
+     objects are format 1.1; cleartext objects stay 1.0, byte for byte
+     ([the format reference](format.md#8-encryption-at-rest)).
 8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.
 9. **Closing the named deferrals.** None of these is built:
    - self-healing disaster recovery;
@@ -543,13 +542,6 @@ move it up.
   nothing created**. Today's cost tooling can only answer that once you're already a user, which is backwards. It
   would also answer what Roaring is buying you on your particular ids &mdash; which is a real
   question, since the answer ranges from 543x to nothing.
-- **A data key per generation.** A segment seals every generation under one data key for its whole life, so the count
-  of seals under that key grows with every load and erasure rewrite, and a full-width segment reloaded every few minutes
-  passes the 2³² seals below which a repeated random nonce is negligibly unlikely
-  ([how many seals one key takes](guide/correctness.md#seal-count)). Deriving a key per generation from the segment's
-  key bounds each key to one generation's seals. It changes how a generation is sealed and the keystore port, so it is
-  decided at the `1.0` format freeze, not before. A counter of the seals under one key, kept by the writer and refused
-  past a limit, is the alternative the freeze weighs against it.
 - **A scope of its own for un-namespaced segments.** A segment loaded with no `namespace` is reached by
   `subjectReport`, `eraseSubject` and `retireExpired` only when the call covers every namespace (`allNamespaces: true`,
   or no `namespace` on a sweep), because the registry port cannot list the absent namespace alone, and `'_default'`

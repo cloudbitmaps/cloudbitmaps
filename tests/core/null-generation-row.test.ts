@@ -180,7 +180,9 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       await createNullGenRow(w.registry, SEG, { expiresAt: 1 });
       await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3]); // no registry ⇒ unpublished
 
-      expect(await publishGeneration(w.registry, { ...SEG, generation: 0 })).toBe(true);
+      expect(
+        await publishGeneration(w.registry, { ...SEG, generation: 0 }, { storage: w.storage }),
+      ).toBe(true);
       const rec = (await w.registry.get(SEG))!;
       expect(rec.currentGen).toBe(0);
       expect(rec.retention).toEqual({ expiresAt: 1 }); // publishing is not a rewrite
@@ -289,7 +291,14 @@ describe('a registry row with no Storage generation (currentGen: null)', () => {
       await w.registry.create(SEG, { currentGen: null, wrappedDeks: minted.wrapped });
       await bulkLoadCrbmGeneration(w.storage, { ...SEG, generation: 0 }, [1, 2, 3]); // object only, unpublished
 
-      expect(await publishGeneration(w.registry, { ...SEG, generation: 0 })).toBe(true);
+      // The row has keys, so its ledger entry names a write id; the object here is a stand-in.
+      expect(
+        await publishGeneration(
+          w.registry,
+          { ...SEG, generation: 0 },
+          { writeId: 'ab'.repeat(16) },
+        ),
+      ).toBe(true);
       const rec = (await w.registry.get(SEG))!;
       expect(rec.currentGen).toBe(0);
       expect(rec.wrappedDeks).toEqual(minted.wrapped);

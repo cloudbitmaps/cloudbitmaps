@@ -166,7 +166,7 @@ describe('the requests and errors of a rollback, by target', () => {
     await w.load([2]);
     expect(await traced(w, 0, { allowUnknown: true })).toMatchInlineSnapshot(`
       {
-        "outcome": "IntegrityError: segment "s" generation 0: its footer says generation 6",
+        "outcome": "IntegrityError: .crbm footer says generation 6, but generation 0 was asked for; re-load from source or roll back",
         "trace": [
           "getTail g0 262144",
         ],

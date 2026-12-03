@@ -18,8 +18,9 @@
 import { mapWithConcurrency } from './concurrency';
 import { generationsOf } from './generation-list';
 import { ascending } from './order';
-import { footerCrcUnder } from './crbm-open';
-import { fingerprintParts } from './crbm/fingerprint';
+import { footerIdentityUnder } from './crbm-open';
+import { fingerprintParts, sameIdentity } from './crbm/fingerprint';
+import { isOldEncryptedFormat } from './crbm/version';
 import { isIntegrityError, isNotFoundError } from './errors';
 import { KNOWN_SPAN, keptWindow, usableKnownGens } from './known-generations';
 import { type ReadRetry, retryRead } from './retry';
@@ -82,22 +83,28 @@ export async function readSeed(
   const summary = row?.summary;
   const described =
     summary !== undefined && 'fingerprint' in summary
-      ? {
-          generation: summary.generation,
-          footerCrc: fingerprintParts(summary.fingerprint)?.footerCrc,
-        }
+      ? { generation: summary.generation, parts: fingerprintParts(summary.fingerprint) }
       : undefined;
+  // A footer of the other posture than the row's is no entry of its ledger: a registry refuses an entry that carries a
+  // write id on a cleartext row, or that has none on an encrypted one, so recording it would fail the publish.
+  const keyed = (row?.wrappedDeks?.length ?? 0) > 0;
   const read = await mapWithConcurrency(order, SEED_READS, async (g) => {
     try {
-      const footerCrc = await retryRead(
-        () => footerCrcUnder(storage, { ...ref, generation: g }),
+      const identity = await retryRead(
+        () => footerIdentityUnder(storage, { ...ref, generation: g }),
         readRetry,
       );
-      if (g === superseded && described?.generation === g && described.footerCrc !== footerCrc) {
+      if (
+        g === superseded &&
+        described?.generation === g &&
+        (described.parts === undefined || !sameIdentity(described.parts, identity))
+      ) {
         return undefined;
       }
-      return { generation: g, footerCrc };
+      if ((identity.writeId !== undefined) !== keyed) return undefined;
+      return { generation: g, ...identity };
     } catch (err) {
+      if (isOldEncryptedFormat(err)) return undefined;
       if (!isNotFoundError(err) && !isIntegrityError(err)) throw err;
       return undefined;
     }

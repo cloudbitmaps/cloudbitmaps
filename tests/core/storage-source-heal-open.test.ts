@@ -379,7 +379,7 @@ describe("a generation's footer must name the generation it is stored as", () =>
     });
     await expect(
       eraseIdFromSegment(SEG, 9, { storage, registry, entropy: testEntropy, codec: storeCodec }),
-    ).rejects.toThrow(/generation 0: its footer says generation 2/);
+    ).rejects.toThrow(/footer says generation 2, but generation 0 was asked for/);
   });
 
   it('refuses it when a write re-reads what it wrote', async () => {

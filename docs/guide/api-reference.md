@@ -1185,7 +1185,7 @@ registry can have written: the token's form, the row's own incarnation, and a co
 ([driver kit](#driver-kit--what-you-need-to-implement-a-driver)).
 
 `summary` is the row's cached description of its current generation: its id count, the fingerprint of its object (its
-size in bytes and its footer checksum, `<size>:<checksum>` as `pinnedAt.fingerprint` spells it) and the metadata it was
+size in bytes and its footer checksum, `<size>:<checksum>` as `pinnedAt.fingerprint` spells it, and for an encrypted object its write id too, `<size>:<checksum>:<write id>`) and the metadata it was
 loaded with, and `tailBytes`, the bytes from the end of the object's last chunk payload to its end (its extension block, index
 and footer), which a cold open of a cleartext generation sizes its tail read from, so the open takes the whole index in one request however wide it is (an encrypted generation's open does not use it: its summary is sealed, and the key is asked for beside the tail read). It is in the clear on a cleartext segment (`{ generation, cardinality, fingerprint, tailBytes, metadata? }`) and sealed
 under the segment's data key on an encrypted one (`{ generation, sealed }`: the count, the size, the checksum and
@@ -1217,7 +1217,7 @@ refuse a row stamped with an earlier schema on every read and write, and to stor
 when a publish over a row with no usable ledger seeds one, the ones a count by `keep` keeps in the bucket, which can include an
 object no load published (an orphan or a stray). An entry says the library knows the generation and its footer checksum, not that a
 load published it. Each is `{ generation,
-footerCrc }`: a non-negative safe integer and the CRC32C its object's footer stores (an integer from 0 to 2^32 - 1), in the order the
+footerCrc }` and, for an encrypted object, `writeId` (32 lower-case hex digits, not all zero): a non-negative safe integer and the CRC32C its object's footer stores (an integer from 0 to 2^32 - 1), in the order the
 generations were made current, oldest first and the current one last. A generation appears once, at its most recent
 time current: a rollback onto it moves it to the end. The entries before the last are the window a load keeps below the
 pointer, the generations a live lease holds, and what a rollback left; those numbered above `currentGen` are what a
@@ -1229,8 +1229,8 @@ superseded first, then the newest by number within 1,024 of what the row names),
 entries before the new generation. A usable ledger is never written again from the bucket: over one that names more than 64
 below the pointer that no live lease holds (a run of publishes with a `keep` above 64 carries up to 127), a load with a
 `keep` of 64 or less writes the window it draws from the ledger's order, the leased entries and the entries a rollback
-left above its number, and collects by listing, the ledger's names first. A rollback moves only onto an entry, and only when its object's footer checksum is the one the entry records (or
-with `allowUnknown`, which records the target and the checksum it read); it carries the ledger it found and moves its
+left above its number, and collects by listing, the ledger's names first. A rollback moves only onto an entry, and only when its object's footer checksum and, for an encrypted object, its write id are the ones the entry records (or
+with `allowUnknown`, which records the target, the checksum and the write id it read); it carries the ledger it found and moves its
 target to the end, and writes none over a row that had none. A load writes at most 192 entries and a row is read with up to 384; a writer keeps an
 entry that nothing protects only while the ledger holds fewer than 128, and never drops the new generation, its window
 or a generation a live lease holds.
@@ -1370,7 +1370,7 @@ From `@cloudbitmaps/core/driver-kit`: `StorageCaps` (`conditionalDelete?` includ
 [driver kit](#driver-kit--what-you-need-to-implement-a-driver)) · `NewRegistryRecord` · `RegistryPatch` · `RegistryWriteOptions` ·
 `RegistryStatus` (`'active' | 'destroyed'`) · `GovernanceMeta` · `SegmentSize` · `RegistrySummary`
 (`ClearRegistrySummary` `{ generation, cardinality, fingerprint, tailBytes, metadata? }` or `SealedRegistrySummary`
-`{ generation, sealed }`, the row's cached description of its current generation and the object it names) · `KnownGeneration` (`{ generation, footerCrc }`, one entry of a row's `knownGens` ledger) · `GenerationMetadata` (string keys, string or finite-number
+`{ generation, sealed }`, the row's cached description of its current generation and the object it names) · `KnownGeneration` (`{ generation, footerCrc, writeId? }`, one entry of a row's `knownGens` ledger) · `GenerationMetadata` (string keys, string or finite-number
 values, at most 1 KiB as canonical JSON) · `GenerationSummary` (`{ generation, cardinality, metadata? }`, what a
 `StorageChunkSource`'s optional `summary()` answers for a segment's current generation, and, with the object's
 `sizeBytes` from the same resolution, what its optional `stat()` answers) · `ChunkRead` (`{ key, bytes, version }`, one chunk of the stream the optional `getChunks(ref, keys, options?)` answers: the key, its bytes or `null`, and the version of the generation it was read from) · `ReadChunksOptions` (`{ retry?, concurrency?, ramp?, onRequest? }`: `onRequest` is called once for every range request the stream sends, when it settles, including one a consumer that stopped left in flight and one that failed (with 0 bytes), with the bytes it moved (the gaps between chunks included) and its milliseconds, and an error it throws is ignored, so a caller can count what it is billed for; `retry` is a runner for each storage request the call makes, so a caller that retries repeats the one request that failed; `concurrency` is how many range requests the stream holds ahead of its consumer, 32 by default; `ramp` opens that window 1, 2, 4 … wide, or, given a number, that many wide and doubling from there). A source that implements `getChunks` reads several chunks of one segment from one generation in fewer requests, as a stream in key order (ascending, a key may repeat); one that omits it is read chunk by chunk. Nothing is resolved or read until the first chunk is asked for. However many keys the stream is given, it holds at most `concurrency` ranges at once, in flight or landed and not yet taken, each at most 1 MiB (one chunk, at most the payload cap, when it is larger), and a consumer that stops early stops the reads: the requests already in flight finish and are dropped, and are not retried. A stream that fails raises at once and sends nothing further; the requests it left in flight finish in the background and never raise. One stream reads one generation; if that generation is swept or its object replaced while the stream runs, the `.crbm` source waits for those requests, so a heal never opens a second window beside them, then re-resolves the segment and carries on with the keys not yet yielded, and each chunk says which version it came from. A request that never answers delays a heal, as it would hang a read of one chunk, until the driver's read timeout (if it has one) ends it; it never delays an error. A plain chunk may be a view into a buffer of up to 1 MiB shared with its neighbours, and a key asked twice gets the same view, so do not write to it, and copy a chunk to keep it

@@ -203,7 +203,7 @@ describe('an encrypted segment', () => {
     await loadMany(w, 2);
     const row = (await w.registry.get(SEG))!;
     const aead = await keystore.openDek(row.wrappedDeks!, SEG);
-    await plant(w, sealSummary(aead, SEG, 1, 1_000, '4096:1', 300));
+    await plant(w, sealSummary(aead, SEG, 1, 1_000, `4096:1:${'ab'.repeat(16)}`, 300));
     const refused = await loadSegment(SEG, idsOf(10), w.deps, { guard: { minRetained: 0.5 } });
     expect(refused).toMatchObject({
       published: false,
@@ -221,7 +221,7 @@ describe('an encrypted segment', () => {
     // Sealed for generation 1, moved onto the row that names generation 2.
     await plant(w, {
       generation: 2,
-      sealed: sealSummary(aead, SEG, 1, 1_000, '4096:1', 300).sealed,
+      sealed: sealSummary(aead, SEG, 1, 1_000, `4096:1:${'ab'.repeat(16)}`, 300).sealed,
     });
     w.reset();
     const r = await loadSegment(SEG, idsOf(10), w.deps, { guard: { minRetained: 0.5 } });

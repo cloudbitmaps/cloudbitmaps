@@ -6,12 +6,20 @@ import {
   carriesWindow,
   describingKnown,
   makeCurrent,
-  nextKnown,
+  nextKnown as nextKnownOf,
   rollbackKnown,
   usableKnownGens,
   windowOf,
 } from '@/core/known-generations';
 import { wantsSeed } from '@/core/ledger-seed';
+
+const nextKnown = (
+  prev: Parameters<typeof nextKnownOf>[0],
+  generation: number,
+  footerCrc: number,
+  keep: number | undefined,
+  options?: Parameters<typeof nextKnownOf>[4],
+): ReturnType<typeof nextKnownOf> => nextKnownOf(prev, generation, { footerCrc }, keep, options);
 import type { KnownGeneration, RegistryRecord } from '@/core/ports';
 
 /**
