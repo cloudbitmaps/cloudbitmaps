@@ -474,17 +474,24 @@ async function openHeldTo(
   try {
     return await openHeldToRaw(storage, key, options, keepChunkBytesUpTo, named, noteTail, early);
   } catch (err) {
-    // A key is only ever handed to an open by a store reading a row that carries `sealVersion`, and no release wrote an
-    // earlier-format encrypted object under such a row: the object is not the row's, whatever it claims to be.
-    if (options.crypto !== undefined && isOldEncryptedFormat(err)) {
-      throw new SealMismatchError(
-        `segment "${key.segment}" generation ${key.generation} is an encrypted object of an earlier format under a ` +
-          'row that only holds the current one',
-        { cause: err, reason: 'old-format' },
-      );
-    }
-    throw err;
+    // A key is only ever handed to an open by a store reading a row that carries `sealVersion`.
+    throw oldFormatUnderSealedRow(err, key, options.crypto !== undefined);
   }
+}
+
+/**
+ * What a footer read of an earlier-format encrypted object means under a row that carries `sealVersion`: no release
+ * wrote such an object there, so it is not the row's, whatever it claims to be, and it is a
+ * {@link SealMismatchError} with reason `old-format`. Any other error, and any error under a row without `sealVersion`
+ * (where the operator can still be told to export), comes back unchanged.
+ */
+export function oldFormatUnderSealedRow(err: unknown, key: GenKey, sealed: boolean): unknown {
+  if (!sealed || !isOldEncryptedFormat(err)) return err;
+  return new SealMismatchError(
+    `segment "${key.segment}" generation ${key.generation} is an encrypted object of an earlier format under a ` +
+      'row that only holds the current one',
+    { cause: err, reason: 'old-format' },
+  );
 }
 
 async function openHeldToRaw(

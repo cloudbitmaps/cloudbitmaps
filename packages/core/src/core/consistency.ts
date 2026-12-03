@@ -42,7 +42,7 @@ import type {
 } from './ports';
 import { sameIdentity } from './crbm/fingerprint';
 import type { BlobReader } from './blob';
-import { openNamedGeneration, storageBlobReader } from './crbm-open';
+import { oldFormatUnderSealedRow, openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
 import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, IKeystore, WrappedDek } from './crypto';
@@ -299,6 +299,7 @@ async function checkKnownGenerations(
   currentGen: number,
   known: readonly KnownGeneration[],
   deps: { readonly storage: IStorageDriver },
+  sealed: boolean,
 ): Promise<{ readonly issues: ConsistencyIssue[]; readonly failed?: unknown }> {
   const issues: ConsistencyIssue[] = [];
   for (const entry of known) {
@@ -309,7 +310,9 @@ async function checkKnownGenerations(
         entry.generation,
       );
       mismatch = !sameIdentity(footer, entry);
-    } catch (err) {
+    } catch (raw) {
+      // An earlier-format encrypted object under a row that holds only the current format is not the one recorded.
+      const err = oldFormatUnderSealedRow(raw, { ...ref, generation: entry.generation }, sealed);
       if (isNotFoundError(err)) continue;
       if (!isIntegrityError(err)) return { issues, failed: err };
       mismatch = true;
@@ -500,7 +503,13 @@ export async function runConsistencyCheck(
             ? usableKnownGens(live)
             : undefined;
         if (known === undefined) return { issues, summaryUnchecked, generationsUnchecked: true };
-        const held = await checkKnownGenerations(ref, live.currentGen, known, deps);
+        const held = await checkKnownGenerations(
+          ref,
+          live.currentGen,
+          known,
+          deps,
+          live.sealVersion !== undefined,
+        );
         return {
           issues: [...issues, ...held.issues],
           summaryUnchecked,

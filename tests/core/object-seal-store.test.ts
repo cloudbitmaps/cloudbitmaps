@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CloudRoaring, InProcessKeystore, MemoryStorage } from '@/index';
-import type { SegmentRef } from '@/index';
+import type { Clock, SegmentRef } from '@/index';
+import type { IRegistryDriver, RegistryRecord } from '@/core/ports';
 import { footerIdentityUnder } from '@/core/crbm-open';
 import { compactFingerprint, fingerprintParts } from '@/core/crbm/fingerprint';
 import { eraseIdFromSegment } from '@/core/erase-id';
@@ -12,6 +16,7 @@ import {
   UnsupportedError,
 } from '@/core/errors';
 import { usableSummary } from '@/core/summary';
+import type { Aead, IKeystore } from '@/core/crypto';
 import { plant } from '../helpers/crbm-extension';
 import { forgeCrc } from '../helpers/crc-forge';
 import { FOOTER, FOOTER_BYTES, FOOTER_CRC_COVERAGE } from '@/core/crbm/format';
@@ -50,6 +55,24 @@ const bytesOf = async (w: W, generation: number): Promise<Uint8Array> =>
 async function putObject(w: W, generation: number, bytes: Uint8Array): Promise<void> {
   await w.backend.storage.delete({ ...A, generation });
   await w.backend.storage.putImmutable({ ...A, generation }, async (out) => out.write(bytes));
+}
+
+/** `genuine` with another write id and, by solving four free bytes, the footer checksum it had. */
+function sameCrcOtherWriteId(genuine: Uint8Array): Uint8Array {
+  const footerAt = genuine.length - FOOTER_BYTES;
+  const wantCrc = new DataView(genuine.buffer, genuine.byteOffset + footerAt).getUint32(
+    FOOTER.footerCrc32c,
+    true,
+  );
+  // The write id's bytes are free CRC input: change some, solve the first four so the checksum is the genuine one's.
+  const forged = Uint8Array.from(genuine);
+  forged[footerAt + FOOTER.writeId + 8] = forged[footerAt + FOOTER.writeId + 8]! ^ 0xff;
+  forged.set(
+    forgeCrc(forged.subarray(footerAt, footerAt + FOOTER_CRC_COVERAGE), FOOTER.writeId, wantCrc),
+    footerAt,
+  );
+  new DataView(forged.buffer).setUint32(footerAt + FOOTER.footerCrc32c, wantCrc, true);
+  return forged;
 }
 
 describe('an encrypted object of the earlier format under a row that only holds the current one', () => {
@@ -99,6 +122,104 @@ describe('an encrypted object of the earlier format under a row that only holds 
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnsupportedError);
     expect(String((err as Error).message)).toMatch(/export with the release that wrote it/);
+  });
+});
+
+describe('an earlier-format encrypted object under a row that carries sealVersion, met by a footer-only read', () => {
+  async function planted(at: number) {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    await w.writer.load(A, SECOND);
+    await putObject(w, at, plant(await bytesOf(w, at), { minor: 0 }));
+    return w;
+  }
+  const oldFormat = (err: unknown): void => {
+    expect(err).toBeInstanceOf(SealMismatchError);
+    expect((err as SealMismatchError).reason).toBe('old-format');
+    expect(String((err as Error).message)).not.toMatch(/export with the release/);
+  };
+
+  it('a rollback onto it is a SealMismatchError, with the key, with allowUnknown, and with no key', async () => {
+    const w = await planted(0);
+    oldFormat(await w.writer.rollback(A, 0).catch((e: unknown) => e));
+    oldFormat(await w.writer.rollback(A, 0, { allowUnknown: true }).catch((e: unknown) => e));
+    oldFormat(
+      await w
+        .keyless()
+        .rollback(A, 0)
+        .catch((e: unknown) => e),
+    );
+    expect((await w.backend.registry.get(A))!.currentGen).toBe(1);
+  });
+
+  it('a rollback to the current generation, over it, is a SealMismatchError too', async () => {
+    const w = await planted(1);
+    oldFormat(
+      await w
+        .keyless()
+        .rollback(A, 1)
+        .catch((e: unknown) => e),
+    );
+  });
+
+  it('checkConsistency reports a mismatch for it, not an error of the segment', async () => {
+    const w = await planted(0);
+    const report = await w.reader().checkConsistency({ generations: true });
+    expect(report.errored).toEqual([]);
+    expect(report.inconsistent).toMatchObject([
+      { segment: 'a', issue: 'known-generation-mismatch', generation: 0 },
+    ]);
+  });
+});
+
+describe('the real earlier-format golden under a row that carries sealVersion', () => {
+  it('a store read is a SealMismatchError with reason old-format, before any key is derived', async () => {
+    const golden = Uint8Array.from(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          '../golden/earlier-format/v1.0-metadata-encrypted.crbm',
+        ),
+      ),
+    );
+    const ref: SegmentRef = { namespace: 'golden', segment: 'metadata' };
+    const w = world();
+    for (let i = 0; i < 8; i++) await w.writer.load(ref, [i + 1]);
+    const key = { ...ref, generation: 7 };
+    await w.backend.storage.delete(key);
+    await w.backend.storage.putImmutable(key, async (out) => out.write(golden));
+    // With no summary to open, the only key a read could derive is the object's, which the version gate comes before.
+    const row = (await w.backend.registry.get(ref))!;
+    await w.backend.registry.compareAndSwap(ref, row.token, { summary: undefined });
+    let derived = 0;
+    const spied: IKeystore = {
+      createDek: w.keystore.createDek.bind(w.keystore),
+      openDek: async (wrapped, ctx) => {
+        const real = await w.keystore.openDek(wrapped, ctx);
+        const counting: Aead = {
+          seal: (p, a) => real.seal(p, a),
+          open: (c, a) => real.open(c, a),
+          derive: (info) => {
+            derived += 1;
+            return real.derive(info);
+          },
+          newWriteId: () => real.newWriteId(),
+        };
+        return counting;
+      },
+    };
+    const store = new CloudRoaring({
+      storage: w.backend,
+      retry: false,
+      encryption: { keystore: spied },
+    });
+    const err = await store
+      .segment('metadata', { namespace: 'golden' })
+      .has(1)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SealMismatchError);
+    expect((err as SealMismatchError).reason).toBe('old-format');
+    expect(derived).toBe(0);
   });
 });
 
@@ -273,19 +394,8 @@ describe('what a replayed or forged object meets, and what a row that names noth
     await w.writer.load(A, FIRST);
     await w.writer.load(A, SECOND);
     const genuine = await bytesOf(w, 0);
+    const forged = sameCrcOtherWriteId(genuine);
     const footerAt = genuine.length - FOOTER_BYTES;
-    const wantCrc = new DataView(genuine.buffer, genuine.byteOffset + footerAt).getUint32(
-      FOOTER.footerCrc32c,
-      true,
-    );
-    // The write id's bytes are free CRC input: change some, solve the first four so the checksum is the genuine one's.
-    const forged = Uint8Array.from(genuine);
-    forged[footerAt + FOOTER.writeId + 8] = forged[footerAt + FOOTER.writeId + 8]! ^ 0xff; // another write id…
-    forged.set(
-      forgeCrc(forged.subarray(footerAt, footerAt + FOOTER_CRC_COVERAGE), FOOTER.writeId, wantCrc),
-      footerAt,
-    );
-    new DataView(forged.buffer).setUint32(footerAt + FOOTER.footerCrc32c, wantCrc, true);
     expect(
       Buffer.from(forged.subarray(footerAt + FOOTER.writeId, footerAt + FOOTER.writeId + 16)),
     ).not.toEqual(
@@ -332,5 +442,148 @@ describe('what a replayed or forged object meets, and what a row that names noth
       ids.push(found.writeId!);
     }
     expect(ids[0]).not.toBe(ids[1]);
+  });
+});
+
+describe('every identity compare tells two write ids of one footer checksum apart', () => {
+  const OTHER = 'ab'.repeat(16);
+  const TTL = 2_000;
+
+  /** The row's ledger with every entry's write id replaced, the footer checksums kept. */
+  const withOtherWriteIds = (row: RegistryRecord): RegistryRecord => ({
+    ...row,
+    knownGens: row.knownGens?.map((e) => ({ ...e, writeId: OTHER })),
+    summary: undefined,
+  });
+  /** The same change as a patch, which names neither the token nor the pointerId. */
+  const otherWriteIdsPatch = (row: RegistryRecord) => ({
+    knownGens: withOtherWriteIds(row).knownGens,
+    summary: undefined,
+  });
+
+  it('a pin whose ledger entry names another write id is over as replaced', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    let now = 0;
+    const clock: Clock = { now: () => now, sleep: async () => {} };
+    const store = new CloudRoaring({
+      storage: w.backend,
+      retry: false,
+      encryption: { keystore: w.keystore },
+      cache: { genTtlMs: TTL },
+      seams: { clock },
+    });
+    const snap = await store.segment('a', { namespace: NS }).pin();
+    expect(await snap.has(10)).toBe(true);
+    const row = (await w.backend.registry.get(A))!;
+    await w.backend.registry.compareAndSwap(A, row.token, otherWriteIdsPatch(row));
+    now += TTL;
+    await expect(snap.has(10)).rejects.toThrow(/no longer the object this handle pinned/);
+  });
+
+  it('an erasure reads the generation it wrote when the ledger names it with another write id', async () => {
+    const reads = async (tamper: boolean): Promise<number> => {
+      const w = world();
+      await w.writer.load(A, FIRST);
+      await w.writer.load(A, SECOND);
+      let published = false;
+      const registry = new Proxy(w.backend.registry, {
+        get(t, p, rx) {
+          const value: unknown = Reflect.get(t, p, rx);
+          if (typeof value !== 'function') return value;
+          if (p === 'compareAndSwap') {
+            return async (...args: unknown[]) => {
+              const out = await (value as (...a: unknown[]) => Promise<unknown>).apply(t, args);
+              published = true;
+              return out;
+            };
+          }
+          if (p === 'get' && tamper) {
+            return async (ref: SegmentRef) => {
+              const row = await t.get(ref);
+              return row !== null && published ? withOtherWriteIds(row) : row;
+            };
+          }
+          return value.bind(t);
+        },
+      }) as IRegistryDriver;
+      const log: number[] = [];
+      const storage = new Proxy(w.backend.storage, {
+        get(t, p, rx) {
+          const value: unknown = Reflect.get(t, p, rx);
+          if (typeof value !== 'function') return value;
+          if (p === 'getTail' || p === 'getRange') {
+            return (key: { generation: number }, ...rest: unknown[]) => {
+              log.push(key.generation);
+              return (value as (...a: unknown[]) => Promise<unknown>).call(t, key, ...rest);
+            };
+          }
+          return value.bind(t);
+        },
+      });
+      const deps = {
+        storage,
+        registry,
+        keystore: w.keystore,
+        entropy: testEntropy,
+        codec: storeCodec,
+      };
+      await eraseIdFromSegment(A, 30, deps);
+      return log.filter((g) => g === 2).length;
+    };
+    // Control: the ledger vouches for the rewrite, so the receipt reads less of it than when the ledger disagrees.
+    const vouched = await reads(false);
+    expect(await reads(true)).toBeGreaterThan(vouched);
+  });
+
+  it('checkConsistency reports an object whose footer has the recorded checksum and another write id', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    await w.writer.load(A, SECOND);
+    await putObject(w, 0, sameCrcOtherWriteId(await bytesOf(w, 0)));
+    const report = await w.reader().checkConsistency({ generations: true });
+    expect(report.errored).toEqual([]);
+    expect(report.inconsistent).toMatchObject([
+      { segment: 'a', issue: 'known-generation-mismatch', generation: 0 },
+    ]);
+  });
+
+  it('a rollback to the current generation over such an object is not a no-op', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    await w.writer.load(A, SECOND);
+    await putObject(w, 1, sameCrcOtherWriteId(await bytesOf(w, 1)));
+    await expect(w.keyless().rollback(A, 1)).rejects.toThrow(/which is current/);
+  });
+});
+
+describe('a pin opened by pinAt, shared with a live pin on a row that keeps a ledger and no summary', () => {
+  it('is held to the ledger’s write id, so an old object put back is not served', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    await w.writer.load(A, SECOND);
+    const store = w.reader();
+    const seg = store.segment('a', { namespace: NS });
+    const pinned = (await seg.pin()).pinnedAt!;
+    if (pinned.generation === null) throw new Error('the segment has no generation');
+    const oldPinnedAt = { generation: pinned.generation, fingerprint: pinned.fingerprint };
+    expect(oldPinnedAt.generation).toBe(1);
+    const old = await bytesOf(w, 1);
+    await w.writer.rollback(A, 0);
+    await w.writer.eraseSubject(30, { namespace: NS });
+    expect(await w.writer.load(A, [10, 20, 99])).toMatchObject({ generation: 1, published: true });
+    await w.keyless().rollback(A, 0);
+    await w.keyless().rollback(A, 1);
+    const row = (await w.backend.registry.get(A))!;
+    expect(row.summary).toBeUndefined();
+    expect(row.knownGens).toBeDefined();
+    await putObject(w, 1, old);
+    const fresh = w.reader().segment('a', { namespace: NS });
+    await fresh.pinAt(oldPinnedAt);
+    const served = await fresh
+      .pin()
+      .then((pin) => pin.has(30))
+      .catch((e: unknown) => e);
+    expect(served).toBeInstanceOf(NotFoundError);
   });
 });
