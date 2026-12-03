@@ -455,12 +455,12 @@ between here and there:
      listing pages through every leftover probe and names the first few. A `LocalFsStorage` host path can appear in an
      `EACCES` detail. The steps that follow a failed write read `no object was written`, which a write that lost its response
      could contradict;
-   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete by number: a name
-     purged and created again inside it can lose a generation under that number (the delete removes the new load's
+   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete (for `dropSegment`'s sweep, which re-proves no row, between its listing and its delete), on a storage driver that ignores a [delete's condition](guide/correctness.md#erasure-number-taken-again) (the local-filesystem driver, an S3-compatible store, GCS unless `conditionalDelete` is set): a name
+     purged and created again inside it can lose a generation there (the delete removes the new load's
      generation, a loss of that load's data and not an exposure of erased data), and the pass does not see it, since
-     no read of the row follows its last delete. Only a conditional delete from the listing's object
-     versions would close it; that is a possible later change, not a promise. A read of the row after the last delete, held to the row's incarnation, would report the loss
-     rather than prevent it: today a loss after an earlier delete shows at the next re-proof as a changed row, a lost
+     no read of the row follows its last delete. On a driver that applies the condition, each delete carries the version from the
+     pass's listing and the new object is kept. A read of the row after the last delete, held to the row's incarnation, would report the loss
+     rather than prevent it: where the window is open, a loss after an earlier delete shows at the next re-proof as a changed row, a lost
      race; after the last it is unseen, and if the re-created name still has objects the sweep counts a purge fault
      (the tombstone's objects were still there after its collection), while with none left its row delete loses its
      fence and is a lost race. On a registry whose tokens carry no incarnation id (none that this library ships), a

@@ -165,12 +165,6 @@
     },
     {
       "file": "docs/ROADMAP.md",
-      "claim": "erasure-number-taken-again",
-      "sentence": "7c54a354292b",
-      "starts": "On a registry whose tokens carry no incarnation"
-    },
-    {
-      "file": "docs/ROADMAP.md",
       "claim": "tagged-writes",
       "sentence": "249835e61943",
       "starts": "on Azure Blob a load that loses an"

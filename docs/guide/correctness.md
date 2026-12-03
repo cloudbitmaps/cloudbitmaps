@@ -668,8 +668,12 @@ because deleting the row is what makes the name writable again:
    collection is held to the tombstone the sweep is working: it refuses another incarnation of the name at each read
    of the row it makes (if another sweep or a delete purged the tombstone and the name was loaded again meanwhile, it
    refuses the new row and deletes nothing of it), and counts that as a lost race. A name purged and created again
-   inside the one round trip between the read of the row before a delete and that delete is the window that remains,
-   as for the ordinary collection below: that delete goes by number, and no read of the row follows the last one.
+   inside the one round trip between the read of the row before a delete and that delete loses nothing on a storage
+   driver that reports `conditionalDelete`: the delete carries the version its object had in the pass's listing, so the
+   new incarnation's object is refused and kept, and the pass stops as on a lost race. Where the driver ignores the
+   condition (the local-filesystem driver, an S3-compatible store, GCS unless set), that round trip is the window that
+   remains, as for the ordinary collection below: the delete removes whatever is under the number, and no read of the
+   row follows the last one.
 
 <a id="what-the-purge-removes"></a>**What the purge removes.** On a backend whose registry can delete a row only while it is unchanged, the purge removes
 the row from the bucket for good (a removed row stays recoverable wherever the storage keeps a copy of it: with object
@@ -1010,8 +1014,14 @@ repaired. These limits hold on every driver:
   its re-proof finds the row changed (a load's own pass, run after its publish landed, stops without failing the load). The versions are taken before the re-proof on
   purpose: one read after it would name whatever is under the number by then. A number below the pointer is taken again
   only after the pointer moves down (a rollback, or a purge and re-create). Where the driver ignores the condition (the
-  local-filesystem driver, an S3-compatible store, GCS unless set), the pass deletes whatever is under the number, and
-  the round trip between its last re-read of the row and the delete stays open there, which is the rollback case above.
+  local-filesystem driver, an S3-compatible store, GCS unless set), the pass deletes whatever is under the number, so a
+  number taken again inside the round trip between its last re-read of the row and the delete loses its new object
+  there. On every driver, a rollback onto the listed object itself inside that round trip is not refused, since the
+  version still names that object: the pass's next read of the row, or its read after the last delete, finds the pointer
+  on a missing object and reports it, as the rollback case above says. On S3, a conditional delete answered `409` while
+  the object is still there (another conditional request on the key, as the driver reads it) is refused the same way,
+  so two passes deleting one object at once can stop one of them; an erasure stopped there reports the error and
+  completes when run again.
   A collection that deletes by the names a load's publish evicted from the row's ledger reads no listing, and is held
   by the row only.
 - `dropSegment`'s sweep, the retention sweep's collection of a tombstoned segment and an erasure's collection under a
@@ -1021,13 +1031,19 @@ repaired. These limits hold on every driver:
   it lists, is refused and loses nothing, and so is one re-created before a delete, at the read before it. One
   re-created inside the round trip between that read and the delete loses nothing either, on a storage driver that
   reports `conditionalDelete`: each delete carries the version its object had in the pass's one listing, so the new
-  incarnation's object under the same number is refused and kept, and the pass's next read of the row refuses the
-  incarnation. Where the driver ignores the condition, that round trip can lose the generation under the number, which
+  incarnation's object under the same number is refused and kept, and the pass stops there with `WriteConflictError`
+  (the retention sweep counts it as a lost race; an erasure throws it); the next pass's first read of the row refuses
+  the new incarnation. Where the driver ignores the condition, that round trip can lose the generation under the number, which
   is the rollback case above, and no read of the row follows the last delete, so the pass does not see it. On a registry whose tokens carry no incarnation id (none this library ships), a name
   purged, created again and itself destroyed, sharing one creation stamp, is accepted as the tombstone the pass was asked
   for: its leftovers are deleted, which the collection rule allows, but an erasure's event names them as the asked-for
   row's, since the event carries no incarnation to tell the two apart. `dropSegment`'s
-  sweep never re-reads the row.
+  sweep never re-reads the row. Each of its deletes carries the version its pass's listing reported, so on a storage
+  driver that reports `conditionalDelete` an object stored under a number since that listing (the name purged and
+  created again) is refused and left, like any other delete the sweep cannot make: it is orphaned, and the result
+  names it in `generationsRemaining`. A sweep runs another pass only after one that deleted something, and that pass
+  lists again and takes what it then finds under each number, by the new listing's version. Where the driver ignores
+  the condition, the sweep deletes whatever is under each number it listed.
 
 <a id="erasure-results"></a>**The result of erasing one segment.** `eraseSubject` runs `eraseIdFromSegment` (an
 internal function of the engine) over every registered segment and turns each result into a ledger entry. That
