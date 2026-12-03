@@ -2,6 +2,7 @@ import type { ContainerClient } from '@azure/storage-blob';
 import { AzureBlobStorageDriver } from '@/azure-blob/storage';
 import { AzureBlobStorage } from '@/azure-blob/backend';
 import { NotFoundError, TransientError, ValidationError, WriteConflictError } from '@/core/errors';
+import { storageObjectKey } from '@cloudbitmaps/core/driver-kit';
 import type { GenKey } from '@/core/ports';
 
 /**
@@ -28,6 +29,8 @@ class FakeContainer {
   propertiesFault: Error | undefined;
   /** Answer a properties read without an ETag. */
   omitPropertiesEtag = false;
+  /** List ETags without their quotes, as the service's listing XML spells them. */
+  listBare = true;
   /** Apply the next delete, then lose its answer: the client's retry policy sends it again. */
   loseNextDeleteAnswer = false;
   private seq = 0;
@@ -104,7 +107,17 @@ class FakeContainer {
         return { succeeded: this.blobs.delete('only') };
       },
     };
-    return { getBlockBlobClient: () => blob } as unknown as ContainerClient;
+    // A listing reports each blob's ETag as the XML of a listing spells it, without the quotes a read's header has.
+    const listBlobsFlat = (): AsyncIterable<{ name: string; properties: { etag: string } }> =>
+      (async function* (blobs: FakeContainer['blobs'], listedBare: boolean) {
+        for (const [, stored] of blobs) {
+          yield {
+            name: storageObjectKey(undefined, KEY),
+            properties: { etag: listedBare ? stored.etag.replace(/"/g, '') : stored.etag },
+          };
+        }
+      })(this.blobs, this.listBare);
+    return { getBlockBlobClient: () => blob, listBlobsFlat } as unknown as ContainerClient;
   }
 }
 
@@ -121,6 +134,22 @@ describe('AzureBlobStorageDriver: a tail read reports the ETag', () => {
     const driver = over(fake);
     expect((await driver.getTail(KEY, 3)).version).toBe(etag);
     expect((await driver.getTail(KEY, 0)).version).toBe(etag);
+  });
+});
+
+describe('AzureBlobStorageDriver: a listing reports the version a tail read reports', () => {
+  it('quoted, whether the listing spells the ETag bare or in quotes', async () => {
+    for (const listBare of [true, false]) {
+      const fake = new FakeContainer();
+      fake.listBare = listBare;
+      fake.put('hello');
+      const driver = over(fake);
+      const listed: Array<{ generation: number; version?: string }> = [];
+      for await (const k of driver.list({ segment: 's' })) listed.push(k);
+      expect(listed).toHaveLength(1);
+      expect(listed[0]!.generation).toBe(KEY.generation);
+      expect(listed[0]!.version).toBe((await driver.getTail(KEY, 3)).version);
+    }
   });
 });
 
@@ -287,7 +316,11 @@ describe('AzureBlobStorageDriver: with conditionalDelete off the version is not 
     expect(off.registry.capabilities().conditionalDelete).toBe(false);
     const on = new AzureBlobStorage({ containerClient });
     expect(on.storage.capabilities().conditionalDelete).toBe(true);
-    expect(on.registry.capabilities().conditionalDelete).toBe(true);
+    // The registry also needs `removeRows`, which is off by default.
+    expect(on.registry.capabilities().conditionalDelete).toBe(false);
+    const removing = new AzureBlobStorage({ containerClient, removeRows: true });
+    expect(removing.storage.capabilities().conditionalDelete).toBe(true);
+    expect(removing.registry.capabilities().conditionalDelete).toBe(true);
   });
 });
 

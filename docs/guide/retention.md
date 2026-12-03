@@ -176,7 +176,7 @@ deletion to feel.
   left, which the
   library never purges](correctness.md#tombstones-purged-narrowly); on an unscoped scan, every due-index pointer;
   and, where the registry does not report
-  `conditionalDelete` (GCS by default, an S3-compatible store), every row it ever deleted, kept as a marker the scan
+  `conditionalDelete` (GCS and Azure Blob by default, an S3-compatible store), every row it ever deleted, kept as a marker the scan
   reads each cycle (see [what the purge removes](correctness.md#how-retention-stays-correct)).
 - `scan: 'index'` reads only the due days of the due index and costs what is expiring, and what is due to be purged.
 - The index is a fast path, not the source of truth. Each candidate's live row is re-read before anything is decided,

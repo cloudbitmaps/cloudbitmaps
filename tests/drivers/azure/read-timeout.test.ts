@@ -65,8 +65,12 @@ const registry = (readTimeoutMs?: number): AzureBlobRegistryDriver =>
     ...(readTimeoutMs === undefined ? {} : { readTimeoutMs }),
   });
 /** Both halves through the backend, the way a caller builds them; the key is passed even when its value is undefined. */
-const backendWith = (readTimeoutMs: number | undefined): AzureBlobStorage =>
-  new AzureBlobStorage({ containerClient: stub.client(), readTimeoutMs });
+const backendWith = (readTimeoutMs: number | undefined, removeRows?: boolean): AzureBlobStorage =>
+  new AzureBlobStorage({
+    containerClient: stub.client(),
+    readTimeoutMs,
+    ...(removeRows === undefined ? {} : { removeRows }),
+  });
 const isRegistryKey = (name: string): boolean => name.includes('registry/');
 
 /**
@@ -237,7 +241,7 @@ describe('Azure Blob: what the read timeout leaves alone', () => {
     // write, delete and listing held past it. They are sent together, so the test waits for one held request.
     const timeoutMs = 1_000;
     const slow = timeoutMs + 300;
-    const backend = backendWith(timeoutMs);
+    const backend = backendWith(timeoutMs, true); // rows are removed, not tombstoned, so the registry sends a delete
     const s = backend.storage;
     const r = backend.registry;
     const written: GenKey = { segment: 's', generation: 2 };

@@ -482,7 +482,7 @@ export class S3StorageDriver implements IStorageDriver {
     }
   }
 
-  async *list(ref: SegmentRef): AsyncIterable<GenKey> {
+  async *list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string }> {
     const prefix = segmentObjectPrefix(this.prefix, ref); // validates ref
     let token: string | undefined;
     do {
@@ -502,7 +502,13 @@ export class S3StorageDriver implements IStorageDriver {
         if (obj.Key === undefined) continue;
         const generation = parseGenerationFromKey(prefix, obj.Key);
         if (generation !== null) {
-          yield { namespace: ref.namespace, segment: ref.segment, generation };
+          // The listing's ETag is the one a read of the object reports, so a delete by number can be held to it.
+          yield {
+            namespace: ref.namespace,
+            segment: ref.segment,
+            generation,
+            ...(obj.ETag === undefined ? {} : { version: obj.ETag }),
+          };
         }
       }
       // A page that says more follow and gives no way to ask for them would end the listing short, silently.

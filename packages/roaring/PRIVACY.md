@@ -321,9 +321,9 @@ to run, and the deletion is ours to perform correctly.** Practical patterns:
   cleartext segment, and on an encrypted one it *also* crypto-shreds, making it a strict superset there.
 - **A deleted row keeps its record only where the registry cannot remove it.** Where the registry reports
   `conditionalDelete` (the default for S3 when its client sends to an AWS S3 host, for
-  Azure Blob, the local filesystem and memory), `registry.delete` and the retention sweep's purge of a tombstone remove
+  the local filesystem and memory; for Azure Blob only with `removeRows: true`), `registry.delete` and the retention sweep's purge of a tombstone remove
   the row from the bucket, and a re-create's random incarnation id keeps it apart from the removed row. Where it does not
-  (an S3 client that sends to an S3-compatible store or an emulator, or a GCS client, by default, or
+  (an S3 client that sends to an S3-compatible store or an emulator, a GCS client or an Azure Blob client, by default, or
   `conditionalDelete: false`), a delete writes a deleted marker that holds the record, so the row's token counter
   survives a re-create. A tombstone left by `dropSegment` or `destroySegment`
   holds no wrapped key and no summary, since both clear them, so a purge that leaves a tombstone keeps the name, the
@@ -372,13 +372,14 @@ proven gone, except a segment that held no generation, whose row the same pass d
 registry reports `conditionalDelete`; elsewhere as a deleted marker that keeps the same fields), so it never waits out
 the grace. Then the sweep's purge removes the row, and the pointers it read to it, from the bucket, where the registry
 reports `conditionalDelete`: the default for S3 when its client sends to an AWS S3 host,
-for Azure Blob, the local filesystem and memory. **A pointer can outlive its row**, and with it the name in its key: a
+for the local filesystem and memory, and for Azure Blob only with `removeRows: true`. Where rows are kept (Azure Blob by default), the due index files no purge
+pointers, since nothing is removed for good. **A pointer can outlive its row**, and with it the name in its key: a
 purge that ran with another `tombstoneGraceMs` than the sweep that filed the pointer, a delete that landed and lost its
 response, a removal the registry refused (`purgeFaults` counts it), or a pointer older than an index scan's
 `lookbackBuckets`. The next sweep that reads it removes it once its row is confirmed absent: an index scan from the days
 it reads, and an unscoped fleet scan, one given no `namespace`, from every day. A deployment that scopes every sweep to a
 namespace, or runs only index scans, keeps such a pointer until an unscoped fleet scan runs. Where the registry does not
-report `conditionalDelete` (an S3 client that sends to an S3-compatible store or an emulator, or a GCS client, by default, or
+report `conditionalDelete` (an S3 client that sends to an S3-compatible store or an emulator, a GCS client or an Azure Blob client, by default, or
 `conditionalDelete: false`), the purge leaves a tombstone instead: every one of those fields, in the bucket, indefinitely, read by every full listing. Such a
 registry files no pointer for a retirement's purge, but `setRetention` files its expiry-day pointer on every registry,
 and removing it there (at the retirement, a `clearRetention`, or a moved expiry) leaves a deleted marker under the

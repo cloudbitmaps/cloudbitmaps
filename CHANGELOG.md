@@ -33,6 +33,19 @@ so, and so do the module headers in the code.
   - `readFooter` (and the checks built on it) now refuses a footer whose `generation` is not the one asked for, for cleartext objects too.
   Limits that stay: someone who can write the registry can put back an old row with its old object; a keyless rollback the pointer alone decides (a number below the pointer that the ledger does not name) records whatever write id the
   footer shows; an open with neither a summary nor a ledger entry is not held to a write.
+
+- **On Azure Blob, a purged registry row now stays as a tombstone by default, and `removeRows` is a new option apart from `conditionalDelete`.** The Azure client retries a create it got no answer to. When the retention sweep had removed a
+  retired segment's row for good, a first load's create replayed after the purge found the name absent and wrote the row again under its old token, with the wrapped key a crypto-shred had removed, which undoes the shred
+  for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the key-encryption key is held for other segments; the likely trigger was clock skew between the process that retired the segment and
+  the one that purged it. `conditionalDelete` (default `true`) now means the storage half alone: a delete decided from a read of that object stays a Delete Blob under `ifMatch`, so an erasure's holder, a refused load's reclaim of an
+  object it proved its own and a refused rewrite's discard above the winner's pointer remove only the blob that was read ([how a load stays correct](docs/guide/correctness.md#how-a-load-stays-correct)). `removeRows` (default `false`) decides whether a purge removes a row for good; the registry reports `conditionalDelete: true` only when both options are on, so
+  `AzureBlobStorage().registry.capabilities().conditionalDelete` is now `false` by default, a purge leaves a `deleted: true` row, and a create-only write over it conflicts and creates nothing. The registry also refuses a first create whose own retry meets the tombstone of its own row, so a load whose create landed and was purged before its retry arrived reports not published and leaves the tombstone. **Who is affected:** an
+  Azure Blob deployment that runs the retention sweep. What it costs: every later full sweep reads about two requests per purged segment that had a retention policy (its row and its due-index pointer, one more for each day its expiry moved), or one on a sweep of its namespace, for ever; the due index files no purge pointers
+  (nothing is removed for good; pointers an earlier release filed stay after the upgrade, and a full sweep reads each); and `removeRows: true` is the way back to removal. The purge now judges the tombstone's grace by the service's clock in both modes (the tombstone blob's `Last-Modified` against the `Date` of
+  the response that reports it, one properties request per purged segment) and not the sweeper's, so a skewed sweeper cannot shorten it. With `removeRows: true`, a create replayed more than the grace (at least one hour) late can still restore a purged row and a shredded wrapped key.
+  What a caller does: nothing to keep the new protection; set `removeRows: true` to remove rows as before, after reading
+  [what it risks](docs/guide/correctness.md#azure-remove-rows), and price a sweep with `workload.conditionalDelete: false` while it is off.
+
 - **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
   earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
   `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and
@@ -83,7 +96,22 @@ so, and so do the module headers in the code.
   What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0
   in the preamble and the footer.
 
+- **A storage driver that reports `conditionalDelete: true` must now report each object's `version` in `list`, and the collection passes delete what they listed under it.** `IStorageDriver.list` yields
+  `GenKey & { version?: string }`: the string a `getTail` of the same object reports, read from the listing itself (an S3 `ETag`, a GCS object generation, an Azure Blob ETag, a counter in memory), so it costs no
+  request. The generation collection a load runs, the collection under a tombstone (the retention sweep's) and the one an erasure runs on an active row each take the versions from their one listing, before they
+  re-prove the row, and pass each to its delete as `ifVersion`; `dropSegment`'s sweep passes each pass's listed versions the same way (it re-proves the row only before each pass after the first, and stops when the row's token changed, leaving what remains in `generationsRemaining`). That is one registry read more per drop whose first pass deleted something, so a sweep's retirement is 8 reads (7 where the registry only tombstones) and `estimateCost` prices it so. On a driver that applies the condition (in-memory, Azure Blob, S3 on an AWS host, GCS when set) an object put under a number after the listing, by
+  a name purged and loaded again inside the pass, makes that delete throw `WriteConflictError` and stays where it is, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load; a drop's sweep leaves that object and reports it in `generationsRemaining`). Before, such a
+  delete removed the new object. A driver that ignores the condition (the local-filesystem driver, an S3-compatible store, GCS by default) keeps that window, as the guides say. Who is affected: an author of a
+  storage driver that reports `conditionalDelete: true` (the `conditional delete` case of `storageDriverConformance` now fails one whose `list` omits `version`), and a wrapper that rebuilds listing entries
+  without it, which leaves those deletes unconditional. Nothing changes for a driver that reports `false` or omits it.
+
 ### Added
+
+- **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
+  is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
+
+- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`).
+  The retention sweep asks it before a purge, whether the purge removes the row for good or leaves a tombstone, and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before. A registry wrapper forwards `rowAgeMs`, or the sweep judges the grace by its own clock.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
   ran the bench at once, so its first minutes were timed while the build's load was still on the machine. The bench now waits at
