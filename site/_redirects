@@ -5,3 +5,10 @@
 # than being sent anywhere. 301, so search engines fold it into the canonical /flavors/roaring instead of
 # treating the two as separate pages with the same content.
 /flavors-roaring  /flavors/roaring  301
+
+# The Demo page became a section of How it works, and the Flavors hub folded into the roaring page. Each old address
+# (with and without .html) is sent to where its content now lives, so links from npm, GitHub and search keep working.
+/demo /architecture#hw-example 301
+/demo.html /architecture#hw-example 301
+/flavors /flavors/roaring 301
+/flavors.html /flavors/roaring 301

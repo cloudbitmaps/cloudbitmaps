@@ -690,10 +690,12 @@ describe('constructors refuse an option they do not take, and a value of the wro
     {
       name: 'new InProcessKeystore',
       base: () => ({ keys: { a: key32() }, activeKeyId: 'a' }),
-      keys: { keys: 'obj', activeKeyId: 'str', recoveryKeyId: 'str' } satisfies Record<
-        keyof InProcessKeystoreOptions,
-        Kind
-      >,
+      keys: {
+        keys: 'obj',
+        activeKeyId: 'str',
+        recoveryKeyId: 'str',
+        storeId: 'str',
+      } satisfies Record<keyof InProcessKeystoreOptions, Kind>,
       make: (o) => new InProcessKeystore(o as never),
     },
     {

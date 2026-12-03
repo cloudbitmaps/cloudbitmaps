@@ -391,7 +391,7 @@ Two limits to know before you automate it:
 
 ## Registry rows of another schema
 
-The registry reads rows stamped `schemaVersion` 5 only. A row stamped 1 to 4, a deleted one included, is refused with
+The registry reads rows stamped `schemaVersion` 5 and 6. A row stamped 1 to 4, a deleted one included, is refused with
 `UnsupportedError` naming its key, by every read and write of its segment and by every listing that reaches it, so the
 library can neither delete, drop nor retire one, and a sweep of a namespace that holds one fails. A deleted row is kept
 as a `{ deleted: true }` envelope, and a segment name that was personal data survives in its record. Remove such rows

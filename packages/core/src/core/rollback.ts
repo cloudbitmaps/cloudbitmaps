@@ -30,7 +30,7 @@ import {
   usableKnownGens,
 } from './known-generations';
 import { generationsOf } from './generation-list';
-import { keyContextOf } from './crypto';
+import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore } from './crypto';
 import {
   IntegrityError,
@@ -149,6 +149,7 @@ async function currentDescription(
     deps.keystore !== undefined
   ) {
     try {
+      refuseUnsealedRow(ref, record);
       aead = await deps.keystore.openDek(record.wrappedDeks, keyContextOf(ref));
     } catch {
       return undefined;
@@ -533,6 +534,7 @@ async function rollbackKey(
   mustOpen: { readonly why: string } | undefined,
 ): Promise<Aead | undefined> {
   if (!isKeyed(record)) return undefined;
+  refuseUnsealedRow(ref, record);
   let missing = 'the store has no keystore';
   if (keystore !== undefined) {
     try {

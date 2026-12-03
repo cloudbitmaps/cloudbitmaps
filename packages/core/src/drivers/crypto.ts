@@ -10,6 +10,7 @@
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import type { Aead, AeadSealed, IKeystore, KeyContext, WrappedDek } from '../core/crypto';
+import { isWellFormedString } from '../core/validate';
 import { refuseUnknownOptions } from './_shared/options';
 import {
   IntegrityError,
@@ -101,21 +102,70 @@ export class NodeAead implements Aead {
   }
 }
 
-/** Wrap/unwrap a DEK under a KEK with AES-256-GCM, binding the wrapping to its `keyId` via AAD so a wrapping
- * can't be relabelled to another KEK. Stored blob = nonce ‖ ciphertext ‖ tag, base64. */
-function wrapKey(dek: Uint8Array, kek: Uint8Array, keyId: string): string {
-  const sealed = new NodeAead(kek).seal(dek, UTF8.encode(keyId));
+/** The label that opens every wrap's associated data; its last byte is the layout's version. */
+const WRAP_LABEL = UTF8.encode('cb-wrap\x02');
+
+/** `text` as UTF-8 behind a little-endian u16 length. */
+function lengthPrefixed(text: string): Uint8Array {
+  const bytes = UTF8.encode(text);
+  if (bytes.length > 0xffff)
+    throw new ValidationError(
+      'a key id, store id, namespace or segment name is longer than 65,535 bytes of UTF-8',
+    );
+  const out = new Uint8Array(2 + bytes.length);
+  new DataView(out.buffer).setUint16(0, bytes.length, true);
+  out.set(bytes, 2);
+  return out;
+}
+
+/**
+ * The associated data a wrapped key is sealed and opened under:
+ * `"cb-wrap\x02" | u16 len keyId | keyId | u16 len storeId | storeId | u16 len namespace | namespace | u16 len segment | segment`
+ * (little-endian, UTF-8; an absent namespace is the empty string). A wrapping opens only for the key it was wrapped
+ * under, in the store, namespace and segment it was made for.
+ */
+function wrapAad(keyId: string, storeId: string, ctx: KeyContext): Uint8Array {
+  const parts = [
+    WRAP_LABEL,
+    lengthPrefixed(keyId),
+    lengthPrefixed(storeId),
+    lengthPrefixed(ctx.namespace ?? ''),
+    lengthPrefixed(ctx.segment),
+  ];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/** Wrap/unwrap a DEK under a KEK with AES-256-GCM, binding the wrapping to its `keyId`, store, namespace and segment
+ * through the associated data, so a wrapping can't be relabelled to another KEK or moved to another segment or store.
+ * Stored blob = nonce ‖ ciphertext ‖ tag, base64. */
+function wrapKey(dek: Uint8Array, kek: Uint8Array, aad: Uint8Array): string {
+  const sealed = new NodeAead(kek).seal(dek, aad);
   return Buffer.concat([sealed.nonce, sealed.ciphertext, sealed.tag]).toString('base64');
 }
 
-function unwrapKey(wrapped: string, kek: Uint8Array, keyId: string): Uint8Array {
+function unwrapKey(wrapped: string, kek: Uint8Array, aad: Uint8Array): Uint8Array {
   const blob = Buffer.from(wrapped, 'base64');
   if (blob.length < NONCE_BYTES + TAG_BYTES)
     throw new IntegrityError('wrapped DEK is too short to be valid');
   const nonce = blob.subarray(0, NONCE_BYTES);
   const tag = blob.subarray(blob.length - TAG_BYTES);
   const ciphertext = blob.subarray(NONCE_BYTES, blob.length - TAG_BYTES);
-  return new NodeAead(kek).open({ nonce, ciphertext, tag }, UTF8.encode(keyId));
+  try {
+    return new NodeAead(kek).open({ nonce, ciphertext, tag }, aad);
+  } catch {
+    // One failure for every cause, so the message names none: a wrong store id, namespace or segment, a different key
+    // under this id, or a tampered wrapping all end here.
+    throw new IntegrityError(
+      'a wrapped data key did not open: the store id, namespace or segment is not the one it was wrapped for, ' +
+        'the key-encryption key is not the one it was wrapped under, or the wrapping was changed',
+    );
+  }
 }
 
 /**
@@ -135,6 +185,14 @@ export interface InProcessKeystoreOptions {
    * same id as `activeKeyId` means none too; it must be in `keys` when given.
    */
   readonly recoveryKeyId?: string;
+  /**
+   * A logical name for the store, bound into every wrapped data key (and nothing else: not a key derivation, not an
+   * object's associated data). Default `''`. A wrapping then opens only under the same store id, so one store's
+   * segment copied into another that shares its key-encryption keys does not open there. Never a bucket name, which
+   * would stop a backup being restored into a new bucket; keep it with the key-encryption keys, since losing it
+   * leaves every segment unreadable. The default gives no separation between stores.
+   */
+  readonly storeId?: string;
 }
 
 /**
@@ -145,16 +203,23 @@ export class InProcessKeystore implements IKeystore {
   private readonly keys: Map<string, Uint8Array>;
   private readonly activeKeyId: string;
   private readonly recoveryKeyId: string | undefined;
+  private readonly storeId: string;
 
   /**
    * Builds a keystore from `options`; throws `ValidationError` for no options object, an option it does not take
    * (a misspelt `recoveryKeyId` would otherwise leave no recovery wrapping), a `keys` that is not an object, an
-   * `activeKeyId` or `recoveryKeyId` that is not a string, no keys, a key given as text rather than a
+   * `activeKeyId`, `recoveryKeyId` or `storeId` that is not a string, a `storeId` that is not well-formed text of at
+   * most 65,535 bytes of UTF-8, no keys, a key given as text rather than a
    * `Uint8Array`, a key that is not 32 bytes, or an `activeKeyId` or `recoveryKeyId` that is not in `keys`. A
    * `recoveryKeyId` equal to `activeKeyId` means no recovery key.
    */
   constructor(options: InProcessKeystoreOptions) {
-    refuseUnknownOptions('InProcessKeystore', options, ['keys', 'activeKeyId', 'recoveryKeyId']);
+    refuseUnknownOptions('InProcessKeystore', options, [
+      'keys',
+      'activeKeyId',
+      'recoveryKeyId',
+      'storeId',
+    ]);
     const keys: unknown = options.keys;
     const proto: unknown =
       keys === null || typeof keys !== 'object' ? null : Object.getPrototypeOf(keys);
@@ -177,6 +242,19 @@ export class InProcessKeystore implements IKeystore {
         'InProcessKeystore: `recoveryKeyId` must be a string naming one of `keys`, or absent for none',
       );
     }
+    if (options.storeId !== undefined && typeof options.storeId !== 'string') {
+      throw new ValidationError(
+        'InProcessKeystore: `storeId` must be a string naming the store, or absent for none',
+      );
+    }
+    if (
+      options.storeId !== undefined &&
+      (!isWellFormedString(options.storeId) || UTF8.encode(options.storeId).length > 0xffff)
+    ) {
+      throw new ValidationError(
+        'InProcessKeystore: `storeId` must be well-formed text of at most 65,535 bytes of UTF-8',
+      );
+    }
     const entries = Object.entries(keys);
     if (entries.length === 0) throw new ValidationError('keystore needs at least one KEK');
     for (const [id, k] of entries) {
@@ -194,6 +272,7 @@ export class InProcessKeystore implements IKeystore {
     if (options.recoveryKeyId !== undefined && !this.keys.has(options.recoveryKeyId))
       throw new ValidationError(`recoveryKeyId "${String(options.recoveryKeyId)}" is not in keys`);
     this.activeKeyId = options.activeKeyId;
+    this.storeId = options.storeId ?? '';
     this.recoveryKeyId =
       options.recoveryKeyId === options.activeKeyId ? undefined : options.recoveryKeyId;
   }
@@ -201,19 +280,17 @@ export class InProcessKeystore implements IKeystore {
   // async to satisfy the IKeystore seam (a KMS adapter awaits a network call here); the in-process path is
   // synchronous, but staying async keeps unwrap failures as rejections, matching a remote keystore.
   async createDek(ctx: KeyContext): Promise<{ wrapped: WrappedDek[]; aead: Aead }> {
-    void ctx; // accepted, and not used by the wrapping
     const dek = randomBytes(KEY_BYTES);
     const ids = this.recoveryKeyId ? [this.activeKeyId, this.recoveryKeyId] : [this.activeKeyId];
     const wrapped = ids.map((keyId) => ({
       keyId,
-      wrapped: wrapKey(dek, this.keys.get(keyId)!, keyId),
+      wrapped: wrapKey(dek, this.keys.get(keyId)!, wrapAad(keyId, this.storeId, ctx)),
     }));
     return { wrapped, aead: new NodeAead(dek) };
   }
 
   // async for the same reason as createDek — a synchronous unwrap failure surfaces as a promise rejection.
   async openDek(wrapped: readonly WrappedDek[], ctx: KeyContext): Promise<Aead> {
-    void ctx; // accepted, and not used by the wrapping
     // Try EVERY held wrapping, not just the first: a DEK is wrapped under both the active KEK and (if
     // configured) the offline recovery KEK precisely so a damaged/tampered active-KEK wrapping can be
     // recovered from the other. Returning on the first held keyId and letting a corrupt unwrap throw would
@@ -226,7 +303,7 @@ export class InProcessKeystore implements IKeystore {
       if (kek === undefined) continue;
       anyKekHeld = true;
       try {
-        return new NodeAead(unwrapKey(w.wrapped, kek, w.keyId));
+        return new NodeAead(unwrapKey(w.wrapped, kek, wrapAad(w.keyId, this.storeId, ctx)));
       } catch (err) {
         lastUnwrapError = err; // held KEK but this wrapping is corrupt/tampered — try the next one
       }

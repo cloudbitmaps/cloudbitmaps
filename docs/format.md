@@ -22,7 +22,7 @@ version change means.
 7. [Checksums](#7-checksums)
 8. [Encryption at rest](#8-encryption-at-rest)
 9. [Identity: fingerprint, pins and the known-generations ledger](#9-identity-fingerprint-pins-and-the-known-generations-ledger)
-10. [The registry row, schema 5](#10-the-registry-row-schema-5)
+10. [The registry row, schemas 5 and 6](#10-the-registry-row-schemas-5-and-6)
 11. [Versioning and compatibility](#11-versioning-and-compatibility)
 12. [Reserved fields and the questions they wait on](#12-reserved-fields-and-the-questions-they-wait-on)
 13. [The golden corpus](#13-the-golden-corpus)
@@ -51,7 +51,7 @@ zero payload); a reader today also accepts a longer encoding of the same value (
 
 A **segment** is a named set of 32-bit ids. Its data lives in **generations**: each is one immutable object holding
 the whole set as it was at one load. A load writes a new generation and then moves the segment's pointer (a field of
-its registry row, [section 10](#10-the-registry-row-schema-5)) to it with a compare-and-swap. The library never
+its registry row, [section 10](#10-the-registry-row-schemas-5-and-6)) to it with a compare-and-swap. The library never
 changes an object after it is complete: an erasure or a later load writes another generation.
 
 **Object key.** Layout of the key on an object store (S3, GCS, Azure Blob):
@@ -481,7 +481,7 @@ injectable, and the golden file uses a counter so its bytes repeat.
 | each chunk payload | `nonce(12) ‖ ciphertext ‖ tag(16)` in place of the payload | inline, at the ends of the payload |
 | the index | the ciphertext alone, in the index region | the footer's `indexNonce` and `indexTag` |
 | the metadata section | `nonce(12) ‖ ciphertext ‖ tag(16)` as the section body | inline |
-| the registry summary | base64 of `nonce(12) ‖ ciphertext ‖ tag(16)` ([section 10](#10-the-registry-row-schema-5)) | inline |
+| the registry summary | base64 of `nonce(12) ‖ ciphertext ‖ tag(16)` ([section 10](#10-the-registry-row-schemas-5-and-6)) | inline |
 
 **Associated data.** Every message is bound to where it lives by authenticated, unstored associated data, so a message
 moved to another segment, generation, chunk or scope fails to open. The bytes:
@@ -510,14 +510,23 @@ nothing refuses it. A sealed summary binds the generation number too, so someone
 bucket can put back an old object together with its old summary. Whether the associated data should bind a per-write
 value is an open question for the freeze review ([section 11](#11-versioning-and-compatibility)).
 
-**Wrapping the key.** The row's `wrappedDeks` ([section 10](#10-the-registry-row-schema-5)) holds the data key wrapped
+**Wrapping the key.** The row's `wrappedDeks` ([section 10](#10-the-registry-row-schemas-5-and-6)) holds the data key wrapped
 under one or more key-encryption keys (KEKs): a list of `{ keyId, wrapped }`, one entry per KEK, where `wrapped` is
 an opaque blob (base64) of the keystore that wrote it. A keystore is pluggable, and only the envelope (`keyId`,
 `wrapped`, both strings) belongs to the row. The library's in-process keystore writes `wrapped` as base64 of
-`nonce(12) ‖ ciphertext ‖ tag(16)`, the AES-256-GCM seal of the 32-byte data key under the KEK with the UTF-8 bytes of
-`keyId` as associated data, so a wrapping cannot be relabelled to another KEK; another keystore (a KMS adapter, say)
-writes its own bytes there. Whether a later release fixes the inside of the blob or only the envelope is a freeze
-question ([section 11](#11-versioning-and-compatibility)). Discarding every copy of the list, the row's retained
+`nonce(12) ‖ ciphertext ‖ tag(16)`, the AES-256-GCM seal of the 32-byte data key under the KEK, with these associated
+data (little-endian, UTF-8, an absent namespace the empty string):
+
+```
+"cb-wrap" 0x02 ‖ u16 len(keyId) ‖ keyId ‖ u16 len(storeId) ‖ storeId ‖ u16 len(namespace) ‖ namespace ‖ u16 len(segment) ‖ segment
+```
+
+so a wrapping cannot be relabelled to another KEK, moved to another segment's row, or opened in a store with another
+store id. `storeId` is the keystore's option of that name (the empty string by default, which separates nothing); it is in
+this associated data only, in no key derivation and in no object's associated data. A wrong store id, namespace, segment
+or key and a tampered wrapping are one authentication failure. Another keystore (a KMS adapter, say) writes its own bytes
+there and may ignore the context, and then its wrappings are not bound. Whether a later release fixes the inside of the
+blob or only the envelope is a freeze question ([section 11](#11-versioning-and-compatibility)). Discarding every copy of the list, the row's retained
 versions included, leaves the segment's bytes unreadable; a
 crypto-shred discards it from the current row.
 The footer's `keyId` field stays zero.
@@ -586,7 +595,7 @@ object* carries the fingerprint, or the footer CRC that is half of it, beside th
  └────────────────────────────┴───────────────────────────────┴──────────────────────────────┘
 ```
 
-- **The summary** ([section 10](#10-the-registry-row-schema-5)) records the current generation's fingerprint. A reader
+- **The summary** ([section 10](#10-the-registry-row-schemas-5-and-6)) records the current generation's fingerprint. A reader
   checks every object it opens for the row's generation against it and refuses one that is another object under the
   number.
 - **The `knownGens` entry** records `{ generation, footerCrc }`: the footer checksum half, because the size is not
@@ -600,11 +609,11 @@ object* carries the fingerprint, or the footer CRC that is half of it, beside th
 - **A pin** records the generation, the driver's version of the object and the fingerprint. A pinned read checks the
   object against the fingerprint with one footer-sized read of the object (its size and its footer's CRC): another size
   is another object, and at the same size the footer CRC decides.
-- **`pointerId`** ([section 10](#10-the-registry-row-schema-5)) is the identity of the row's *resolution*: the token of
+- **`pointerId`** ([section 10](#10-the-registry-row-schemas-5-and-6)) is the identity of the row's *resolution*: the token of
   the last write that changed what a read resolves through. A reader keys what it caches on a generation with it, so a
   lease or policy write leaves a warm cache standing while any write that changes the resolution never does.
 
-## 10. The registry row, schema 5
+## 10. The registry row, schemas 5 and 6
 
 A segment's **registry row** is the authoritative record of where the segment's current generation is. There is exactly
 one row per segment. The generation's object stays the truth about its own contents; the row's summary and ledger are
@@ -618,7 +627,7 @@ copies and caches of it.
 
 | Envelope field | Type | Meaning |
 |---|---|---|
-| `schemaVersion` | integer | the row's schema; 5. A write always stamps it |
+| `schemaVersion` | integer | the row's schema: 6 for a row that carries `sealVersion`, 5 for any other. A write always stamps it, with the lowest schema that holds the row |
 | `deleted` | boolean | `true` marks an envelope tombstone (not to be confused with a record's `status: "destroyed"`, the mark a crypto-shred, a cleartext destroy or a drop leaves): the object is kept with its counter advanced, so a re-create continues the counter; a reader treats a tombstone as absent. Its record holds only `segment`, `namespace`, `currentGen`, `status`, `createdAt`, `updatedAt`, the new `token` and a `pointerId` equal to it: no `wrappedDeks`, `keyId`, `retention`, `residency`, `summary`, `knownGens` or `leases` of the deleted row. On a store whose conditional delete the backend honours, a delete removes the object instead and nothing is left |
 | `record` | object | the row, below |
 
@@ -638,7 +647,7 @@ tombstone's version.
 The three object stores share one codec and one key layout: `registry/` first, then the encoded namespace (`_default`
 for none), then the encoded segment, then `.reg`, with the name codec of [section 1](#1-what-a-generation-is). A listing
 of `<prefix>registry/` finds every segment, and `<prefix>registry/<namespace>/` one namespace. It also finds the retention
-sweep's **due-index rows**, which are not segments: full schema-5 rows with `currentGen: null`, in namespaces named
+sweep's **due-index rows**, which are not segments: full rows (schema 5, as they carry no `sealVersion`) with `currentGen: null`, in namespaces named
 `cbm.due.<bucket>` (the bucket is an expiry's day number, epoch milliseconds divided by 86,400,000, rounded down), each
 named `<n>.<namespace><segment>`, where `n` is the namespace's length in characters. An application's namespace may not
 start with `cbm.due.`. A tool that enumerates segments must skip those namespaces, and a port that writes names must
@@ -655,6 +664,7 @@ ignores it turns the swap into last-write-wins.
 | `currentGen` | integer or `null` | the pointer: the generation reads resolve to, a non-negative safe integer. `null` says the segment exists and has no generation yet; a row can exist before the first load |
 | `status` | `"active"` or `"destroyed"` | `destroyed` is the tombstone a crypto-shred, a cleartext destroy or a drop leaves: no generation resolves through it, and the segment reads as empty |
 | `wrappedDeks` | array, optional | the wrapped data keys of an encrypted segment ([section 8](#8-encryption-at-rest)): 1 to 8 entries `{ keyId, wrapped }`, both non-empty strings, `wrapped` an opaque keystore blob of at most 4,096 characters. A writer writes exactly those two fields; a reader accepts an entry with extra fields and ignores them. Absent means the segment is cleartext |
+| `sealVersion` | integer, optional | the marker of an encrypted row whose wrapped keys are bound to their store, namespace and segment ([section 8](#8-encryption-at-rest)): the integer `1`, and no other value. Only the write that mints the wrappings (the segment's first encrypted publish) sets it; every later write carries it unchanged, and no write adds it to a row that lacks it, so a row with `wrappedDeks` and no `sealVersion` is one an earlier release wrote and stays so. A registry refuses a patch that adds it to a row without it other than with the new `wrappedDeks` it marks, one that changes it, and one that replaces `wrappedDeks` a row holds; a crypto-shred clears `wrappedDeks` and leaves it. It is a field of schema 6: a row stamped 5 that carries it is refused with an `IntegrityError`, as is any value but 1, and a row that carries it is stamped 6, so an older build, which reads schema 5 only, refuses it as a newer schema with `UnsupportedError` ("registry row schemaVersion 6 is newer than this build reads (v5)"), before it reads any field. A build that meets a row with `wrappedDeks` and no `sealVersion` refuses, with `UnsupportedError` naming the segment and the steps to export and reload, wherever it unwraps a key or opens an encrypted object, and not when it reads the row: a crypto-shred, a drop, a retention sweep and the purge of a tombstone need no key and work on it. It refuses an erasure of one id from such a row, which unwraps the key |
 | `keyId` | string, optional | reserved: an external key reference for a future key-management adapter; unused today |
 | `summary` | object, optional | a cached description of the current generation, below |
 | `knownGens` | array, optional | the generations the row knows it made current, below |
@@ -750,7 +760,7 @@ ledger's entry. The other fields are made up, and the object carries no metadata
 }
 ```
 
-An encrypted row has `wrappedDeks`, and its `summary` is `{ "generation": 3, "sealed": "<base64>" }`.
+An encrypted row has `wrappedDeks` and `sealVersion: 1` and is stamped `schemaVersion` 6, and its `summary` is `{ "generation": 3, "sealed": "<base64>" }`; the row above has neither field and is stamped 5.
 
 **An unknown schema version.** A reader refuses a row it does not read, and the whole listing that reaches it:
 
@@ -758,8 +768,8 @@ An encrypted row has `wrappedDeks`, and its `summary` is `{ "generation": 3, "se
 |---|---|
 | absent | `IntegrityError`: the row has no `schemaVersion` |
 | not an integer of at least 1 | `IntegrityError`: the stamp is malformed |
-| below 5 | `UnsupportedError`: "registry row schemaVersion N is one this build does not read: it reads schema 5 only. Export the segments with the release that wrote the row and load them with this one into a new prefix", naming the row's key and the changelog entry that gives the steps |
-| above 5 | `UnsupportedError`: "registry row schemaVersion N is newer than this build reads (v5)", naming the row's key |
+| below 5 | `UnsupportedError`: "registry row schemaVersion N is one this build does not read: it reads schema 5, 6 only. Export the segments with the release that wrote the row and load them with this one into a new prefix", naming the row's key and the changelog entry that gives the steps |
+| above 6 | `UnsupportedError`: "registry row schemaVersion N is newer than this build reads (v6)", naming the row's key |
 
 A listing that reaches a row it refuses stops with the row's error, naming its key: skipping the row would hide a
 segment from the sweeps that decide which objects are still referenced.
@@ -767,7 +777,7 @@ segment from the sweeps that decide which objects are still referenced.
 ## 11. Versioning and compatibility
 
 **Two numbers.** An object carries `versionMajor` and `versionMinor`, in the preamble and the footer (1.0 today). A
-registry row carries `schemaVersion` (5 today). They move independently.
+registry row carries `schemaVersion` (5 and 6 today; a row is written as 6 only when it carries `sealVersion`). They move independently.
 
 **Major.** A change an old reader cannot be made to handle safely is a new major: the position, width or meaning of any
 byte of the preamble, footer or index entry; the checksum or its coverage; the cipher, the key derivation, the wrapping or
@@ -828,8 +838,8 @@ whether to keep, skip, delete or move onto an object. An addition may not introd
 
 **Rows.** A build reads every row schema it has a reader for (a table of readers, each reading its schema into the current
 shape in memory; on its next change a row is written as the lowest schema that carries it unchanged). A build refuses a newer schema with an
-`UnsupportedError`, and a field its schema does not declare with an `IntegrityError`. This release has one reader, for
-schema 5.
+`UnsupportedError`, and a field its schema does not declare with an `IntegrityError`. This release has two readers, for
+schemas 5 and 6.
 
 **What a reader does today.**
 
@@ -843,7 +853,7 @@ schema 5.
 | an extension section type it does not know | skips the body, after checking its header, order and length | none |
 | an extension block that is malformed, or a flag with no valid block | refuses | `IntegrityError` |
 | a footer, index, block or payload whose CRC or bounds fail | refuses; the message ends "re-load from source or roll back" | `IntegrityError` |
-| a registry row whose `schemaVersion` is newer than its table | refuses ([section 10](#10-the-registry-row-schema-5)) | `UnsupportedError` |
+| a registry row whose `schemaVersion` is newer than its table | refuses ([section 10](#10-the-registry-row-schemas-5-and-6)) | `UnsupportedError` |
 | a registry row whose `schemaVersion` is not in its table, below the newest | refuses, with the steps to export and reload | `UnsupportedError`, or `IntegrityError` when the stamp is absent or malformed |
 | a registry record or envelope with a field it does not declare | refuses | `IntegrityError` |
 

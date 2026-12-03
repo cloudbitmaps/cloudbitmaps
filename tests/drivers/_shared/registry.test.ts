@@ -116,9 +116,15 @@ describe('registry envelope schema version (format freeze)', () => {
   };
   const envelope: RegistryEnvelope = { deleted: false, record };
 
-  it('serializeRegistryEnvelope stamps the current version and round-trips through parse', () => {
+  it('serializeRegistryEnvelope stamps the lowest schema that holds the record and round-trips through parse', () => {
     const text = serializeRegistryEnvelope(envelope);
-    expect(JSON.parse(text).schemaVersion).toBe(REGISTRY_SCHEMA_VERSION);
+    expect(JSON.parse(text).schemaVersion).toBe(5);
+    const marked = serializeRegistryEnvelope({
+      deleted: false,
+      record: { ...record, wrappedDeks: WRAPPED, sealVersion: 1 },
+    });
+    expect(JSON.parse(marked).schemaVersion).toBe(REGISTRY_SCHEMA_VERSION);
+    expect(parseRegistryEnvelope(marked, 'marked').record.sealVersion).toBe(1);
     const parsed = parseRegistryEnvelope(text, 'round-trip');
     expect(parsed.deleted).toBe(false);
     expect(parsed.record.segment).toBe('s');
@@ -198,11 +204,12 @@ const stored = (token: string, pointerId: string = token): Record<string, unknow
  * 4, no `pointerId`), so nothing could say what it resolves to or vouches for: it is refused as a row this build does
  * not read, with a message that says what to do, and never read as empty or written over.
  */
-describe('registry row schemas: only schema 5 is read', () => {
-  it('stamps 5, reads 5, and refuses 1 to 4 as well as 6 (UnsupportedError)', () => {
-    expect(REGISTRY_SCHEMA_VERSION).toBe(5);
+describe('registry row schemas: only schemas 5 and 6 are read', () => {
+  it('reads 5 and 6, and refuses 1 to 4 as well as 7 (UnsupportedError)', () => {
+    expect(REGISTRY_SCHEMA_VERSION).toBe(6);
     expect(assertRegistrySchemaVersion(5, 'v5')).toBe(5);
-    for (const v of [1, 2, 3, 4, 6]) {
+    expect(assertRegistrySchemaVersion(6, 'v6')).toBe(6);
+    for (const v of [1, 2, 3, 4, 7]) {
       expect(() => assertRegistrySchemaVersion(v, `v${v}`), `v${v}`).toThrow(UnsupportedError);
     }
   });
@@ -213,7 +220,7 @@ describe('registry row schemas: only schema 5 is read', () => {
       expect(() => parseRegistryEnvelope(text, 'registry/k.reg')).toThrow(UnsupportedError);
       expect(() => parseRegistryEnvelope(text, 'registry/k.reg')).toThrow(/registry\/k\.reg$/);
       expect(() => parseRegistryEnvelope(text, 'registry/k.reg')).toThrow(
-        new RegExp(`schemaVersion ${v}.*reads schema 5 only.*new prefix`),
+        new RegExp(`schemaVersion ${v}.*reads schema 5, 6 only.*new prefix`),
       );
       // The steps are named by the changelog's entry, with no anchor: the release date is not known where this is written.
       expect(() => parseRegistryEnvelope(text, 'registry/k.reg')).toThrow(
@@ -807,7 +814,7 @@ describe("the summary agrees with the row's encryption", () => {
     );
     expect(() => applyRegistryPatch(plain, { summary: sealed }, 2, '2')).toThrow(ValidationError);
     expect(() =>
-      applyRegistryPatch(plain, { wrappedDeks: WRAPPED, summary: sealed }, 2, '2'),
+      applyRegistryPatch(plain, { wrappedDeks: WRAPPED, sealVersion: 1, summary: sealed }, 2, '2'),
     ).not.toThrow();
     expect(() =>
       applyRegistryPatch(encrypted, { wrappedDeks: undefined, summary: clear }, 2, '2'),
@@ -1324,7 +1331,7 @@ describe('registry validators: a bad wrappedDeks list is a ValidationError from 
  */
 describe('registry row schemas: the reader table', () => {
   const CURRENT = Math.max(...Object.keys(ROW_SCHEMAS).map(Number));
-  const OLDER = CURRENT - 1;
+  const OLDER = CURRENT - 2;
   const synthetic: RowSchemas = {
     [OLDER]: {
       fields: RECORD_FIELDS.filter((f) => f !== 'leases'),
@@ -1335,8 +1342,61 @@ describe('registry row schemas: the reader table', () => {
   };
   const record = stored(TK) as unknown as RegistryRecord;
 
-  it('has the current schema as its one entry', () => {
-    expect(Object.keys(ROW_SCHEMAS)).toEqual([String(REGISTRY_SCHEMA_VERSION)]);
+  it('has schemas 5 and 6, the highest the current one', () => {
+    expect(Object.keys(ROW_SCHEMAS)).toEqual(['5', String(REGISTRY_SCHEMA_VERSION)]);
+  });
+
+  it('declares sealVersion in schema 6 and not in schema 5', () => {
+    expect(ROW_SCHEMAS[6]!.fields).toContain('sealVersion');
+    expect(ROW_SCHEMAS[5]!.fields).not.toContain('sealVersion');
+  });
+
+  it('writes a row without sealVersion as schema 5 and one with it as schema 6, each read back unchanged', () => {
+    const bare = serializeRegistryEnvelope({ deleted: false, record });
+    expect(JSON.parse(bare).schemaVersion).toBe(5);
+    expect(parseRegistryEnvelope(bare, 'row').record).toEqual(record);
+    const sealed = { ...record, wrappedDeks: WRAPPED, sealVersion: 1 } as RegistryRecord;
+    const text = serializeRegistryEnvelope({ deleted: false, record: sealed });
+    expect(JSON.parse(text).schemaVersion).toBe(6);
+    expect(parseRegistryEnvelope(text, 'row').record).toEqual(sealed);
+    // a record that names the field at undefined holds in schema 5, as the text it is stored as has no such key
+    const unset = { ...record, sealVersion: undefined } as RegistryRecord;
+    expect(
+      JSON.parse(serializeRegistryEnvelope({ deleted: false, record: unset })).schemaVersion,
+    ).toBe(5);
+  });
+
+  it('refuses sealVersion in a row stamped 5, as a field its schema does not declare', () => {
+    const text = rowText(5, { ...stored(TK), wrappedDeks: WRAPPED, sealVersion: 1 });
+    expect(() => parseRegistryEnvelope(text, 'row')).toThrow(IntegrityError);
+    expect(() => parseRegistryEnvelope(text, 'row')).toThrow(
+      /schema-5 row does not declare \(sealVersion\)/,
+    );
+  });
+
+  it('reads sealVersion 1 in schema 6, and refuses any other value on read and on write', () => {
+    expect(
+      parseRegistryEnvelope(
+        rowText(6, { ...stored(TK), wrappedDeks: WRAPPED, sealVersion: 1 }),
+        'row',
+      ).record.sealVersion,
+    ).toBe(1);
+    for (const bad of [0, 2, '1', null, true]) {
+      expect(() =>
+        parseRegistryEnvelope(
+          rowText(6, { ...stored(TK), wrappedDeks: WRAPPED, sealVersion: bad }),
+          'row',
+        ),
+      ).toThrow(IntegrityError);
+      expect(() =>
+        validateNewRegistryRecord({
+          currentGen: 0,
+          wrappedDeks: WRAPPED,
+          sealVersion: bad,
+        } as never),
+      ).toThrow(ValidationError);
+      expect(() => validateRegistryPatch({ sealVersion: bad } as never)).toThrow(ValidationError);
+    }
   });
 
   it('reads an older schema in memory as the current shape', () => {
@@ -1383,9 +1443,7 @@ describe('registry row schemas: the reader table', () => {
     ).toThrow(/does not read.*new prefix/);
   });
 
-  it('writes the one schema this build has', () => {
-    expect(JSON.parse(serializeRegistryEnvelope({ deleted: false, record })).schemaVersion).toBe(
-      REGISTRY_SCHEMA_VERSION,
-    );
+  it('writes a record the table holds at the schema that holds it', () => {
+    expect(JSON.parse(serializeRegistryEnvelope({ deleted: false, record })).schemaVersion).toBe(5);
   });
 });

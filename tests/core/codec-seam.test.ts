@@ -4,7 +4,7 @@
  * had leaked a roaring-specific assumption, this non-roaring codec would break it.
  *
  * `SetCodec` is a deliberately naive `CodecInterface` over a plain JS `Set<number>` (serialize = JSON). It is
- * NOT a real codec (no compression, not the `bitset`/`soaring` we'll ship) — just enough to exercise every
+ * NOT a real codec (no compression, and not a candidate for a flavor) — just enough to exercise every
  * operation the engine calls through the interface: construct, deserialize under a size cap, membership,
  * count, ascending iteration, and the set algebra the combines run on (`clone`/`andInPlace`/`orInPlace`/
  * `andNotInPlace`).

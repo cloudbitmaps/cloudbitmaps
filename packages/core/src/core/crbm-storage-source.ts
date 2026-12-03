@@ -33,7 +33,7 @@ import { usableKnownGens } from './known-generations';
 import type { KnownGeneration } from './ports';
 import { BoundedLru } from './lru';
 import { KeptSegmentKeys, segmentKey } from './keys';
-import { keyContextOf, sameKeys } from './crypto';
+import { keyContextOf, refuseUnsealedRow, sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import {
   PORT_KEYS,
@@ -146,7 +146,12 @@ export interface CrbmStorageChunkSourceOptions extends CrbmReaderOptions {
  * outlives those. Undefined for a registry-less source, which has no row: there, only the object itself tells two
  * incarnations apart, by the fingerprint a pin records.
  */
-type Target = { generation: number; lineage?: Token; wrappedDeks?: readonly WrappedDek[] };
+type Target = {
+  generation: number;
+  lineage?: Token;
+  wrappedDeks?: readonly WrappedDek[];
+  sealVersion?: number;
+};
 
 /**
  * What one resolution of a segment found: the fields of its row a read resolves through (the generation, the row's
@@ -190,6 +195,7 @@ function resolvedOf(record: RegistryRecord | null): Resolved | null {
     generation: record.currentGen,
     lineage: pointerIdOf(record),
     wrappedDeks: record.wrappedDeks,
+    sealVersion: record.sealVersion,
     summary: record.summary,
   };
 }
@@ -1182,6 +1188,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
               generation,
               lineage,
               wrappedDeks: record.wrappedDeks,
+              sealVersion: record.sealVersion,
             }),
           ),
         );
@@ -1439,6 +1446,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
       generation,
       lineage: pointerIdOf(record),
       wrappedDeks: record.wrappedDeks,
+      sealVersion: record.sealVersion,
     });
   }
 
@@ -1761,7 +1769,12 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
 
   /** Open a {@link CrbmReader} for an already-resolved generation target (decrypting if the segment is encrypted). */
   private async openForTarget(ref: SegmentRef, target: Target): Promise<CrbmReader> {
-    const crypto = await this.cryptoForRead(ref, target.generation, target.wrappedDeks);
+    const crypto = await this.cryptoForRead(
+      ref,
+      target.generation,
+      target.wrappedDeks,
+      target.sealVersion,
+    );
     return this.openGeneration(ref, target, crypto);
   }
 
@@ -1910,14 +1923,17 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
         bytes: weightOf(resolved),
       };
     }
-    const { generation, lineage, wrappedDeks: keys, summary } = resolved;
+    const { generation, lineage, wrappedDeks: keys, sealVersion, summary } = resolved;
     const unwrap =
       keys === undefined || keys.length === 0 || this.keystore === undefined
         ? undefined
         : prior?.unwrap !== undefined && sameKeys(prior.target.wrappedDeks, keys)
           ? prior.unwrap
-          : once(() => (this.keystore as IKeystore).openDek(keys, keyContextOf(ref)));
-    const crypto = once(() => this.cryptoForRead(ref, generation, keys, unwrap));
+          : once(() => {
+              refuseUnsealedRow(ref, { wrappedDeks: keys, sealVersion });
+              return (this.keystore as IKeystore).openDek(keys, keyContextOf(ref));
+            });
+    const crypto = once(() => this.cryptoForRead(ref, generation, keys, sealVersion, unwrap));
     // The same checks as a read of the object makes (`requireEncryption`, a keystore for an encrypted row) come first,
     // then the row's summary, used only if it names this generation in the shape the keys call for.
     const described = once(async () =>
@@ -1948,6 +1964,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
     ref: SegmentRef,
     generation: number,
     wrappedDeks: readonly WrappedDek[] | undefined,
+    sealVersion: number | undefined,
     unwrap?: () => Promise<Aead>,
   ): Promise<CrbmCrypto | undefined> {
     if (wrappedDeks === undefined || wrappedDeks.length === 0) {
@@ -1958,6 +1975,7 @@ export class CrbmStorageChunkSource implements StorageChunkSource {
       }
       return undefined; // cleartext segment
     }
+    refuseUnsealedRow(ref, { wrappedDeks, sealVersion });
     const keystore = this.keystore;
     if (keystore === undefined) {
       throw new KeyUnavailableError(

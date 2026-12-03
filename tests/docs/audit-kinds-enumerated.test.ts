@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 /**
  * Pages that enumerate the audit event kinds must enumerate ALL of them.
  *
- * WHY THIS EXISTS. Several surfaces promise a complete list. `site/architecture.html` says "Every change of state
- * is an audit event beside it:", `docs/guide/dashboards.md` introduces "what lands in the log" the same way, and the
+ * WHY THIS EXISTS. Several surfaces promise a complete list. `docs/guide/dashboards.md` introduces "what lands in the log" the same way, and the
  * observability guide's table of kinds, the API reference's compliance-trail row and both copies of the privacy
  * note, the one npm ships included, each list them. A list in any of them that names five of the seven kinds reads as
  * complete, and leaving out `segment.rollback` or `segment.load-refused` is not cosmetic.
@@ -16,6 +15,9 @@ import { fileURLToPath } from 'node:url';
  * compliance reader building a trail from a list without it would leave out the one event that cannot be rebuilt from the bucket.
  * `segment.load-refused` is how a refused load is distinguished from a job that never ran; without it, the
  * absence of a `segment.publish` means two different things.
+ *
+ * The site's architecture page was held here for the list in its full record; the record was removed on the
+ * maintainer's decision and the designed page names no audit kind, so it is no longer a page that enumerates them.
  *
  * The list is DERIVED from `audit.ts` rather than restated here, so a new kind is covered on the day it is
  * added rather than on the day someone remembers these pages exist.
@@ -35,7 +37,6 @@ const ENUMERATING_PAGES = [
   join('docs', 'guide', 'api-reference.md'),
   join('docs', 'guide', 'dashboards.md'),
   join('docs', 'guide', 'observability.md'),
-  join('site', 'architecture.html'),
 ] as const;
 
 describe('a page that lists the audit kinds lists all of them', () => {

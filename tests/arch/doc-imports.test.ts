@@ -142,6 +142,38 @@ describe('the docs-import scanner smoke compiles', () => {
     expect(pageText(ROOT, 'README.md')).toBe(readFileSync(join(ROOT, 'README.md'), 'utf8'));
   });
 
+  it("reads a built code figure's first line as the sample's, not as the tail of its caption and Copy button", () => {
+    const figure = (code: string): string =>
+      `<figure><figcaption><span>quickstart.mjs</span><span>setup</span><button type="button" data-copy class="copy-btn">Copy</button></figcaption><pre tabindex="0"><code>${code}</code></pre></figure>`;
+    const text = stripMarkup(
+      figure("import { Missing } from '@cloudbitmaps/roaring/no-such-entry';"),
+    );
+    expect(text).not.toContain('Copy');
+    expect(text).not.toMatch(/setup\S/);
+    expect(docImports(text).map((i) => i.specifier)).toEqual([
+      '@cloudbitmaps/roaring/no-such-entry',
+    ]);
+    // a malformed first line is reported, which it was not while the caption's words sat before it
+    expect(
+      unparsedLines(stripMarkup(figure("import { Missing from '@cloudbitmaps/roaring';"))),
+    ).toHaveLength(1);
+    // look-alikes: a figure whose code is not an import, and a button's label that is not code
+    expect(docImports(stripMarkup(figure("const x = 'Copy';")))).toEqual([]);
+    expect(
+      docImports(stripMarkup("<p><button>import { A } from '@cloudbitmaps/roaring'</button></p>")),
+    ).toEqual([]);
+  });
+
+  it('reads every import the site pages write in a code figure', () => {
+    for (const page of docImportPages(ROOT).filter((p) => p.endsWith('.html'))) {
+      const text = pageText(ROOT, page);
+      const written =
+        text.match(/^[ \t]*import\s+(?:type\s+)?\{[^}]*\}\s*from\s*'@cloudbitmaps\//gm) ?? [];
+      expect(docImports(text).length, page).toBeGreaterThanOrEqual(written.length);
+    }
+    expect(docImports(pageText(ROOT, join('site', 'usage.html'))).length).toBeGreaterThanOrEqual(4);
+  });
+
   it('reads the README, every guide page, every package README and the site, and no other page', () => {
     const pages = docImportPages(ROOT);
     expect(pages[0]).toBe('README.md');

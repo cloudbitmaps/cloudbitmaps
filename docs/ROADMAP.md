@@ -58,7 +58,7 @@ marked with the release it is to ship in, and sits under `[Unreleased]` in the [
 | `guard.maxGrowth`: a ceiling on how much a load may grow a segment | **shipped** — the ceiling to `minRetained`'s floor, for a source that lands duplicated or joined on the wrong key: a generation larger than `maxGrowth` times the current one is refused with `reason: 'max-growth'`, on `load`, the `*Into` verbs and each `materializeMany` output. It does not judge a first load or a load onto an empty segment, and setting it reads the current size and fences the publish on it, `allowEmpty: true` or not ([when a load is refused](guide/correctness.md#when-a-load-is-refused)) |
 | A public bitmap class — `RoaringBitmap`, from `@cloudbitmaps/roaring` | **shipped** — a mutable set of unsigned 32-bit ids with the portable Roaring bytes, in TypeScript with no native code: build, `add`, `addMany`, `remove`, `removeMany`, `clear`, `clone`, `andInPlace`, `orInPlace`, `xorInPlace`, `andNotInPlace`, the statics `and`, `or`, `xor`, `andNot` and `orMany` that return a new bitmap, the counts and comparisons `andCardinality`, `orCardinality`, `xorCardinality`, `andNotCardinality`, `intersects`, `isSubset` and `isEqual`, `has`, `size`, `minimum`, `maximum`, iteration, `toArray`, `toUint32Array`, `serialize`, `runOptimize`. A write into a run container keeps it a run container while that is the smaller form: a group of one to four ids of an `addMany` goes into the container it meets without a container built for the group, a union of a run container with an array merges into the run list, and one whose result cannot sensibly be a run container (about a thousand runs and ids or more, and runs too many for the size rule) is written through words instead, the same container either way. `isEqual` compares eight values a step (two at a time through a 32-bit view from 512 values), `orMany` ORs four bitsets at a time into its accumulator, and `deserialize` with no options skips the option checks. Every id argument is checked and a refusal never repeats the value. `RoaringBitmap.deserialize(bytes)` is the one door for bytes: capped, structurally checked, one whole bitmap, an empty buffer refused, the result owning its storage. The earlier read-only decode function and its type are removed ([CHANGELOG](../CHANGELOG.md)). It loads with the package's main entry, and so runs where the package runs ([the codec page](guide/roaring-codec.md#using-it-by-itself)). What is left is under "What is next" below |
 | A load from a bitmap — `{ bitmap }`, `{ serialized }` | **shipped** — a caller holding the result as an in-memory Roaring bitmap loads it as one: the bytes are checked before anything is written, the chunks are cut from the bitmap's own containers with no per-id work, and the generation holds chunk for chunk what its ids write (its footer carries its own write identity). `RoaringBitmap.deserialize(bytes)` decodes portable bytes through the same check, for bytes that crossed a process boundary, into a mutable `RoaringBitmap` that owns its storage. Its time against the id path is measured by `pnpm bench:load-input`, whose figures are in the loading guide |
-| Registry rows at schema 5: a ledger of the generations a row made current (`knownGens`), a random token for every write, and the row's `pointerId` | **shipped** — a row carries an optional summary of its current generation that names the generation's object by its fingerprint (its size and checksum) and records `tailBytes` (a cold open of a cleartext generation sizes its tail read from it, so a wide segment's index comes in one request), the ledger of the generations it made current with each object's footer checksum (the window its loads keep, drawn from the order they were made current, the generations a live lease holds, and what a rollback left), its live leases (`leases`), a token with a random incarnation id and a random part for every write, and `pointerId`, the token of the last write that named a field a read resolves through (the pointer, the status, the keys or the summary), at any value. A reader keys what it caches on the generation with the row's `pointerId`, so a lease or a retention write leaves its caches warm, and every open of a row with a summary holds the object to its fingerprint. A store reads rows stamped 5 only: a row stamped 1 to 4 is refused with `UnsupportedError`, and moving a store means loading its segments into a new prefix ([export your data](guide/export.md)) |
+| Registry rows at schema 5: a ledger of the generations a row made current (`knownGens`), a random token for every write, and the row's `pointerId` | **shipped** — a row carries an optional summary of its current generation that names the generation's object by its fingerprint (its size and checksum) and records `tailBytes` (a cold open of a cleartext generation sizes its tail read from it, so a wide segment's index comes in one request), the ledger of the generations it made current with each object's footer checksum (the window its loads keep, drawn from the order they were made current, the generations a live lease holds, and what a rollback left), its live leases (`leases`), a token with a random incarnation id and a random part for every write, and `pointerId`, the token of the last write that named a field a read resolves through (the pointer, the status, the keys or the summary), at any value. A reader keys what it caches on the generation with the row's `pointerId`, so a lease or a retention write leaves its caches warm, and every open of a row with a summary holds the object to its fingerprint. A store reads rows stamped 5 and 6 (6 is a row that carries `sealVersion`, the marker of an encrypted row whose wrapped keys are bound to their store, namespace and segment): a row stamped 1 to 4 is refused with `UnsupportedError`, and moving a store means loading its segments into a new prefix ([export your data](guide/export.md)) |
 | A generation's metadata, and a row that describes its current generation — `metadata` on `load` and the `*Into` verbs | **shipped** — [below](#the-loaded-store) |
 | A cold `count()` in one request, and `seg.stat()` | **shipped** — [below](#the-loaded-store) |
 | The cost model in a package of its own, `@cloudbitmaps/tools`, and `stat()` reporting the generation's size | **shipped** — `estimateCost`, `groundedReport` and the price lists are in `@cloudbitmaps/tools`, offline tools that need nothing internal from a store, released with the family; the library carries no prices. `stat()` reports `sizeBytes`, the bytes of the current generation's object, which the row's summary records, so a grounded report is `groundedReport({ storageBytes: (await seg.stat()).sizeBytes })` and a cold `stat()` is one registry read ([the cost guide](guide/cost.md), [`stat()`](guide/reading.md#stat-the-generation-its-count-its-metadata-and-its-size)) |
@@ -207,7 +207,7 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   fails closed with a typed error instead of reaching the decoder trustingly.
 - **Optional encryption at rest** — AES-256-GCM over the payload *and* the index (so metadata is hidden),
   envelope-wrapped per-segment DEKs under operator-held KEKs, AAD binding each ciphertext to its
-  `(namespace, segment, generation, chunk)`, KEK rotation, and an offline recovery KEK. Keys stay in your
+  `(namespace, segment, generation, chunk)`, each wrapped DEK bound to its store id, namespace and segment, KEK rotation, and an offline recovery KEK. Keys stay in your
   process; no cloud KMS dependency is forced on you.
 - **Subject erasure as a rewrite.** `eraseSubject` finds every registered segment an id is in, [rewrites each
   one's current generation without the id](guide/correctness.md#erasure-is-a-rewrite) (read through the coalesced
@@ -387,6 +387,7 @@ between here and there:
    re-created name is told apart from its earlier incarnations even once their rows are gone, and a row restored from
    a backup from the tokens it had before, and a `pointerId`, the token of the last write that named a field a read
    resolves through (the pointer, the status, the keys or the summary), at any value.
+   An encrypted row that carries `sealVersion` is stamped schema 6 instead.
    The object format stays 1.0: a generation written with metadata carries it in an extension block of typed
    sections, flagged in its footer (a reader skips a section type it does not know); a generation without metadata has
    no block and no flag.
@@ -394,17 +395,19 @@ between here and there:
    nonce on an encrypted generation and 12 bytes its writer drew on a cleartext one, covered by the footer checksum, so
    two loads of the same ids are two objects with two fingerprints.
 
-   Open questions the freeze review also has to answer about how encrypted data is sealed. None is decided, and none is
-   built:
-   - *The wrapped key's binding.* The associated data of a wrapped data key in the in-process keystore is its `keyId` alone today. Should it also
-     bind the namespace and the segment, so a registry writer cannot move one segment's wrapping onto another segment's
-     row? A keystore adapter such as a KMS chooses its own bytes inside the wrapping, so the binding would reach it only
-     if the keystore port passed it the namespace and segment, which is a public port change.
-   - *An identity of the store in the authenticated data.* Here "an identity of the store" means a value that names one
-     store (one bucket or folder and its registry), kept with the data and bound into the associated data of
-     every object and row, so a copy of an object or row placed in another store under the same data key does not
-     open. Who mints that value, where it is kept, and what a restore or a deliberate copy of a store does to it are
-     part of the question.
+   How encrypted data is sealed, as the freeze review decides it. Two of its questions are answered and built:
+   - *The wrapped key's binding.* The in-process keystore seals each wrapped data key with associated data that names
+     its key id, the store id, the namespace and the segment, and the keystore port passes every keystore the namespace
+     and segment (`KeyContext`), so a registry writer cannot move one segment's wrapping onto another segment's row. An
+     encrypted row carries `sealVersion`, set by the write that mints its key; a row an earlier release wrote has none
+     and is refused where its key is opened, with the steps to move it
+     ([segments an earlier release wrote](guide/encryption.md#segments-an-earlier-release-wrote)).
+   - *An identity of the store.* `InProcessKeystore` takes an optional `storeId`, a logical name for the store (never a
+     bucket name, so a restore into a new bucket still opens), bound into the wrapping only: a data key that does not
+     unwrap in another store opens nothing there, so no object's associated data carries it. The default, `''`,
+     separates no stores.
+
+   Still open, and not built:
    - *A key per generation, or a sealing counter.* Either a key derived for each generation (see "A data key per
      generation" below) or a count of the seals under one key that the writer keeps and refuses past a
      limit. The first changes how a generation is sealed and the keystore port; the second keeps the sealing and adds a
@@ -647,11 +650,12 @@ Saying no is part of the design:
   three Roaring is smaller than the best fixed form for each shape: 543× and 63× smaller than a bitset over the
   span on the dense and the clustered shapes, and 1.88× smaller than a sorted array of 32-bit ids on the sparse
   one, where a bitset would be larger still. What a flat bitset keeps is faster random access, one shift-and-mask against a
-  container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays;
-  nothing is queued to fill it.
+  container lookup: CPU time inside an operation that waits on an object-storage request. The codec seam stays.
+  A second codec, `@cloudbitmaps/soaring`, is under research. Nothing is queued to ship; a flavor ships only if it beats Roaring on real
+  workloads.
 - **New container algorithms.** The store's codec implements the Roaring format and the algorithms of Lemire et al., with
   CRoaring as the reference its tests compare it against. The object-store layout and the chunk-skipping reads are the
-  contribution; the container algorithms are not ours to re-invent.
+  contribution; the Roaring container algorithms are not ours to re-invent.
 - **Any feature that taxes the hot path** (`has` / `count` / `intersect` / `union` / `andNot`) to speed up a
   rare operation. If it can't be pushed to wiring time, load time, a scheduled pass, an admin call, or the docs,
   it doesn't ship.

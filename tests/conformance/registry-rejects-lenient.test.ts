@@ -4,7 +4,8 @@ import { MemoryRegistryDriver } from '@/drivers/memory';
 import { registryConformance } from '@/testing/conformance';
 
 /**
- * The conformance suite must fail a registry that breaks the ledger and `tailBytes` rules. It holds four here: a
+ * The conformance suite must fail a registry that breaks the ledger, `tailBytes` and `sealVersion` rules. The ledger and
+ * `tailBytes` rules are held four ways here: a
  * malformed ledger is refused, a `tailBytes` no object has is refused, a current entry whose checksum disagrees with a
  * clear summary's fingerprint is refused, and the ledger round-trips in the order given. The other ledger cases (one not
  * in number order is accepted, the ledger follows the pointer, and so on) are not held by this test. The suite registers its cases
@@ -34,7 +35,12 @@ const ticking = (): (() => number) => {
 const good = (): IRegistryDriver => new MemoryRegistryDriver({ now: ticking() });
 
 /** Rows a write names, as `create(ref, record)` or `compareAndSwap(ref, token, patch)` takes them. */
-type Fields = { knownGens?: unknown; summary?: unknown };
+type Fields = {
+  knownGens?: unknown;
+  summary?: unknown;
+  sealVersion?: unknown;
+  wrappedDeks?: unknown;
+};
 
 /** `inner`, with each argument of a write that carries a record or a patch passed through `change`. */
 function altered(
@@ -74,6 +80,27 @@ const acceptsAnything = (): IRegistryDriver =>
       delete rest.knownGens;
       delete rest.summary;
       return rest;
+    },
+    true,
+  );
+
+/** A registry that never keeps the marker: it drops `sealVersion` from every write, as one that did not know the field would. */
+const dropsTheMarker = (): IRegistryDriver =>
+  altered(good(), (f) => {
+    const r = { ...f };
+    delete r.sealVersion;
+    return r;
+  });
+
+/** A registry that accepts what the marker's rule refuses by dropping the marker and the wrappings it would have refused. */
+const lenientOnTheMarker = (): IRegistryDriver =>
+  altered(
+    good(),
+    (f) => {
+      const r = { ...f };
+      delete r.sealVersion;
+      delete r.wrappedDeks;
+      return r;
     },
     true,
   );
@@ -126,6 +153,20 @@ describe('the registry conformance suite holds the ledger and tailBytes rules', 
   it('fails a registry that sorts the ledger, losing the order generations were made current', async () => {
     expect(await failuresOf(sortsTheLedger)).toContain(
       'round-trips knownGens through create, get, list and compare-and-swap, in the order given',
+    );
+  });
+});
+
+describe('the registry conformance suite holds the sealVersion rule', () => {
+  it('fails a registry that does not store the marker', async () => {
+    expect(await failuresOf(dropsTheMarker)).toContain(
+      'stores sealVersion with the wrappings it marks, returns it from get and list, and keeps it across every patch that does not name it',
+    );
+  });
+
+  it('fails a registry that accepts a write the marker rule refuses', async () => {
+    expect(await failuresOf(lenientOnTheMarker)).toContain(
+      'refuses a write that marks wrappings it does not mint, changes the marker or replaces the wrappings, and leaves the row unchanged',
     );
   });
 });

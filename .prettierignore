@@ -34,3 +34,7 @@ tests/golden/roaring/manifest.json
 # chunk-key grid and the <pre> code samples, which changes what renders.
 site/*.html
 
+
+# The layout check's control pages plant and freeze particular layouts (one is a frozen copy of a drawing, with its own
+# copy of the stylesheet); reflowing one would change what renders and what the check must report.
+scripts/site-layout/control/

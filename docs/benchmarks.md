@@ -6,11 +6,10 @@
 > sizes for the reference set. `pnpm bench:check` fails CI when either drifts from the estimator's own numbers. The
 > polished, shareable version lives on the [site](../site/benchmarks.html).
 
-> **Which figures are on which codec.** The soak ([limitation 04](../site/benchmarks.html#limits)) and the hard RSS
+> **Which figures are on which codec.** The soak ([at scale](#at-scale--measured-1k--10k--100k-segments)) and the hard RSS
 > ceiling were measured on the TypeScript codec, the one the store uses, on 2026-10-21; the file CI's gate wrote that day
 > is the ceiling's record. The in-region run and the large-operand run of 2026-11-03 (and the earlier pair of 2026-10-30) were measured on the TypeScript codec,
-> through the published packages (each run's evidence names the release, as `packageVersion`). The read and fleet-memory figures were measured on the native codec, in the release each
-> section names, and are to be re-measured. The at-scale figures were measured on the TypeScript codec on 2026-11-10. The cost model and the
+> through the published packages (each run's evidence names the release, as `packageVersion`). The at-scale figures were measured on the TypeScript codec on 2026-11-18. The cost model and the
 > crossover do not depend on the codec. [The TypeScript codec against native](#the-typescript-codec-against-native)
 > has the comparison, and [the public bitmap class against native, in memory](#the-public-bitmap-class-against-native-in-memory)
 > is a third body of figures, taken in a loop with no store.
@@ -41,6 +40,20 @@ The comparison line is **$346/mo**, standing, whether or not you send it traffic
 **1 primary + 2 replicas on `cache.m7g.large`** (~$115/mo single-node). The spec is stated because the number is
 otherwise unauditable — a reader cannot judge a baseline without knowing whether it is sized for the reference
 dataset or several times larger than it. Look up the instance class and check us.
+
+The prices are the `aws-us-east-1-ondemand` list prices the estimator quotes (`packages/tools/src/cost.ts`): $0.40
+per million S3 GETs, $5.00 per million PUTs and $0.023 per GiB-month. A PUT therefore bills at 12.5 times a GET
+($5.00 ÷ $0.40), so an ingest-heavy workload priced without its PUTs is understated; the library's metrics sink cannot
+see a PUT at all (it emits no `storage.put` event) and reports only chunk reads as `storage.get`, so request counts
+come from the AWS SDK layer.
+
+How the comparison figures are derived (**derived**, by the cost estimator in
+[`packages/tools/src/cost.ts`](../packages/tools/src/cost.ts)): a month is 730 hours, AWS's own convention,
+which is 2,628,000 seconds. The cluster is the three nodes of `ONE_REDIS_HA_CLUSTER`, priced by the estimator at $346 a month. The reference set at rest is $0.0276 a month, the `atRest.monthlyUSD` of
+[`bench/results.json`](../bench/results.json), shown as $0.03: $0.0276 ÷ $346 is 0.008%. The read crossover divides the
+cluster by the metered cost of a second of reads: $346 ÷ ($0.40 per million GETs × 2,628,000 seconds a month) is
+329.15 cache-miss GETs a second. For a cold intersect of two segments that make 6 GETs ($2.40 per million
+intersects) the same division gives 54.9 /s, cold intersects a second. An `andNot` of eleven operands makes 33 GETs, $13.20 per million at the same GET price (the calibration run below measures its requests).
 
 "Redis" is the legible example of the axis, not the opponent: the axis is **reserved capacity vs metered
 requests**, and any always-on node crosses any per-request meter somewhere.
@@ -571,7 +584,7 @@ above are not counted.
 
 ## At scale — measured (1K → 10K → 100K segments)
 
-> **Codec:** the TypeScript codec, the one the store uses, on 2026-11-10 (the commit, Node version and load are in the footnote under the table). The 1-minute load average rose from 1.9 at the start of the run to 3 at its end, so read the wall-clock columns (the discovery scan, the seed rate) with that in mind.
+> **Codec:** the TypeScript codec, the one the store uses, on 2026-11-18 (the commit, Node version and load are in the footnote under the table). The 1-minute load average was 2.1 at the start of the run and 2.4 at its end, so read the wall-clock columns (the discovery scan, the seed rate) with that in mind.
 >
 > **Measured, not modeled.** Unlike the cost curve above (which comes from the estimator), the numbers here are
 > wall-clock + memory from a real run of `pnpm bench:scale` that builds a fleet of up to 100K segments on local
@@ -601,7 +614,11 @@ _Measured on Apple M3 Pro (arm64, node v24.22.1, commit df765485, 2026-11-18, lo
   larger fleet holds the same resident reader set, and unusually _wide_ segments can't pin gigabytes of indices
   while the count looks "in bounds". Peak RSS is shown for context only: it is a **process high-water** that may also
   fold in the benchmark's own fleet-_seeding_ allocations (not returned to the OS after GC), and is **not** a clean
-  read-path footprint. The flat **live-heap** column is the bound. Live
+  read-path footprint. The flat **live-heap** column is the bound. The soak (`pnpm soak`, [`bench/soak-results.json`](../bench/soak-results.json), **measured**) ran 90 seconds over 400
+  segments: 11,632 combines alongside 4,656 re-loads. The store's external memory (the typed arrays its bitmaps live in)
+  moved by -0.36 MiB, where a rise above 1.49 MiB would have failed the run. Across the 100× larger fleet the retained
+  heap stayed inside a 0.7 MiB band (13.0 MiB at 1,000 segments, 12.3 at 10,000, 12.4 at 100,000; **derived** from the
+  table above). Live
   heap plus the soak's external-memory watch (typed arrays' backing stores, which the store's bitmaps use) prove **no leak** on the read path. A store with a timed refresh also keeps each segment's resolution in a second cache bounded at 8 × `cache.readerMax` entries and `cache.readerMaxBytes` / 16 bytes (8,192 and 4 MiB by default), a few hundred bytes an entry; [what each reader holds](guide/sizing.md#what-each-reader-holds) gives the heap it takes.
 - **The hard RSS ceiling — measured.** A sustained read + combine + re-load workload over **400 segments**
   completes inside a hard **384 MiB** cgroup ceiling with swap disabled (`--memory-swap == --memory`), so the
@@ -644,8 +661,8 @@ number the kernel consults when a container hits its memory limit and something 
 ### Why RSS and not the JavaScript heap
 
 CloudBitmaps keeps a bitmap's containers in typed arrays, whose backing memory V8 allocates outside its JavaScript
-object heap, and a `Buffer` read from storage is the same kind of memory. (The read and fleet-memory figures on this page were measured on the native codec, whose containers sat in `malloc`
-memory outside V8 altogether; the soak and the RSS gate were measured on the TypeScript codec on 2026-10-21.) So a process holding a large bitmap looks like this:
+object heap, and a `Buffer` read from storage is the same kind of memory. (The read, at-scale, soak and RSS-gate figures on this page were measured on the TypeScript codec; the native codec kept its containers in `malloc`
+memory outside V8 altogether.) So a process holding a large bitmap looks like this:
 
 ```
 ┌──────────────── RSS — what the OS sees ────────────────┐
@@ -880,6 +897,23 @@ which commit it was taken at, on which machine; read a figure as that build on t
 Two methods are more than 10 times native and ship with their figures shown: the union of 64 dense bitmaps with `orMany` (about 11 times) and the first `deserialize` in a fresh process (about 14.6 times; later calls 2.2 to 5.9, both ends marked as read outside the control band).
 `pnpm bench:bitmap-api:check` and `pnpm bench:bitmap-api:table:check` hold the pages to the record.
 
+## Encoded size on four shapes of ids
+
+**Measured**, by [`bench/encoding.cjs`](../bench/encoding.cjs) into
+[`bench/encoding-results.json`](../bench/encoding-results.json): the bytes of Roaring's encoding against the best fixed
+form for the same ids (a sorted array of 32-bit ids, or a flat bitset over the ids' span), on four shapes.
+
+| Shape | Ids | Roaring | Best fixed form | Factor |
+| --- | --- | --- | --- | --- |
+| Sparse random, scattered over a wide space | 100,000 | 212,216 bytes | array, 400,000 bytes | 1.88× smaller |
+| Dense contiguous, one solid range | 1,000,000 | 230 bytes | bitset span, 125,000 bytes | 543× smaller |
+| Clustered runs, 2,000 runs of about 500 | 995,135 | 8,747 bytes | bitset span, 548,085 bytes | 63× smaller |
+| Half-dense block, every other id in a 2,000,000 block | 1,000,000 | 254,208 bytes | bitset span, 250,000 bytes | 1.02× larger |
+
+On the half-dense block, the case a flat bitset is built for, the bitset wins by about 2%; on the other three Roaring is
+smaller than the best fixed form. A plain bitset over the whole 32-bit id space, 4,294,967,296 bits, is 512 MiB however
+few ids it holds.
+
 ## Caveats
 
 - **Default rates, one cluster** (`aws-us-east-1-ondemand` against `ONE_REDIS_HA_CLUSTER`, cache off). Your
@@ -918,7 +952,7 @@ throughput on S3. These are not published yet:
   operands of about a million, five million and ten million ids are [measured](#large-operands--run-2026-11-03-fbbb8), with
   operands of 1,374 to 1,497 chunks, 20 % shared; operands that are run-encoded, or with other overlaps, are not.
 - **Other combine shapes** — an `intersect` and an `intersectCount` over three to ten operands are [measured](#the-multi-operand-suite--run-2026-11-29-17b36)
-  in seven shapes. Not measured: a `union` or an `andNot` over k operands, run-encoded containers, operands of unequal sizes, other
+  in seven shapes. Not measured: a `union` over k operands, an `andNot` of other shapes than the in-region run's one against ten, run-encoded containers, operands of unequal sizes, other
   overlaps than those shapes' and the sweep's, and a comparison with a pairwise fold, against a real object store.
 - **A steady `store.load()` at another `keep`.** The run above measured `keep: 12`; the requests at a `keep` of 1, or of 64, are counted by the engine and not measured on S3.
 - **GCS and Azure Blob in-region runs** — the run measured S3 only.
