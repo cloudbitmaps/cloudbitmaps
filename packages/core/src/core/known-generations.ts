@@ -246,10 +246,7 @@ export function nextKnown(
     readonly leased?: ReadonlySet<number>;
   } = {},
 ): KnownAfter {
-  const self: KnownGeneration =
-    identity.writeId === undefined
-      ? { generation, footerCrc: identity.footerCrc }
-      : { generation, footerCrc: identity.footerCrc, writeId: identity.writeId };
+  const self = knownEntry(generation, identity);
   const clears = options.clearsLeases === true;
   const byName = keep !== undefined && keep <= MAX_KEPT_GENERATIONS;
   if (options.seed !== undefined && !clears) {
