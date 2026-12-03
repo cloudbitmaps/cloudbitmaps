@@ -291,16 +291,17 @@ function siteChart() {
   const cross = `${results.readCrossoverPerSec} GETs/s`;
   return `      <div style="background: var(--bg); border: 1px solid var(--rule); border-radius: 18px; padding: 24px 24px 18px; display: flex; flex-direction: column; gap: 10px">
         <div style="display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: var(--t-cap); color: var(--muted)"><span>$ / month</span><span>GETs / second, every read a cache miss</span></div>
-        <div style="position: relative; height: 220px; margin-left: 46px; border-left: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2)">
-          <div style="position: absolute; left: 50%; right: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--rule) 0 1px, transparent 1px 8px)"></div>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible">
-            <line x1="0" y1="${flat}" x2="100" y2="${flat}" stroke="var(--ink)" stroke-width="2" vector-effect="non-scaling-stroke"></line>
-            <line x1="0" y1="100" x2="100" y2="${half(endY)}" stroke="var(--chunk)" stroke-width="3" vector-effect="non-scaling-stroke"></line>
-            <line x1="50" y1="0" x2="50" y2="100" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></line>
-          </svg>
-          <span style="position: absolute; left: -46px; top: ${flat}%; transform: translateY(-50%); font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">$${REDIS}</span>
-          <span style="position: absolute; left: calc(50% + 12px); top: calc(${flat}% + 12px); font-family: 'Geist Mono', monospace; font-size: var(--t-small); font-weight: 600; background: var(--bg); padding: 2px 6px">${cross}</span>
-          <span style="position: absolute; right: 8px; top: 8px; font-size: var(--t-ui); font-weight: 700; background: var(--bg); padding: 2px 8px">Use Redis here</span>
+        <div style="position: relative; padding-left: 46px">
+          <div style="position: relative; height: 220px; border-left: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2)">
+            <div style="position: absolute; left: 50%; right: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--rule) 0 1px, transparent 1px 8px)"><span style="position: absolute; right: 8px; top: 8px; z-index: 1; max-width: calc(100% - 16px); text-align: right; font-size: var(--t-ui); font-weight: 700; background: var(--bg); padding: 2px 8px">Use Redis here</span></div>
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible">
+              <line x1="0" y1="${flat}" x2="100" y2="${flat}" stroke="var(--ink)" stroke-width="2" vector-effect="non-scaling-stroke"></line>
+              <line x1="0" y1="100" x2="100" y2="${half(endY)}" stroke="var(--chunk)" stroke-width="3" vector-effect="non-scaling-stroke"></line>
+              <line x1="50" y1="0" x2="50" y2="100" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></line>
+            </svg>
+            <span style="position: absolute; left: calc(50% + 12px); top: calc(${flat}% + 12px); font-family: 'Geist Mono', monospace; font-size: var(--t-small); font-weight: 600; background: var(--bg); padding: 2px 6px">${cross}</span>
+          </div>
+          <span style="position: absolute; left: 0; top: ${flat}%; transform: translateY(-50%); font-family: 'Geist Mono', monospace; font-size: var(--t-cap); color: var(--muted)">$${REDIS}</span>
         </div>
         <div style="display: flex; flex-wrap: wrap; gap: 8px 28px; margin-left: 46px; font-size: var(--t-ui); color: var(--text)">
           <span><span style="display: inline-block; width: 18px; height: 3px; background: var(--chunk); vertical-align: 4px; margin-right: 8px"></span>CloudBitmaps, $${perGet} per million GETs</span>

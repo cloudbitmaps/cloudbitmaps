@@ -505,42 +505,6 @@
       "px": 23.3
     },
     {
-      "key": "benchmarks.html | escape | phone | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "benchmarks.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div > div > span \"$346\"",
-      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "benchmarks.html | escape | tablet | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "benchmarks.html",
-      "kind": "escape",
-      "class": "tablet",
-      "el": "div > div > span \"$346\"",
-      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "benchmarks.html | escape | wide | div > div > span \"$346\" | section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "benchmarks.html",
-      "kind": "escape",
-      "class": "wide",
-      "el": "div > div > span \"$346\"",
-      "box": "section#b-line > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "benchmarks.html | escape-frame | phone | div > div > span \"Use Redis here\" | div > div > div \"[frame, no text]\"",
-      "page": "benchmarks.html",
-      "kind": "escape-frame",
-      "class": "phone",
-      "el": "div > div > span \"Use Redis here\"",
-      "box": "div > div > div \"[frame, no text]\"",
-      "px": 41.1
-    },
-    {
       "key": "benchmarks.html | tap-target | phone | div > div > a \"API\" | ",
       "page": "benchmarks.html",
       "kind": "tap-target",
@@ -1163,42 +1127,6 @@
       "class": "wide",
       "el": "header.site-header > nav.site-nav > a.nav-tab \"Roaring\"",
       "px": 23.3
-    },
-    {
-      "key": "index.html | escape | phone | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "index.html",
-      "kind": "escape",
-      "class": "phone",
-      "el": "div > div > span \"$346\"",
-      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "index.html | escape | tablet | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "index.html",
-      "kind": "escape",
-      "class": "tablet",
-      "el": "div > div > span \"$346\"",
-      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "index.html | escape | wide | div > div > span \"$346\" | div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "page": "index.html",
-      "kind": "escape",
-      "class": "wide",
-      "el": "div > div > span \"$346\"",
-      "box": "div > div > div \"$346 329.15 GETs/s Use Redis here\"",
-      "px": 46
-    },
-    {
-      "key": "index.html | escape-frame | phone | div > div > span \"Use Redis here\" | div > div > div \"[frame, no text]\"",
-      "page": "index.html",
-      "kind": "escape-frame",
-      "class": "phone",
-      "el": "div > div > span \"Use Redis here\"",
-      "box": "div > div > div \"[frame, no text]\"",
-      "px": 41.1
     },
     {
       "key": "index.html | tap-target | phone | div > div > a \"API\" | ",
