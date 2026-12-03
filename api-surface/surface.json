@@ -76,7 +76,7 @@
     "@cloudbitmaps/core/driver-kit IStorageDriver.delete": "delete(key: GenKey, options?: StorageDeleteOptions): Promise<void>;",
     "@cloudbitmaps/core/driver-kit IStorageDriver.getRange": "getRange(key: GenKey, offset: number, length: number): Promise<Uint8Array>;",
     "@cloudbitmaps/core/driver-kit IStorageDriver.getTail": "getTail(key: GenKey, maxBytes: number): Promise<TailRead>;",
-    "@cloudbitmaps/core/driver-kit IStorageDriver.list": "list(ref: SegmentRef): AsyncIterable<GenKey>;",
+    "@cloudbitmaps/core/driver-kit IStorageDriver.list": "list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string; }>;",
     "@cloudbitmaps/core/driver-kit IStorageDriver.putImmutable": "putImmutable(key: GenKey, write: (sink: BlobSink) => Promise<void>): Promise<{ size: number; sha256: string; }>;",
     "@cloudbitmaps/core/driver-kit IntegrityError": "class IntegrityError extends CloudRoaringError",
     "@cloudbitmaps/core/driver-kit IntegrityError.constructor": "constructor(message: string);",

@@ -67,7 +67,7 @@ so, and so do the module headers in the code.
   `GenKey & { version?: string }`: the string a `getTail` of the same object reports, read from the listing itself (an S3 `ETag`, a GCS object generation, an Azure Blob ETag, a counter in memory), so it costs no
   request. The generation collection a load runs, the collection under a tombstone (the retention sweep's) and the one an erasure runs on an active row each take the versions from their one listing, before they
   re-prove the row, and pass each to its delete as `ifVersion`. On a driver that applies the condition (in-memory, Azure Blob, S3 on an AWS host, GCS when set) an object put under a number after the listing, by
-  a name purged and loaded again inside the pass, is refused with `WriteConflictError` and kept, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load). Before, such a
+  a name purged and loaded again inside the pass, makes that delete throw `WriteConflictError` and stays where it is, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load). Before, such a
   delete removed the new object. A driver that ignores the condition (the local-filesystem driver, an S3-compatible store, GCS by default) keeps that window, as the guides say. Who is affected: an author of a
   storage driver that reports `conditionalDelete: true` (the `conditional delete` case of `storageDriverConformance` now fails one whose `list` omits `version`), and a wrapper that rebuilds listing entries
   without it, which leaves those deletes unconditional. Nothing changes for a driver that reports `false` or omits it, and `dropSegment`'s sweep still deletes by number.
