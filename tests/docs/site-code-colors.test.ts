@@ -71,6 +71,15 @@ describe('site code colours: look-alikes keep no role', () => {
     expect(out).toContain(span('str', "'const // not a comment'"));
   });
 
+  it('leaves a keyword-shaped key or shorthand name alone', () => {
+    const out = lib.coloured(
+      'const o = { from: 1, delete: 2, in: 3 }; const { to, of } = o;',
+      'js',
+    );
+    for (const word of ['from', 'delete', 'in', 'of']) expect(out).not.toContain(span('kw', word));
+    expect(out).toContain(span('kw', 'const'));
+  });
+
   it('takes `type` as a keyword only where a declaration starts', () => {
     expect(lib.coloured('type A = string;', 'ts')).toContain(span('kw', 'type'));
   });
@@ -84,6 +93,59 @@ describe('site code colours: look-alikes keep no role', () => {
     expect(() => lib.coloured('`a${b}`', 'js')).toThrow(/substitution/);
     expect(() => lib.coloured('x', 'rust')).toThrow(/unknown/);
     expect(() => lib.coloured('a <b>x</b>', 'js')).toThrow(/markup/);
+  });
+});
+
+describe('site code colours: entities', () => {
+  it.each(['&mdash;', '&nbsp;', '&#x27;', '&#8212;', '&apos;'])(
+    'refuses %s rather than write it back as typed text',
+    (entity) => {
+      expect(() => lib.coloured(`a ${entity} b`, 'js')).toThrow(/entity/);
+      expect(() => lib.colourPage(sample('js', `a ${entity} b`))).toThrow(/entity/);
+      expect(lib.findings(sample('js', `a ${entity} b`)).join(' ')).toMatch(/entity/);
+    },
+  );
+
+  it('keeps a bare `&&` and the five entities it writes', () => {
+    expect(lib.coloured('a && b', 'js')).toBe('a &amp;&amp; b');
+    expect(lib.coloured('a &lt; b &gt; c &quot;d&quot; &#39;e&#39; &amp;', 'js')).toContain('&lt;');
+  });
+});
+
+describe('site code colours: how a sample says what it holds', () => {
+  it.each([
+    ['an unquoted language', '<pre data-code=js>const a = 1;</pre>'],
+    ['a single-quoted language', "<pre data-code='js'>const a = 1;</pre>"],
+    ['an upper-case language', '<pre data-code="JS">const a = 1;</pre>'],
+    ['an upper-case tag', '<PRE DATA-CODE="js">const a = 1;</PRE>'],
+    ['a code element', '<code data-code=js>const a = 1;</code>'],
+    ['a wrapped code element', '<pre data-code="ts"><code>const a = 1;</code></pre>'],
+  ])('refuses %s left uncoloured', (_name, html) => {
+    expect(lib.findings(html)).not.toEqual([]);
+    expect(lib.findings(lib.colourPage(html))).toEqual([]);
+  });
+
+  it.each([
+    ['an unknown language', '<pre data-code="c-sh">x</pre>'],
+    ['an empty language', '<pre data-code="">x</pre>'],
+    ['a language with no value', '<pre data-code>x</pre>'],
+    ['an upper-case pre with neither', '<PRE>x</PRE>'],
+    ['a name that only starts like the attribute', '<pre data-code-x="js">x</pre>'],
+    ['both attributes', '<pre data-code="js" data-plain>const a = 1;</pre>'],
+    ['a pre never closed', '<pre data-code="js">const a = 1;'],
+  ])('refuses %s', (_name, html) => {
+    expect(lib.findings(html)).not.toEqual([]);
+  });
+
+  it('accepts output marked data-plain in any case', () => {
+    expect(lib.findings('<pre data-plain>3</pre>')).toEqual([]);
+    expect(lib.findings('<PRE DATA-PLAIN>3</PRE>')).toEqual([]);
+  });
+
+  it('does not take a quoted `>` for the end of a tag', () => {
+    const html = lib.colourPage('<pre data-code="js" title="a > b">const a = 1;</pre>');
+    expect(html).toContain('title="a > b"');
+    expect(lib.findings(html)).toEqual([]);
   });
 });
 

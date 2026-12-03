@@ -69,12 +69,20 @@ const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;
 
 /**
  * The text a body holds: this script's own colour spans removed, entities decoded. Any other markup in a sample is
- * an error, so it is never silently dropped.
+ * an error, and so is an entity other than the five this writes back (`&mdash;`, `&nbsp;`, `&#x27;`): the script
+ * could not write it again as it found it, so it refuses it and the sample is written with its character instead.
  */
 function decode(body) {
-  const plain = body.replace(/<span class="tok-[a-z]+">|<\/span>/g, '');
-  if (plain.includes('<')) throw new Error('a sample holds markup other than its colour spans');
-  return plain.replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
+  let plain = '';
+  for (const m of body.matchAll(/<span class="tok-[a-z]+">|<\/span>|<|[^<]+/g)) {
+    if (m[0] === '<') throw new Error('a sample holds markup other than its colour spans');
+    if (m[0][0] !== '<') plain += m[0];
+  }
+  return plain.replace(/&(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);/gi, (e) => {
+    if (!Object.hasOwn(ENTITIES, e))
+      throw new Error(`a sample holds the entity ${e}; write the character itself`);
+    return ENTITIES[e];
+  });
 }
 
 /**
@@ -142,9 +150,17 @@ function jsTokens(text) {
       const next = significant(i + 1, 1);
       const afterDot = prev && prev.kind === ts.SyntaxKind.DotToken;
       const followsName = next && next.kind === ts.SyntaxKind.Identifier;
+      const key =
+        prev &&
+        next &&
+        (prev.kind === ts.SyntaxKind.OpenBraceToken || prev.kind === ts.SyntaxKind.CommaToken) &&
+        (next.kind === ts.SyntaxKind.ColonToken ||
+          next.kind === ts.SyntaxKind.CommaToken ||
+          next.kind === ts.SyntaxKind.CloseBraceToken);
       if (
         KEYWORDS.has(tok.text) &&
         !afterDot &&
+        !key &&
         (!DECLARATION_KEYWORDS.has(tok.text) || followsName)
       )
         role = 'kw';
@@ -243,12 +259,112 @@ function coloured(body, lang) {
   return html;
 }
 
-const ATTR = String.raw`(?:[^>"']|"[^"]*"|'[^']*')`;
-const SAMPLE = new RegExp(
-  String.raw`<(pre|code)\b(${ATTR}*?\bdata-code="([a-z]+)"${ATTR}*)>([\s\S]*?)</\1>`,
-  'g',
-);
-const PRE = new RegExp(String.raw`<pre\b(${ATTR}*)>`, 'g');
+/** The languages a `data-code` may name, compared without regard to case. */
+const LANGS = ['js', 'ts', 'json', 'sh'];
+
+const lineOf = (html, at) => html.slice(0, at).split('\n').length;
+
+/**
+ * The tag that opens at `html[start]`: where it ends and its attributes by lower-case name (a value without one is
+ * `''`; the first of a repeated name wins, as in a browser). `null` when a quote or the tag is never closed.
+ */
+function readTag(html, start) {
+  const attrs = new Map();
+  const space = /\s*/y;
+  const bare = /[^\s>]*/y;
+  const word = /[^\s=>/'"]+/y;
+  let i = start + 1;
+  while (i < html.length && !/[\s/>]/.test(html[i])) i += 1;
+  for (;;) {
+    while (i < html.length && /[\s/]/.test(html[i])) i += 1;
+    if (i >= html.length) return null;
+    if (html[i] === '>') return { end: i + 1, attrs };
+    word.lastIndex = i;
+    const w = word.exec(html);
+    if (!w) {
+      i += 1;
+      continue;
+    }
+    i += w[0].length;
+    let value = '';
+    space.lastIndex = i;
+    let j = i + space.exec(html)[0].length;
+    if (html[j] === '=') {
+      j += 1;
+      space.lastIndex = j;
+      j += space.exec(html)[0].length;
+      const quote = html[j];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, j + 1);
+        if (close < 0) return null;
+        value = html.slice(j + 1, close);
+        i = close + 1;
+      } else {
+        bare.lastIndex = j;
+        value = bare.exec(html)[0];
+        i = j + value.length;
+      }
+    }
+    const name = w[0].toLowerCase();
+    if (!attrs.has(name)) attrs.set(name, value);
+  }
+}
+
+/**
+ * Every `pre` and `code` element that is a code sample, and what is wrong with the others: a `pre` that says neither
+ * `data-code` nor `data-plain`, a sample that says both, a language that is not one of `LANGS`, a tag or an element
+ * never closed. Tags and attribute names are read in any case, and a value written bare, in single quotes or in
+ * double quotes is the same value.
+ */
+function samplesOf(html) {
+  const samples = [];
+  const problems = [];
+  const open = /<(pre|code)(?=[\s/>])/gi;
+  for (let m; (m = open.exec(html)) !== null;) {
+    const tag = m[1].toLowerCase();
+    const line = lineOf(html, m.index);
+    const head = readTag(html, m.index);
+    open.lastIndex = m.index + m[0].length;
+    if (!head) {
+      problems.push(`line ${line}: a ${tag} tag is never closed`);
+      continue;
+    }
+    open.lastIndex = head.end;
+    const coded = head.attrs.has('data-code');
+    const plain = head.attrs.has('data-plain');
+    if (!coded) {
+      if (tag === 'pre' && !plain)
+        problems.push(`line ${line}: a pre says neither data-code nor data-plain`);
+      continue;
+    }
+    if (plain) problems.push(`line ${line}: a ${tag} says both data-code and data-plain`);
+    const asked = head.attrs.get('data-code');
+    const lang = asked.toLowerCase();
+    if (!LANGS.includes(lang)) {
+      problems.push(`line ${line}: unknown data-code language "${asked}"`);
+      continue;
+    }
+    const close = new RegExp(`</${tag}\\s*>`, 'gi');
+    close.lastIndex = head.end;
+    const c = close.exec(html);
+    if (!c) {
+      problems.push(`line ${line}: a ${tag} sample is never closed`);
+      continue;
+    }
+    samples.push({
+      tag,
+      lang,
+      line,
+      attrs: head.attrs,
+      start: m.index,
+      bodyStart: head.end,
+      bodyEnd: c.index,
+      end: c.index + c[0].length,
+    });
+    open.lastIndex = c.index + c[0].length;
+  }
+  return { samples, problems };
+}
 
 /** `<code>…</code>` inside a `pre`: the wrapper stays, the colours go inside it. */
 function splitWrapper(tag, body) {
@@ -271,13 +387,19 @@ function pmExpected() {
   return want;
 }
 
+const isPmCommand = (s) => s.tag === 'pre' && s.attrs.has('data-pm-cmd');
+
 /** The page as it must be written. */
 function colourPage(html) {
+  const { samples, problems } = samplesOf(html);
+  if (problems.length) throw new Error(problems.join('; '));
   const want = pmExpected();
-  return html.replace(SAMPLE, (whole, tag, attrs, lang, body) => {
-    const { open, inner, close } = splitWrapper(tag, body);
-    let head = `<${tag}${attrs}>`;
-    if (tag === 'pre' && /\bdata-pm-cmd\b/.test(attrs)) {
+  let out = '';
+  let last = 0;
+  for (const s of samples) {
+    const { open, inner, close } = splitWrapper(s.tag, html.slice(s.bodyStart, s.bodyEnd));
+    let head = html.slice(s.start, s.bodyStart);
+    if (isPmCommand(s)) {
       head = head.replace(/\s+data-cmd-html-[a-z]+="[^"]*"/g, '');
       const extra = Object.entries(want)
         .map(([pm, v]) => ` data-cmd-html-${pm}="${v}"`)
@@ -287,39 +409,35 @@ function colourPage(html) {
       if (text !== PM_COMMANDS.npm)
         throw new Error('the install command sample must read: ' + PM_COMMANDS.npm);
     }
-    return `${head}${open}${coloured(inner, lang)}${close}</${tag}>`;
-  });
+    out += html.slice(last, s.start) + head + open + coloured(inner, s.lang) + close;
+    out += html.slice(s.bodyEnd, s.end);
+    last = s.end;
+  }
+  return out + html.slice(last);
 }
 
 /** What is wrong with a page, as a list of strings; empty when it is what `colourPage` writes. */
 function findings(html) {
-  const bad = [];
+  const { samples, problems } = samplesOf(html);
+  const bad = [...problems];
   const want = pmExpected();
-  for (const m of html.matchAll(SAMPLE)) {
-    const [, tag, attrs, lang, body] = m;
-    const { inner } = splitWrapper(tag, body);
-    const line = html.slice(0, m.index).split('\n').length;
+  for (const s of samples) {
+    const { inner } = splitWrapper(s.tag, html.slice(s.bodyStart, s.bodyEnd));
     let expected;
     try {
-      expected = coloured(inner, lang);
+      expected = coloured(inner, s.lang);
     } catch (e) {
-      bad.push(`line ${line}: ${e.message}`);
+      bad.push(`line ${s.line}: ${e.message}`);
       continue;
     }
     if (expected !== inner)
-      bad.push(`line ${line}: a ${lang} sample is not coloured as the script would colour it`);
-    if (tag === 'pre' && /\bdata-pm-cmd\b/.test(attrs)) {
-      const have = pmAttributes(`<pre${attrs}>`);
+      bad.push(`line ${s.line}: a ${s.lang} sample is not coloured as the script would colour it`);
+    if (isPmCommand(s)) {
+      const have = pmAttributes(html.slice(s.start, s.bodyStart));
       for (const pm of Object.keys(want))
         if (have[pm] !== want[pm])
-          bad.push(`line ${line}: data-cmd-html-${pm} is not the coloured command`);
+          bad.push(`line ${s.line}: data-cmd-html-${pm} is not the coloured command`);
     }
-  }
-  for (const m of html.matchAll(PRE)) {
-    if (!/\bdata-(code|plain)\b/.test(m[1]))
-      bad.push(
-        `line ${html.slice(0, m.index).split('\n').length}: a pre says neither data-code nor data-plain`,
-      );
   }
   return bad;
 }
@@ -343,7 +461,7 @@ function main(argv) {
   let samples = 0;
   for (const file of pages()) {
     const html = fs.readFileSync(file, 'utf8');
-    samples += [...html.matchAll(SAMPLE)].length;
+    samples += samplesOf(html).samples.length;
     const rel = path.relative(path.resolve(SITE, '..'), file);
     if (check) {
       for (const f of findings(html)) {
