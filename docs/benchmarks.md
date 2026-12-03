@@ -914,6 +914,49 @@ On the half-dense block, the case a flat bitset is built for, the bitset wins by
 smaller than the best fixed form. A plain bitset over the whole 32-bit id space, 4,294,967,296 bits, is 512 MiB however
 few ids it holds.
 
+## What sealing each write costs — the encrypted format, paired
+
+The encrypted object format (1.1) seals every object under a key derived for that one write, and puts the write id and the
+whole interpretation header in the associated data ([the format reference](format.md#8-encryption-at-rest)). That work is
+paid once per open of an object, so it was measured against the build before the change, in pairs, before the change was
+merged ([#539](https://github.com/cloudbitmaps/cloudbitmaps/pull/539)). The figures are one machine and one session of
+paired runs, read as that build on that machine, not as a bound.
+
+**Method.** A scratch script (not part of the repository) alternated a built copy of the base and a built copy of the head,
+nine rounds, and took each side's median. Each round used the in-memory backend and a segment of 64 chunks. One timing
+is one cold open plus one `has` on a fresh store; the other is 20,000 `has` calls on one warm store. **Machine and load:**
+Apple M3 Pro (arm64, 11 cores), Node v24.22.1, with other builds running beside it, a one-minute load of about 6, so the
+noise is a few percent a figure.
+
+| Path | Base | Head | Change |
+|---|---:|---:|---:|
+| encrypted cold open and `has` | 56.0 µs | 73.3 µs | +17.3 µs (+31%) |
+
+The same run moved the encrypted warm `has` by +14% and the cleartext cold open by +3%. An earlier paired run of the same
+pair measured the encrypted cold open at 55.9 to 74.4 µs (+18.5 µs), the cleartext cold open at 30.04 to 30.79 µs (+2.5%)
+and the cleartext warm `has` at 895 to 962 ns (+7.6%). A separate five-run pair of warm reads alone measured the
+cleartext `has` at 776 to 840 ns on the base and 779 to 808 ns on the head: the head's range sits inside the base's, so
+the cleartext paths are unchanged within noise. A warm `has` does no derivation of its own: the keys are derived on the
+cold open.
+
+**Where the +17.3 µs goes** (a CPU profile of 4,500 encrypted cold opens, five profiles a side, at a 100 µs interval; the
+under the profiler an open took 69.6 µs on the base and 85.9 µs on the head, so its totals are higher than the table's):
+
+| Part of an open | µs |
+|---|---:|
+| the two key derivations, the object key and the summary key | about 9.2 |
+| spelling and parsing the three-part fingerprint | about 3.3 |
+| building the associated data and the summary's fields | about 2.5 |
+| garbage collection | about 1.2 |
+
+A counting run showed both builds make one registry read, one tail read and four AEAD opens, and the head adds exactly two
+HMAC calls: no extra read and no repeated derivation. A derivation costs about 4.6 µs inside a real open, against 2 µs in
+a hot loop, because it also frames the names and builds the input bytes cold.
+
+**Accepted.** The rule was that a regression beyond noise reopens the construction. The maintainer accepted this figure
+as it stands: an encrypted object pays about 17 µs when it is opened cold, and the cleartext paths moved by a few
+percent at most, within the noise of the run.
+
 ## Caveats
 
 - **Default rates, one cluster** (`aws-us-east-1-ondemand` against `ONE_REDIS_HA_CLUSTER`, cache off). Your
