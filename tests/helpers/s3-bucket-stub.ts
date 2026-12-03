@@ -125,6 +125,8 @@ export class StubS3Bucket {
   omitLastModified = false;
   /** Answer `HeadObject` with this `Date` text instead of the service's clock. */
   dateText: string | undefined;
+  /** The exact `Last-Modified` text of `HeadObject` answers, instead of the object's time. */
+  lastModifiedText: string | undefined;
   private faults: Fault[] = [];
   private held: Array<() => Promise<void>> = [];
   /** How a re-sent completion of an upload that already completed is answered: its precondition, or its upload id. */
@@ -155,9 +157,16 @@ export class StubS3Bucket {
       const at = this.faults.findIndex((f) => f.op === op && (f.key === undefined || f.key(key)));
       const fault = at === -1 ? undefined : this.faults.splice(at, 1)[0];
       const body = await bytesOf(req.body);
-      const throttled = (): { response: StubResponse } => ({
-        response: s3Error(503, 'SlowDown', op === 'HeadObject'),
-      });
+      const throttled = (): { response: StubResponse } => {
+        const answer = s3Error(503, 'SlowDown', op === 'HeadObject');
+        // A throttled HEAD carries a stale `Date`, so a read of the wrong response gives a wrong age.
+        return {
+          response:
+            op === 'HeadObject'
+              ? { ...answer, headers: { ...answer.headers, date: new Date(0).toUTCString() } }
+              : answer,
+        };
+      };
       if (fault?.kind === 'throttle') return throttled();
       if (fault?.kind === 'throttle-and-hold') {
         this.held.push(async () => {
@@ -237,7 +246,8 @@ export class StubS3Bucket {
         };
         for (const [k, v] of Object.entries(current.metadata)) headers[`x-amz-meta-${k}`] = v;
         if (!this.omitLastModified) {
-          headers['last-modified'] = new Date(current.modified ?? this.serviceNow).toUTCString();
+          headers['last-modified'] =
+            this.lastModifiedText ?? new Date(current.modified ?? this.serviceNow).toUTCString();
         }
         if (!this.omitDate) {
           headers['date'] = this.dateText ?? new Date(this.serviceNow).toUTCString();

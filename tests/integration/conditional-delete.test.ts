@@ -764,7 +764,11 @@ async function expectPurgeWaits(
   t += 2;
   expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).retired).toBe(1);
   t += 86_400_000;
-  expect((await store.retireExpired({ tombstoneGraceMs: 3_600_000 })).tombstonesPurged).toBe(0);
+  const waited = await store.retireExpired({ tombstoneGraceMs: 3_600_000 });
+  expect(waited.tombstonesPurged).toBe(0);
+  // Left because the service says the tombstone is young, not because the age could not be read.
+  expect(waited.purgeFaults).toBe(0);
+  expect((await backend.registry.get(ref))?.status).toBe('destroyed');
   expect(await stored(ref)).toBe(true);
 }
 
