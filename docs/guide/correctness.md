@@ -1140,8 +1140,7 @@ ids) reaches it after about 65,500 writes: about 7.5 years of hourly loads, 230 
 months of hourly loads with 1,000 erasure rewrites a day. Past it a repeated nonce, still unlikely, would give whoever
 can read both objects the XOR of two chunks, and whoever can write the bucket a way to forge objects under that key.
 Before a segment reaches it, load into a new segment, which draws a new key (dated names, as [retention](retention.md)
-uses, do this anyway), and drop the old one; or load it less often. A data key per generation is planned, to be decided
-at the 1.0 format freeze ([roadmap](../ROADMAP.md#planned--exploring)).
+uses, do this anyway), and drop the old one; or load it less often.
 
 <a id="never-half-encrypted"></a>**A segment is never half-encrypted.** A segment's encryption is decided at its first generation. Wiring a keystore
 does not retroactively encrypt a segment that already has a cleartext generation: that load stays cleartext, and

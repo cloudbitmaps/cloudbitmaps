@@ -1178,7 +1178,7 @@ registry can have written: the token's form, the row's own incarnation, and a co
 ([driver kit](#driver-kit--what-you-need-to-implement-a-driver)).
 
 `summary` is the row's cached description of its current generation: its id count, the fingerprint of its object (its
-size in bytes and its footer checksum, `<size>:<checksum>` as `pinnedAt.fingerprint` spells it) and the metadata it was
+size in bytes and its footer checksum, `<size>:<checksum>` as `pinnedAt.fingerprint` spells it, and for an encrypted object its write id too, `<size>:<checksum>:<write id>`) and the metadata it was
 loaded with, and `tailBytes`, the bytes from the end of the object's last chunk payload to its end (its extension block, index
 and footer), which a cold open of a cleartext generation sizes its tail read from, so the open takes the whole index in one request however wide it is (an encrypted generation's open does not use it: its summary is sealed, and the key is asked for beside the tail read). It is in the clear on a cleartext segment (`{ generation, cardinality, fingerprint, tailBytes, metadata? }`) and sealed
 under the segment's data key on an encrypted one (`{ generation, sealed }`: the count, the size, the checksum and

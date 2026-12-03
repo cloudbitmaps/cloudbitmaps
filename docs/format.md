@@ -363,10 +363,11 @@ The last 104 bytes of the object. Its position is fixed, so a reader finds it fr
 | 1 | `0x02` | reserved | no meaning; a writer leaves it clear. No release has set it, so a later minor may assign it, like bits 4 to 31 |
 | 2 | `0x04` | `FLAG_LITTLE_ENDIAN` | integers are little-endian; set by every writer, and a reader refuses an object without it |
 | 3 | `0x08` | `FLAG_EXTENSION` | an extension block sits before the index ([section 4](#4-the-extension-block)) |
-| 4 to 31 | | reserved | no meaning; a writer leaves them clear |
+| 4 | `0x10` | `FLAG_SEALED_METADATA` | an encrypted object's extension block holds its sealed metadata section: set by the writer exactly when it writes that section, never on a cleartext object (a reader refuses it there). It is in the header the index's authentication covers, so an encrypted object has the section if and only if this bit is set, and a reader refuses either mismatch with an `IntegrityError` |
+| 5 to 31 | | reserved | no meaning; a writer leaves them clear |
 
 **The rule for an unknown bit.** A reader refuses an object that sets a bit it does not know, with an
-`UnsupportedError`, rather than read past what it cannot see. This holds for the reserved bits 1 and 4 to 31 today. A
+`UnsupportedError`, rather than read past what it cannot see. This holds for the reserved bits 1 and 5 to 31 today. A
 bit added later therefore means "a reader that does not understand this must stop", which is the mechanism for a change
 that cannot be ignored. (A change that can be ignored is a new extension section type.)
 
@@ -412,7 +413,7 @@ that cannot be ignored. (A change that can be ignored is a new extension section
 
 **What the footer CRC leaves free.** The CRC is linear, so a field a reader ignored would let four chosen bytes make it
 equal any value, and the CRC, with the object's size, is the object's fingerprint ([section 9](#9-identity-fingerprint-pins-and-the-known-generations-ledger)).
-The reader therefore refuses the ignorable bytes no writer writes: `reserved2`, `keyId`, a cleartext `indexTag`, an index that
+The reader therefore refuses the ignorable bytes no writer writes: `reserved2`, a zero `writeId` on an encrypted object and a non-zero one on a cleartext object, a cleartext `indexTag`, an index that
 does not end at the footer, and, in the object, the preamble's bytes 6 and 7 (when the first read covers them), a payload
 gap and bytes after a bitmap. Two different readings follow, by what the reader does with the footer.
 
@@ -424,16 +425,16 @@ gap and bytes after a bitmap. Two different readings follow, by what the reader 
   So a chosen CRC is matched by chance, about 2^-31, where before it could be matched by calculation. A cleartext
   object also leaves its 12-byte `indexNonce` free, by design, since it is the write's identity.
 - **Footer only.** A comparison that reads only the footer (a fingerprint compare) runs the same footer checks as the
-  open's first steps, and no more: the version and flag gate, then `reserved2`, `keyId`, a cleartext `indexTag` and the index geometry (the index
+  open's first steps, and no more: the version and flag gate, then `reserved2`, the `writeId` rule, a cleartext `indexTag` and the index geometry (the index
   region ends where the footer begins), after the end magic and the CRC. It reads no
   index and no body, so on an encrypted object the extension bit of `flags`, `elementWidth`, `payloadCodecId`, `containerCodec`,
-  `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag`, `indexCrc32c` and `generation` are free CRC input: it
+  `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag` and `indexCrc32c` are free CRC input (its `generation` is checked against the number the caller asked for, and an encrypted object's `writeId` is part of what it compares): it
   identifies the footer and proves nothing about the body, and a chosen match is a calculation. A port that does a
   footer-only comparison must refuse the same fields and geometry, and must use the result only to decide whether to keep, skip,
   delete or move onto an object, never to serve a member from it.
 
 **Check order today.** The object's size and at least 112 bytes, then `endMagic`, then `footerCrc32c`, then the version and flag gate ([section 11](#11-versioning-and-compatibility)): `versionMajor`, `versionMinor` against
-the highest minor the reader reads, the little-endian flag, unknown flag bits; then `reserved2`, `keyId`, a cleartext
+the highest minor the reader reads, the little-endian flag, unknown flag bits; then `reserved2`, the `writeId` rule, a cleartext
 `indexTag`, `indexOffset` and `indexLength` each as a safe integer, and that the index ends where the footer begins (a
 footer-only read stops here); then (a missing key on an encrypted object is a `ValidationError`), `elementWidth`,
 `payloadCodecId` and `containerCodec`, the other two `u64` fields (`totalCardinality`, `generation`) each as a safe
@@ -471,10 +472,13 @@ segment's first keyed load can leave a cleartext object beside encrypted ones, a
 given a key for an object that is not encrypted refuses the object with an `IntegrityError`, and one that is not given
 a key for an encrypted object raises a `ValidationError`.
 
-**The cipher.** AES-256-GCM with a 12-byte nonce and a 16-byte tag. The key is a per-segment 32-byte data key (DEK),
-shared by every generation of the segment. The nonce is the sealer's: the library's own sealer draws it at random for each
-seal, so a key should seal fewer than 2^32 messages ([the encryption guide](guide/encryption.md)); the sealer is
-injectable, and the golden file uses a counter so its bytes repeat.
+**The cipher.** AES-256-GCM with a 12-byte nonce and a 16-byte tag. A segment has a 32-byte data key
+(DEK), shared by every generation, but the DEK seals nothing: it is a key-derivation key. Each object is sealed under a
+key derived for that one write (below), which seals no more than that object's chunks, its index and its metadata, and a
+summary key seals one summary per publish, so no key comes near the count at which random nonces stop being safe.
+The nonce is the sealer's: the library's own sealer draws it at random for each seal; the sealer is injectable, and the
+golden file uses a counter so its bytes repeat. A custom `Aead` whose `derive` ignores its input gives that guarantee
+back, and its keys keep the 2^32-message guidance ([the encryption guide](guide/encryption.md)).
 
 **What is sealed**, each as its own AEAD message:
 
@@ -489,12 +493,14 @@ injectable, and the golden file uses a counter so its bytes repeat.
 moved to another segment, generation, chunk or scope fails to open. The bytes:
 
 ```
-0x01 ‖ u16 len(namespace) ‖ namespace ‖ u16 len(segment) ‖ segment ‖ u64 generation ‖ u8 scope ‖ u32 chunkKey
+0x02 ‖ u16 len(namespace) ‖ namespace ‖ u16 len(segment) ‖ segment ‖ u64 generation ‖ header12 ‖ writeId(16) ‖ u8 scope ‖ u32 chunkKey
 ```
 
 The integers are little-endian, like every integer on this page, and `len` is the length in UTF-8 bytes. For the index
-(scope 1) of `v1.0-metadata-encrypted.crbm`, namespace `golden`, segment `metadata`, generation 7, the 32 bytes are
-`01 0600 676f6c64656e 0800 6d65746164617461 0700000000000000 01 00000000`.
+(scope 1) of `v1.1-metadata-encrypted.crbm`, namespace `golden`, segment `metadata`, generation 7, the 60 bytes are
+`02 0600 676f6c64656e 0800 6d65746164617461 0700000000000000 1d0000000100200001010000 e0e1e2e3e4e5e6e7e8e9eaebecedeeef 01 00000000`: the version, the
+framed names, the generation, the footer's `header12` (flags `1d000000`: encrypted, little-endian, extension and sealed
+metadata; codec `0100`, width `20`, container `00`, stamp `0101`, reserved `0000`), the write id, scope 1 and chunk key 0.
 
 - `namespace` and `segment` are the caller's names as raw UTF-8 (not the key-encoded form), and an absent namespace is
   the empty string.
@@ -504,13 +510,15 @@ The integers are little-endian, like every integer on this page, and `len` is th
 
 A summary's `generation` is its own generation; the other scopes use the object's.
 
-**What the associated data does not bind.** It binds the generation *number*, not the object. A segment keeps one data
-key for its life, and a number can be taken again within one row's life ([section 9](#9-identity-fingerprint-pins-and-the-known-generations-ledger)),
-so an earlier object stored under the same number, or its sealed parts as a set, opens under the same key and the same
-associated data. What refuses it is the row's usable summary fingerprint, or a pin's fingerprint; with no usable summary
-nothing refuses it. A sealed summary binds the generation number too, so someone who can write both the row and the
-bucket can put back an old object together with its old summary. Whether the associated data should bind a per-write
-value is an open question for the freeze review ([section 11](#11-versioning-and-compatibility)).
+**What the associated data binds, and what it does not.** It binds the generation number, the whole interpretation header
+(`header12`, the footer's bytes 20 to 32 exactly as stored: the flags, the codec ids, the element width, the version stamp
+and the reserved bytes) and the write id, so an object of the same segment and number but another write fails to open: an
+earlier object put back under a number taken again does not open, with or without a summary, and the header cannot be
+changed by someone who repairs the footer's CRC. The wrapped key is bound separately (below). What
+stays outside it: the preamble (its version bytes are compared with the footer's when the first read covers them), the
+footer's `indexNonce` and `indexTag` (the index's own AEAD inputs), and the fields that are zero or derived (`chunkCount`,
+`totalCardinality`, `reserved2`). Someone who can write both the row and the bucket can still put back an old row (summary
+and ledger) together with its old object, because both are genuine: the row's own history is not authenticated.
 
 **Wrapping the key.** The row's `wrappedDeks` ([section 10](#10-the-registry-row-schemas-5-and-6)) holds the data key wrapped
 under one or more key-encryption keys (KEKs): a list of `{ keyId, wrapped }`, one entry per KEK, where `wrapped` is
@@ -546,6 +554,21 @@ version stamp are all authenticated; a summary's `header12` and `writeId` are ze
 footer is read. An encrypted object's fingerprint is `<size>:<footer checksum>:<writeId as 32 lower-case hex digits>`, and
 a row's `knownGens` entry for it records `writeId` beside `footerCrc`.
 
+**Known answers**, for a port to check its derivation and its associated data against: the data key is the 32 bytes
+`00 01 02 … 1f`, the namespace `golden`, the segment `metadata`, the generation 7, the write id `e0 e1 … ef` and the
+footer header `1d000000 0100 20 00 01 01 0000`. Every value is hexadecimal; the chunk line is for chunk key 256, and the
+summary line has `header12` and the write id zero.
+
+```
+K_w            5cd53afdd62974cd14c0abb4ed5984bda02c467c2b685f4c920ba0b7061d941a
+K_sum          32f5b4da5275a68733d2f9fb8a80557a63638a7e17fdf6885c8411c045cfcf90
+aad chunk 256  020600676f6c64656e08006d6574616461746107000000000000001d0000000100200001010000e0e1e2e3e4e5e6e7e8e9eaebecedeeef0000010000
+aad index      020600676f6c64656e08006d6574616461746107000000000000001d0000000100200001010000e0e1e2e3e4e5e6e7e8e9eaebecedeeef0100000000
+aad metadata   020600676f6c64656e08006d6574616461746107000000000000001d0000000100200001010000e0e1e2e3e4e5e6e7e8e9eaebecedeeef0200000000
+aad summary    020600676f6c64656e08006d657461646174610700000000000000000000000000000000000000000000000000000000000000000000000300000000
+```
+
+
 **What a reader without the key can still read.** The preamble, and every field of the footer, in the clear: the flags,
 the generation, the object's size and the index's length and CRC, so it can check the footer CRC and the index CRC and
 compute the object's fingerprint ([section 9](#9-identity-fingerprint-pins-and-the-known-generations-ledger)). It
@@ -562,12 +585,16 @@ cleartext plus 28 bytes, so it bounds the set's size. The object's key also name
 **The fingerprint** names one object by its bytes:
 
 ```
-<size>:<footerCrc>
+<size>:<footerCrc>                          a cleartext object
+<size>:<footerCrc>:<writeId>                an encrypted object
 ```
 
 `size` is the object's length in bytes and `footerCrc` is the footer's `footerCrc32c`, each in canonical decimal (no sign,
-no leading zeros). The golden file `v1.0-basic.crbm` is `145:3558123930`. A fingerprint is valid when the size is a
-safe integer of at least 112 and the CRC fits in 32 bits. Because the footer's checksum covers the write identity
+no leading zeros); `writeId` is the footer's 16-byte write id as 32 lower-case hexadecimal digits. The golden file
+`v1.0-basic.crbm` is `145:3558123930`. A fingerprint is valid when the size is a safe integer of at least 112, the CRC fits in 32
+bits and, when there is a write id, it is not all zero; a three-part fingerprint in a clear summary, or a two-part one in a
+sealed summary, is refused. An encrypted object is held to its write id wherever its identity is compared, because two
+encrypted writes of the same ids at one number can differ only in the write id. Because the footer's checksum covers the write identity
 (`indexNonce`, [section 6](#6-the-footer)), a fingerprint names one write, not just a set of ids: two cleartext writes of
 the same ids and metadata at the same number have different fingerprints, except for a chance of about 2^-32 (the
 checksum's 32 bits; the size adds nothing when the two objects are the same size). Two objects with the same fingerprint
@@ -597,14 +624,14 @@ So `(segment, generation)` can name two different objects at different times. Ev
 object* carries the fingerprint, or the footer CRC that is half of it, beside the number:
 
 ```
- the object      "<size>:<footerCrc>"        ← what names the bytes
+ the object      "<size>:<footerCrc>[:<writeId>]"   ← what names the bytes
       ▲
       │ compared against, on every open of that number
       │
  ┌────┴───────────────────────┬───────────────────────────────┬──────────────────────────────┐
  │ row summary                │ known-generations entry       │ pin                          │
- │ { generation, fingerprint, │ { generation, footerCrc }     │ { generation, version,       │
- │   ... }                    │                               │   fingerprint }              │
+ │ { generation, fingerprint, │ { generation, footerCrc,      │ { generation, version,       │
+ │   ... }                    │   writeId? }                  │   fingerprint }              │
  │ vouches for the current    │ vouches for a generation the  │ reopens the object a read    │
  │ generation's object        │ row made current              │ held, and refuses another    │
  └────────────────────────────┴───────────────────────────────┴──────────────────────────────┘
@@ -613,17 +640,20 @@ object* carries the fingerprint, or the footer CRC that is half of it, beside th
 - **The summary** ([section 10](#10-the-registry-row-schemas-5-and-6)) records the current generation's fingerprint. A reader
   checks every object it opens for the row's generation against it and refuses one that is another object under the
   number.
-- **The `knownGens` entry** records `{ generation, footerCrc }`: the footer checksum half, because the size is not
-  needed to tell two objects under one number apart once the ledger knows the number. A seeded entry's checksum is read
-  from a footer alone; it vouches for the footer only. Every read opens the object before it serves a member, and a rollback opens the target only when it holds the segment's key. A rollback onto a
+- **The `knownGens` entry** records `{ generation, footerCrc }` and, for an encrypted object, its `writeId`: the footer
+  checksum half and the write id, because the size is not needed to tell two objects under one number apart once the
+  ledger knows the number. A seeded entry's checksum and write id are read from a footer alone; it vouches for the footer
+  only. A rollback, a pin's replaced check and an erasure's receipt compare the checksum and the write id together. A live open
+  of a row whose summary is missing or unusable is held to the ledger entry of the current generation, from the footer, and
+  refuses an object whose checksum or write id differs; with neither a usable summary nor an entry, it is held to nothing. Every read opens the object before it serves a member, and a rollback opens the target only when it holds the segment's key. A rollback onto a
   generation the row knows moves only when the object's footer checksum is the recorded one; an object with another
   checksum is another object under that number. A rollback moves onto a generation the row does not know only with
   `allowUnknown`, or when the target is below the pointer and either the row has no usable ledger or the target is
   numbered below a full ledger's bound (a ledger of 128 entries or more; its bound is its least recently current entry
   that no lease names).
 - **A pin** records the generation, the driver's version of the object and the fingerprint. A pinned read checks the
-  object against the fingerprint with one footer-sized read of the object (its size and its footer's CRC): another size
-  is another object, and at the same size the footer CRC decides.
+  object against the fingerprint with one footer-sized read of the object (its size, its footer's CRC and, when encrypted,
+  its write id): another size is another object, and at the same size the footer CRC and the write id decide.
 - **`pointerId`** ([section 10](#10-the-registry-row-schemas-5-and-6)) is the identity of the row's *resolution*: the token of
   the last write that changed what a read resolves through. A reader keys what it caches on a generation with it, so a
   lease or policy write leaves a warm cache standing while any write that changes the resolution never does.
@@ -723,18 +753,21 @@ cap, a 4 KiB block, the 12-byte trailer and the 104-byte footer). For the golden
 145 − 15.
 
 A sealed summary's plaintext is, in order: the cardinality as a `u64`, the object's size as a `u64`, its footer CRC as a
-`u32`, `tailBytes` as a `u32`, then the metadata's canonical JSON if there is any. Every number is fixed-width, so the
-ciphertext's length reveals only the metadata's size. The associated data is the summary scope (3) of
-[section 8](#8-encryption-at-rest), with the summary's own generation. The base64 is canonical: its padding bits are
+`u32`, `tailBytes` as a `u32`, the object's write id as 16 bytes (40 fixed bytes in all), then the metadata's canonical JSON
+if there is any. Every number is fixed-width, so the ciphertext's length reveals only the metadata's size. It is sealed
+under the summary key `K_sum` of [section 8](#8-encryption-at-rest), with the summary scope (3) and the summary's own
+generation as the associated data. The write id in the plaintext is what lets a read compare the object with the row
+before the index opens, with no extra request. The base64 is canonical: its padding bits are
 zero.
 
-**`knownGens`.** The ledger of generations the row made current: an array of exactly `{ generation, footerCrc }`, the
+**`knownGens`.** The ledger of generations the row made current: an array of `{ generation, footerCrc }` entries, each with
+a `writeId` (32 lower-case hex digits, not all zero) if its object is encrypted and none if it is not, the
 generation a non-negative safe integer and unique, `footerCrc` an integer from 0 to 2^32 − 1 (the second half of that
 object's fingerprint). Order is the order the generations were made current, oldest first, **the current one last**; a
 generation appears once, at its most recent time current. The entries before the last are the kept window, the
 generations a live lease holds, and what a rollback left; those numbered above `currentGen` are what a rollback left.
-It is in the clear on every row, an encrypted one included: a footer checksum of an encrypted object covers a random
-nonce and says nothing about its content. A writer writes at most 192 entries and a reader accepts 384; a writer
+It is in the clear on every row, an encrypted one included: a footer checksum and a write id say nothing about an encrypted
+object's content, and both can be read from its footer with no key. A writer writes at most 192 entries and a reader accepts 384; a writer
 refuses a list whose last entry is not `currentGen`, or whose last entry's checksum disagrees with a clear summary's
 fingerprint; a stored list that disagrees with its row is read and not used. A patch that moves `currentGen` without
 naming the ledger drops it, as it drops the summary, so a writer that forgets the ledger leaves a row that lists the
@@ -791,7 +824,7 @@ segment from the sweeps that decide which objects are still referenced.
 
 ## 11. Versioning and compatibility
 
-**Two numbers.** An object carries `versionMajor` and `versionMinor`, in the preamble and the footer (1.0 today). A
+**Two numbers.** An object carries `versionMajor` and `versionMinor`, in the preamble and the footer (1.0 for a cleartext object and 1.1 for an encrypted one). A
 registry row carries `schemaVersion` (5 and 6 today; a row is written as 6 only when it carries `sealVersion`). They move independently.
 
 **Major.** A change an old reader cannot be made to handle safely is a new major: the position, width or meaning of any
@@ -809,8 +842,9 @@ adds and never redefines. Each feature the format has, and the lowest minor that
 
 | Feature | What it is | Minor |
 |---|---|---|
-| `flag:encrypted` | footer flag bit 0 | 0 |
+| `flag:encrypted` | footer flag bit 0: the write id, the per-write key and the version 2 associated data | 1 |
 | `flag:little-endian` | footer flag bit 2 | 0 |
+| `flag:sealed-metadata` | footer flag bit 4, an encrypted object's metadata section is present | 1 |
 | `flag:extension` | footer flag bit 3, the extension block | 0 |
 | `payload-codec:1` | `payloadCodecId` 1, portable Roaring | 0 |
 | `element-width:32` | `elementWidth` 32 | 0 |
@@ -833,16 +867,16 @@ gate precedes any decryption call. The stamp is compared with the content after 
 section types are known only then.
 
 ```
- magic -> footer CRC -> major -> minor -> flags -> reserved2, key_id, cleartext index_tag, geometry -> decrypt -> sections -> stamp == minimumMinor
+ magic -> footer CRC -> major -> minor -> flags -> reserved2, write id, cleartext index_tag, geometry -> decrypt -> sections -> stamp == minimumMinor
           IntegrityError   \______ UnsupportedError ______/   \______________ IntegrityError ______________/
 ```
 
 Before this order, the reserved-byte and geometry checks ran first, so a newer object that also set a reserved byte reported
 "tampering".
 
-**The associated data.** Whatever construction binds the footer's interpretation header takes its 12 bytes (footer bytes
+**The associated data.** The construction that binds the footer's interpretation header takes its 12 bytes (footer bytes
 20 to 31) verbatim, never re-serialised from parsed fields, and the version gate runs before any AEAD call. The
-associated data of this release does not bind the header.
+associated data of an encrypted object binds the header ([section 8](#8-encryption-at-rest)); a cleartext object has none.
 
 **Every footer byte is exactly one of:** checked against a closed set or a derived value; authenticated; or free, with its reason in [section 6](#6-the-footer): at an open, the cleartext write identity and the extension flag
 (its only effect is a padded block); on a footer-only read, every field that read does not check, since it only decides
@@ -863,6 +897,8 @@ schemas 5 and 6.
 | a footer whose `versionMajor` is not its own (1) | refuses; a newer major says to upgrade, an older says no release writes that version | `UnsupportedError` |
 | a `versionMinor` above the highest it reads | refuses, naming the version found, the version it reads and the upgrade | `UnsupportedError` |
 | a `versionMinor` that is not the minimum its content implies | refuses | `IntegrityError` |
+| an encrypted object of minor 0, opened directly | refuses: "encrypted format 1.0; this build reads encrypted 1.1: export with the release that wrote it and load into a new prefix" | `UnsupportedError` |
+| an encrypted object of minor 0, met through a store under a row that carries `sealVersion` | refuses as an object that is not the row's: no release wrote one there; an erasure deletes it unsearched | `IntegrityError`, a `SealMismatchError` with reason `old-format` |
 | a footer flag bit it does not know (including the reserved ones), or without the little-endian bit | refuses | `UnsupportedError` |
 | an `elementWidth`, `payloadCodecId` or `containerCodec` it does not know | refuses, naming the value | `UnsupportedError` |
 | an extension section type it does not know | skips the body, after checking its header, order and length | none |
@@ -899,7 +935,7 @@ reserved bytes and the minor); these are the questions the review still decides.
 3. **Identity.** Does the promise cover only the fingerprint's spelling and the meaning of `summary`, `knownGens` and
    `pointerId`, leaving rollback, pin and cache behaviour to the API, or the identity rules of section 9 as a whole?
 9. **The cleartext `indexNonce`.** Answered. Reserved bytes are answered above: the bytes a reader refuses when non-zero
-   are preamble bytes 6 and 7, the footer's `reserved2` and `keyId`, and the cleartext `indexTag`. The cleartext
+   are preamble bytes 6 and 7, the footer's `reserved2`, a zero write id on an encrypted object and a non-zero one on a cleartext object, and the cleartext `indexTag`. The cleartext
    `indexNonce` holds a write identity and is accepted with any value: it stays a free field and a documented limit, and
    no keyed identity is planned for cleartext objects; if not everyone who can write your bucket is trusted, encrypt.
 11. **Reader leniencies.** Answered, refused today: an index `gap` above 0; bytes between the last payload and the
@@ -911,8 +947,7 @@ reserved bytes and the minor); these are the questions the review still decides.
     others are what a reader of this library accepts: an index of 8 MiB, a payload of 1 MiB, a row of 1 MiB, a ledger of
     192 entries written and 384 read, leases 64 and 256, 8 wrapped keys, governance objects of 64 KiB, metadata of 1 KiB
     and `tailBytes` of at most 8,392,820. Which of them does a 1.x writer promise to stay within?
-13. **The associated data.** It binds the generation number and not the object ([section 8](#8-encryption-at-rest)). Does
-    it bind a per-write value, and does that change come before 1.0?
+13. **The associated data.** Answered. It binds the generation number, the footer's whole interpretation header and a per-write value, the write id ([section 8](#8-encryption-at-rest)).
 14. **The wrapped key.** Is the inside of `wrappedDeks.wrapped` part of the format, or only its envelope, given that a
     keystore is pluggable?
 
@@ -923,7 +958,7 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 
 | Where | What it holds today | What a reader does today | Question |
 |---|---|---|---|
-| footer `flags` bit 1 and bits 4 to 31 | written clear | refuses an object that sets one, with an `UnsupportedError` | none: answered in section 11 |
+| footer `flags` bit 1 and bits 5 to 31 | written clear | refuses an object that sets one, with an `UnsupportedError` | none: answered in section 11 |
 | footer `reserved2` (offset 30) | written zero | refuses a non-zero value | 9 |
 | preamble bytes 6 and 7 | written zero | refuses a non-zero byte, when its first read covers the front of the object | 9 |
 | footer `writeId` (offset 68, 16 bytes) | an encrypted object's write id, never zero; zero on a cleartext object; authenticated (in the associated data and the key's derivation) | refuses a zero write id on an encrypted object and a non-zero one on a cleartext object | 9 |
@@ -957,13 +992,15 @@ fails after a code change, the format changed, which needs a new format version,
 |---|---:|---:|---|---|
 | `v1.0-basic.crbm` | 145 | 7 | `145:3558123930` | three chunks, keys 0, 256 and 4096, of cardinalities 3, 1 and 2 (6 in all); payloads are the opaque bytes `de ad be ef`, `01 02` and `ff`, which pin the container, not a codec; no metadata, cleartext |
 | `v1.0-metadata.crbm` | 220 | 7 | `220:3739725468` | the same chunks and an extension block holding the canonical JSON `{"def":"v41","landedAt":1790000000000,"owner":"campaigns"}`; the footer sets `FLAG_EXTENSION` |
-| `v1.0-metadata-encrypted.crbm` | 332 | 7 | `332:940636896` | the same, encrypted: payloads, index and metadata sealed with AES-256-GCM under the key bytes `00 01 02 … 1f`, namespace `golden`, segment `metadata`; written under a counter nonce so the bytes repeat |
+| `v1.1-metadata-encrypted.crbm` | 332 | 7 | `332:2656185855:e0e1e2e3e4e5e6e7e8e9eaebecedeeef` | the same, encrypted (format 1.1): payloads, index and metadata sealed with AES-256-GCM, each under the key derived for this write from the data key bytes `00 01 02 … 1f`, namespace `golden`, segment `metadata`, write id `e0 e1 … ef`; written under a counter nonce so the bytes repeat |
 | `v1.0-load.crbm` | 8,505 | 0 | `8505:4208818` | what `store.load()` wrote from a fixed set of ids: seven real Roaring payloads (keys 0, 1, 2, 3, 4, 7 and 65,535) of 4, 4,097, 1,000, 3, 5, 65,536 and 2 ids, 70,647 in all, covering an array, a bitset, a run, two run-versus-array ties, a full chunk and the top of the id space; cleartext |
 | `v1.0-basic-write-identity.crbm` | 145 | 7 | `145:4278738239` | `v1.0-basic.crbm` with the write identity `c0 c1 c2 … cb` (twelve distinct bytes) at footer offset 40, and so another `footerCrc32c`; every other byte is the original's |
 | `v1.0-metadata-write-identity.crbm` | 220 | 7 | `220:4126890553` | `v1.0-metadata.crbm` with the same identity, the same way |
 | `v1.0-load-write-identity.crbm` | 8,505 | 0 | `8505:727501847` | `v1.0-load.crbm` with the same identity, the same way |
 | `v1.0-unknown-section.crbm` | 178 | 7 | `178:1235034564` | `v1.0-basic.crbm` with an extension block holding one section of type 200 and a 16-byte body (`10 11 … 1f`), a type no reader of this release knows: it is skipped, the object reads as the basic one, and its stamp stays 0; the footer sets `FLAG_EXTENSION`. No writer of this library produces it: the block was spliced in, the index offset moved and the footer checksum recomputed |
 | `metadata-canonical.json` | | | | the canonical-JSON vectors for the metadata section: each input, the canonical text it must become and that text's UTF-8 bytes |
+
+`tests/golden/earlier-format/v1.0-metadata-encrypted.crbm` is an encrypted object stamped 1.0 (its key id slot zero, every object sealed under the one data key). It is not part of the corpus a port decodes: the reader refuses it, with the export steps, and the test that holds the refusal reads it. The encrypted golden above is the one corpus file regenerated for the encrypted revision; the cleartext files are byte for byte what they were.
 
 `v1.0-unknown-section.crbm` is checked one way only: the reader must decode it (skipping the section), since no writer of
 this library writes a section type it does not know.
@@ -1017,7 +1054,7 @@ is already the index's AEAD nonce.
 For `v1.0-metadata.crbm` (220 bytes) the footer's flags are `0x0C` (little-endian and extension) and `indexOffset` is
 90. The 12 bytes before it are the trailer: `3f 00 00 00` (63 bytes of sections), a CRC, and `CRBX`. The block starts at
 90 − 12 − 63 = 15, right after the payloads, with the section header `01 3a 00 00 00` (type 1, 58 bytes) and then the 58
-bytes of canonical JSON. For `v1.0-metadata-encrypted.crbm` (332 bytes) the flags are `0x0D`, the footer's `chunkCount`
+bytes of canonical JSON. For the encrypted metadata golden the flags are `0x1D` (encrypted, little-endian, extension and sealed metadata), the footer's `chunkCount`
 and `totalCardinality` are zero, the index nonce at footer offset 40 is `00 00 00 00 00 00 00 00 00 00 00 05` with the tag
 after it, each payload is 28 bytes longer than its cleartext (the nonce is the first 12 bytes), and the associated data
 is built as in [section 8](#8-encryption-at-rest).
