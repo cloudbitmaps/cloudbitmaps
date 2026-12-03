@@ -3,9 +3,17 @@ import { describe, expect, it } from 'vitest';
 import type { ContainerClient } from '@azure/storage-blob';
 import { AzureBlobStorage, AZURE_BLOB_STORAGE_OPTION_KEYS } from '@/azure-blob/backend';
 import { AzureBlobRegistryDriver, AzureBlobRegistryStore } from '@/azure-blob/registry';
+import { ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
+import { CountingObjectStore } from '../../helpers/counting';
 import { registryObjectKey } from '@/drivers/_shared/object-registry-keys';
-import { IntegrityError, ValidationError, WriteConflictError } from '@/core/errors';
-import type { GenKey } from '@/core/ports';
+import {
+  IntegrityError,
+  ValidationError,
+  WriteConflictError,
+  isUnsettledConflict,
+} from '@/core/errors';
+import { publishGenerationKept } from '@/core/publish';
+import type { GenKey, SegmentRef } from '@/core/ports';
 
 /**
  * What an Azure deployment does with a purged registry row, and with an object delete, under each option value.
@@ -35,6 +43,15 @@ class FakeContainer {
   lastName = '';
   /** Leave the `Date` out of properties answers. */
   omitDate = false;
+  /** Leave the `Last-Modified` out of properties answers. */
+  omitLastModified = false;
+  /** Every upload, in order, with the conditions it carried. */
+  readonly uploads: Array<{ name: string; ifNoneMatch?: string; ifMatch?: string }> = [];
+  /**
+   * Runs once, in the first create-only upload of a name: the blob is stored first, then the hook runs, then the upload
+   * answers `409 BlobAlreadyExists`, as the SDK's retry does when the first copy landed and its answer was lost.
+   */
+  afterFirstCreate?: (name: string) => Promise<void>;
   private seq = 0;
   readonly containerName = 'c';
 
@@ -62,7 +79,7 @@ class FakeContainer {
         return {
           etag: blob.etag,
           contentLength: blob.bytes.length,
-          lastModified: new Date(blob.lastModified),
+          ...(this.omitLastModified ? {} : { lastModified: new Date(blob.lastModified) }),
           ...(this.omitDate ? {} : { date: new Date(this.serviceNow) }),
         };
       },
@@ -73,6 +90,18 @@ class FakeContainer {
       ) => {
         const cur = this.blobs.get(name);
         const c = opts?.conditions ?? {};
+        this.uploads.push({
+          name,
+          ...(c.ifNoneMatch === undefined ? {} : { ifNoneMatch: c.ifNoneMatch }),
+          ...(c.ifMatch === undefined ? {} : { ifMatch: c.ifMatch }),
+        });
+        const hook = this.afterFirstCreate;
+        if (hook !== undefined && c.ifNoneMatch === '*' && cur === undefined) {
+          this.afterFirstCreate = undefined;
+          this.put(name, Uint8Array.from(body.subarray(0, length)));
+          await hook(name);
+          throw restError(409, 'BlobAlreadyExists');
+        }
         if (c.ifNoneMatch === '*' && cur !== undefined) throw restError(409, 'BlobAlreadyExists');
         if (c.ifMatch !== undefined && (cur === undefined || cur.etag !== c.ifMatch)) {
           throw restError(412, 'ConditionNotMet');
@@ -273,6 +302,35 @@ describe("Azure Blob: a row's age by the service's clock", () => {
     expect(await registry.rowAgeMs!(ref)).toBe(1_000);
   });
 
+  it('is a method of the Azure registry, not a field a base class could leave as undefined', async () => {
+    const { registry } = new AzureBlobStorage({ containerClient: new FakeContainer().client() });
+    expect(typeof registry.rowAgeMs).toBe('function');
+    expect(Object.hasOwn(registry, 'rowAgeMs')).toBe(false);
+    expect(Object.hasOwn(Object.getPrototypeOf(registry) as object, 'rowAgeMs')).toBe(true);
+    // The base class offers none: a registry built on it directly has no service clock to ask.
+    expect(
+      new ObjectStoreRegistry(new CountingObjectStore(0), undefined, () => 0),
+    ).not.toHaveProperty('rowAgeMs');
+  });
+
+  it('refuses a ref with a key it does not take, as every other call does, and keys by the prefix', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      prefix: 'p',
+      removeRows: true,
+    });
+    const typo = { segment: 'a', namspace: 'eu' } as unknown as SegmentRef;
+    await expect(registry.rowAgeMs!(typo)).rejects.toBeInstanceOf(ValidationError);
+    await expect(registry.rowAgeMs!(typo)).rejects.toThrow(
+      'unknown key "namspace" in the segment ref',
+    );
+    await registry.create(ref, { currentGen: 0 });
+    container.serviceNow += 3_000;
+    expect([...container.blobs.keys()].every((k) => k.startsWith('p'))).toBe(true);
+    expect(await registry.rowAgeMs!(ref)).toBe(3_000);
+  });
+
   it('is null when there is no blob', async () => {
     const { registry } = new AzureBlobStorage({
       containerClient: new FakeContainer().client(),
@@ -290,5 +348,80 @@ describe("Azure Blob: a row's age by the service's clock", () => {
     await registry.create(ref, { currentGen: 0 });
     container.omitDate = true;
     await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
+  });
+
+  it('is refused, not read as an age, when the answer carries no Last-Modified', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    await registry.create(ref, { currentGen: 0 });
+    container.omitLastModified = true;
+    await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
+  });
+
+  it('is never negative: a service Date before the blob Last-Modified is an age of zero', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({
+      containerClient: container.client(),
+      removeRows: true,
+    });
+    await registry.create(ref, { currentGen: 0 });
+    container.serviceNow -= 5_000;
+    expect(await registry.rowAgeMs!(ref)).toBe(0);
+  });
+});
+
+describe("Azure Blob: a first create's own retry meets the purge of its row", () => {
+  const W = { keyId: 'k', wrapped: 'd3JhcHBlZA==' };
+
+  /** A container whose first create of the row lands, is purged by another process, and answers 409 to the retry. */
+  function replayed(): FakeContainer {
+    const container = new FakeContainer();
+    const other = new AzureBlobStorage({ containerClient: container.client() }).registry;
+    container.afterFirstCreate = async () => {
+      await other.delete(ref);
+    };
+    return container;
+  }
+
+  it('is refused as an unsettled conflict, and the tombstone stays', async () => {
+    const container = replayed();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const err = await registry
+      .create(ref, { currentGen: 0, wrappedDeks: [W] }, { held: null })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WriteConflictError);
+    expect(isUnsettledConflict(err)).toBe(true);
+    const row = JSON.parse(rowText(container)) as Record<string, unknown>;
+    expect(row).toMatchObject({ deleted: true });
+    expect(JSON.stringify(row)).not.toContain('wrappedDeks');
+    const tombstoneAt = container.uploads.findIndex((u) => u.ifMatch !== undefined);
+    expect(tombstoneAt).toBeGreaterThan(0);
+    expect(container.uploads.slice(tombstoneAt + 1)).toEqual([]);
+  });
+
+  it('is not the case of a name purged before the call began: that create goes over the tombstone', async () => {
+    const container = new FakeContainer();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const first = await registry.create(ref, { currentGen: 0 });
+    await registry.delete(ref, first.token);
+    const again = await registry.create(ref, { currentGen: 0, wrappedDeks: [W] }, { held: null });
+    expect(again.token).not.toBe(first.token);
+    expect(await registry.get(ref)).toMatchObject({ token: again.token, wrappedDeks: [W] });
+  });
+
+  it('is refused by the publish too, which leaves the tombstone and reports not published', async () => {
+    const container = replayed();
+    const { registry } = new AzureBlobStorage({ containerClient: container.client() });
+    const out = await publishGenerationKept(
+      registry,
+      { ...ref, generation: 0 },
+      { row: null, expectAbsent: true, wrappedDeks: [W], footerCrc: 1 },
+    );
+    expect(out.published).toBe(false);
+    expect(JSON.parse(rowText(container))).toMatchObject({ deleted: true });
+    expect(await registry.get(ref)).toBeNull();
   });
 });

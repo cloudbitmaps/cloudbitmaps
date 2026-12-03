@@ -87,6 +87,7 @@ import type { Entropy } from '@/core/determinism';
 import { mapWithConcurrency } from '@/core/concurrency';
 import {
   applyRegistryPatch,
+  incarnationOf,
   newIncarnationToken,
   nextRegistryToken,
   parseRegistryEnvelope,
@@ -207,12 +208,6 @@ export interface ObjectRegistryStore {
    * a live one included. Absent or `false`, the registry never calls `delete` and tombstones every row instead.
    */
   readonly conditionalDelete?: boolean;
-  /**
-   * Optional: how long ago the object at `key` was last written, in ms, by the **service's** clock (its `Last-Modified`
-   * against the date of the response that reports it), or `null` when there is no object. A store that has no such pair
-   * of service times omits it. The registry offers it as {@link ObjectStoreRegistry.rowAgeMs}.
-   */
-  ageMs?(key: string): Promise<number | null>;
 }
 
 /** A row as read: its envelope, the bytes it was parsed from, and the version that fences a write to it. */
@@ -261,19 +256,7 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     private readonly prefix: string | undefined,
     private readonly now: () => number,
     private readonly entropy: Entropy = webCryptoEntropy,
-  ) {
-    const ageMs = store.ageMs;
-    if (typeof ageMs === 'function') {
-      this.rowAgeMs = async (ref: SegmentRef): Promise<number | null> =>
-        ageMs.call(store, registryObjectKey(prefix, ref));
-    }
-  }
-
-  /**
-   * Present when the store can say how old a row is by the service's clock: see
-   * {@link IRegistryDriver.rowAgeMs}. A store without it leaves this undefined.
-   */
-  readonly rowAgeMs?: (ref: SegmentRef) => Promise<number | null>;
+  ) {}
 
   /**
    * Strong reads, always. `canWrite` is `false` when the runtime has no source of random bytes for tokens, and
@@ -321,11 +304,19 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     const checked = validateNewRegistryRecord(record);
     const key = registryObjectKey(this.prefix, ref);
     let lost: unknown;
+    // The token of the create-only write sent below, whose incarnation a tombstone of this call's own row carries.
+    let sentToken: Token | undefined;
     if (options?.held === null) {
       // The caller found no row: send the create-only write without reading. One that loses to a row, or to a tombstone
       // (which a create-only write cannot go over), is told apart by the read below.
       try {
-        return await this.createOver(key, ref, checked, undefined, options);
+        return await this.createOver(key, ref, checked, undefined, {
+          ...options,
+          onToken: (token) => {
+            sentToken = token;
+            options.onToken?.(token);
+          },
+        });
       } catch (err) {
         if (!isWriteConflictError(err)) throw err;
         lost = err;
@@ -349,6 +340,18 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     }
     // No row at all now: the create-only write lost to something that has gone since, and it is not sent again.
     if (lost !== undefined && current === null) throw lost;
+    // A tombstone of the incarnation this call's own create-only write carried is the purge of the row that write
+    // landed: the client's retry of it met the tombstone and lost. Writing over it would put the row, and the wrapped
+    // keys it held, back after the purge, so the conflict stands, with its mark. A tombstone of any other incarnation
+    // is from before the call, and is written over as ever.
+    if (
+      lost !== undefined &&
+      current !== null &&
+      sentToken !== undefined &&
+      incarnationOf(current.env.record.token) === incarnationOf(sentToken)
+    ) {
+      throw lost;
+    }
     return this.createOver(key, ref, checked, current ?? undefined, options);
   }
 
