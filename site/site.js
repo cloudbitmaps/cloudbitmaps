@@ -451,7 +451,7 @@ if (typeof window !== 'undefined') window.dcRender = renderTemplate;
       'One small read per list finds its note: which version is current. So a query never sees a half-written list.',
       'One read of the last 256 KiB of each file gets its contents page: every chunk key. No ids have been read yet.',
       'In your process, the two contents pages are compared. Only 100 keys are on both, so only those chunks can hold a match.',
-      'One ranged GET per list pulls just the 100 shared chunks. Every other chunk is never requested, so it is never billed.',
+      'The 100 shared chunks sit together, so one ranged GET per list pulls just them. Every other chunk is never requested, so it is never billed.',
       'The chunks are matched in memory and the ids stream back: the high-value customers in the EU. No server, nothing left running.',
     ];
     var reqDefs = [
