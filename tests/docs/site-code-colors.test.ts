@@ -290,7 +290,7 @@ describe('site code colours: the check', () => {
     expect(lib.colourPage(written)).toBe(written);
   });
 
-  it('replaces the old attribute form of the install command', () => {
+  it('drops a data-cmd-html attribute from the install command', () => {
     const old = `<pre data-pm-cmd data-code="sh" data-cmd-html-npm="x">${lib.PM_COMMANDS.npm}</pre>`;
     const written = lib.colourPage(old);
     expect(written).not.toContain('data-cmd-html');
