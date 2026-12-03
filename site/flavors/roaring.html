@@ -1821,7 +1821,7 @@
                     border-bottom: 1px solid #5a6677;
                     font-family: 'Geist Mono', monospace;
                     font-size: var(--t-cap);
-                    color: #8b95a4;
+                    color: #9ca6b4;
                   "
                 >
                   <span style="color: #e8edf5">quickstart.mjs</span
@@ -1843,10 +1843,10 @@
 
 const store = new CloudRoaring({ storage: new MemoryStorage() });
 
-<span style="color: #8b95a4">// the whole set, as one immutable generation</span>
+<span style="color: #9ca6b4">// the whole set, as one immutable generation</span>
 await store.load({ segment: 'high-value-shoppers' },
   [75, 99_999, 1_234_567_890]);
-await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="color: #8b95a4">// true</span></code></pre>
+await store.segment('high-value-shoppers').has(1_234_567_890);  <span style="color: #9ca6b4">// true</span></code></pre>
               </figure>
             </div>
           </div>
