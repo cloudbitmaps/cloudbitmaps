@@ -323,7 +323,10 @@ repository's Settings > General > Social preview.
 ## Changing it
 
 - **Check both themes.** Dark is the default; light is designed rather than derived, so a change that looks right
-  on one can be unreadable on the other. `pnpm site:screenshots` captures every page in both.
+  on one can be unreadable on the other. `pnpm site:screenshots` captures every page in both, at a mouse 1440 and a touch 390.
+- **One closing card.** The card above the footer is the same on every page: a `.next` section holding a `.next-card`
+  with its `.next-text` (heading, one paragraph, one or two `.btn-primary` / `.btn-secondary` links in `.next-actions`)
+  and, when there is one, a code figure in `.next-code`. Change the class, not a page.
 - **Load nothing from another origin.** No CDN, no web fonts, no third-party scripts — the pages are
   self-contained, and `site-links.py` fails on anything a page would fetch from elsewhere. Copy an asset into
   `site/` and reference it relatively.

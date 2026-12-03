@@ -96,7 +96,7 @@ Cloud Storage and Azure Blob Storage.
 | `site-layout/control/version6.html` | The self-test's frozen case: a copy of a drawing on How it works in which a card grows past the bottom of its fixed-height box. It must be reported. | by `site-layout.mjs --selftest` |
 | `site-layout/control/version6.css` | The frozen copy of the stylesheet `version6.html` is drawn with; not kept in step with `site/cloudbitmaps.css`. | by `site-layout/control/version6.html` |
 | `site_markup.py` | What the two site gates above read out of a page: its tags and attributes in any quoting, its inline scripts and styles, and each script's strings with its comments removed. Shared so the gates cannot read one spelling of the markup each. | by `site-links.py` and `site-classes.py` |
-| `site-screenshots.mjs` | Full-page screenshots of every page in both themes, derived from the pages on disk, for design briefs. Drives Chrome directly, with no browser-automation dependency. | by hand — `pnpm site:screenshots` |
+| `site-screenshots.mjs` | Full-length screenshots of every page, in both themes, at a mouse 1440 px wide (the site's 0.75 desktop scale) and a touch 390 px wide, derived from the pages on disk, for design briefs. Each image must be exactly as tall as the page's rendered height or the run fails. Drives Chrome directly, with no browser-automation dependency. | by hand — `pnpm site:screenshots` |
 
 ### The layout check
 
