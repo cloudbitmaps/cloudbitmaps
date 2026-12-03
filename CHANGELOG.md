@@ -107,6 +107,14 @@ so, and so do the module headers in the code.
 
 ### Added
 
+- **The test suite holds the codec to CRoaring's recorded answers as files.** `tests/golden/roaring/` records what CRoaring
+  4.5.0 (through `roaring` 2.7.0) writes for 143 seeded cases (plain and run-optimized), reads for 73 byte shapes (with the
+  verdict the format requires beside CRoaring's own), and answers for 38 operand pairs (`and`, `or`, `andNot`, `xor`; the run operands run-optimized, so a run container reaches every combine), with
+  the Roaring format specification's two Java-written sample files and a manifest of versions, recipes and SHA-256
+  digests; `scripts/oracle/generate-goldens.cjs` writes it, deterministically. Five new test files hold the written format
+  rule (now covering whole bitmaps with run containers), the TypeScript codec and a naive reader to the files. No package
+  changes, and nothing is removed: `roaring` stays a dev dependency and every existing oracle test stays.
+
 - **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
   is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
 
