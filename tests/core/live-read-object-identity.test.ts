@@ -562,7 +562,12 @@ describe('the version’s spelling', () => {
     expect(compactFingerprint('197:2858319717')).toBe(
       `${(197).toString(36)}.${(2858319717).toString(36)}`,
     );
-    expect(compactFingerprint('0:0')).toBe('0.0');
+    expect(compactFingerprint('112:0')).toBe(`${(112).toString(36)}.0`);
+    // An encrypted object's fingerprint adds its write id, so two objects of one size and checksum have two spellings.
+    const id = 'ab'.repeat(16);
+    expect(compactFingerprint(`197:2858319717:${id}`)).toBe(
+      `${(197).toString(36)}.${(2858319717).toString(36)}.${id}`,
+    );
   });
 });
 

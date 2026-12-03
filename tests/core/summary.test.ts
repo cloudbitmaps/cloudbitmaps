@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { aadFor } from '../helpers/aad';
+import { summarySeal } from '@/core/seal-context';
 import type { Aead } from '@/core/crypto';
 import { IntegrityError } from '@/core/errors';
 import type { RegistryRecord, SealedRegistrySummary } from '@/core/ports';
@@ -28,8 +29,12 @@ import {
  */
 
 const REF = { namespace: 'ns', segment: 'seg' };
-/** The fingerprint of the object a summary describes: its size and footer checksum. */
-const FP = '4096:7';
+/** The fingerprint of the object a summary describes: its size, footer checksum and write id. */
+/** The write id every encrypted object here carries: 32 hex digits, not all zero. */
+const WID = 'ab'.repeat(16);
+const FP = `4096:7:${WID}`;
+/** The fingerprint of a cleartext object, which a clear summary names: no write id. */
+const CFP = '4096:7';
 /** The bytes of the object's end one open reads. */
 const TAIL = 300;
 
@@ -116,22 +121,22 @@ describe('a sealed summary', () => {
       ),
     );
     expect(sizes.size).toBe(1);
-    // A nonce, the count (u64), the fingerprint (a u64 size and a u32 checksum), the tail size (u32), the metadata's 9
-    // bytes and a tag.
-    expect([...sizes][0]).toBe(12 + 8 + 8 + 4 + 4 + '{"a":"x"}'.length + 16);
+    // A nonce, the count (u64), the fingerprint (a u64 size and a u32 checksum), the tail size (u32), the write id (16
+    // bytes), the metadata's 9 bytes and a tag.
+    expect([...sizes][0]).toBe(12 + 8 + 8 + 4 + 4 + 16 + '{"a":"x"}'.length + 16);
   });
 
   it('is the same size for any tail size, and holds it only sealed', async () => {
     const aead = await aeadOf();
     const sizes = new Set(
       [104, 300, 70_000, MAX_TAIL_BYTES].map(
-        (n) => bytesOf(sealSummary(aead, REF, 4, 5, '20000000:7', n).sealed).length,
+        (n) => bytesOf(sealSummary(aead, REF, 4, 5, `20000000:7:${WID}`, n).sealed).length,
       ),
     );
     expect(sizes.size).toBe(1);
     // 0x0a0b0c0d little-endian is 0d 0c 0b 0a, and no run of it is in the sealed bytes.
     const framed = bytesOf(
-      sealSummary(aead, REF, 4, 5, '20000000:7', 0x0a0b0c0d % MAX_TAIL_BYTES).sealed,
+      sealSummary(aead, REF, 4, 5, `20000000:7:${WID}`, 0x0a0b0c0d % MAX_TAIL_BYTES).sealed,
     );
     expect(contains(framed, new Uint8Array([0x0a, 0x0b, 0x0c, 0x0d]))).toBe(false);
   });
@@ -144,7 +149,7 @@ describe('a sealed summary', () => {
       REF,
       4,
       0x01020304,
-      `${0x0a0b0c0d}:${0x05060708}`,
+      `${0x0a0b0c0d}:${0x05060708}:${WID}`,
       0x0e0f1011 % MAX_TAIL_BYTES,
       metadata,
     );
@@ -164,7 +169,7 @@ describe('a sealed summary', () => {
     const aead = await aeadOf();
     const metadata = { k: 'x'.repeat(1_016) };
     const sealed = sealSummary(aead, REF, 4, 2 ** 32, FP, TAIL, metadata);
-    expect(bytesOf(sealed.sealed).length).toBe(12 + 24 + 1_024 + 16);
+    expect(bytesOf(sealed.sealed).length).toBe(12 + 40 + 1_024 + 16);
     expect(openSummary(aead, REF, sealed)).toEqual({
       cardinality: 2 ** 32,
       fingerprint: FP,
@@ -172,7 +177,7 @@ describe('a sealed summary', () => {
       metadata,
     });
     const bare = sealSummary(aead, REF, 4, 0, FP, TAIL);
-    expect(bytesOf(bare.sealed).length).toBe(12 + 24 + 16);
+    expect(bytesOf(bare.sealed).length).toBe(12 + 40 + 16);
     expect(openSummary(aead, REF, bare)).toEqual({
       cardinality: 0,
       fingerprint: FP,
@@ -180,11 +185,13 @@ describe('a sealed summary', () => {
       metadata: undefined,
     });
     // The largest size an object can have, the largest checksum, and the most and least a tail can be.
-    const largest = `${Number.MAX_SAFE_INTEGER}:${0xffff_ffff}`;
+    const largest = `${Number.MAX_SAFE_INTEGER}:${0xffff_ffff}:${WID}`;
     expect(
       openSummary(aead, REF, sealSummary(aead, REF, 4, 0, largest, MAX_TAIL_BYTES)),
     ).toMatchObject({ fingerprint: largest, tailBytes: MAX_TAIL_BYTES });
-    expect(openSummary(aead, REF, sealSummary(aead, REF, 4, 0, '112:7', 104)).tailBytes).toBe(104);
+    expect(
+      openSummary(aead, REF, sealSummary(aead, REF, 4, 0, `112:7:${WID}`, 104)).tailBytes,
+    ).toBe(104);
   });
 
   it('seals under a fresh nonce each time', async () => {
@@ -253,12 +260,14 @@ describe('a sealed summary', () => {
   it('refuses a count past 2^32 and metadata that breaks the rules, even when it was sealed by the key', async () => {
     const aead = await aeadOf();
     const sealRaw = (plain: Uint8Array): SealedRegistrySummary => {
-      const { nonce, ciphertext, tag } = aead.seal(plain, aadFor(REF, 4, 'summary'));
+      const key = summarySeal(aead, REF, 4);
+      const { nonce, ciphertext, tag } = key.aead.seal(plain, key.aad);
       return { generation: 4, sealed: Buffer.concat([nonce, ciphertext, tag]).toString('base64') };
     };
-    /** The count, then a fingerprint of `size` and a checksum of 7, then the tail size. */
+    /** The count, then a fingerprint of `size` and a checksum of 7, then the tail size and the write id. */
     const count = (n: bigint, size = 4096n, tail = TAIL): Uint8Array => {
-      const b = new Uint8Array(24);
+      const b = new Uint8Array(40);
+      b.fill(0xab, 24);
       const view = new DataView(b.buffer);
       view.setBigUint64(0, n, true);
       view.setBigUint64(8, size, true);
@@ -274,7 +283,7 @@ describe('a sealed summary', () => {
         IntegrityError,
       );
     }
-    expect(openSummary(aead, REF, sealRaw(count(1n, 112n, 104))).fingerprint).toBe('112:7');
+    expect(openSummary(aead, REF, sealRaw(count(1n, 112n, 104))).fingerprint).toBe(`112:7:${WID}`);
     // A tail size no object of that size can have: under a footer, past the size less a preamble, past the cap a reader
     // fetches for one open, or past 2^32 - 1 as a u32 reads it.
     for (const [size, tail] of [
@@ -319,23 +328,23 @@ describe('what a row lets a reader use of its summary', () => {
       summary: {
         generation: 4,
         cardinality: 9,
-        fingerprint: FP,
+        fingerprint: CFP,
         tailBytes: TAIL,
         metadata: { a: 'x' },
       },
     });
     expect(usableSummary(REF, r, undefined)).toEqual({
       cardinality: 9,
-      fingerprint: FP,
+      fingerprint: CFP,
       tailBytes: TAIL,
       metadata: { a: 'x' },
     });
     const bare = row({
-      summary: { generation: 4, cardinality: 0, fingerprint: FP, tailBytes: TAIL },
+      summary: { generation: 4, cardinality: 0, fingerprint: CFP, tailBytes: TAIL },
     });
     expect(usableSummary(REF, bare, undefined)).toEqual({
       cardinality: 0,
-      fingerprint: FP,
+      fingerprint: CFP,
       tailBytes: TAIL,
       metadata: undefined,
     });
@@ -346,7 +355,7 @@ describe('what a row lets a reader use of its summary', () => {
     expect(
       usableSummary(
         REF,
-        row({ summary: { generation: 3, cardinality: 9, fingerprint: FP, tailBytes: TAIL } }),
+        row({ summary: { generation: 3, cardinality: 9, fingerprint: CFP, tailBytes: TAIL } }),
         undefined,
       ),
     ).toBeUndefined();
@@ -355,7 +364,7 @@ describe('what a row lets a reader use of its summary', () => {
         REF,
         row({
           currentGen: null,
-          summary: { generation: 4, cardinality: 9, fingerprint: FP, tailBytes: TAIL },
+          summary: { generation: 4, cardinality: 9, fingerprint: CFP, tailBytes: TAIL },
         }),
         undefined,
       ),
@@ -365,7 +374,7 @@ describe('what a row lets a reader use of its summary', () => {
   it('is nothing on a destroyed row', () => {
     const r = row({
       status: 'destroyed',
-      summary: { generation: 4, cardinality: 9, fingerprint: FP, tailBytes: TAIL },
+      summary: { generation: 4, cardinality: 9, fingerprint: CFP, tailBytes: TAIL },
     });
     expect(usableSummary(REF, r, undefined)).toBeUndefined();
   });
@@ -375,7 +384,7 @@ describe('what a row lets a reader use of its summary', () => {
     const wrappedDeks = [{ keyId: 'k1', wrapped: 'AAAA' }];
     const clear = row({
       wrappedDeks,
-      summary: { generation: 4, cardinality: 9, fingerprint: FP, tailBytes: TAIL },
+      summary: { generation: 4, cardinality: 9, fingerprint: CFP, tailBytes: TAIL },
     });
     expect(usableSummary(REF, clear, aead)).toBeUndefined();
     const sealedOnCleartext = row({ summary: sealSummary(aead, REF, 4, 9, FP, TAIL) });
@@ -442,14 +451,14 @@ describe('what a row lets a reader use of its summary', () => {
         summary: {
           generation: 4,
           cardinality: 9,
-          fingerprint: FP,
+          fingerprint: CFP,
           tailBytes,
         } as unknown as RegistryRecord['summary'],
       });
       expect(usableSummary(REF, r, undefined), String(tailBytes)).toBeUndefined();
     }
     for (const tailBytes of [104, 4088]) {
-      const r = row({ summary: { generation: 4, cardinality: 9, fingerprint: FP, tailBytes } });
+      const r = row({ summary: { generation: 4, cardinality: 9, fingerprint: CFP, tailBytes } });
       expect(usableSummary(REF, r, undefined), String(tailBytes)).toMatchObject({ tailBytes });
     }
   });
@@ -463,7 +472,7 @@ describe('what a row lets a reader use of its summary', () => {
       open: () => {
         throw new RangeError('the key service is down');
       },
-      derive: aead.derive.bind(aead),
+      derive: (info) => ({ ...aead.derive(info), open: broken.open }),
       newWriteId: aead.newWriteId.bind(aead),
     };
     expect(() => usableSummary(REF, r, broken)).toThrow(RangeError);
@@ -533,7 +542,7 @@ describe('what an erasure carries into its rewrite', () => {
 describe('the summary of an object a writer wrote or a rollback opened', () => {
   const description = (tailBytes: number) => ({
     cardinality: 9,
-    fingerprint: '20000000:7',
+    fingerprint: `20000000:7:${WID}`,
     tailBytes,
     metadata: { a: 'x' },
   });
@@ -542,7 +551,7 @@ describe('the summary of an object a writer wrote or a rollback opened', () => {
     expect(summaryOf(REF, 4, description(300), undefined)).toEqual({
       generation: 4,
       cardinality: 9,
-      fingerprint: '20000000:7',
+      fingerprint: `20000000:7:${WID}`,
       tailBytes: 300,
       metadata: { a: 'x' },
     });

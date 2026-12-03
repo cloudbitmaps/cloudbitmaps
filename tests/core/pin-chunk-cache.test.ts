@@ -1479,7 +1479,7 @@ describe('what a pin found out about its object, and how it forgets', () => {
       await registry.compareAndSwap(REF, row.token, { summary: undefined });
     }
     const store = new CloudRoaring({ storage: withRegistry ? backend : storage });
-    return { storage, store, mine: await wholeOf(storage) };
+    return { storage, registry: backend.registry, store, mine: await wholeOf(storage) };
   }
 
   const EITHER = [
@@ -1564,7 +1564,11 @@ describe('what a pin found out about its object, and how it forgets', () => {
   });
 
   it('reads the object now under its key through a pin taken once the store is invalidated, the row as it was', async () => {
-    const { storage, store } = await stored(true);
+    const { storage, registry, store } = await stored(true);
+    // The row names no object: with no summary and no ledger a pin opens whatever is under the key.
+    const named = (await registry.get(REF))!;
+    await registry.compareAndSwap(REF, named.token, { knownGens: undefined });
+    store.invalidate(REF);
     const first = await store.segment('s').pin();
     expect(await first.has(1)).toBe(true);
     await putObject(storage, await objectOf(NEW)); // replaced from outside any store
@@ -1733,7 +1737,8 @@ describe('what a pin found out about its object, and how it forgets', () => {
   });
   /**
    * A backend holding OLD as generation 0 of `s` with its registry, and a store over it whose calls are recorded. The
-   * row of `s` carries no summary, so it names no object, as in `stored`.
+   * row of `s` carries no summary and no ledger, so it names no object, as in `stored`. A pin of a generation the ledger
+   * does not name is checked by reading the row and the object's footer, so each check costs both.
    */
   async function recorded(cache?: CacheOptions) {
     const backend = new MemoryStorage();
@@ -1741,7 +1746,10 @@ describe('what a pin found out about its object, and how it forgets', () => {
       registry: backend.registry,
     });
     const row = (await backend.registry.get(REF))!;
-    await backend.registry.compareAndSwap(REF, row.token, { summary: undefined });
+    await backend.registry.compareAndSwap(REF, row.token, {
+      summary: undefined,
+      knownGens: undefined,
+    });
     await bulkLoadCrbmGeneration(backend.storage, { segment: 'other', generation: 0 }, [7], {
       registry: backend.registry,
     });
@@ -1810,7 +1818,7 @@ describe('what a pin found out about its object, and how it forgets', () => {
     expect(calls).toEqual([]); // what the check found was kept
   });
 
-  it("keeps the reader a pin shares with a replaced pin's reopen, so its first read is a chunk read alone", async () => {
+  it("keeps the reader a pin shares with a replaced pin's reopen, so its first read is a chunk read beside its one check", async () => {
     const { backend, calls, store } = await recorded();
     const first = await store.segment('s').pin();
     await putObject(backend.storage, await objectOf(NEW));
@@ -1828,7 +1836,9 @@ describe('what a pin found out about its object, and how it forgets', () => {
     expect(outcome).toMatch(NOT_PINNED);
     calls.length = 0;
     expect(await next.has(C + 3)).toBe(true);
-    expect(calls).toEqual(['storage.getRange']);
+    // The row names no object (no ledger entry for the generation), so the pin's first check reads the row and the
+    // footer once, beside the chunk read.
+    expect(calls).toEqual(['registry.get', 'storage.getTail', 'storage.getRange']);
   });
 
   it('remembers a replacement its reopen finds though the reader cache evicts the reopen meanwhile', async () => {
@@ -1865,7 +1875,8 @@ describe('what a pin found out about its object, and how it forgets', () => {
     await expect(first.has(C + 1)).rejects.toThrow(NOT_PINNED);
     calls.length = 0;
     expect(await third.has(2 * C + 3)).toBe(true);
-    expect(calls).toEqual(['storage.getRange']);
+    // No ledger entry names the generation, so the third pin's first check reads the row and the footer once.
+    expect(calls).toEqual(['registry.get', 'storage.getTail', 'storage.getRange']);
   });
 
   it('lets a check an invalidation forgot neither end the check asked for since, nor keep what it found', async () => {
@@ -2039,9 +2050,9 @@ describe('what a pin found out about its object, and how it forgets', () => {
     const backend = new MemoryStorage();
     const { storage, registry } = backend;
     await bulkLoadCrbmGeneration(storage, { ...REF, generation: 0 }, OLD, { registry });
-    // A row with no summary names no object, so a pin opens whatever is under the key (see `stored`).
+    // A row with neither a summary nor a ledger names no object, so a pin opens whatever is under the key (see `stored`).
     const row = (await registry.get(REF))!;
-    await registry.compareAndSwap(REF, row.token, { summary: undefined });
+    await registry.compareAndSwap(REF, row.token, { summary: undefined, knownGens: undefined });
     const source = new CrbmStorageChunkSource(storage, { registry });
     const held = await source.pinGeneration(REF);
     if (held === null) throw new Error('no pin');
@@ -2120,7 +2131,8 @@ describe('what a pin found out about its object, and how it forgets', () => {
     expect(await read).toBe('NotFoundError');
     calls.length = 0;
     expect(await next.has(C + 3)).toBe(true);
-    expect(calls).toEqual(['storage.getRange']);
+    // No ledger entry names the generation, so the pin's first check reads the row and the footer once.
+    expect(calls).toEqual(['registry.get', 'storage.getTail', 'storage.getRange']);
   });
 });
 

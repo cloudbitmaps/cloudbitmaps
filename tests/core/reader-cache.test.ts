@@ -182,7 +182,8 @@ describe('CrbmStorageChunkSource — byte-bounded reader cache (second half of t
     // Two segments whose one-entry indices together fill the cap exactly, each with an extension block of metadata. A
     // reader holds its decoded metadata too, so the two cannot both stay resident: reading s0 again re-opens it.
     const registry = new MemoryRegistryDriver({ now: () => 0 });
-    const { storage, opens } = countingStorage(new MemoryStorageDriver());
+    const memory = new MemoryStorageDriver();
+    const { storage, opens } = countingStorage(memory);
     for (const segment of ['m0', 'm1']) {
       const bytes = await writeCrbm([{ chunkKey: 0, payload: Uint8Array.of(1), cardinality: 1 }], {
         generation: 0,
@@ -190,7 +191,7 @@ describe('CrbmStorageChunkSource — byte-bounded reader cache (second half of t
       });
       const key = { segment, generation: 0 };
       await storage.putImmutable(key, async (out) => out.write(bytes));
-      await publishGeneration(registry, key);
+      await publishGeneration(registry, key, { storage: memory });
     }
     const source = new CrbmStorageChunkSource(storage, {
       registry,

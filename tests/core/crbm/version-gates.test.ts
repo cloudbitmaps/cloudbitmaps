@@ -26,7 +26,6 @@ import { IntegrityError, UnsupportedError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
 import { plant, writeCrbm } from '../../helpers/crbm-extension';
 import type { Plant } from '../../helpers/crbm-extension';
-import { fixedEntropy } from '../../helpers/entropy';
 
 const CHUNKS = [
   { chunkKey: 0, payload: Uint8Array.of(1, 2, 3), cardinality: 3 },
@@ -38,15 +37,17 @@ const dek = randomBytes(32);
 function spyCrypto(): { crypto: CrbmCrypto; opens: () => number } {
   const real = new NodeAead(dek);
   let opens = 0;
-  const aead: Aead = {
-    seal: (p, a): AeadSealed => real.seal(p, a),
+  /** `inner`, counting every decryption asked of it and of any key it derives (the keys an object is opened with). */
+  const counting = (inner: Aead): Aead => ({
+    seal: (p, a): AeadSealed => inner.seal(p, a),
     open: (s, a) => {
       opens++;
-      return real.open(s, a);
+      return inner.open(s, a);
     },
-    derive: (info) => real.derive(info),
-    newWriteId: () => real.newWriteId(),
-  };
+    derive: (info) => counting(inner.derive(info)),
+    newWriteId: () => inner.newWriteId(),
+  });
+  const aead = counting(real);
   return {
     crypto: { aead, ref: { segment: 'seg' }, generation: 4 },
     opens: () => opens,
@@ -61,11 +62,11 @@ const encrypted = (metadata?: Record<string, string>): Promise<Uint8Array> =>
 const open = (bytes: Uint8Array, crypto?: CrbmCrypto): Promise<CrbmReader> =>
   CrbmReader.open(new BufferReader(bytes), { crypto });
 
-const UPGRADE = /needs a newer reader; this build reads 1\.0: upgrade @cloudbitmaps\/core/;
+const UPGRADE = /needs a newer reader; this build reads 1\.1: upgrade @cloudbitmaps\/core/;
 
 describe('the version gate: a newer object asks for an upgrade', () => {
-  it('this build reads 1.0', () => {
-    expect([VERSION_MAJOR, READS_MINOR]).toEqual([1, 0]);
+  it('this build reads 1.1', () => {
+    expect([VERSION_MAJOR, READS_MINOR]).toEqual([1, 1]);
   });
 
   it.each([
@@ -75,12 +76,12 @@ describe('the version gate: a newer object asks for an upgrade', () => {
     'a minor above the maximum, header and checksums repaired, on a %s object',
     async (kind, make) => {
       const spy = spyCrypto();
-      const bytes = plant(await make(), { minor: 1 });
+      const bytes = plant(await make(), { minor: 2 });
       const crypto = kind === 'encrypted' ? spy.crypto : undefined;
       const err = await open(bytes, crypto).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(UnsupportedError);
       expect((err as Error).message).toBe(
-        '.crbm format 1.1 needs a newer reader; this build reads 1.0: upgrade @cloudbitmaps/core',
+        '.crbm format 1.2 needs a newer reader; this build reads 1.1: upgrade @cloudbitmaps/core',
       );
       expect((err as Error).message).toMatch(UPGRADE);
       expect(spy.opens(), 'no decryption was asked for').toBe(0);
@@ -102,7 +103,7 @@ describe('the version gate: a newer object asks for an upgrade', () => {
   });
 
   it('an unknown flag bit is UnsupportedError, and so is the reserved bit 1', async () => {
-    for (const bit of [1, 4, 31]) {
+    for (const bit of [1, 5, 31]) {
       const err = await open(plant(await cleartext(), { flags: 1 << bit })).catch(
         (e: unknown) => e,
       );
@@ -113,7 +114,7 @@ describe('the version gate: a newer object asks for an upgrade', () => {
 
   it.each([
     ['an unknown flag bit', { flags: 1 << 5 }, /unknown flag bits/],
-    ['a minor above the maximum', { minor: 1 }, UPGRADE],
+    ['a minor above the maximum', { minor: 2 }, UPGRADE],
     ['major 2', { major: 2 }, /major version 2/],
   ] as Array<[string, Plant, RegExp]>)(
     '%s together with reserved2 and key_id bytes still says "upgrade", not "tampering"',
@@ -134,6 +135,18 @@ describe('the version gate: a newer object asks for an upgrade', () => {
     expect(err).toBeInstanceOf(IntegrityError);
   });
 
+  it('an encrypted object stamped 1.0 is refused as one an earlier release wrote, before any decryption', async () => {
+    const spy = spyCrypto();
+    const err = await open(plant(await encrypted(), { minor: 0 }), spy.crypto).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(UnsupportedError);
+    expect((err as Error).message).toBe(
+      '.crbm encrypted format 1.0; this build reads encrypted 1.1: export with the release that wrote it and load into a new prefix',
+    );
+    expect(spy.opens(), 'no decryption was asked for').toBe(0);
+  });
+
   it('control: an object this build wrote opens, and decrypts', async () => {
     const spy = spyCrypto();
     const reader = await open(await encrypted(), spy.crypto);
@@ -141,12 +154,12 @@ describe('the version gate: a newer object asks for an upgrade', () => {
     expect(spy.opens()).toBeGreaterThan(0);
   });
 
-  it('sameObject holds the same gate: an object planted at minor 1 is an UnsupportedError', async () => {
+  it('sameObject holds the same gate: an object planted at minor 2 is an UnsupportedError', async () => {
     const bytes = await cleartext();
     const fingerprint = (await open(bytes)).fingerprint;
     expect(await CrbmReader.sameObject(new BufferReader(bytes), fingerprint)).toBe(true);
     const err = await CrbmReader.sameObject(
-      new BufferReader(plant(bytes, { minor: 1 })),
+      new BufferReader(plant(bytes, { minor: 2 })),
       fingerprint,
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnsupportedError);
@@ -155,7 +168,7 @@ describe('the version gate: a newer object asks for an upgrade', () => {
 
   it('the footer-only reads hold the same gate', async () => {
     const { readFooter } = await import('@/core/crbm/reader');
-    const bytes = plant(await cleartext(), { minor: 1, reserved2: 1 });
+    const bytes = plant(await cleartext(), { minor: 2, reserved2: 1 });
     await expect(readFooter(new BufferReader(bytes), 0)).rejects.toBeInstanceOf(UnsupportedError);
   });
 });
@@ -222,15 +235,16 @@ describe('minimumMinor', () => {
     },
   ];
 
-  it('is 0 for every object this build writes', () => {
+  it('is 0 for a cleartext object and 1 for an encrypted one, whatever sections it has', () => {
     for (const flags of [
       baseline,
       baseline | FLAG_ENCRYPTED,
       baseline | FLAG_EXTENSION,
       baseline | FLAG_ENCRYPTED | FLAG_EXTENSION,
     ]) {
-      expect(minimumMinor(header(flags), [])).toBe(0);
-      expect(minimumMinor(header(flags), [EXT_SECTION_METADATA])).toBe(0);
+      const want = (flags & FLAG_ENCRYPTED) !== 0 ? 1 : 0;
+      expect(minimumMinor(header(flags), [])).toBe(want);
+      expect(minimumMinor(header(flags), [EXT_SECTION_METADATA])).toBe(want);
     }
   });
 
@@ -266,7 +280,7 @@ describe('minimumMinor', () => {
           generation: 4,
           metadata,
           crypto: encryptedObject ? spy.crypto : undefined,
-          entropy: fixedEntropy(new Uint8Array(12).fill(3)),
+          entropy: (n: number) => new Uint8Array(n).fill(3),
         });
         const footer = bytes.subarray(bytes.length - FOOTER_BYTES);
         const hasSection = metadata !== undefined && Object.keys(metadata).length > 0;
@@ -303,6 +317,6 @@ describe('the golden read matrix', () => {
     const bytes = new Uint8Array(readFileSync(`${dir}${file}`));
     const reader = await open(bytes, file.includes('encrypted') ? goldenCrypto : undefined);
     expect(reader.chunkKeys().length).toBeGreaterThan(0);
-    expect(bytes[5], 'stamped 1.0').toBe(0);
+    expect(bytes[5], 'stamped by its content').toBe(file.includes('encrypted') ? 1 : 0);
   });
 });

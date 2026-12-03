@@ -301,7 +301,7 @@ describe('a load reuses the row it read, and every fence on that row still holds
           await publishGeneration(
             w.registry,
             { ...SEG, generation: 0 },
-            { wrappedDeks: other.wrappedDeks },
+            { wrappedDeks: other.wrappedDeks, storage: w.storage },
           );
           return out;
         };
@@ -514,7 +514,7 @@ describe('a load reuses the row it read, and every fence on that row still holds
       await publishGeneration(
         w.registry,
         { ...SEG, generation: 0 },
-        { wrappedDeks: other.wrappedDeks },
+        { wrappedDeks: other.wrappedDeks, storage: w.storage },
       );
     });
     expect(

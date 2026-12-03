@@ -6,7 +6,7 @@ import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { storeCodec } from '../helpers/store-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
-import { objectFingerprint } from '../helpers/fingerprint';
+import { objectFingerprint, crcOfFingerprint } from '../helpers/fingerprint';
 import { testEntropy } from '../helpers/entropy';
 
 /**
@@ -43,7 +43,7 @@ async function gens(w: W): Promise<number[]> {
 }
 const crcOf = async (w: W, generation: number): Promise<number> => {
   const f = await objectFingerprint(w.storage, { ...SEG, generation });
-  return Number(f.slice(f.indexOf(':') + 1));
+  return crcOfFingerprint(f);
 };
 /** Two loads, then the ledger dropped as a registry of your own that does not store it would: pointer at 1. */
 async function twoLoadsNoLedger(w: W): Promise<void> {

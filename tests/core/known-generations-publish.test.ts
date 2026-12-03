@@ -21,7 +21,7 @@ import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { MIN_EXPIRES_AT_MS } from '@/core/retention';
 import { storeCodec } from '../helpers/store-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
-import { objectFingerprint } from '../helpers/fingerprint';
+import { objectFingerprint, crcOfFingerprint } from '../helpers/fingerprint';
 import { testEntropy } from '../helpers/entropy';
 
 /**
@@ -52,7 +52,7 @@ const numbers = (ledger: readonly KnownGeneration[] | undefined): number[] | und
 /** The footer checksum the object under a generation's key stores, read from the object. */
 async function crcOfObject(w: World, generation: number): Promise<number> {
   const fingerprint = await objectFingerprint(w.memory, { ...SEG, generation });
-  return Number(fingerprint.slice(fingerprint.indexOf(':') + 1));
+  return crcOfFingerprint(fingerprint);
 }
 
 /** The object's `tailBytes` as a reader of it reports, opened with the segment's key when it has one. */

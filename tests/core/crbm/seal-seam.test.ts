@@ -46,13 +46,16 @@ describe('the builder sees the footer as stored', () => {
     ['no metadata', {}],
     ['metadata', { metadata: { k: 'v' } }],
   ] as const)(
-    'on write, with %s: the header that lands at footer [20, 32), and a zero write id',
+    'on write, with %s: the header that lands at footer [20, 32), and the write id that lands at [68, 84)',
     async (_what, options) => {
       const bytes = await written(options);
       expect(spy).toHaveBeenCalledTimes(1);
       const { header12, writeId } = spy.mock.calls[0]![1];
       expect(Buffer.from(header12)).toEqual(Buffer.from(footerOf(bytes).subarray(20, 32)));
-      expect(Buffer.from(writeId)).toEqual(Buffer.alloc(16));
+      expect(Buffer.from(writeId)).toEqual(
+        Buffer.from(footerOf(bytes).subarray(FOOTER.writeId, FOOTER.writeId + 16)),
+      );
+      expect(Buffer.from(writeId)).not.toEqual(Buffer.alloc(16));
     },
   );
 

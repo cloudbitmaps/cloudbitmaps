@@ -34,7 +34,7 @@ describe('the associated data builder', () => {
 
   it('gives the v2 bytes for a segment with no namespace', () => {
     const bare = forWrite({ aead, ref: { segment: 's' }, generation: 0 }, zeros);
-    expect(hex(bare.aadFor('index'))).toBe(`02000001007300000000000000${ZEROS}0100000000`);
+    expect(hex(bare.aadFor('index'))).toBe(`0200000100730000000000000000${ZEROS}0100000000`);
   });
 
   it('gives the v2 bytes for a 256-byte segment at generation 2^40 + 5', () => {
@@ -63,6 +63,6 @@ describe('the associated data builder', () => {
     const built = forWrite(crypto, zeros);
     const a = built.aadFor(1);
     a[0] = 99;
-    expect(built.aadFor(1)[0]).toBe(1);
+    expect(built.aadFor(1)[0]).toBe(2);
   });
 });

@@ -16,6 +16,7 @@ import { IntegrityError, SealMismatchError, UnsupportedError } from '@/core/erro
 import { openSummary, sealSummary } from '@/core/summary';
 import { NodeAead } from '@/drivers/crypto';
 import { counterEntropy, zeroEntropy } from '../../helpers/entropy';
+import { extensionBlock, layoutOf, replaceBlock, section } from '../../helpers/crbm-extension';
 
 /**
  * An encrypted object's per-write identity and key: the write id in the footer, the fingerprint's third part, the
@@ -369,6 +370,81 @@ describe('the write id slot is held to what each kind of object writes', () => {
     const stamped = refooted(clear, (f) => (f[FOOTER.versionMinor] = 1));
     stamped[5] = 1;
     await expect(CrbmReader.open(new BufferReader(stamped), {})).rejects.toThrow(IntegrityError);
+  });
+});
+
+describe('an encrypted object has its metadata section if and only if its header says so', () => {
+  const META = { owner: 'campaigns' };
+  const sectionsOf = (bytes: Uint8Array): Uint8Array => {
+    const { indexOffset } = layoutOf(bytes);
+    const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(indexOffset - 12, true);
+    return bytes.subarray(indexOffset - 12 - length, indexOffset - 12);
+  };
+
+  it('control: the object as written opens, and says it has sealed metadata in bit 4', async () => {
+    const enc = await write(2, { crypto: cryptoFor(2), metadata: META });
+    const flags = new DataView(enc.buffer, enc.byteOffset + enc.length - FOOTER_BYTES).getUint32(
+      FOOTER.flags,
+      true,
+    );
+    expect(flags & 0x10).toBe(0x10);
+    expect(
+      (await CrbmReader.open(new BufferReader(enc), { crypto: cryptoFor(2) })).metadata,
+    ).toEqual(META);
+    const plain = await write(2, { crypto: cryptoFor(2) });
+    const plainFlags = new DataView(
+      plain.buffer,
+      plain.byteOffset + plain.length - FOOTER_BYTES,
+    ).getUint32(FOOTER.flags, true);
+    expect(plainFlags & 0x10).toBe(0);
+  });
+
+  it('an emptied block, the extension flag kept, is refused', async () => {
+    const enc = await write(2, { crypto: cryptoFor(2), metadata: META });
+    const emptied = replaceBlock(enc, extensionBlock(new Uint8Array(0)));
+    await expect(
+      CrbmReader.open(new BufferReader(emptied), { crypto: cryptoFor(2) }),
+    ).rejects.toThrow(/no metadata section/);
+  });
+
+  it('a section retyped from 1 to 2 with the block checksum repaired, which leaves the fingerprint unchanged, is refused', async () => {
+    const enc = await write(2, { crypto: cryptoFor(2), metadata: META });
+    const sections = sectionsOf(enc);
+    const retyped = replaceBlock(enc, extensionBlock(section(2, sections.subarray(5))));
+    // Same length, same footer: the object's identity is exactly what it was.
+    expect(retyped.length).toBe(enc.length);
+    expect(await readFooter(new BufferReader(retyped), 2)).toEqual(
+      await readFooter(new BufferReader(enc), 2),
+    );
+    await expect(
+      CrbmReader.open(new BufferReader(retyped), { crypto: cryptoFor(2) }),
+    ).rejects.toThrow(/no metadata section/);
+  });
+
+  it('a metadata section the header does not declare, and the bit on a cleartext object, are refused', async () => {
+    const enc = await write(2, { crypto: cryptoFor(2), metadata: META });
+    const undeclared = refooted(enc, (f) => {
+      new DataView(f.buffer, f.byteOffset).setUint32(
+        FOOTER.flags,
+        new DataView(f.buffer, f.byteOffset).getUint32(FOOTER.flags, true) & ~0x10,
+        true,
+      );
+    });
+    // The header is in the associated data, so the index no longer opens: a seal mismatch before any section is read.
+    await expect(
+      CrbmReader.open(new BufferReader(undeclared), { crypto: cryptoFor(2) }),
+    ).rejects.toBeInstanceOf(SealMismatchError);
+    const clear = await write(2, { metadata: META });
+    const flagged = refooted(clear, (f) => {
+      new DataView(f.buffer, f.byteOffset).setUint32(
+        FOOTER.flags,
+        new DataView(f.buffer, f.byteOffset).getUint32(FOOTER.flags, true) | 0x10,
+        true,
+      );
+    });
+    await expect(CrbmReader.open(new BufferReader(flagged), {})).rejects.toThrow(
+      /sealed-metadata flag/,
+    );
   });
 });
 

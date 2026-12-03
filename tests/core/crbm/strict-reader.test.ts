@@ -12,14 +12,14 @@ import {
   MAGIC,
   PAYLOAD_START,
   VERSION_MAJOR,
-  VERSION_MINOR,
+  CLEARTEXT_VERSION_MINOR,
   PAYLOAD_CODEC_ROARING_PORTABLE,
   ELEMENT_WIDTH_32,
   CONTAINER_CODEC_NONE,
 } from '@/core/crbm/format';
 import { CrbmReader, footerSaysEncrypted, readFooter } from '@/core/crbm/reader';
 import type { CrbmCrypto } from '@/core/crypto';
-import { IntegrityError } from '@/core/errors';
+import { IntegrityError, SealMismatchError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
 import { forgeCrc } from '../../helpers/crc-forge';
 import {
@@ -97,7 +97,7 @@ function laidOut(opts: {
   const out = new Uint8Array(indexOffset + index.length + slack + FOOTER_BYTES);
   out.set(MAGIC, 0);
   out[4] = VERSION_MAJOR;
-  out[5] = VERSION_MINOR;
+  out[5] = CLEARTEXT_VERSION_MINOR;
   out.set(region, PAYLOAD_START);
   out.set(index, indexOffset);
   const footer = out.subarray(out.length - FOOTER_BYTES);
@@ -110,7 +110,7 @@ function laidOut(opts: {
   footer[FOOTER.elementWidth] = ELEMENT_WIDTH_32;
   footer[FOOTER.containerCodec] = CONTAINER_CODEC_NONE;
   footer[FOOTER.versionMajor] = VERSION_MAJOR;
-  footer[FOOTER.versionMinor] = VERSION_MINOR;
+  footer[FOOTER.versionMinor] = CLEARTEXT_VERSION_MINOR;
   view.setBigUint64(FOOTER.generation, 4n, true);
   if (opts.indexNonce !== undefined) footer.set(opts.indexNonce, FOOTER.indexNonce);
   view.setUint32(FOOTER.chunkCount, chunks.length, true);
@@ -127,20 +127,32 @@ const cleartext = (): Promise<Uint8Array> => writeCrbm(CHUNKS, { generation: 4 }
 
 describe('the reader refuses bytes no writer writes', () => {
   describe('a footer field that carries no meaning', () => {
+    it.each([['a non-zero reserved2', (f: Uint8Array) => (f[FOOTER.reserved2] = 1), /reserved2/]])(
+      'refuses %s, cleartext and encrypted',
+      async (_what, edit, message) => {
+        const clear = refooted(await cleartext(), (f) => edit(f));
+        await expect(open(clear)).rejects.toThrow(message);
+        await expect(open(clear)).rejects.toBeInstanceOf(IntegrityError);
+        const sealed = refooted(await encrypted(), (f) => edit(f));
+        await expect(open(sealed, cryptoFor(dek))).rejects.toThrow(message);
+        await expect(open(sealed, cryptoFor(dek))).rejects.toBeInstanceOf(IntegrityError);
+      },
+    );
+
     it.each([
-      ['a non-zero reserved2', (f: Uint8Array) => (f[FOOTER.reserved2] = 1), /reserved2/],
-      ['a non-zero key_id (first byte)', (f: Uint8Array) => (f[FOOTER.writeId] = 1), /key_id/],
-      [
-        'a non-zero key_id (last byte)',
-        (f: Uint8Array) => (f[FOOTER.writeId + 15] = 0x80),
-        /key_id/,
-      ],
-    ])('refuses %s, cleartext and encrypted', async (_what, edit, message) => {
+      ['first byte', (f: Uint8Array) => (f[FOOTER.writeId] = 1)],
+      ['last byte', (f: Uint8Array) => (f[FOOTER.writeId + 15] = 0x80)],
+    ])('refuses a non-zero write_id (%s) on a cleartext object', async (_what, edit) => {
       const clear = refooted(await cleartext(), (f) => edit(f));
-      await expect(open(clear)).rejects.toThrow(message);
+      await expect(open(clear)).rejects.toThrow(/write_id is not zero/);
       await expect(open(clear)).rejects.toBeInstanceOf(IntegrityError);
-      const sealed = refooted(await encrypted(), (f) => edit(f));
-      await expect(open(sealed, cryptoFor(dek))).rejects.toThrow(message);
+    });
+
+    it('refuses a zero write_id on an encrypted object', async () => {
+      const sealed = refooted(await encrypted(), (f) =>
+        f.fill(0, FOOTER.writeId, FOOTER.writeId + 16),
+      );
+      await expect(open(sealed, cryptoFor(dek))).rejects.toThrow(/write_id is zero/);
       await expect(open(sealed, cryptoFor(dek))).rejects.toBeInstanceOf(IntegrityError);
     });
 
@@ -265,21 +277,21 @@ describe('the reader refuses bytes no writer writes', () => {
     it('refuses a key_id-forged footer and a padded object, and reads a genuine one', async () => {
       const clear = await cleartext();
       const forged = refooted(clear, (f) => (f[FOOTER.writeId] = 1));
-      await expect(readFooter(new BufferReader(forged), 0)).rejects.toBeInstanceOf(IntegrityError);
-      await expect(footerSaysEncrypted(new BufferReader(forged), 0)).rejects.toBeInstanceOf(
+      await expect(readFooter(new BufferReader(forged), 4)).rejects.toBeInstanceOf(IntegrityError);
+      await expect(footerSaysEncrypted(new BufferReader(forged), 4)).rejects.toBeInstanceOf(
         IntegrityError,
       );
       const padded = laidOut({ slack: 3 });
-      await expect(readFooter(new BufferReader(padded), 0)).rejects.toThrow(
+      await expect(readFooter(new BufferReader(padded), 4)).rejects.toThrow(
         /does not end where the footer begins/,
       );
-      await expect(footerSaysEncrypted(new BufferReader(padded), 0)).rejects.toBeInstanceOf(
+      await expect(footerSaysEncrypted(new BufferReader(padded), 4)).rejects.toBeInstanceOf(
         IntegrityError,
       );
       const sealed = await encrypted();
-      expect(await footerSaysEncrypted(new BufferReader(sealed), 0)).toBe(true);
-      expect(await footerSaysEncrypted(new BufferReader(clear), 0)).toBe(false);
-      expect((await readFooter(new BufferReader(clear), 0)).footerCrc).toBe(
+      expect(await footerSaysEncrypted(new BufferReader(sealed), 4)).toBe(true);
+      expect(await footerSaysEncrypted(new BufferReader(clear), 4)).toBe(false);
+      expect((await readFooter(new BufferReader(clear), 4)).footerCrc).toBe(
         layoutOf(clear).footer.getUint32(FOOTER.footerCrc32c, true),
       );
     });
@@ -316,6 +328,14 @@ describe('the attack: an old encrypted object at a retaken generation number', (
       ),
     );
 
+  const writeIdOf = (bytes: Uint8Array): Uint8Array =>
+    bytes.slice(
+      bytes.length - FOOTER_BYTES + FOOTER.writeId,
+      bytes.length - FOOTER_BYTES + FOOTER.writeId + 16,
+    );
+  const fingerprintOf = (bytes: Uint8Array): string =>
+    fingerprintFor(bytes.length, footerCrcOf(bytes), writeIdOf(bytes));
+
   it('is refused for each rule it breaks on its own, and as a whole', async () => {
     // The old object, which held an id an erasure then removed, and the object now stored at the number.
     const old = await writeCrbm(oldChunks, { generation: 5, crypto });
@@ -324,30 +344,27 @@ describe('the attack: an old encrypted object at a retaken generation number', (
     const target = current.length;
     const wantCrc = layoutOf(current).footer.getUint32(FOOTER.footerCrc32c, true);
 
-    // Slack alone: the old object padded to the new size, key_id zero, its footer CRC honest. It is refused for the
-    // padding, and its fingerprint is not the new object's (a different CRC).
+    // Slack alone: the old object padded to the new size with its footer CRC honest. It is refused for the padding,
+    // and its fingerprint is not the new object's (a different CRC and a different write id).
     const { indexOffset, indexLength } = layoutOf(old);
     const slackOnly = new Uint8Array(target);
     slackOnly.set(old.subarray(0, indexOffset + indexLength), 0);
     slackOnly.set(old.subarray(old.length - FOOTER_BYTES), target - FOOTER_BYTES);
     await expect(
-      CrbmReader.sameObject(
-        new BufferReader(slackOnly),
-        fingerprintFor(target, footerCrcOf(slackOnly)),
-      ),
+      CrbmReader.sameObject(new BufferReader(slackOnly), fingerprintOf(slackOnly)),
     ).rejects.toThrow(/does not end where the footer begins/);
 
-    // A non-zero key_id alone: the old object at its own size with key_id set and the CRC re-stamped.
-    const keyIdOnly = refooted(old, (f) => (f[FOOTER.writeId] = 1));
+    // A zeroed write id alone: the old object at its own size with the write id cleared and the CRC re-stamped.
+    const zeroed = refooted(old, (f) => f.fill(0, FOOTER.writeId, FOOTER.writeId + 16));
     await expect(
       CrbmReader.sameObject(
-        new BufferReader(keyIdOnly),
-        fingerprintFor(old.length, footerCrcOf(keyIdOnly)),
+        new BufferReader(zeroed),
+        fingerprintFor(old.length, footerCrcOf(zeroed)),
       ),
-    ).rejects.toThrow(/key_id/);
-    await expect(open(keyIdOnly, crypto)).rejects.toThrow(/key_id/);
+    ).rejects.toThrow(/write_id is zero/);
+    await expect(open(zeroed, crypto)).rejects.toThrow(/write_id is zero/);
 
-    // Both together, with four key_id bytes solved so the footer's CRC32C is the new object's.
+    // Both together, with four write-id bytes solved so the footer's CRC32C is the new object's.
     const padded = Uint8Array.from(slackOnly);
     const footerStart = target - FOOTER_BYTES;
     padded.set(
@@ -359,26 +376,25 @@ describe('the attack: an old encrypted object at a retaken generation number', (
       footerStart,
     );
     new DataView(padded.buffer).setUint32(footerStart + FOOTER.footerCrc32c, wantCrc, true);
-    // The forge landed: the forged object's own fingerprint, from its own bytes, is the genuine new object's.
-    const forged = fingerprintFor(padded.length, footerCrcOf(padded));
+    // The forge landed: the forged object has the genuine new object's size and footer checksum, which is all the
+    // fingerprint of a cleartext object holds…
     expect(footerCrcOf(padded)).toBe(wantCrc);
-    expect(forged).toBe(fingerprintFor(current.length, footerCrcOf(current)));
-    await expect(CrbmReader.sameObject(new BufferReader(padded), forged)).rejects.toBeInstanceOf(
-      IntegrityError,
-    );
+    expect(padded.length).toBe(current.length);
+    // …but an encrypted object's fingerprint has its write id too, which the forge had to change, so the two differ.
+    expect(fingerprintOf(padded)).not.toBe(fingerprintOf(current));
+    await expect(
+      CrbmReader.sameObject(new BufferReader(padded), fingerprintOf(current)),
+    ).rejects.toThrow(/does not end where the footer begins/);
     await expect(open(padded, crypto)).rejects.toBeInstanceOf(IntegrityError);
     // The genuine object is still the same object as itself.
-    expect(
-      await CrbmReader.sameObject(
-        new BufferReader(current),
-        fingerprintFor(current.length, wantCrc),
-      ),
-    ).toBe(true);
+    expect(await CrbmReader.sameObject(new BufferReader(current), fingerprintOf(current))).toBe(
+      true,
+    );
   });
 });
 
 describe('what an encrypted footer leaves free', () => {
-  it('is the generation (which an open through the engine holds to the key) and the extension flag as the padding of an unknown section', async () => {
+  it('is nothing at an open: every footer byte the CRC covers is checked or authenticated, the generation and the extension flag included', async () => {
     const bytes = await encrypted();
     const crypto = cryptoFor(dek);
     // Each bit of each footer byte the CRC covers, flipped with the CRC computed again. The tail
@@ -397,15 +413,11 @@ describe('what an encrypted footer leaves free', () => {
         if (opened) accepted.add(at);
       }
     }
-    // Byte 39, the top of the generation, is refused: 2^56 is not a safe integer.
-    expect([...accepted]).toEqual(range(FOOTER.generation, 7));
+    // No footer byte is free: the generation is refused when it is not the key's, since it is not in the associated data.
+    expect([...accepted]).toEqual([]);
 
-    // The one remaining way to reach a size: a block of an unknown section type, which also sets the flag.
+    // The extension flag is in the associated data, so a block spliced in (which sets it) fails the index's authentication.
     const padded = spliceBlock(bytes, extensionBlock(section(2, new Uint8Array(40))));
-    expect((await open(padded, crypto)).chunkKeys()).toEqual([0, 9]);
-    expect(padded.length - bytes.length).toBe(5 + 40 + 12);
+    await expect(open(padded, crypto)).rejects.toBeInstanceOf(SealMismatchError);
   });
 });
-
-const range = (from: number, count: number): number[] =>
-  Array.from({ length: count }, (_, i) => from + i);

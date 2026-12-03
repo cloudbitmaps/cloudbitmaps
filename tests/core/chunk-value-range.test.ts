@@ -89,7 +89,7 @@ describe('chunk payload value range', () => {
       { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2]) }, // clean: the chunk holding the erased id
       { chunkKey: 1, bitmap: SafeBitmap.fromValues([70_000]) }, // corrupt: carried through by the rewrite
     ]);
-    await publishGeneration(registry, { ...SEG, generation: 0 });
+    await publishGeneration(registry, { ...SEG, generation: 0 }, { storage });
     const deps = { storage, registry, entropy: testEntropy, codec: roaringCodec };
 
     await expect(eraseIdFromSegment(SEG, joinId(0, 1), deps)).rejects.toBeInstanceOf(
@@ -108,7 +108,7 @@ describe('chunk payload value range', () => {
     await writeCrbmGeneration(storage, { ...SEG, generation: 0 }, [
       { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 70_000]) },
     ]);
-    await publishGeneration(registry, { ...SEG, generation: 0 });
+    await publishGeneration(registry, { ...SEG, generation: 0 }, { storage });
 
     const refused = eraseIdFromSegment(SEG, joinId(0, 1), {
       storage,
@@ -199,7 +199,7 @@ describe('chunk payload structure', () => {
       { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2]) },
       { chunkKey: 1, bitmap: forged },
     ]);
-    await publishGeneration(registry, { ...SEG, generation: 0 });
+    await publishGeneration(registry, { ...SEG, generation: 0 }, { storage });
 
     await expect(
       eraseIdFromSegment(SEG, joinId(0, 1), {
@@ -221,7 +221,7 @@ describe('chunk payload structure', () => {
       { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2]) },
       { chunkKey: 1, bitmap: forged },
     ]);
-    await publishGeneration(registry, { ...SEG, generation: 0 });
+    await publishGeneration(registry, { ...SEG, generation: 0 }, { storage });
     return new CloudRoaring({ storage: brandAsBackend({ storage, registry }), retry: false });
   }
 

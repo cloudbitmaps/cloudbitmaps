@@ -107,25 +107,18 @@ describe('the seal bound', () => {
     }
   });
 
-  it('gives the full-width figure and what to do before the bound, in all three places', () => {
-    for (const file of [
-      'docs/guide/correctness.md',
-      'docs/guide/encryption.md',
-      'packages/core/src/drivers/crypto.ts',
-    ]) {
-      expect(read(file), file).toContain('65,536-chunk maximum');
-      expect(read(file), file).toContain('230 days');
+  it('says a key seals one object, and gives no write-count limit for a segment', () => {
+    // A key a custom `Aead` is given directly keeps the old figure, and correctness.md says so beside it.
+    for (const file of ['docs/guide/encryption.md', 'packages/core/src/drivers/crypto.ts']) {
+      expect(read(file), file).not.toContain('230 days');
+      expect(read(file), file).not.toContain('65,500');
     }
-    expect(read('docs/guide/correctness.md')).toMatch(
-      /load into a new segment.*or load it less often/,
-    );
-    expect(read('packages/core/src/drivers/crypto.ts')).toContain(
-      'load into a fresh segment, or load less often',
-    );
+    expect(read('docs/guide/correctness.md')).toContain('seals nothing itself');
+    expect(read('docs/guide/encryption.md')).toContain('a key seals at most one object');
   });
 
-  it('lists a data key per generation as planned work', () => {
-    expect(read('docs/ROADMAP.md')).toContain('**A data key per generation.**');
-    expect(read('docs/ROADMAP.md')).toContain('decided at the `1.0` format freeze');
+  it('records the key per write as built, not as planned work', () => {
+    expect(read('docs/ROADMAP.md')).not.toContain('**A data key per generation.**');
+    expect(read('docs/ROADMAP.md')).toContain('*A write id and a key per write.*');
   });
 });

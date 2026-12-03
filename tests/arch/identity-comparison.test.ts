@@ -7,17 +7,18 @@ import ts from 'typescript';
  * An encrypted object is named by its size, its footer's CRC and its write id. A comparison of two objects' identity by
  * the footer CRC alone accepts an encrypted object that differs only in its write id, which is the replay the write id
  * exists to stop. This test fails on any comparison (`===`, `!==`, `==`, `!=`) with an operand that reads a name
- * containing `footerCrc` (a variable, a property, or a call's result such as `fingerprintParts(x)?.footerCrc`), unless
- * the function that holds the comparison also names `writeId`: there the write id is compared with it, or the function
- * is the one place that decides it is not needed.
+ * containing `footerCrc` (a variable, a property, or a call's result such as `fingerprintParts(x)?.footerCrc`), and on
+ * a membership lookup (`has`, `includes`, `indexOf`, `get`) or a destructuring rename of such a name, unless the
+ * function that holds it is one of two named ones: `sameIdentity`, which compares the CRC and the write id together,
+ * and `checkedFooter`, which checks a footer's stored CRC against the bytes it covers. The allowance is the function's
+ * own name, never what else it mentions, so a function that merely names `writeId` is still checked.
  *
  * The file is parsed, so comments and strings are not read. It passes: a comparison of whole fingerprints, a
- * comparison of another CRC (`indexCrc`, a payload's CRC), a comparison of a size, and a function that compares the
- * CRC and the write id together.
+ * comparison of another CRC (`indexCrc`, a payload's CRC), a comparison of a size, and the two allowed functions.
  *
- * Known limits: it reads spellings, not meaning. A CRC copied into a variable with another name before the comparison
- * is not seen, and a function that names `writeId` for another reason passes whatever else it compares. Both are the
- * cost of a gate that never fires on honest code; the encrypted-replay tests carry the meaning.
+ * Known limits: it reads spellings, not meaning. A CRC copied into a variable with another name by assignment
+ * (`const crc = entry.footerCrc`) is not seen once the copy is compared; a destructuring rename is. Both are the cost
+ * of a gate that never fires on honest code; the encrypted-replay tests carry the meaning.
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const COMPARISONS = new Set([
@@ -40,37 +41,82 @@ const isFunctionLike = (n: ts.Node): n is ts.FunctionLikeDeclaration =>
   ts.isConstructorDeclaration(n) ||
   ts.isGetAccessorDeclaration(n);
 
-export function findCrcOnlyComparisons(source: string, fileName = 'file.ts'): Finding[] {
+/** The functions that may compare a footer CRC: see the test's header. */
+export const ALLOWED_FUNCTIONS: readonly string[] = ['sameIdentity', 'checkedFooter'];
+
+const MEMBERSHIP = new Set(['has', 'includes', 'indexOf', 'get']);
+
+export function findCrcOnlyComparisons(
+  source: string,
+  fileName = 'file.ts',
+  allowed: readonly string[] = ALLOWED_FUNCTIONS,
+): Finding[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
   const found: Finding[] = [];
-  const mentions = (node: ts.Node, pattern: RegExp): boolean => {
-    let hit = false;
-    const walk = (n: ts.Node): void => {
-      if (ts.isIdentifier(n) && pattern.test(n.text)) hit = true;
-      if (!hit) ts.forEachChild(n, walk);
-    };
-    walk(node);
-    return hit;
+  /** Whether `node` is itself a footer CRC: a name, or a property of something, that contains `footerCrc`. */
+  const isCrc = (node: ts.Node): boolean => {
+    let n = node;
+    while (ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n)) n = n.expression;
+    if (ts.isIdentifier(n)) return /footerCrc/i.test(n.text);
+    if (ts.isPropertyAccessExpression(n)) return /footerCrc/i.test(n.name.text);
+    return false;
   };
-  /** The outermost function that holds `node`, so a nested callback shares its parent's write id. */
-  const scopeOf = (node: ts.Node): ts.Node => {
-    let scope: ts.Node = sf;
+  /** An absent value (`undefined`, `null`): a presence check is not an identity comparison. */
+  const isAbsent = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+  /** The name of the nearest function that holds `node`: its declaration's, or the variable or property it is assigned to. */
+  const functionNameOf = (node: ts.Node): string | undefined => {
     for (let p: ts.Node | undefined = node.parent; p !== undefined; p = p.parent) {
-      if (isFunctionLike(p)) scope = p;
+      if (!isFunctionLike(p)) continue;
+      if (p.name !== undefined && ts.isIdentifier(p.name)) return p.name.text;
+      const holder = p.parent;
+      if (
+        holder !== undefined &&
+        ts.isVariableDeclaration(holder) &&
+        ts.isIdentifier(holder.name)
+      ) {
+        return holder.name.text;
+      }
+      if (holder !== undefined && ts.isPropertyAssignment(holder) && ts.isIdentifier(holder.name)) {
+        return holder.name.text;
+      }
+      // An anonymous function (a callback) belongs to the named one around it.
     }
-    return scope;
+    return undefined;
+  };
+  const report = (node: ts.Node, why: string): void => {
+    const name = functionNameOf(node);
+    if (name !== undefined && allowed.includes(name)) return;
+    found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, why });
   };
   const visit = (node: ts.Node): void => {
     if (
       ts.isBinaryExpression(node) &&
       COMPARISONS.has(node.operatorToken.kind) &&
-      (mentions(node.left, /footerCrc/i) || mentions(node.right, /footerCrc/i)) &&
-      !mentions(scopeOf(node), /^writeId$/)
+      (isCrc(node.left) || isCrc(node.right)) &&
+      !isAbsent(node.left) &&
+      !isAbsent(node.right)
     ) {
-      found.push({
-        line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
-        why: 'compares an object identity by its footer CRC, in a function that never names the write id',
-      });
+      report(
+        node,
+        'compares an object identity by its footer CRC outside the functions that hold it to its write id',
+      );
+    } else if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      MEMBERSHIP.has(node.expression.name.text) &&
+      node.arguments.some(isCrc)
+    ) {
+      report(node, 'looks an object identity up by its footer CRC alone');
+    } else if (
+      ts.isBindingElement(node) &&
+      node.propertyName !== undefined &&
+      ts.isIdentifier(node.propertyName) &&
+      /footerCrc/i.test(node.propertyName.text) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text !== node.propertyName.text
+    ) {
+      report(node, 'renames a footer CRC on destructuring, which hides it from this gate');
     }
     ts.forEachChild(node, visit);
   };
@@ -120,6 +166,20 @@ describe('an object identity is never compared by its footer CRC alone', () => {
         'a callback of a function that never names the write id',
         'function f(xs, e) { return xs.every((x) => x.footerCrc === e.footerCrc); }',
       ],
+      [
+        'a CRC-only compare in a function that names the write id elsewhere',
+        'function rollback(a, b) { const id = b.writeId; return a.footerCrc === b.footerCrc && id !== undefined; }',
+      ],
+      [
+        'a CRC-only compare in a function that compares the write id elsewhere',
+        'function f(a, b) { if (a.writeId !== b.writeId) return false; return a.footerCrc === b.footerCrc; }',
+      ],
+      ['a membership lookup', 'function f(seen, e) { return seen.has(e.footerCrc); }'],
+      ['an includes lookup', 'function f(crcs, e) { return crcs.includes(e.footerCrc); }'],
+      [
+        'a destructuring rename',
+        'function f(e, x) { const { footerCrc: crc } = e; return crc === x; }',
+      ],
     ])('fails on %s', (_name, source) => {
       expect(findCrcOnlyComparisons(source).length).toBeGreaterThan(0);
     });
@@ -133,16 +193,24 @@ describe('an object identity is never compared by its footer CRC alone', () => {
       ['another CRC', 'function f(a, b) { return a.indexCrc === b.indexCrc; }'],
       ['a payload CRC against its stored value', 'const ok = crc32c(bytes) === stored;'],
       [
-        'the CRC and the write id together',
-        'function f(a, b) { return a.footerCrc === b.footerCrc && a.writeId === b.writeId; }',
+        'sameIdentity, which compares the CRC and the write id together',
+        'export function sameIdentity(a, b) { return a.footerCrc === b.footerCrc && a.writeId === b.writeId; }',
       ],
       [
-        'a callback inside a function that compares the write id',
-        'function f(xs, e) { return xs.every((x) => x.footerCrc === e.footerCrc && x.writeId === e.writeId); }',
+        'a callback inside sameIdentity',
+        'function sameIdentity(xs, e) { return xs.every((x) => x.footerCrc === e.footerCrc && x.writeId === e.writeId); }',
+      ],
+      [
+        'checkedFooter verifying the stored CRC',
+        'function checkedFooter(footer) { if (crc32c(footer) !== storedFooterCrc) throw new Error(); }',
       ],
       ['a comment', '// a.footerCrc === b.footerCrc\nconst x = 1;'],
       ['a string', "const s = 'a.footerCrc === b.footerCrc';"],
       ['an assignment', 'function f(a) { const footerCrc = a.footerCrc; return footerCrc; }'],
+      [
+        'a destructuring that keeps the name',
+        'function f(e) { const { footerCrc } = e; return footerCrc; }',
+      ],
     ])('passes %s', (_name, source) => {
       expect(findCrcOnlyComparisons(source)).toEqual([]);
     });

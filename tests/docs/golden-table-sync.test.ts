@@ -16,7 +16,8 @@ const ROOT = join(__dirname, '..', '..');
 const page = readFileSync(join(ROOT, 'docs/format.md'), 'utf8');
 
 /** A table row that names a golden file: file, size, fingerprint. */
-const ROW = /^\| `(v1\.0-[\w-]+\.crbm)` \| ([\d,]+) \| [^|]*\| `(\d+):(\d+)` \|/gm;
+const ROW =
+  /^\| `(v1\.[01]-[\w-]+\.crbm)` \| ([\d,]+) \| [^|]*\| `(\d+):(\d+)(?::[0-9a-f]{32})?` \|/gm;
 const rows = [...page.matchAll(ROW)].map((m) => ({
   file: m[1] ?? '',
   size: Number((m[2] ?? '').replaceAll(',', '')),

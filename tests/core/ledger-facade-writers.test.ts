@@ -2,7 +2,7 @@ import { openGenerationReader } from '@/core/crbm-open';
 import { usableSummary } from '@/core/summary';
 import type { GenKey } from '@/core/ports';
 import { CloudRoaring, MemoryStorage } from '@/index';
-import { objectFingerprint } from '../helpers/fingerprint';
+import { objectFingerprint, crcOfFingerprint } from '../helpers/fingerprint';
 
 /**
  * The facade's writers that publish through core's bulk path (`intersectInto`, `unionInto`, `andNotInto` and
@@ -26,7 +26,7 @@ async function expectRowMatchesObjects(
       generation: e.generation,
     });
     expect(e.footerCrc, `${segment} generation ${e.generation}`).toBe(
-      Number(fingerprint.slice(fingerprint.indexOf(':') + 1)),
+      crcOfFingerprint(fingerprint),
     );
   }
   const summary = usableSummary({ segment }, row, undefined);
