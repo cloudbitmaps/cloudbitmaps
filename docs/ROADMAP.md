@@ -241,8 +241,8 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   forward by the very refresh meant to keep it current. The sweep is bounded (`limit`, `maxScanSegments`),
   previewable (`dryRun`), shardable across replicas, reports a per-segment ledger instead of throwing, and
   purges the tombstone rows its own retirements leave. On a registry that can delete a row only while it is
-  unchanged (S3 when its client sends to an AWS S3 host and Azure Blob by default, GCS when you set
-  `conditionalDelete: true`, by `If-Match` / `ifGenerationMatch`), the purge removes the row for good, so a full sweep reads what is live and inside its grace
+  unchanged (S3 when its client sends to an AWS S3 host, GCS when you set `conditionalDelete: true`, by `If-Match` /
+  `ifGenerationMatch`, and Azure Blob when you set `removeRows: true`), the purge removes the row for good ([what the purge removes](guide/correctness.md#what-the-purge-removes)), so a full sweep reads what is live and inside its grace
   rather than every name a namespace ever held, and `scan: 'index'` purges as well as retires, by a pointer each
   retirement files under the day its tombstone's grace ends. A refused delete is counted (`purgeFaults`) and holds no
   retirement back. Setting a policy before the first load mints the registry row, so the policy is recorded ahead of the data.
@@ -475,11 +475,21 @@ between here and there:
      no read-back. A retention sweep refuses a `tombstoneGraceMs` under one hour, so a replay of a first load's create
      cannot land through the library's own timing. **Closed by default:** the registry's purge now leaves a `deleted: true`
      tombstone on Azure Blob (the `removeRows` option, off by default, is separate from `conditionalDelete`, which stays the
-     storage half's and keeps every object delete conditional), so a create replayed at any time meets the tombstone and
-     loses. With `removeRows: true` a create replayed more than the grace late can still write a purged row back under its old
-     token, and with it, on a first load that minted a key, the wrapped key a shred removed; the purge there judges the grace
-     by the service's clock, which closes the clock-skew trigger. What is left to do: a create sent once, as S3 and GCS send
-     theirs, is a spike against real Azure, which needs a test account, and removal could then become the Azure default again;
+     storage half's and keeps every object delete decided from a read conditional): the client's retry meets the tombstone
+     and loses, at any time, and the publish's own resends are held off by the service-clock grace, which the purge judges in
+     both modes at one properties request per purged segment ([the window](guide/correctness.md#azure-remove-rows)). With `removeRows: true` a create replayed more than the grace
+     late can still write a purged row back under its old token, and with it, on a first load that minted a key, the wrapped
+     key a shred removed. Two cases are left with the default: a single create call that outlives the grace with no try
+     reaching the service after the purge, followed by the publish's own resend, and an in-call retry that arrives after the
+     name was created again by another writer and purged a second time. What is left to do: a create sent once, as S3 and
+     GCS send theirs, is a spike against real Azure, which needs a test account, and removal could then become the Azure
+     default again;
+   - on S3 and GCS, whose retention sweep judges the tombstone grace by its own clock, a first create that got no answer is
+     sent again by the publish when it then reads no row, with the same minted wrapped keys. A sweeper whose clock runs ahead
+     of the grace can purge the row in between, and the resend writes the keys back (S3's removal by create-only over an
+     absent row, GCS's tombstone through the create overwrite). A candidate fix is the same service-clock read on each
+     (S3's `Last-Modified` from a HEAD against the response `Date`, GCS's `updated` against the response `Date`), not verified
+     against either service;
    - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
      and the collection spares what the row names): they should decline quietly when the row changed;
    - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass

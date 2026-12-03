@@ -54,20 +54,21 @@ export interface AzureBlobStorageOptions {
   /** Injected clock for the registry's `createdAt`/`updatedAt`; defaults to `Date.now`. */
   readonly now?: () => number;
   /**
-   * Whether the service applies `ifMatch` on a Delete Blob. The storage half relies on it to remove an erasure's holder,
-   * a refused load's reclaim and a refused rewrite's discard only while each is still the blob that was read, by its
+   * Whether the service applies `ifMatch` on a Delete Blob. The storage half relies on it for the deletes decided from a
+   * read of that object: an erasure's holder, a refused load's reclaim of an object it proved its own, and a refused
+   * rewrite's discard above the winner's pointer, each removed only while it is still the blob that was read, by its
    * ETag; with it off every Azure delete is unconditional. Defaults to `true`: Azure Blob applies it, and Azurite does
    * too. It is the storage half's option alone: whether the registry removes a row is {@link removeRows}.
    */
   readonly conditionalDelete?: boolean;
   /**
    * Whether the registry removes a purged row for good rather than leaving a `deleted: true` tombstone. Defaults to
-   * `false`: a retried first create that reaches the service after the purge then meets the tombstone and loses, so it
-   * can never write a purged row, or a crypto-shredded wrapped key, back. The price is one read per tombstone in every
-   * later full listing. `true` (with `conditionalDelete` on) removes the row, and a retried create more than the
+   * `false`: the client's retry of a first create that reaches the service after the purge then meets the tombstone and
+   * loses, at any time, so it can never write a purged row, or a crypto-shredded wrapped key, back; the publish's own
+   * resends are held off by the sweep's grace, judged by the service's clock. The price is one read per tombstone in
+   * every later full listing. `true` (with `conditionalDelete` on) removes the row, and a retried create more than the
    * sweep's grace late can restore it under its old token and undo a crypto-shred for ciphertext copies held elsewhere
-   * (a backup, soft delete, blob versioning); the grace is judged by the service's clock, so a skewed sweeper does not
-   * shorten it. A boolean, else `ValidationError`.
+   * (a backup, soft delete, blob versioning). A boolean, else `ValidationError`.
    */
   readonly removeRows?: boolean;
 }
