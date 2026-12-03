@@ -2789,6 +2789,10 @@ export class CloudRoaring {
    * leaves a tombstone. Each retirement files a pointer in the due index
    * under the day its tombstone's grace ends, so `scan: 'index'` purges as well as retires.
    *
+   * On S3, GCS and Azure Blob the purge also asks the storage service how old each tombstone is, by its own clock, and
+   * leaves one the service says is inside its grace: one extra request (a HEAD or a metadata request) per purged
+   * segment, once its local grace has passed.
+   *
    * Needs the store built with a **backend** (throws {@link UnsupportedError} otherwise),
    * because retiring a segment deletes its storage objects. `now` defaults to the store's clock.
    */
