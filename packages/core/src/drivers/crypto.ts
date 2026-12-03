@@ -43,11 +43,11 @@ function ownKey(key: Uint8Array): Buffer {
 const DERIVED = new WeakSet<NodeAead>();
 
 /** AES-256-GCM AEAD bound to one 32-byte key. A fresh CSPRNG 96-bit nonce per `seal`; `aad` is authenticated,
- * never stored. Nonce-reuse safety: the random-96-bit birthday bound is ~q²/2⁹⁷, negligible below ~2³² seals
- * under one key. A per-segment DEK is **reused across all generations** (every load and rewrite encrypts under it), so
- * seal count is cumulative over the segment's life — a segment approaching ~2³² lifetime chunk-seals should be
- * re-seeded (a fresh segment ⇒ fresh DEK). A segment at the 65,536-chunk maximum reaches it after about 65,500 loads
- * or rewrites (230 days at one every 5 minutes): load into a fresh segment, or load less often, before then. */
+ * never stored. Nonce-reuse safety: the random-96-bit birthday bound is ~q²/2⁹⁷, negligible below ~2³² seals under one
+ * key. A segment's data key seals nothing itself: every object is sealed under a key derived from it for that one write
+ * (and the row summary under another), so a key seals at most the chunks, the index and the metadata of one object, 65,538
+ * seals at most, and the summary key one summary per publish. The 2³² guidance applies to a key you give a
+ * `NodeAead` directly, such as a custom keystore's, which seals as many messages as you send it. */
 export class NodeAead implements Aead {
   private readonly key: Buffer;
 

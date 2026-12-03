@@ -147,12 +147,6 @@
     },
     {
       "file": "docs/ROADMAP.md",
-      "claim": "what-the-purge-removes",
-      "sentence": "c29681241986",
-      "starts": "On a registry that can delete a row"
-    },
-    {
-      "file": "docs/ROADMAP.md",
       "claim": "numbering-is-the-loads",
       "sentence": "d3d07e5112cb",
       "starts": "The row is at schema 5: an optional"
@@ -162,12 +156,6 @@
       "claim": "rollback-during-erasure",
       "sentence": "ddf2a8f32b03",
       "starts": "a rollback with no key at hand (no"
-    },
-    {
-      "file": "docs/ROADMAP.md",
-      "claim": "erasure-number-taken-again",
-      "sentence": "7c54a354292b",
-      "starts": "On a registry whose tokens carry no incarnation"
     },
     {
       "file": "docs/ROADMAP.md",
@@ -780,12 +768,6 @@
       "claim": "drop-registry-first",
       "sentence": "6956d6e54192",
       "starts": "dropSegment writes the tombstone before the storage sweep,"
-    },
-    {
-      "file": "packages/azure-blob/README.md",
-      "claim": "erasure-number-taken-again",
-      "sentence": "32b1d5dea635",
-      "starts": "whether the service applies ifMatch on a Delete"
     },
     {
       "file": "packages/azure-blob/README.md",

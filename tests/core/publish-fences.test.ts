@@ -5,6 +5,7 @@ import { loadSegment } from '@/core/load';
 import { summaryAgrees, usableSummary } from '@/core/summary';
 import { openGenerationReader } from '@/core/crbm-open';
 import { publishGeneration } from '../helpers/publish';
+import { footerIdentityUnder } from '@/core/crbm-open';
 import { rollbackSegment } from '@/core/rollback';
 import { IntegrityError, ValidationError, WriteConflictError } from '@/core/errors';
 import { InProcessKeystore } from '@/drivers/crypto';
@@ -293,7 +294,9 @@ describe('a publish derived from one generation lands only on that generation', 
         const res = await w.storage.getTail(k, m);
         if (!landed && k.generation >= 2) {
           landed = true;
-          await publishGeneration(w.registry, { ...SEG, generation: 1 });
+          // The orphan's own identity, as a load that had finished its write would record it.
+          const { footerCrc } = await footerIdentityUnder(w.storage, { ...SEG, generation: 1 });
+          await publishGeneration(w.registry, { ...SEG, generation: 1 }, { footerCrc });
         }
         return res;
       },

@@ -6,7 +6,7 @@ import { BufferSink, BufferReader } from '@/core/blob';
 import { crc32c } from '@/core/crbm/crc32c';
 import { FLAG_EXTENSION, FOOTER, FOOTER_BYTES, FOOTER_CRC_COVERAGE } from '@/core/crbm/format';
 import type { CrbmCrypto } from '@/core/crypto';
-import { ValidationError } from '@/core/errors';
+import { UnsupportedError, ValidationError } from '@/core/errors';
 import { NodeAead } from '@/drivers/crypto';
 import { CounterNonceAead, layoutOf, writeCrbm } from '../../helpers/crbm-extension';
 import { GOLDEN_NONCE, fixedEntropy, zeroEntropy } from '../../helpers/entropy';
@@ -16,7 +16,7 @@ import { GOLDEN_NONCE, fixedEntropy, zeroEntropy } from '../../helpers/entropy';
  * forever — it's the artifact future language ports decode against. If this test fails after a
  * code change, the on-disk format changed: that is a breaking change requiring a new format version,
  * not a golden-file update. Every object in the corpus is as it was written, with the footer's write-identity field all
- * zero, which a writer drawing zero entropy reproduces; the `-write-identity` files beside them carry a fixed identity. The two `v1.0-metadata*` files pin the extension block that carries a generation's
+ * zero, which a writer drawing zero entropy reproduces; the `-write-identity` files beside them carry a fixed identity. The `v1.0-metadata.crbm` and `v1.1-metadata-encrypted.crbm` files pin the extension block that carries a generation's
  * metadata, flagged in the footer, in the clear and encrypted, the same way.
  */
 const golden = (name: string): Uint8Array =>
@@ -84,6 +84,25 @@ const goldenCrypto = (aead: CrbmCrypto['aead']): CrbmCrypto => ({
   generation: GENERATION,
 });
 
+describe('an encrypted object stamped 1.0', () => {
+  const earlier = new Uint8Array(
+    readFileSync(
+      fileURLToPath(
+        new URL('../../golden/earlier-format/v1.0-metadata-encrypted.crbm', import.meta.url),
+      ),
+    ),
+  );
+
+  it('is refused as an object of an earlier format, with the way out, and decrypts nothing', async () => {
+    expect(earlier[5]).toBe(0); // stamped 1.0
+    const err = await CrbmReader.open(new BufferReader(earlier), {
+      crypto: goldenCrypto(new NodeAead(KEY)),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnsupportedError);
+    expect((err as Error).message).toMatch(/export with the release that wrote it/);
+  });
+});
+
 describe('golden .crbm corpus, with the extension block', () => {
   it('the writer reproduces the cleartext metadata golden bytes exactly', async () => {
     const bytes = await writeCrbm(CHUNKS, {
@@ -131,12 +150,12 @@ describe('golden .crbm corpus, with the extension block', () => {
       crypto: goldenCrypto(new CounterNonceAead(KEY)),
     });
     expect(Buffer.from(bytes).toString('hex')).toBe(
-      Buffer.from(golden('v1.0-metadata-encrypted.crbm')).toString('hex'),
+      Buffer.from(golden('v1.1-metadata-encrypted.crbm')).toString('hex'),
     );
   });
 
   it('the reader decodes the encrypted metadata golden with the key, and the bytes hold no metadata in the clear', async () => {
-    const bytes = golden('v1.0-metadata-encrypted.crbm');
+    const bytes = golden('v1.1-metadata-encrypted.crbm');
     const reader = await CrbmReader.open(new BufferReader(bytes), {
       crypto: goldenCrypto(new NodeAead(KEY)),
     });

@@ -224,6 +224,9 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   the erasure read, on a storage driver that reports
   `conditionalDelete` (in-memory, Azure Blob, S3 on an AWS host, GCS when set), so a load that took its number since
   keeps its generation ([the limits](guide/correctness.md#how-an-erasure-stays-correct)); the local-filesystem driver cannot.
+  The collection passes (a tombstoned segment's, an ordinary one, an erasure's on an active row) are held the same
+  way: `list` reports each object's version, and each pass passes the version from its one listing, taken before it
+  re-proves the row, to its delete.
 - **Crypto-shred erasure** — `destroySegment` / `eraseNamespace` remove the wrapped DEK from the segment's current
   registry row in one compare-and-swap, which reaches immutable backups and WORM copies of the objects once no
   retained copy of the row holds it, or once every KEK that wrapped it is destroyed
@@ -241,8 +244,8 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   forward by the very refresh meant to keep it current. The sweep is bounded (`limit`, `maxScanSegments`),
   previewable (`dryRun`), shardable across replicas, reports a per-segment ledger instead of throwing, and
   purges the tombstone rows its own retirements leave. On a registry that can delete a row only while it is
-  unchanged (S3 when its client sends to an AWS S3 host and Azure Blob by default, GCS when you set
-  `conditionalDelete: true`, by `If-Match` / `ifGenerationMatch`), the purge removes the row for good, so a full sweep reads what is live and inside its grace
+  unchanged (S3 when its client sends to an AWS S3 host, GCS when you set `conditionalDelete: true`, by `If-Match` /
+  `ifGenerationMatch`, and Azure Blob when you set `removeRows: true`), the purge removes the row for good ([what the purge removes](guide/correctness.md#what-the-purge-removes)), so a full sweep reads what is live and inside its grace
   rather than every name a namespace ever held, and `scan: 'index'` purges as well as retires, by a pointer each
   retirement files under the day its tombstone's grace ends. A refused delete is counted (`purgeFaults`) and holds no
   retirement back. Setting a policy before the first load mints the registry row, so the policy is recorded ahead of the data.
@@ -395,7 +398,7 @@ between here and there:
    nonce on an encrypted generation and 12 bytes its writer drew on a cleartext one, covered by the footer checksum, so
    two loads of the same ids are two objects with two fingerprints.
 
-   How encrypted data is sealed, as the freeze review decides it. Two of its questions are answered and built:
+   How encrypted data is sealed, answered and built for the `1.0` format:
    - *The wrapped key's binding.* The in-process keystore seals each wrapped data key with associated data that names
      its key id, the store id, the namespace and the segment, and the keystore port passes every keystore the namespace
      and segment (`KeyContext`), so a registry writer cannot move one segment's wrapping onto another segment's row. An
@@ -407,14 +410,13 @@ between here and there:
      unwrap in another store opens nothing there, so no object's associated data carries it. The default, `''`,
      separates no stores.
 
-   Still open, and not built:
-   - *A key per generation, or a sealing counter.* Either a key derived for each generation (see "A data key per
-     generation" below) or a count of the seals under one key that the writer keeps and refuses past a
-     limit. The first changes how a generation is sealed and the keystore port; the second keeps the sealing and adds a
-     stored counter and a refusal. A per-write value in the associated data, which [the format reference](format.md#11-versioning-and-compatibility)
-     also asks about, belongs to the same weighing.
-   - *Decided together?* Should these be settled with one format change, so that encrypted segments are reloaded once
-     rather than once per change?
+   - *A write id and a key per write.* An encrypted object carries a 16-byte write id in its footer, is sealed under a key
+     derived for that write from the segment's data key (which seals nothing itself), and has its whole interpretation
+     header and the write id in its associated data. The fingerprint, the sealed summary, the ledger, a pin, a rollback and
+     an erasure's receipt all hold an encrypted object to its write id, so an old object put back under a number taken again
+     is refused wherever the row records the write (its summary or its `knownGens`), and a key's seal count is bounded to one object, which ends the old "about 65,500 loads" limit. Encrypted
+     objects are format 1.1; cleartext objects stay 1.0, byte for byte
+     ([the format reference](format.md#8-encryption-at-rest)).
 8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.
 9. **Closing the named deferrals.** None of these is built:
    - self-healing disaster recovery;
@@ -452,12 +454,12 @@ between here and there:
      listing pages through every leftover probe and names the first few. A `LocalFsStorage` host path can appear in an
      `EACCES` detail. The steps that follow a failed write read `no object was written`, which a write that lost its response
      could contradict;
-   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete by number: a name
-     purged and created again inside it can lose a generation under that number (the delete removes the new load's
+   - the one round trip ([the purge's window](guide/correctness.md#tombstones-purged-narrowly)) between a tombstone collection's last re-proof of the row and its delete (for `dropSegment`'s sweep, which re-proves the row only before each pass after the first, between its listing and its delete), on a storage driver that ignores a [delete's condition](guide/correctness.md#erasure-number-taken-again) (the local-filesystem driver, an S3-compatible store, GCS unless `conditionalDelete` is set): a name
+     purged and created again inside it can lose a generation there (the delete removes the new load's
      generation, a loss of that load's data and not an exposure of erased data), and the pass does not see it, since
-     no read of the row follows its last delete. Only a conditional delete from the listing's object
-     versions would close it; that is a possible later change, not a promise. A read of the row after the last delete, held to the row's incarnation, would report the loss
-     rather than prevent it: today a loss after an earlier delete shows at the next re-proof as a changed row, a lost
+     no read of the row follows its last delete. On a driver that applies the condition, each delete carries the version from the
+     pass's listing and the new object is kept. A read of the row after the last delete, held to the row's incarnation, would report the loss
+     rather than prevent it: where the window is open, a loss after an earlier delete shows at the next re-proof as a changed row, a lost
      race; after the last it is unseen, and if the re-created name still has objects the sweep counts a purge fault
      (the tombstone's objects were still there after its collection), while with none left its row delete loses its
      fence and is a lost race. On a registry whose tokens carry no incarnation id (none that this library ships), a
@@ -473,12 +475,23 @@ between here and there:
      request counter to read instead;
    - on Azure Blob a create's only condition is `ifNoneMatch: '*'`, its client's retry sends it again, and a success has
      no read-back. A retention sweep refuses a `tombstoneGraceMs` under one hour, so a replay of a first load's create
-     cannot land through the library's own timing. What remains is a create replayed more than an hour late, or a clock
-     skewed by more than that between the call that retired the segment and the sweep that purged it: with the row
-     purged, the replay finds it absent and creates it again with the token it was first written with and, on a first
-     load that minted a key, the wrapped key a shred removed, and the load reports itself published. That is the old
-     incarnation back under its old token. S3 and GCS send a create once, so they have no replay to land. Rare, since
-     only the retention sweep deletes a segment row. To fix;
+     cannot land through the library's own timing. **Closed by default:** the registry's purge now leaves a `deleted: true`
+     tombstone on Azure Blob (the `removeRows` option, off by default, is separate from `conditionalDelete`, which stays the
+     storage half's and keeps every object delete decided from a read conditional): the client's retry meets the tombstone
+     and loses, at any time, and the publish's own resends are held off by the service-clock grace, which the purge judges in
+     both modes at one properties request per purged segment ([the window](guide/correctness.md#azure-remove-rows)). With `removeRows: true` a create replayed more than the grace
+     late can still write a purged row back under its old token, and with it, on a first load that minted a key, the wrapped
+     key a shred removed. Two cases are left with the default: a single create call that outlives the grace with no try
+     reaching the service after the purge, followed by the publish's own resend, and an in-call retry that arrives after the
+     name was created again by another writer and purged a second time. What is left to do: a create sent once, as S3 and
+     GCS send theirs, is a spike against real Azure, which needs a test account, and removal could then become the Azure
+     default again;
+   - on S3 and GCS, whose retention sweep judges the tombstone grace by its own clock, a first create that got no answer is
+     sent again by the publish when it then reads no row, with the same minted wrapped keys. A sweeper whose clock runs ahead
+     of the grace can purge the row in between, and the resend writes the keys back (S3's removal by create-only over an
+     absent row, GCS's tombstone through the create overwrite). A candidate fix is the same service-clock read on each
+     (S3's `Last-Modified` from a HEAD against the response `Date`, GCS's `updated` against the response `Date`), not verified
+     against either service;
    - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
      and the collection spares what the row names): they should decline quietly when the row changed;
    - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass
@@ -529,13 +542,6 @@ move it up.
   nothing created**. Today's cost tooling can only answer that once you're already a user, which is backwards. It
   would also answer what Roaring is buying you on your particular ids &mdash; which is a real
   question, since the answer ranges from 543x to nothing.
-- **A data key per generation.** A segment seals every generation under one data key for its whole life, so the count
-  of seals under that key grows with every load and erasure rewrite, and a full-width segment reloaded every few minutes
-  passes the 2³² seals below which a repeated random nonce is negligibly unlikely
-  ([how many seals one key takes](guide/correctness.md#seal-count)). Deriving a key per generation from the segment's
-  key bounds each key to one generation's seals. It changes how a generation is sealed and the keystore port, so it is
-  decided at the `1.0` format freeze, not before. A counter of the seals under one key, kept by the writer and refused
-  past a limit, is the alternative the freeze weighs against it.
 - **A scope of its own for un-namespaced segments.** A segment loaded with no `namespace` is reached by
   `subjectReport`, `eraseSubject` and `retireExpired` only when the call covers every namespace (`allNamespaces: true`,
   or no `namespace` on a sweep), because the registry port cannot list the absent namespace alone, and `'_default'`

@@ -54,12 +54,23 @@ export interface AzureBlobStorageOptions {
   /** Injected clock for the registry's `createdAt`/`updatedAt`; defaults to `Date.now`. */
   readonly now?: () => number;
   /**
-   * Whether the service applies `ifMatch` on a Delete Blob, which both halves rely on when it is on: the registry
-   * removes a deleted row for good rather than leaving a tombstone a full listing reads forever, and the storage half
-   * removes an erasure's holder only while it is the blob the erasure searched, by its ETag. Defaults to `true`: Azure
-   * Blob applies it, and Azurite does too.
+   * Whether the service applies `ifMatch` on a Delete Blob. The storage half relies on it for the deletes decided from a
+   * read of that object: an erasure's holder, a refused load's reclaim of an object it proved its own, and a refused
+   * rewrite's discard above the winner's pointer, each removed only while it is still the blob that was read, by its
+   * ETag; with it off every Azure delete is unconditional. Defaults to `true`: Azure Blob applies it, and Azurite does
+   * too. It is the storage half's option alone: whether the registry removes a row is {@link removeRows}.
    */
   readonly conditionalDelete?: boolean;
+  /**
+   * Whether the registry removes a purged row for good rather than leaving a `deleted: true` tombstone. Defaults to
+   * `false`: the client's retry of a first create that reaches the service after the purge then meets the tombstone and
+   * loses, at any time, so it can never write a purged row, or a crypto-shredded wrapped key, back; the publish's own
+   * resends are held off by the sweep's grace, judged by the service's clock. The price is one read per tombstone in
+   * every later full listing. `true` (with `conditionalDelete` on) removes the row, and a retried create more than the
+   * sweep's grace late can restore it under its old token and undo a crypto-shred for ciphertext copies held elsewhere
+   * (a backup, soft delete, blob versioning). A boolean, else `ValidationError`.
+   */
+  readonly removeRows?: boolean;
 }
 
 /**
@@ -76,6 +87,7 @@ export const AZURE_BLOB_STORAGE_OPTION_KEYS = [
   'readTimeoutMs',
   'now',
   'conditionalDelete',
+  'removeRows',
 ] as const;
 
 /**
@@ -129,7 +141,7 @@ export class AzureBlobStorage implements StorageBackend {
    * not both. `prefix` puts every object under a blob-name prefix. Throws `ValidationError` for an unknown option, a
    * `now` that is not a function, `containerClient` beside `connectionString` or `container`, neither `containerClient`
    * nor both `connectionString` and `container`, a `blockBytes` or `maxObjectBytes` that is not a positive integer, a
-   * `conditionalDelete` that is not a boolean, a `connectionString` that is empty, not a string or not a valid
+   * `conditionalDelete` or `removeRows` that is not a boolean, a `connectionString` that is empty, not a string or not a valid
    * Azure Storage connection string, a `container` that is not a non-empty string, or an invalid `prefix` or `readTimeoutMs`.
    */
   constructor(options: AzureBlobStorageOptions) {
@@ -191,7 +203,11 @@ export class AzureBlobStorage implements StorageBackend {
     });
     this.registry = new AzureBlobRegistryDriver({
       ...shared,
-      ...defined({ now: options.now, conditionalDelete: options.conditionalDelete }),
+      ...defined({
+        now: options.now,
+        conditionalDelete: options.conditionalDelete,
+        removeRows: options.removeRows,
+      }),
     });
     brandAsBackend(this);
   }

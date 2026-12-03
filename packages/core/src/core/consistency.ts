@@ -32,9 +32,17 @@ import {
   isNotFoundError,
 } from './errors';
 import { DEFAULT_MAX_SCAN_SEGMENTS, drainRegistry } from './registry-scan';
-import type { GenKey, IStorageDriver, IRegistryDriver, RegistryRecord, SegmentRef } from './ports';
+import type {
+  GenKey,
+  IStorageDriver,
+  IRegistryDriver,
+  KnownGeneration,
+  RegistryRecord,
+  SegmentRef,
+} from './ports';
+import { sameIdentity } from './crbm/fingerprint';
 import type { BlobReader } from './blob';
-import { openNamedGeneration, storageBlobReader } from './crbm-open';
+import { oldFormatUnderSealedRow, openNamedGeneration, storageBlobReader } from './crbm-open';
 import { checkSize, readFooter } from './crbm/reader';
 import { keyContextOf, refuseUnsealedRow } from './crypto';
 import type { Aead, IKeystore, WrappedDek } from './crypto';
@@ -289,16 +297,22 @@ function summaryOpensObject(ref: SegmentRef, live: RegistryRecord): boolean {
 async function checkKnownGenerations(
   ref: SegmentRef,
   currentGen: number,
-  known: readonly { readonly generation: number; readonly footerCrc: number }[],
+  known: readonly KnownGeneration[],
   deps: { readonly storage: IStorageDriver },
+  sealed: boolean,
 ): Promise<{ readonly issues: ConsistencyIssue[]; readonly failed?: unknown }> {
   const issues: ConsistencyIssue[] = [];
   for (const entry of known) {
     let mismatch: boolean;
     try {
-      const { footerCrc } = await readFooter(footerReader(deps.storage, ref, entry.generation));
-      mismatch = footerCrc !== entry.footerCrc;
-    } catch (err) {
+      const footer = await readFooter(
+        footerReader(deps.storage, ref, entry.generation),
+        entry.generation,
+      );
+      mismatch = !sameIdentity(footer, entry);
+    } catch (raw) {
+      // An earlier-format encrypted object under a row that holds only the current format is not the one recorded.
+      const err = oldFormatUnderSealedRow(raw, { ...ref, generation: entry.generation }, sealed);
       if (isNotFoundError(err)) continue;
       if (!isIntegrityError(err)) return { issues, failed: err };
       mismatch = true;
@@ -489,7 +503,13 @@ export async function runConsistencyCheck(
             ? usableKnownGens(live)
             : undefined;
         if (known === undefined) return { issues, summaryUnchecked, generationsUnchecked: true };
-        const held = await checkKnownGenerations(ref, live.currentGen, known, deps);
+        const held = await checkKnownGenerations(
+          ref,
+          live.currentGen,
+          known,
+          deps,
+          live.sealVersion !== undefined,
+        );
         return {
           issues: [...issues, ...held.issues],
           summaryUnchecked,

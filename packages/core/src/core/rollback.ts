@@ -20,12 +20,19 @@ import { requireInteger } from './check';
 import { type IAuditSink, NOOP_AUDIT, checkedAuditSink, safeAudit } from './audit';
 import { incarnationField, sameIncarnation } from './token';
 import { pointerSetBy } from './pointer-id';
+import { sameIdentity } from './crbm/fingerprint';
 import { readBack, writeTokens } from './settle';
-import { footerCrcUnder, openRollbackTargetFrom, readRollbackTargetFooter } from './crbm-open';
+import {
+  footerIdentityUnder,
+  oldFormatUnderSealedRow,
+  openRollbackTargetFrom,
+  readRollbackTargetFooter,
+} from './crbm-open';
 import {
   describingKnown,
   fallbackBound,
   isFullLedger,
+  knownEntry,
   rollbackKnown,
   usableKnownGens,
 } from './known-generations';
@@ -48,6 +55,7 @@ import {
 import { type ChurnDeps, leaseChurn, onlyLeasesDiffer } from './leases';
 import type {
   IStorageDriver,
+  GenKey,
   GenerationMetadata,
   IRegistryDriver,
   KnownGeneration,
@@ -278,14 +286,14 @@ export async function rollbackSegment(
     // earlier move, or a swap that got no answer and landed, its target collected since) is what this call exists to
     // repair, and an operator who re-runs a rollback to the generation they want must not be told the segment is fine.
     // Nothing moves, so `allowUnknown` has nothing to override.
-    let crc: number;
+    let found: { readonly footerCrc: number; readonly writeId?: string };
     try {
-      crc = await footerCrcUnder(deps.storage, targetKey);
+      found = await footerIdentityUnder(deps.storage, targetKey);
     } catch (err) {
-      if (!isNotFoundError(err)) throw err;
+      if (!isNotFoundError(err)) throw underRow(record, targetKey, err);
       throw notInBucket(ref, toGeneration, await generationsOf(deps.storage, ref), true);
     }
-    if (entry !== undefined && crc !== entry.footerCrc) {
+    if (entry !== undefined && !sameIdentity(found, entry)) {
       throw new IntegrityError(
         `rollback: the object under generation ${toGeneration} of "${ref.segment}", which is current, is not the one ` +
           'its row published: another object was stored under the number. Load the segment again.',
@@ -326,11 +334,11 @@ export async function rollbackSegment(
   // and which the open below is answered from: the summary's size and tail and the ledger's checksum are of this one
   // object, never of two reads.
   const footer = await readRollbackTargetFooter(deps.storage, targetKey).catch(async (err) => {
-    if (!isNotFoundError(err)) throw err;
+    if (!isNotFoundError(err)) throw underRow(record, targetKey, err);
     throw notInBucket(ref, toGeneration, await generationsOf(deps.storage, ref), false);
   });
   let vouched = mode;
-  if (entry !== undefined && footer.footerCrc !== entry.footerCrc) {
+  if (entry !== undefined && !sameIdentity(footer, entry)) {
     if (options.allowUnknown !== true) {
       throw new IntegrityError(
         `rollback: the object under generation ${toGeneration} of "${ref.segment}" is not the one this segment published ` +
@@ -378,10 +386,7 @@ export async function rollbackSegment(
           aead,
         );
   // The ledger moves the target to the end, as the most recently current, with the checksum of the object just read.
-  const knownAfter = rollbackKnown(record, {
-    generation: toGeneration,
-    footerCrc: footer.footerCrc,
-  });
+  const knownAfter = rollbackKnown(record, knownEntry(toGeneration, footer));
 
   // Fenced on the row this decision was made against. A rollback is the most derived write there is — an
   // operator looked at a particular state and chose — so publishing it into a row that has moved since would
@@ -424,10 +429,10 @@ export async function rollbackSegment(
   let stillThere = true;
   let replaced = false;
   try {
-    replaced = (await footerCrcUnder(deps.storage, targetKey)) !== footer.footerCrc;
+    replaced = !sameIdentity(await footerIdentityUnder(deps.storage, targetKey), footer);
   } catch (err) {
     if (isNotFoundError(err)) stillThere = false;
-    else if (isIntegrityError(err))
+    else if (isIntegrityError(underRow(record, targetKey, err)))
       replaced = true; // a footer that no longer checks is not the object that was read
     else {
       // The swap landed and nothing says the target went: the pointer is on it. The move is on the record before the fault
@@ -494,6 +499,11 @@ function describingSummary(record: RegistryRecord): RegistrySummary | undefined 
 
 /** The fields a rollback's swap moves: the pointer, its summary, the ledger and the pointerId. */
 const SWAP_MOVES = ['currentGen', 'summary', 'knownGens', 'pointerId'] as const;
+
+/** A footer read's fault, as the row it is read under judges it: an earlier-format object under a sealed row is a mismatch. */
+function underRow(record: RegistryRecord, key: GenKey, err: unknown): unknown {
+  return oldFormatUnderSealedRow(err, key, record.sealVersion !== undefined);
+}
 
 /** Whether the row is an encrypted segment's: it carries wrapped keys. */
 function isKeyed(record: RegistryRecord): boolean {

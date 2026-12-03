@@ -62,6 +62,10 @@ const PORTS: Record<string, string> = Object.fromEntries([
     [`IRegistryDriver.${m}`, 'drivers/port-keys.test.ts, the registry table'],
     [`ObjectStoreRegistry.${m}`, 'drivers/port-keys.test.ts, the object-store registry row'],
   ]),
+  [
+    'IRegistryDriver.rowAgeMs',
+    "drivers/azure/tombstones.test.ts, a row's age by the service's clock",
+  ],
   ...['delete', 'getRange', 'getTail', 'list', 'putImmutable'].map((m) => [
     `IStorageDriver.${m}`,
     'drivers/port-keys.test.ts, the storage table',

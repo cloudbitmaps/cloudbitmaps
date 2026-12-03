@@ -1819,23 +1819,23 @@ describe('retention sweep cost term', () => {
     expect(r.assumptions.notes.some((n) => /Retention sweep/.test(n))).toBe(false);
   });
 
-  it('prices a retirement and a purge with the gate on: 7 reads and 2 writes, 4 reads, deletes unbilled', () => {
+  it('prices a retirement and a purge with the gate on: 8 reads and 2 writes, 4 reads, deletes unbilled', () => {
     expect(RETENTION_SWEEP_REQUESTS.conditionalDelete).toEqual({
-      retirement: { reads: 7, writes: 2, deletes: 1 },
+      retirement: { reads: 8, writes: 2, deletes: 1 },
       purge: { reads: 4, writes: 0, deletes: 2 },
     });
     expect(retention({ retirementsPerMonth: 1000 })).toBeCloseTo(
-      1000 * (7 * getUSD + 2 * putUSD),
+      1000 * (8 * getUSD + 2 * putUSD),
       12,
     );
     expect(retention({ purgesPerMonth: 1000 })).toBeCloseTo(1000 * 4 * getUSD, 12);
-    // $14.40 per million segments retired and purged, at the default prices.
-    expect(1e6 * retention({ retirementsPerMonth: 1, purgesPerMonth: 1 })).toBeCloseTo(14.4, 9);
+    // $14.80 per million segments retired and purged, at the default prices.
+    expect(1e6 * retention({ retirementsPerMonth: 1, purgesPerMonth: 1 })).toBeCloseTo(14.8, 9);
   });
 
-  it('prices a registry that only tombstones, as before: 6 reads and 2 writes, 3 reads and a write', () => {
+  it('prices a registry that only tombstones, as before: 7 reads and 2 writes, 3 reads and a write', () => {
     expect(RETENTION_SWEEP_REQUESTS.tombstoning).toEqual({
-      retirement: { reads: 6, writes: 2, deletes: 0 },
+      retirement: { reads: 7, writes: 2, deletes: 0 },
       purge: { reads: 3, writes: 1, deletes: 0 },
     });
     const off = retention({
@@ -1843,9 +1843,9 @@ describe('retention sweep cost term', () => {
       purgesPerMonth: 1,
       conditionalDelete: false,
     });
-    expect(off).toBeCloseTo(9 * getUSD + 3 * putUSD, 12);
-    // $18.60 per million segments, and the gate is the cheaper one.
-    expect(1e6 * off).toBeCloseTo(18.6, 9);
+    expect(off).toBeCloseTo(10 * getUSD + 3 * putUSD, 12);
+    // $19.00 per million segments, and the gate is the cheaper one.
+    expect(1e6 * off).toBeCloseTo(19, 9);
     expect(1e6 * off).toBeGreaterThan(
       1e6 * retention({ retirementsPerMonth: 1, purgesPerMonth: 1 }),
     );
@@ -1853,8 +1853,8 @@ describe('retention sweep cost term', () => {
 
   it("holds the cost guide's fleet-scale figures", () => {
     const fleet = { retirementsPerMonth: 2_000_000, purgesPerMonth: 2_000_000 };
-    expect(retention(fleet)).toBeCloseTo(28.8, 6);
-    expect(retention({ ...fleet, conditionalDelete: false })).toBeCloseTo(37.2, 6);
+    expect(retention(fleet)).toBeCloseTo(29.6, 6);
+    expect(retention({ ...fleet, conditionalDelete: false })).toBeCloseTo(38, 6);
     // A full sweep of a registry that only tombstones reads two objects for each of a year's purged segments.
     expect(24_000_000 * RETENTION_TOMBSTONE_READS * getUSD).toBeCloseTo(19.2, 6);
     // `checkConsistency({ summaries: true })`: one tail read a segment, per million segments.
@@ -1867,13 +1867,13 @@ describe('retention sweep cost term', () => {
       segments: [{ sizeBytes: 0 }],
       workload: { retirementsPerMonth: 5, purgesPerMonth: 5 },
     }).assumptions.notes.find((n) => /Retention sweep modeled/.test(n));
-    expect(on).toContain('7 reads, 2 writes and 1 delete(s)');
+    expect(on).toContain('8 reads, 2 writes and 1 delete(s)');
     expect(on).not.toContain('not priced');
     const off = estimateCost({
       segments: [{ sizeBytes: 0 }],
       workload: { retirementsPerMonth: 5, conditionalDelete: false },
     }).assumptions.notes.find((n) => /Retention sweep modeled/.test(n));
-    expect(off).toContain('6 reads, 2 writes and 0 delete(s)');
+    expect(off).toContain('7 reads, 2 writes and 0 delete(s)');
     expect(off).toContain('which is not priced');
   });
 

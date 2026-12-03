@@ -51,6 +51,19 @@ describe('S3StorageDriver: a tail read reports the ETag', () => {
   });
 });
 
+describe('S3StorageDriver: a listing reports the version a tail read reports', () => {
+  it('the ETag of the listing entry, in quotes as a read spells it', async () => {
+    const bucket = new StubBucket();
+    const driver = new S3StorageDriver({ client: bucket.client(), bucket: BUCKET });
+    await driver.putImmutable(KEY, (sink) => sink.write(new TextEncoder().encode('hello')));
+    const listed: Array<{ generation: number; version?: string }> = [];
+    for await (const k of driver.list({ segment: 's' })) listed.push(k);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.generation).toBe(KEY.generation);
+    expect(listed[0]!.version).toBe((await driver.getTail(KEY, 3)).version);
+  });
+});
+
 describe('S3StorageDriver: a delete given ifVersion on AWS S3', () => {
   it('is off until the first such delete asks the client, then sends If-Match with the ETag, and deletes', async () => {
     const bucket = new StubBucket();

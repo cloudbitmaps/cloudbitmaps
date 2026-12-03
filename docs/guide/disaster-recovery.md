@@ -652,7 +652,7 @@ if (report.errored.length > 0) {
   - **A ledger it cannot use is counted, not read.** A row with a pointer whose ledger is absent, or fails the
     validation every reader of it applies (it does not end at the pointer, or its last checksum is not the one the
     row's clear summary carries), or is not shaped as a registry of this library stores it (an array of at most 384
-    entries, each exactly a non-negative whole `generation` and a `footerCrc` from 0 to 2^32 - 1, no number twice; a
+    entries, each exactly a non-negative whole `generation`, a `footerCrc` from 0 to 2^32 - 1 and, on an encrypted row, a `writeId`, no number twice; a
     registry of your own can hand back anything), is counted in
     `generationsUnchecked` and none of its objects is read. The count is present only when `generations` was asked for. A row with no pointer is skipped, as ever, and is not counted.
   - **It needs no key.** A footer is readable whether the object is sealed or not, and the ledger's checksum is the
@@ -841,7 +841,7 @@ resolution:
 
 If encryption-at-rest is on (see the [encryption guide](encryption.md)), the
 **keystore is a first-class DR asset**: a `.crbm` cannot be decrypted from storage alone. The object carries no key
-material and no key reference (its footer's 16-byte `key_id` field is written as zeros); the KEKs live in the
+material and no key reference (its footer's 16-byte write id is a random identity of the write, not a key); the KEKs live in the
 keystore, and the wrapped per-segment DEKs live in the segment's registry row. So:
 
 - Back up and restore the keystore alongside the data stores, but keep its access path **separate** — the whole
@@ -974,7 +974,7 @@ authoritative and must be restored from its own version history (hence the versi
 storage objects self-describing enough to rebuild it (and to decrypt without the registry row, though still with
 the keystore's KEK) would take a
 `.crbm` **format change** that carries a KEK-wrapped DEK in each object. The fixed 104-byte footer cannot hold one
-(its reserved field is 2 bytes, and its 16-byte `key_id` field, written as zeros, is smaller than a wrapped DEK), so
+(its reserved field is 2 bytes, and its 16-byte write id field is taken and smaller than a wrapped DEK), so
 it would be a new section in the extension block, with a footer flag bit of its own, since every reader must
 understand it. It
 would also change the crypto-shred model, since shredding would then have to delete the storage objects too, not

@@ -32,7 +32,7 @@ import { bulkLoadAhead, cleartextUnderRequiredEncryption } from './bulk-load';
 import { requireEntropy } from './crbm-write';
 import { provenObject, openGenerationReader, provesOwnObject } from './crbm-open';
 import { readSeed, wantsSeed } from './ledger-seed';
-import { footerCrcOf } from './crbm/fingerprint';
+import { identityOf } from './crbm/fingerprint';
 import { publishGenerationKept, type PublishResult } from './publish';
 import type { Clock, Entropy, Rng } from './determinism';
 import { heldGenerations, onlyLeasesDiffer } from './leases';
@@ -949,7 +949,7 @@ async function runLoad(
       row,
       wrappedDeks: written.wrappedDeks,
       summary: written.summary,
-      footerCrc: footerCrcOf(written.fingerprint),
+      ...identityOf(written.fingerprint),
       cleartext: !written.encrypted,
       ...(fromToken === undefined ? {} : { expectToken: fromToken, expectRow: row }),
       ...(needsBefore && fromGeneration !== undefined ? { expectFrom: fromGeneration } : {}),

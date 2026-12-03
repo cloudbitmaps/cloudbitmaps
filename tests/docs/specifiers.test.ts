@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { pageText } from './page-text';
 
 // Guards that no user-facing file tells a reader to install or import the unscoped `cloud-roaring` package.
 //
@@ -112,17 +114,46 @@ describe('the placeholder package specifier', () => {
   });
 
   it.each(files)('%s — never tells a reader to install/import `cloud-roaring`', (rel) => {
-    const src = readFileSync(join(ROOT, rel), 'utf8');
-    const hits: string[] = [];
-    // Whole text, not line by line: an install command wraps like any other prose, and which half the
-    // package name lands in is decided by the width of the words before it.
-    for (const re of OFFENDERS) {
-      const m = new RegExp(re.source, `${re.flags.replace('g', '')}g`).exec(src);
-      if (m) {
-        const line = src.slice(0, m.index).split('\n').length;
-        hits.push(`${rel}:${line}  ${m[0].replace(/\s+/g, ' ').slice(0, 120)}`);
-      }
-    }
-    expect(hits).toEqual([]);
+    expect(hitsIn(rel, readFileSync(join(ROOT, rel), 'utf8'))).toEqual([]);
+  });
+
+  // The site colours its code samples with a span around each token, which splits `npm i cloud-roaring` and
+  // `from "cloud-roaring"` in the middle. Each case below is written into a page the way the colour script writes it.
+  it.each([
+    ['an install command', 'npm i cloud-roaring', 'sh'],
+    ['an import', 'import { A } from "cloud-roaring";', 'js'],
+    ['a require', 'const a = require("cloud-roaring");', 'js'],
+  ])('finds %s in a coloured sample', (_name, code, lang) => {
+    const page = colourSample(code, lang);
+    expect(page).toContain('tok-');
+    expect(hitsIn('site/planted.html', page)).not.toEqual([]);
+    expect(
+      hitsIn('site/planted.html', page.replace(/cloud-roaring/, '@cloudbitmaps/roaring')),
+    ).toEqual([]);
   });
 });
+
+const colourer = createRequire(import.meta.url)(join(ROOT, 'scripts/site-code-colors.cjs')) as {
+  colourPage(html: string): string;
+};
+
+/** A page holding one sample, coloured as the site's script writes it. */
+function colourSample(code: string, lang: string): string {
+  return colourer.colourPage(`<pre data-code="${lang}"><code>${code}</code></pre>`);
+}
+
+/** The hits one file gives: its text with the colour spans taken out, so a command or import reads whole. */
+function hitsIn(rel: string, raw: string): string[] {
+  const src = pageText(rel, raw);
+  const hits: string[] = [];
+  // Whole text, not line by line: an install command wraps like any other prose, and which half the
+  // package name lands in is decided by the width of the words before it.
+  for (const re of OFFENDERS) {
+    const m = new RegExp(re.source, `${re.flags.replace('g', '')}g`).exec(src);
+    if (m) {
+      const line = src.slice(0, m.index).split('\n').length;
+      hits.push(`${rel}:${line}  ${m[0].replace(/\s+/g, ' ').slice(0, 120)}`);
+    }
+  }
+  return hits;
+}

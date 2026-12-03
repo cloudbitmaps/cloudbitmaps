@@ -385,7 +385,8 @@ describe('what the index is trusted for', () => {
       keystore,
     });
     await r.load('b', chunk(5, 4));
-    // The row's summary names the object it describes; the check below is of the seal, so a row without one is read.
+    // The row's summary and ledger entry name the object they describe; the check below is of the seal, so a row
+    // without either is read.
     const registry = new Proxy(r.registry, {
       get(t, p, rx) {
         const value: unknown = Reflect.get(t, p, rx);
@@ -395,6 +396,7 @@ describe('what the index is trusted for', () => {
           if (row === null) return null;
           const rest = { ...row };
           delete rest.summary;
+          delete rest.knownGens;
           return rest;
         };
       },

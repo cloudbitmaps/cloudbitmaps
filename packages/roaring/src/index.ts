@@ -2783,7 +2783,7 @@ export class CloudRoaring {
    * exactly that row, and deleting it would destroy the Art. 17 attestation and un-fence the name. By default a
    * segment that held nothing has its row deleted in the pass that retires it, since that row would only fence the name.
    * Pass `purgeTombstones: false` to keep every tombstone, that row included. On a backend whose registry reports
-   * `conditionalDelete` (AWS S3, Azure Blob, the local filesystem and memory, by default; GCS when you set `conditionalDelete: true`)
+   * `conditionalDelete` (AWS S3, the local filesystem and memory, by default; GCS when you set `conditionalDelete: true`, Azure Blob when you set `removeRows: true`)
    * the purge removes the row from the bucket for good, by a delete the store applies only to the version it judged,
    * so a full sweep reads what is live or inside its grace rather than every name a namespace ever held; elsewhere it
    * leaves a tombstone. Each retirement files a pointer in the due index
@@ -3974,7 +3974,7 @@ export class Segment {
       !Number.isSafeInteger(generation) ||
       generation < 0 ||
       typeof fingerprint !== 'string' ||
-      !/^\d+:\d+$/.test(fingerprint)
+      !/^\d+:\d+(:[0-9a-f]{32})?$/.test(fingerprint)
     ) {
       throw new ValidationError(
         'pinAt: pass { generation, fingerprint } as recorded by an earlier pin (its pinnedAt); a generation number ' +

@@ -229,7 +229,7 @@ describe('version & feature gating', () => {
       });
       bytes[5] = 9; // the preamble's minor, which must agree with the footer's
       await expect(CrbmReader.open(new BufferReader(bytes))).rejects.toThrow(
-        '.crbm format 1.9 needs a newer reader; this build reads 1.0: upgrade @cloudbitmaps/core',
+        '.crbm format 1.9 needs a newer reader; this build reads 1.1: upgrade @cloudbitmaps/core',
       );
     }
   });
@@ -244,9 +244,13 @@ describe('version & feature gating', () => {
   });
 
   it('rejects an encrypted file when no decryption key is provided', async () => {
-    const bytes = patchFooter(await build(SAMPLE), (view) => {
+    // An encrypted footer as a writer writes it: the flag, the encrypted stamp (footer and preamble) and a write id.
+    const bytes = patchFooter(await build(SAMPLE), (view, footer) => {
       view.setUint32(FOOTER.flags, FLAG_LITTLE_ENDIAN | FLAG_ENCRYPTED, true);
+      footer[FOOTER.versionMinor] = 1;
+      footer[FOOTER.writeId] = 1;
     });
+    bytes[5] = 1;
     await expect(CrbmReader.open(new BufferReader(bytes))).rejects.toBeInstanceOf(ValidationError);
   });
 

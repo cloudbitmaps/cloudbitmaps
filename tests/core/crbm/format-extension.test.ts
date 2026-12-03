@@ -13,9 +13,9 @@ import {
   FOOTER_CRC_COVERAGE,
   MAX_EXT_BYTES,
   PAYLOAD_START,
-  VERSION_MINOR,
+  CLEARTEXT_VERSION_MINOR,
 } from '@/core/crbm/format';
-import { aadFor, aeadSeeing } from '../../helpers/aad';
+import { aadFor, aeadSeeing, sealLike } from '../../helpers/aad';
 import type { CrbmCrypto } from '@/core/crypto';
 import { IntegrityError, ValidationError } from '@/core/errors';
 import { MAX_METADATA_BYTES } from '@/core/metadata';
@@ -26,6 +26,7 @@ import {
   layoutOf,
   section,
   spliceBlock,
+  replaceBlock,
   utf8,
   writeCrbm,
   type RawChunk,
@@ -62,7 +63,7 @@ const metadataOf = (n: number): Record<string, string> => ({ k: 'x'.repeat(n - 8
 describe('.crbm extension block, writer', () => {
   it('writes format 1.0 byte for byte when there is no metadata, or only the empty object', async () => {
     const none = await writeCrbm(CHUNKS, { generation: GEN });
-    expect(layoutOf(none).versionMinor).toBe(VERSION_MINOR);
+    expect(layoutOf(none).versionMinor).toBe(CLEARTEXT_VERSION_MINOR);
     expect(layoutOf(none).flagged).toBe(false);
     expect(await writeCrbm(CHUNKS, { generation: GEN, metadata: undefined })).toEqual(none);
     expect(await writeCrbm(CHUNKS, { generation: GEN, metadata: {} })).toEqual(none);
@@ -72,8 +73,8 @@ describe('.crbm extension block, writer', () => {
   it('writes minor 0, flags the block, and places it between the last payload and the index, where the spec places it', async () => {
     const bytes = await writeCrbm(CHUNKS, { generation: GEN, metadata: META });
     const { indexOffset, versionMinor, flagged } = layoutOf(bytes);
-    expect(versionMinor).toBe(VERSION_MINOR);
-    expect(bytes[5]).toBe(VERSION_MINOR); // the preamble agrees
+    expect(versionMinor).toBe(CLEARTEXT_VERSION_MINOR);
+    expect(bytes[5]).toBe(CLEARTEXT_VERSION_MINOR); // the preamble agrees
     expect(flagged).toBe(true);
 
     const view = new DataView(bytes.buffer, bytes.byteOffset);
@@ -530,7 +531,8 @@ describe('.crbm extension block, on an encrypted object', () => {
       metadata: {},
       crypto: cryptoFor(dek),
     });
-    expect(layoutOf(bytes).versionMinor).toBe(VERSION_MINOR);
+    // The stamp an encrypted object carries, with or without a block; no block and no flag for no metadata.
+    expect(layoutOf(bytes).versionMinor).toBe(1);
     expect(layoutOf(bytes).flagged).toBe(false);
     expect((await open(bytes, cryptoFor(dek))).metadata).toBeUndefined();
   });
@@ -563,24 +565,25 @@ describe('.crbm extension block, on an encrypted object', () => {
 
   it('binds the metadata to its namespace, its segment, its generation and its scope', async () => {
     const dek = randomBytes(32);
+    const base = await writeCrbm(CHUNKS, {
+      generation: GEN,
+      metadata: META,
+      crypto: cryptoFor(dek),
+    });
     const sealedFor = (
       generation: number,
       scope: 'metadata' | 'index',
       ref: { namespace?: string; segment: string } = REF,
-    ): Uint8Array => {
-      const s = new NodeAead(dek).seal(utf8(META_JSON), aadFor(ref, generation, scope));
-      return concat(s.nonce, s.ciphertext, s.tag);
-    };
-    const base = await writeCrbm(CHUNKS, { generation: GEN, crypto: cryptoFor(dek) });
+    ): Uint8Array => sealLike(base, dek, ref, generation, scope, utf8(META_JSON));
     // The right key and scope, sealed for generation 8, spliced into generation 7: a block moved between objects.
-    const moved = spliceBlock(base, extensionBlock(section(1, sealedFor(GEN + 1, 'metadata'))));
+    const moved = replaceBlock(base, extensionBlock(section(1, sealedFor(GEN + 1, 'metadata'))));
     await expect(open(moved, cryptoFor(dek))).rejects.toBeInstanceOf(IntegrityError);
     // Sealed for generation 7 of the same segment name in another namespace, and of another segment.
     for (const other of [
       { namespace: 'other', segment: REF.segment },
       { namespace: REF.namespace, segment: 'other' },
     ]) {
-      const elsewhere = spliceBlock(
+      const elsewhere = replaceBlock(
         base,
         extensionBlock(section(1, sealedFor(GEN, 'metadata', other))),
       );
@@ -589,20 +592,24 @@ describe('.crbm extension block, on an encrypted object', () => {
       );
     }
     // Sealed for generation 7 but under the index's scope.
-    const rescoped = spliceBlock(base, extensionBlock(section(1, sealedFor(GEN, 'index'))));
+    const rescoped = replaceBlock(base, extensionBlock(section(1, sealedFor(GEN, 'index'))));
     await expect(open(rescoped, cryptoFor(dek))).rejects.toBeInstanceOf(IntegrityError);
     // The genuine article opens, so the two refusals above are the binding, not the splice.
-    const genuine = spliceBlock(base, extensionBlock(section(1, sealedFor(GEN, 'metadata'))));
+    const genuine = replaceBlock(base, extensionBlock(section(1, sealedFor(GEN, 'metadata'))));
     expect((await open(genuine, cryptoFor(dek))).metadata).toEqual(META);
   });
 
   it('refuses cleartext metadata on an encrypted object, and a sealed section too short or too long', async () => {
     const dek = randomBytes(32);
-    const base = await writeCrbm(CHUNKS, { generation: GEN, crypto: cryptoFor(dek) });
-    const clear = spliceBlock(base, extensionBlock(section(1, utf8(META_JSON))));
+    const base = await writeCrbm(CHUNKS, {
+      generation: GEN,
+      metadata: META,
+      crypto: cryptoFor(dek),
+    });
+    const clear = replaceBlock(base, extensionBlock(section(1, utf8(META_JSON))));
     await expect(open(clear, cryptoFor(dek))).rejects.toBeInstanceOf(IntegrityError);
     for (const length of [28, 28 + MAX_METADATA_BYTES + 1]) {
-      const odd = spliceBlock(base, extensionBlock(section(1, new Uint8Array(length))));
+      const odd = replaceBlock(base, extensionBlock(section(1, new Uint8Array(length))));
       await expect(open(odd, cryptoFor(dek))).rejects.toThrow(
         /is not a nonce, up to 1 KiB and a tag/,
       );

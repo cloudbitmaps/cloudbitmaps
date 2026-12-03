@@ -104,11 +104,23 @@ describe('a cleartext object under an encrypted segment', () => {
     await expect(seg.pin()).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('a forgery in place of the current generation of a row with no summary is refused as cleartext under a key', async () => {
+  it('a forgery in place of the current generation of a row with no summary is refused by the ledger entry that names the object', async () => {
     const { storage, registry, store, load } = world();
     const generation = await load([1, 2, 3]);
     const row = (await registry.get(SEG))!;
     await registry.compareAndSwap(SEG, row.token, { summary: undefined });
+    await storage.delete({ ...SEG, generation });
+    await putCleartext(storage, { ...SEG, generation });
+    const seg = store().segment('s');
+    await expect(seg.has(1)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(seg.pin()).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('a forgery in place of the current generation of a row with neither a summary nor a ledger is refused as cleartext under a key', async () => {
+    const { storage, registry, store, load } = world();
+    const generation = await load([1, 2, 3]);
+    const row = (await registry.get(SEG))!;
+    await registry.compareAndSwap(SEG, row.token, { summary: undefined, knownGens: undefined });
     await storage.delete({ ...SEG, generation });
     await putCleartext(storage, { ...SEG, generation });
     const seg = store().segment('s');
@@ -140,7 +152,7 @@ describe('a cleartext object under an encrypted segment', () => {
           await publishGeneration(
             registry,
             { ...SEG, generation: 0 },
-            { wrappedDeks: keyed.wrappedDeks },
+            { wrappedDeks: keyed.wrappedDeks, storage },
           );
           return out;
         };

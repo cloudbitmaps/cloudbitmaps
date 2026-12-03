@@ -469,7 +469,7 @@ export class GcsStorageDriver implements IStorageDriver {
     }
   }
 
-  async *list(ref: SegmentRef): AsyncIterable<GenKey> {
+  async *list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string }> {
     const prefix = segmentObjectPrefix(this.prefix, ref); // validates ref
     let files;
     try {
@@ -483,7 +483,16 @@ export class GcsStorageDriver implements IStorageDriver {
     for (const f of files) {
       const generation = parseGenerationFromKey(prefix, f.name);
       if (generation !== null) {
-        yield { namespace: ref.namespace, segment: ref.segment, generation };
+        // The listing's object generation is the version a read reports, so a delete by number can be held to it.
+        const version = objectGeneration(
+          f.metadata.generation === undefined ? undefined : String(f.metadata.generation),
+        );
+        yield {
+          namespace: ref.namespace,
+          segment: ref.segment,
+          generation,
+          ...(version === undefined ? {} : { version }),
+        };
       }
     }
   }

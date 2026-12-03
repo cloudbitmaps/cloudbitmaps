@@ -135,6 +135,15 @@
   font-weight: 500;
 }
 :root {
+  /* Code colours. A code frame is dark in both themes, so one set serves both; each is at least 4.5:1 on --code-bg. */
+  --code-bg: #0b0e13;
+  --code-text: #e8edf5;
+  --code-keyword: #ff9d5c;
+  --code-string: #9ad577;
+  --code-number: #ff7eb8;
+  --code-class: #f0cb62;
+  --code-fn: #6cb6ff;
+  --code-comment: #9ca6b4;
   --site-zoom: 0.75; /* desktop scale: one knob */
   --zoom-applied: 1; /* the scale in effect: --site-zoom on desktop, 1 elsewhere */
   --vw: calc(1vw / var(--zoom-applied)); /* one window vw, whatever the zoom */
@@ -454,7 +463,7 @@ video:focus-visible {
   border: 1px solid var(--rule2);
   border-radius: 16px;
   overflow: hidden;
-  background: #0b0e13;
+  background: var(--code-bg);
 }
 .code-card > figcaption {
   flex-wrap: wrap;
@@ -729,6 +738,40 @@ table {
 pre code {
   font: inherit;
   color: inherit;
+}
+/* One line of code outside a code card (How it works): the card's dark frame, so the colours below read in both themes. */
+.code-line {
+  font-family: 'Geist Mono', monospace;
+  font-size: var(--t-code);
+  background: var(--code-bg);
+  border: 1px solid var(--rule2);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: var(--code-text);
+  overflow-wrap: anywhere;
+}
+/* The colours of code, by role; scripts/site-code-colors.cjs writes the spans. */
+.tok-kw {
+  color: var(--code-keyword);
+}
+.tok-str {
+  color: var(--code-string);
+}
+.tok-num {
+  color: var(--code-number);
+}
+.tok-cls {
+  color: var(--code-class);
+}
+.tok-fn {
+  color: var(--code-fn);
+}
+.tok-comment,
+.tok-prompt {
+  color: var(--code-comment);
+}
+.tok-comment {
+  font-style: italic;
 }
 
 /* Tables. A table keeps its columns from 760 px of its own width and up, and scrolls sideways in its frame from there

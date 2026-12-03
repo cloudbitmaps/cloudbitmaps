@@ -179,10 +179,14 @@ export class StubBucket {
     if (op === 'ListObjectsV2') {
       const prefix = String(q.prefix ?? '');
       const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-      const contents = [...this.objects.keys()]
-        .filter((k) => k.startsWith(prefix))
-        .sort()
-        .map((k) => `<Contents><Key>${esc(k)}</Key></Contents>`)
+      // The ETag as the service writes it into a listing: the quotes are XML entities, which the SDK reads back.
+      const contents = [...this.objects.entries()]
+        .filter(([k]) => k.startsWith(prefix))
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(
+          ([k, o]) =>
+            `<Contents><Key>${esc(k)}</Key><ETag>${o.etag.replace(/"/g, '&quot;')}</ETag></Contents>`,
+        )
         .join('');
       return respond(
         200,

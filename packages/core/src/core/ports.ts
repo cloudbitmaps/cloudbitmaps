@@ -361,6 +361,11 @@ export interface StorageDeleteOptions {
  * - **A conditional delete may be sent again**, by the backend client's retry, after a lost response: a copy that meets
  *   its own landed delete finds the object absent, which is its success, and one that meets an object stored since is
  *   refused. It can remove nothing the first copy could not.
+ * - **`list` reports each object's `version` when `conditionalDelete` is `true`.** The string is the one `getTail` of
+ *   the same object reports, read from the listing itself, so it costs no request. The collection loops list a
+ *   segment, re-prove its row, and delete by number; they capture the versions with the listing, before the re-proof,
+ *   and pass each to its delete. A driver that reports `conditionalDelete: true` and lists without a `version`
+ *   leaves those deletes unconditional, so the conformance suite fails it. A wrapper forwards the entry as it came.
  * - **`list` is strongly consistent, read-after-delete.** Once `delete` has resolved, `list` no longer yields
  *   that generation, and once `putImmutable` has resolved it does. The erasure's re-check for a generation still
  *   holding the id, `dropSegment`'s `generationsRemaining`, the retention sweep's check that a tombstone's storage
@@ -420,8 +425,14 @@ export interface IStorageDriver {
   /**
    * Enumerate the generations present for a segment (orphan sweep / latest-gen resolution). Strongly
    * consistent, read-after-delete and read-after-put.
+   *
+   * Each entry carries the object's `version` where the driver has one: the string a {@link IStorageDriver.getTail} of
+   * that object reports ({@link TailRead.version}), taken from the listing itself. A driver that reports
+   * {@link StorageCaps.conditionalDelete} must fill it on every entry. A loop that lists and later deletes by number
+   * holds the versions from its one listing and passes each as `ifVersion`, so a delete cannot remove an object
+   * stored under the number since.
    */
-  list(ref: SegmentRef): AsyncIterable<GenKey>;
+  list(ref: SegmentRef): AsyncIterable<GenKey & { readonly version?: string }>;
 }
 
 /**
@@ -517,8 +528,14 @@ export interface SealedRegistrySummary {
 export interface KnownGeneration {
   /** A non-negative safe integer. */
   readonly generation: number;
-  /** The object's footer CRC32C (the second half of its fingerprint `<size>:<crc>`), an integer from 0 to 2^32 - 1. */
+  /** The object's footer CRC32C (the second part of its fingerprint), an integer from 0 to 2^32 - 1. */
   readonly footerCrc: number;
+  /**
+   * An encrypted object's write id (the third part of its fingerprint): 32 lower-case hex digits, not all zero. Absent for a
+   * cleartext object. An object whose footer carries another write id is another object under that number, whatever its
+   * checksum.
+   */
+  readonly writeId?: string;
 }
 
 /**
@@ -1076,4 +1093,13 @@ export interface IRegistryDriver {
    * created after the decision. A third-party driver that ignores `expected` keeps the unfenced behaviour.
    */
   delete(ref: SegmentRef, expected?: Token): Promise<void>;
+  /**
+   * Optional: how long ago the row of `ref`, a tombstone included, was last written, in milliseconds, by the **backend's**
+   * clock rather than this process's, or `null` when the backend holds no row. A registry that can say offers it, and
+   * the retention sweep then judges a tombstone's grace by it before it purges the row, whether the purge removes the
+   * row for good or leaves a tombstone: a sweeper whose clock runs ahead of the clock of the process that retired the
+   * segment cannot shorten the grace. A registry without it is judged by the sweep's own clock, and so is one wrapped
+   * by a registry that does not forward it. A call that cannot produce an age throws; the sweep leaves the row.
+   */
+  rowAgeMs?(ref: SegmentRef): Promise<number | null>;
 }

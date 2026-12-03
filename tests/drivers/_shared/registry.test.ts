@@ -467,18 +467,18 @@ describe('the summary field: every malformed shape is refused at both boundaries
     ],
     [
       'a fingerprint beside sealed',
-      { generation: 3, sealed: sealedOf(52), fingerprint: FP, tailBytes: TAIL },
+      { generation: 3, sealed: sealedOf(68), fingerprint: FP, tailBytes: TAIL },
     ],
     [
       'a clear field beside sealed',
-      { generation: 3, sealed: sealedOf(52), cardinality: 5, fingerprint: FP, tailBytes: TAIL },
+      { generation: 3, sealed: sealedOf(68), cardinality: 5, fingerprint: FP, tailBytes: TAIL },
     ],
-    ['metadata beside sealed', { generation: 3, sealed: sealedOf(52), metadata: { a: 'b' } }],
+    ['metadata beside sealed', { generation: 3, sealed: sealedOf(68), metadata: { a: 'b' } }],
     ['sealed not a string', { generation: 3, sealed: 36 }],
-    ['sealed not base64', { generation: 3, sealed: `${sealedOf(52).slice(0, -4)}!!!!` }],
-    ['sealed unpadded', { generation: 3, sealed: sealedOf(52).replace(/=+$/, '') }],
-    ['sealed shorter than its fixed part', { generation: 3, sealed: sealedOf(51) }],
-    ['sealed longer than metadata at its cap', { generation: 3, sealed: sealedOf(52 + 1024 + 1) }],
+    ['sealed not base64', { generation: 3, sealed: `${sealedOf(68).slice(0, -4)}!!!!` }],
+    ['sealed unpadded', { generation: 3, sealed: sealedOf(68).replace(/=+$/, '') }],
+    ['sealed shorter than its fixed part', { generation: 3, sealed: sealedOf(67) }],
+    ['sealed longer than metadata at its cap', { generation: 3, sealed: sealedOf(68 + 1024 + 1) }],
     [
       'metadata null',
       { generation: 3, cardinality: 5, fingerprint: FP, tailBytes: TAIL, metadata: null },
@@ -558,7 +558,7 @@ describe('the summary field: every malformed shape is refused at both boundaries
       'a tailBytes past the cap of one open',
       { generation: 3, cardinality: 5, fingerprint: '20000000:7', tailBytes: MAX_TAIL_BYTES + 1 },
     ],
-    ['a tailBytes beside sealed', { generation: 3, sealed: sealedOf(52), tailBytes: TAIL }],
+    ['a tailBytes beside sealed', { generation: 3, sealed: sealedOf(68), tailBytes: TAIL }],
   ];
 
   it.each(malformed)('refuses %s on read (IntegrityError)', (_, summary) => {
@@ -635,10 +635,10 @@ describe('the summary field: every malformed shape is refused at both boundaries
         tailBytes: TAIL,
         metadata: { '\u65e5': '\u{1F600}' },
       },
-      { generation: 3, sealed: sealedOf(52) },
-      { generation: 3, sealed: sealedOf(52 + 1024) },
-      { generation: 3, sealed: sealedOf(53) },
-      { generation: 3, sealed: sealedOf(54) },
+      { generation: 3, sealed: sealedOf(68) },
+      { generation: 3, sealed: sealedOf(68 + 1024) },
+      { generation: 3, sealed: sealedOf(69) },
+      { generation: 3, sealed: sealedOf(70) },
     ];
     for (const summary of ok) {
       const generation = (summary as { generation: number }).generation;
@@ -752,8 +752,8 @@ describe('a sealed summary is canonical base64', () => {
     rowText(5, { ...stored(TK), summary: { generation: 3, sealed } });
 
   it('refuses non-zero pad bits and the URL-safe alphabet', () => {
-    const twoPad = sealedOf(52); // 52 bytes: ends "AA==", 4 pad bits
-    const onePad = sealedOf(53); // 53 bytes: ends "AAA=", 2 pad bits
+    const twoPad = sealedOf(70); // 70 bytes: ends "AA==", 4 pad bits
+    const onePad = sealedOf(68); // 68 bytes: ends "AAA=", 2 pad bits
     expect(twoPad.endsWith('A==')).toBe(true);
     expect(onePad.endsWith('A=')).toBe(true);
     expect(() => parseRegistryEnvelope(sealedRow(twoPad), 'ok')).not.toThrow();
@@ -791,7 +791,7 @@ describe("the summary agrees with the row's encryption", () => {
     fingerprint: FP,
     tailBytes: TAIL,
   };
-  const sealed: RegistrySummary = { generation: 3, sealed: sealedOf(52) };
+  const sealed: RegistrySummary = { generation: 3, sealed: sealedOf(68) };
 
   it('refuses a create whose summary disagrees with its keys (ValidationError)', () => {
     expect(() =>
@@ -987,7 +987,7 @@ describe('the known generations: schema, shape and the pointer', () => {
       }),
     ).toEqual(ledger(1, 2, 3));
     expect(
-      usableKnownGens({ ...agreeing, summary: { generation: 3, sealed: sealedOf(52) } }),
+      usableKnownGens({ ...agreeing, summary: { generation: 3, sealed: sealedOf(68) } }),
     ).toEqual(ledger(1, 2, 3));
     const text = rowText(5, {
       ...stored(TK),
@@ -1072,8 +1072,8 @@ describe('the known generations: schema, shape and the pointer', () => {
       validateNewRegistryRecord({
         currentGen: 3,
         wrappedDeks: WRAPPED,
-        summary: { generation: 3, sealed: sealedOf(52) },
-        knownGens: [{ generation: 3, footerCrc: 99 }],
+        summary: { generation: 3, sealed: sealedOf(68) },
+        knownGens: [{ generation: 3, footerCrc: 99, writeId: 'cd'.repeat(16) }],
       }),
     ).not.toThrow();
     // A patch that names the summary but not the ledger is not held to it: the ledger is then read and not used.

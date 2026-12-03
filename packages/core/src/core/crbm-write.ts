@@ -131,7 +131,7 @@ export async function writeEncodedChunks(
     sha256,
     chunkCount,
     cardinality,
-    fingerprint: fingerprintFor(identity.size, identity.footerCrc),
+    fingerprint: fingerprintFor(identity.size, identity.footerCrc, identity.writeId),
     tailBytes: identity.tailBytes,
   };
 }
@@ -227,7 +227,7 @@ export async function writeCrbmGenerationStream(
     sha256,
     chunkKeys,
     cardinality,
-    fingerprint: fingerprintFor(identity.size, identity.footerCrc),
+    fingerprint: fingerprintFor(identity.size, identity.footerCrc, identity.writeId),
     tailBytes: identity.tailBytes,
   };
 }

@@ -914,6 +914,17 @@ describe('a conflict the registry marks as one that may follow the write itself 
     expect(refusals(seen)).toEqual([expect.objectContaining({ unanswered: true })]);
   });
 
+  it('the first create: a plain conflict, then no row, is a lost race over a row that has gone: the next attempt creates and publishes', async () => {
+    // A registry that sends a row write once reports a plain conflict only for a row that was there, so an absent row
+    // after it is not the purge of this write's own landing, and the minted keys are not at risk.
+    const w = world();
+    w.arm({ kind: 'conflict-unapplied' });
+    const r = await loadSegment(SEG, [7, 8], w.deps);
+    expect(r).toMatchObject({ generation: 0, published: true });
+    expect(w.writes.create).toBe(2);
+    expect((await w.base.get(SEG))!.currentGen).toBe(0);
+  });
+
   it('attempts that run out on it, over a registry that reports no tokens and an object another writer put under the number: not published', async () => {
     // The proof by the object runs only after a write whose answer was not definite. Without the mark, the last
     // conflict reads as an answer and the call, over a registry with no tokens, takes the pointer at its number as its

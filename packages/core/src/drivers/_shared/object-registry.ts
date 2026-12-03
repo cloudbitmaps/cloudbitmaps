@@ -87,6 +87,7 @@ import type { Entropy } from '@/core/determinism';
 import { mapWithConcurrency } from '@/core/concurrency';
 import {
   applyRegistryPatch,
+  incarnationOf,
   newIncarnationToken,
   nextRegistryToken,
   parseRegistryEnvelope,
@@ -303,11 +304,19 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     const checked = validateNewRegistryRecord(record);
     const key = registryObjectKey(this.prefix, ref);
     let lost: unknown;
+    // The token of the create-only write sent below, whose incarnation a tombstone of this call's own row carries.
+    let sentToken: Token | undefined;
     if (options?.held === null) {
       // The caller found no row: send the create-only write without reading. One that loses to a row, or to a tombstone
       // (which a create-only write cannot go over), is told apart by the read below.
       try {
-        return await this.createOver(key, ref, checked, undefined, options);
+        return await this.createOver(key, ref, checked, undefined, {
+          ...options,
+          onToken: (token) => {
+            sentToken = token;
+            options.onToken?.(token);
+          },
+        });
       } catch (err) {
         if (!isWriteConflictError(err)) throw err;
         lost = err;
@@ -331,6 +340,18 @@ export class ObjectStoreRegistry implements IRegistryDriver {
     }
     // No row at all now: the create-only write lost to something that has gone since, and it is not sent again.
     if (lost !== undefined && current === null) throw lost;
+    // A tombstone of the incarnation this call's own create-only write carried is the purge of the row that write
+    // landed: the client's retry of it met the tombstone and lost. Writing over it would put the row, and the wrapped
+    // keys it held, back after the purge, so the conflict stands, with its mark. A tombstone of any other incarnation
+    // is from before the call, and is written over as ever.
+    if (
+      lost !== undefined &&
+      current !== null &&
+      sentToken !== undefined &&
+      incarnationOf(current.env.record.token) === incarnationOf(sentToken)
+    ) {
+      throw lost;
+    }
     return this.createOver(key, ref, checked, current ?? undefined, options);
   }
 

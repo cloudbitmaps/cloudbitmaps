@@ -181,6 +181,15 @@ const driverOver = (container: FakeContainer, prefix = 'cloudbitmaps'): AzureBlo
     now: ticking(),
   });
 
+/** A registry that removes a purged row for good: `removeRows` is off by default. */
+const removingOver = (container: FakeContainer, prefix = 'cloudbitmaps'): AzureBlobRegistryDriver =>
+  new AzureBlobRegistryDriver({
+    containerClient: container as unknown as ContainerClient,
+    prefix,
+    now: ticking(),
+    removeRows: true,
+  });
+
 // The Azure registry must pass the SAME contract as memory / LocalFs / S3 / GCS, in the fast lane.
 registryConformance('AzureBlobRegistryDriver (fake Azure)', () => driverOver(new FakeContainer()));
 
@@ -194,17 +203,24 @@ registryConcurrency('AzureBlobRegistryDriver (fake Azure)', () => {
   return [driverOver(container), driverOver(container)];
 });
 
-// What a delete leaves behind: on by default, since Azure Blob applies `If-Match` on a delete.
-for (const conditionalDelete of [undefined, false] as const) {
+// What a delete leaves behind: a tombstone by default, and a removed row only with `removeRows` and `conditionalDelete` on.
+for (const options of [
+  {},
+  { removeRows: true },
+  { removeRows: false },
+  { conditionalDelete: false },
+  { conditionalDelete: false, removeRows: true },
+  { conditionalDelete: true, removeRows: true },
+] as const) {
   registryDeleteConformance(
-    `AzureBlobRegistryDriver (fake Azure, conditionalDelete: ${String(conditionalDelete)})`,
+    `AzureBlobRegistryDriver (fake Azure, ${JSON.stringify(options)})`,
     () => {
       const container = new FakeContainer();
       const driver = new AzureBlobRegistryDriver({
         containerClient: container as unknown as ContainerClient,
         prefix: 'cloudbitmaps',
         now: ticking(),
-        ...(conditionalDelete === undefined ? {} : { conditionalDelete }),
+        ...options,
       });
       return {
         driver,
@@ -219,28 +235,36 @@ for (const conditionalDelete of [undefined, false] as const) {
 describe('AzureBlobRegistryDriver — whether a delete removes the row', () => {
   const ref = { segment: 's:v1' };
 
-  it("is on by default, the caller's to turn off, and AzureBlobStorage passes it through", () => {
+  it('is off by default, on only with `removeRows` and `conditionalDelete` both, and AzureBlobStorage passes both through', () => {
     const containerClient = new FakeContainer() as unknown as ContainerClient;
-    const caps = (conditionalDelete?: boolean) =>
-      new AzureBlobRegistryDriver({
-        containerClient,
-        ...(conditionalDelete === undefined ? {} : { conditionalDelete }),
-      }).capabilities().conditionalDelete;
-    expect(caps()).toBe(true);
-    expect(caps(false)).toBe(false);
+    const caps = (options: { conditionalDelete?: boolean; removeRows?: boolean }) =>
+      new AzureBlobRegistryDriver({ containerClient, ...options }).capabilities().conditionalDelete;
+    expect(caps({})).toBe(false);
+    expect(caps({ removeRows: true })).toBe(true);
+    expect(caps({ removeRows: true, conditionalDelete: false })).toBe(false);
+    expect(caps({ removeRows: false })).toBe(false);
+    expect(caps({ conditionalDelete: false })).toBe(false);
     expect(
-      new AzureBlobStorage({ containerClient, conditionalDelete: false }).registry.capabilities()
+      new AzureBlobStorage({ containerClient, removeRows: true }).registry.capabilities()
         .conditionalDelete,
+    ).toBe(true);
+    expect(
+      new AzureBlobStorage({
+        containerClient,
+        removeRows: true,
+        conditionalDelete: false,
+      }).registry.capabilities().conditionalDelete,
     ).toBe(false);
     expect(
       new AzureBlobStorage({ containerClient }).registry.capabilities().conditionalDelete,
-    ).toBe(true);
-    expect(() => caps('yes' as never)).toThrow(ValidationError);
+    ).toBe(false);
+    expect(() => caps({ conditionalDelete: 'yes' as never })).toThrow(ValidationError);
+    expect(() => caps({ removeRows: 'yes' as never })).toThrow(ValidationError);
   });
 
   it('deletes with ifMatch set to the ETag it read', async () => {
     const container = new FakeContainer();
-    const d = driverOver(container);
+    const d = removingOver(container);
     const { token } = await d.create(ref, { currentGen: 0 });
     const { key, blob } = soleBlob(container);
     await d.delete(ref, token);
@@ -250,7 +274,7 @@ describe('AzureBlobRegistryDriver — whether a delete removes the row', () => {
 
   it('a 412 on the delete is a lost race: WriteConflictError, and the written row stays', async () => {
     const container = new FakeContainer();
-    const [a, b] = [driverOver(container), driverOver(container)];
+    const [a, b] = [removingOver(container), removingOver(container)];
     const { token } = await a.create(ref, { currentGen: 0 });
     let swapped = '';
     container.beforeDelete = async () => {
@@ -263,7 +287,7 @@ describe('AzureBlobRegistryDriver — whether a delete removes the row', () => {
   // A 409 on a delete is not a lost race (a snapshot or a lease is in the way), so it is not retried as one.
   it('a 409 on the delete reaches the caller, untried again, and the row stays', async () => {
     const container = new FakeContainer();
-    const d = driverOver(container);
+    const d = removingOver(container);
     const { token } = await d.create(ref, { currentGen: 0 });
     container.deleteFault = azureError(409, 'SnapshotsPresent');
     const err = await d.delete(ref, token).catch((e: unknown) => e);
@@ -290,7 +314,7 @@ describe('AzureBlobRegistryDriver — construction + Azure specifics', () => {
     const containerClient = new FakeContainer() as unknown as ContainerClient;
     expect(new AzureBlobRegistryDriver({ containerClient }).capabilities()).toEqual({
       strongRead: true,
-      conditionalDelete: true,
+      conditionalDelete: false,
     });
   });
 
@@ -455,7 +479,7 @@ describe('AzureBlobRegistryDriver — construction + Azure specifics', () => {
 describe('AzureBlobRegistryDriver: a delete into a missing container', () => {
   it('is a ValidationError that keeps the service error, not a lost race', async () => {
     const container = new FakeContainer();
-    const d = driverOver(container);
+    const d = removingOver(container);
     const refX = { segment: 's' };
     const { token } = await d.create(refX, { currentGen: 0 });
     const fault = azureError(404, 'ContainerNotFound');

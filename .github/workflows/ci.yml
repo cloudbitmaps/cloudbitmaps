@@ -67,6 +67,10 @@ jobs:
       # Markup must not reference a class the stylesheet never declares, and no internal link may 404.
       - run: python3 scripts/site-classes.py
       - run: python3 scripts/site-links.py
+      # Every code sample on the site is coloured by role, written into the static HTML by a script. This fails on
+      # a sample whose colours are not what the script writes, and on a pre that says neither what it holds nor
+      # that it is output.
+      - run: pnpm site:code:check
       # The pages are laid out in a real Chrome at phone, tablet and desktop widths, with touch and with a mouse: a
       # box outside its frame, cut or tiny text, a table that scrolls with nothing to say so and a touch target
       # under 24 px each fail, with no list of known findings to excuse one. The run first proves the browser reports the pointer and page zoom it was asked

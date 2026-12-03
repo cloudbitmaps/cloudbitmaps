@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { lineOf, unwrap } from '../helpers/prose';
+import { pageText } from './page-text';
 
 /**
  * The library is described by what it is, not by what it used to be. The code and its comments (which ship in the
@@ -172,7 +173,7 @@ describe('the library is described as it is', () => {
     const offenders: string[] = [];
     const used = new Set<number>();
     for (const file of filesRead()) {
-      const text = readFileSync(join(ROOT, file), 'utf8');
+      const text = pageText(file, readFileSync(join(ROOT, file), 'utf8'));
       if (text.includes('\0')) continue;
       offenders.push(...uncovered(file, text, used));
     }

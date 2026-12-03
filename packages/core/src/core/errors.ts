@@ -63,7 +63,8 @@ export class IntegrityError extends CloudRoaringError {}
 /**
  * An encrypted object's index did not open under the segment's key and the associated data its position gives it: it
  * was not sealed for this segment and generation under this key, as opposed to being damaged after it was sealed. It
- * is raised only when the index's authentication fails; a chunk or the metadata that fails after the index opened is
+ * is raised when the index's authentication fails (`reason` `'index-tag'`), and when a store finds, under a row that
+ * only holds the current format, an encrypted object of the earlier one (`'old-format'`: no release wrote it there); a chunk or the metadata that fails after the index opened is
  * a plain {@link IntegrityError}, because the object is then the segment's own and the fault is corruption.
  *
  * It is an {@link IntegrityError} to every check: its `name` is `'IntegrityError'`, so `errorKind` returns
@@ -73,12 +74,15 @@ export class IntegrityError extends CloudRoaringError {}
 export class SealMismatchError extends IntegrityError {
   /** Cross-bundle brand — see {@link isSealMismatchError}. */
   readonly [SEAL_MISMATCH_BRAND] = true as const;
-  /** Why the seal did not match: the index's authentication tag did not verify. */
-  readonly reason: 'index-tag';
-  /** Builds the error from `message`; `reason` is always `'index-tag'`. */
-  constructor(message: string, options?: { cause?: unknown }) {
+  /**
+   * Why the seal did not match: `'index-tag'` when the index's authentication tag did not verify, `'old-format'` when
+   * the object is an encrypted object of the earlier format found under a row that only holds the current one.
+   */
+  readonly reason: 'index-tag' | 'old-format';
+  /** Builds the error from `message`; `reason` is `'index-tag'` unless the options say `'old-format'`. */
+  constructor(message: string, options?: { cause?: unknown; reason?: 'index-tag' | 'old-format' }) {
     super(message);
-    this.reason = 'index-tag';
+    this.reason = options?.reason ?? 'index-tag';
     if (options && 'cause' in options) this.cause = options.cause;
   }
 }
