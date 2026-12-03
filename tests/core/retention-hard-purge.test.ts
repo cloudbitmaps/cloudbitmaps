@@ -20,7 +20,7 @@ import { publishGeneration } from '../helpers/publish';
 import { loadSegment } from '@/core/load';
 import { dueBucket, dueBucketsAt, dueIndexRef, dueNamespace } from '@/core/due-index';
 import { TransientError, WriteConflictError } from '@/core/errors';
-import type { IStorageDriver, RegistryRecord, SegmentRef } from '@/core/ports';
+import type { IRegistryDriver, IStorageDriver, RegistryRecord, SegmentRef } from '@/core/ports';
 import { brandAsBackend } from '@/core/ports';
 import { segmentKey, shardOf } from '@/core/keys';
 import { ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
@@ -43,12 +43,23 @@ const RETENTION = 2 * DAY;
 const GRACE = 10 * DAY;
 
 /** A registry over a counting store, storage in memory, and a clock the test moves. */
-function world(options: { conditionalDelete?: boolean } = {}) {
+function world(options: { conditionalDelete?: boolean; serviceClock?: boolean } = {}) {
   const store = new CountingObjectStore(0, {
     conditionalDelete: options.conditionalDelete ?? true,
   });
   let t = T0;
-  const registry = new ObjectStoreRegistry(store, undefined, () => t);
+  const base = new ObjectStoreRegistry(store, undefined, () => t);
+  // A registry with a service clock, as every shipped cloud registry has: its age is one counted read of the row (a HEAD
+  // or a metadata request), answered as old enough.
+  const registry: IRegistryDriver =
+    options.serviceClock === true
+      ? Object.assign(Object.create(base) as IRegistryDriver, {
+          rowAgeMs: async (ref: SegmentRef): Promise<number | null> => {
+            await store.read(registryObjectKey(undefined, ref));
+            return GRACE;
+          },
+        })
+      : base;
   const storage = new MemoryStorageDriver();
   return {
     store,
@@ -920,9 +931,9 @@ describe('what a retirement and a purge cost, per segment, with the gate on and 
    * registry that cannot remove a row has no use for a purge pointer, so its costs stay what a retirement and a purge
    * cost before the pointer existed.
    */
-  async function costs(conditionalDelete: boolean) {
+  async function costs(conditionalDelete: boolean, serviceClock = true) {
     const N = 50;
-    const w = world({ conditionalDelete });
+    const w = world({ conditionalDelete, serviceClock });
     for (let i = 0; i < N; i++)
       await seed(w, { namespace: 'sends', segment: `copy-${i}` }, T0 + RETENTION);
     const per = (n: number): number => n / N;
@@ -960,7 +971,7 @@ describe('what a retirement and a purge cost, per segment, with the gate on and 
     };
   }
 
-  it('gate off: a retirement is 6 reads and 2 writes, a purge 3 and 1, two objects stay, and a sweep reads 100', async () => {
+  it('gate off: a retirement is 6 reads and 2 writes, a purge 4 and 1, two objects stay, and a sweep reads 100', async () => {
     expect(await costs(false)).toEqual({
       ...RETENTION_SWEEP_REQUESTS.tombstoning,
       objectsLeft: 2,
@@ -968,13 +979,23 @@ describe('what a retirement and a purge cost, per segment, with the gate on and 
     });
   });
 
-  it('gate on: a retirement is 7 reads, 2 writes and a delete, a purge 4 reads and 2 deletes, and nothing stays', async () => {
+  it('gate on: a retirement is 7 reads, 2 writes and a delete, a purge 5 reads and 2 deletes, and nothing stays', async () => {
     expect(await costs(true)).toEqual({
       ...RETENTION_SWEEP_REQUESTS.conditionalDelete,
       objectsLeft: 0,
       nextUnscopedSweepReads: 0,
     });
   });
+
+  it.each([true, false])(
+    'a registry with no service clock makes the purge one read fewer than the model counts (gate on: %s)',
+    async (conditionalDelete) => {
+      const modelled =
+        RETENTION_SWEEP_REQUESTS[conditionalDelete ? 'conditionalDelete' : 'tombstoning'];
+      const measured = await costs(conditionalDelete, false);
+      expect(measured.purge).toEqual({ ...modelled.purge, reads: modelled.purge.reads - 1 });
+    },
+  );
 
   it.each([true, false])(
     'a retirement that faulted after its tombstone landed files a purge pointer only where rows are removed (gate on: %s)',
