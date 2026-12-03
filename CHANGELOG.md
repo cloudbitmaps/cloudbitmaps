@@ -77,7 +77,9 @@ so, and so do the module headers in the code.
 
 ### Added
 
-- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`).
+- **On S3 and GCS, a retention purge waits for the storage service's clock.** A first create that got no answer is sent again by the publish, and a sweeper whose clock ran ahead of the clock of the process that retired the segment by more than `tombstoneGraceMs` could purge the row in between, so the resend wrote it back (the wrapped key a crypto-shred removed included, or a row pointing at a deleted generation). The purge now asks the registry how old the row is by the service's clock (one request per purged segment once its local grace has passed) and leaves a row inside its grace; a response with a missing or unparsable time leaves the row and is counted in `purgeFaults`. Nothing changes for loads or reads. What is left is a single publish call whose resends outlive the grace ([the window](docs/guide/correctness.md#service-clock-s3-gcs)).
+
+- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`), the S3 registry from a `HeadObject` (`Last-Modified` against the response's `Date`) and the GCS registry from an object-metadata request (`updated` against the response's `Date`).
   The retention sweep asks it before a purge, whether the purge removes the row for good or leaves a tombstone, and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before. A registry wrapper forwards `rowAgeMs`, or the sweep judges the grace by its own clock.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then

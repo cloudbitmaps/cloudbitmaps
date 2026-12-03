@@ -121,6 +121,7 @@ It builds its own client from Application Default Credentials. Any other key is 
   fresh row write do use the store's clock).
 
 The [production checklist](https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/production.md) covers each item, and the ones every backend shares: backups of the data and the registry, and a schedule for your loads.
+- **A retention purge waits for GCS's own clock.** The registry offers `rowAgeMs`: how long ago a row was last written by the service's clock, the object's `updated` time from its metadata against the `Date` of the same response, so neither this process's clock nor the one that wrote the row enters. The sweep asks it before a purge and leaves a row the service says is inside `tombstoneGraceMs`, so a sweeper whose clock runs ahead cannot shorten the window in which a publish's resend could write a purged row back. It costs one request per purged segment, once its local grace has passed. A response with the time missing or unparsable leaves the row and is counted in `purgeFaults` ([the window](https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/correctness.md#service-clock-s3-gcs)).
 - **The driver redacts the credentials it recognises from an error before it throws it.** The SDK keeps the response it
   got on the error (`response`), and through it the request it sent, with the bearer token in its `Authorization`
   header, and the HTTP agent it shares with other calls; a resumable upload's or a token request's error keeps the
