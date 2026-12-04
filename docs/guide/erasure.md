@@ -362,7 +362,7 @@ hidden under another section type is refused when the object is opened, and a re
 forward.
 
 A **deleted row**, where the registry cannot remove one. A registry that reports `conditionalDelete` (S3 when its
-client sends to an AWS S3 host, the local filesystem and memory, by default; Azure Blob only with `removeRows: true`) removes a row it deletes,
+client sends to an AWS S3 host, the local filesystem and memory, by default; Azure Blob only with `removeRows: true` and `conditionalDelete` on, its default) removes a row it deletes,
 whether by `registry.delete` or the retention sweep's purge of a tombstone. One that does not (an S3 client that sends to
 an S3-compatible store or an emulator, a GCS client or an Azure Blob client, by default, or `conditionalDelete: false`) leaves a deleted
 marker, so the token counter survives a re-create. The marker holds only the name, the pointer's number,

@@ -132,7 +132,7 @@ export interface CrbmCrypto {
 export const SEAL_VERSION = 1;
 
 const STEPS =
-  'Steps: https://github.com/cloudbitmaps/cloudbitmaps/blob/main/CHANGELOG.md, the Breaking entry on wrapped keys bound to their store and segment.';
+  'Steps: https://github.com/cloudbitmaps/cloudbitmaps/blob/main/CHANGELOG.md, the Breaking entry on the format freeze, its "How to move an encrypted segment" part.';
 
 /**
  * Refuses, with {@link UnsupportedError}, a row that carries wrapped keys and no `sealVersion`: its keys were wrapped by

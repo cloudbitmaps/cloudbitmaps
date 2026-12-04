@@ -672,7 +672,7 @@ An envelope with another field is refused with an `IntegrityError`.
 |---|---|
 | S3 | an object `<prefix>registry/<namespace>/<segment>.reg`; create with `If-None-Match: *`, swap with `If-Match: <etag>`; the delete is conditional on `If-Match: <etag>` when the driver's conditional delete is on (by default, on an AWS S3 host) |
 | GCS | the same key; create with `ifGenerationMatch: 0`, swap with `ifGenerationMatch: <generation>`; the delete carries `ifGenerationMatch: <generation>` only when the driver's conditional delete is turned on, which is off by default |
-| Azure Blob | the same key; create with `If-None-Match: *`, swap with `If-Match: <etag>`; a purge leaves a `deleted: true` envelope unless the `removeRows` option is on (off by default), and then the delete carries `If-Match: <etag>` unless `conditionalDelete` is turned off; each write also tags the blob's metadata `cbwid` (outside the body) |
+| Azure Blob | the same key; create with `If-None-Match: *`, swap with `If-Match: <etag>`; a purge leaves a `deleted: true` envelope unless both `removeRows` and `conditionalDelete` are on (`removeRows` is off by default); only then is the row deleted, under `If-Match: <etag>`; each write also tags the blob's metadata `cbwid` (outside the body) |
 | local filesystem | a file `<root>/<namespace>/registry/<segment>.reg`, written to a temporary file, synced, atomically renamed, and the directory synced. Swaps are fenced by an in-process lock only: a root is for one process, and two processes on one root are not fenced. A delete unlinks the file and never leaves a tombstone |
 | in-memory | not persisted, and holds the same record in memory |
 
