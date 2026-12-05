@@ -4,7 +4,8 @@ import { IntegrityError, ValidationError } from '@cloudbitmaps/core';
 import type { CodecBitmap } from '@cloudbitmaps/core';
 import { roaringCodec } from '@/native-codec';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
-import { crPlainBytes, prng } from '../helpers/roaring-oracle';
+import { prng } from '../helpers/corpus';
+import { portableBytes } from '../helpers/format-rule';
 
 /**
  * What the codec oracle cannot see from outside: the TypeScript codec's own bookkeeping. The oracle holds its answers
@@ -33,7 +34,7 @@ describe('the TypeScript codec keeps its own books', () => {
     const starts: Array<() => CodecBitmap> = [
       () => tsRoaringCodec.empty(),
       () => tsRoaringCodec.fromValues(runs),
-      () => tsRoaringCodec.safeDeserialize(crPlainBytes(runs, 'ranges'), CAP, { whole: true }),
+      () => tsRoaringCodec.safeDeserialize(portableBytes(runs, 'ranges'), CAP, { whole: true }),
     ];
     for (const start of starts) {
       fc.assert(
@@ -130,7 +131,7 @@ describe('the TypeScript codec keeps its own books', () => {
     bitset: () => tsRoaringCodec.fromValues(Array.from({ length: 5_000 }, (_, i) => i * 2)),
     run: () =>
       tsRoaringCodec.safeDeserialize(
-        crPlainBytes(
+        portableBytes(
           Array.from({ length: 3_000 }, (_, i) => i + 10),
           'ranges',
         ),

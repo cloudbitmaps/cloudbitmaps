@@ -1,35 +1,26 @@
 /**
- * What the codec oracle suite (`roaring/codec-oracle.test.ts`) compares a codec against.
+ * The codecs the codec oracle suite (`roaring/codec-oracle.test.ts`) runs, and the native helpers that remain beside them.
  *
- * THREE ANSWERS PER CASE. A codec under test (a {@link CodecInterface}) is held to
+ * A codec under test (a {@link CodecInterface}) is held to the stored-byte rule (`format-rule.ts`, held to CRoaring's
+ * recorded bytes by the golden files) and to a plain `Set` (`set-model.ts`). The seeded generators and comparison
+ * helpers are in `corpus.ts`, the written rule and the naive reader in `format-rule.ts`.
  *
- *   1. CRoaring, through the pinned `roaring` package: its decoded contents, its operation results, and the bytes it
- *      stores after `removeRunCompression()` and `runOptimize()` (what `optimize()` does today);
- *   2. {@link ruleBytes}: the stored bytes of one chunk written from the public rule alone (`docs/format.md`
- *      section 3), never from CRoaring's source;
- *   3. a plain `Set`, for what CRoaring itself should answer, so the oracle is checked as well as used.
- *
- * A codec that differs from CRoaring while CRoaring equals the rule is a codec bug. A CRoaring that differs from the
- * rule is an oracle that moved (a `roaring` upgrade): keep it pinned and do not follow it (`oracle-pin.test.ts`).
- *
- * Also here: the list of codecs under test, the biased set generators (a uniform random set almost never lands on a
- * container boundary or a run tie, so each generator picks a shape and a boundary first and then fills it), and the
- * comparison helpers that name the first difference instead of printing megabytes.
+ * The native entry in {@link CODECS} and the `cr*` helpers below are what is left of the live comparison with CRoaring;
+ * nothing in the suites calls the helpers any more, and they go with the `roaring` dependency.
  */
 import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import type { CodecInterface } from '@cloudbitmaps/core';
 import { roaringCodec } from '@/native-codec';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 
-/** A codec the oracle suite holds to CRoaring's answers. */
+/** A codec the oracle suite holds to the rule and the model. */
 export interface CodecUnderTest {
   readonly name: string;
   readonly codec: CodecInterface;
 }
 
 /**
- * Every codec the suite runs against: the native one, which proves the oracle against itself and the rule, and the
- * TypeScript codec, which is held to both. A further codec is one more entry here.
+ * Every codec the suite runs against: the native one and the TypeScript codec, each held to the rule and the model. A further codec is one more entry here.
  */
 export const CODECS: readonly CodecUnderTest[] = [
   { name: 'native (CRoaring through roaring)', codec: roaringCodec },
@@ -72,25 +63,3 @@ export function crPlainBytes(
   if (how === 'runs') bitmap.runOptimize();
   return new Uint8Array(bitmap.serialize(SerializationFormat.portable));
 }
-
-// --- Moved ----------------------------------------------------------------------------------------------------------
-
-// The written rule (`format-rule.ts`) and the seeded corpus and comparison helpers (`corpus.ts`) do not need CRoaring,
-// so they live in their own modules; they are re-exported here so the oracle suites keep one import.
-export { chunksOf, plainRuleBytes, ruleBytes } from './format-rule';
-export {
-  buildChunk,
-  buildSet,
-  chunkKey,
-  chunkShape,
-  describeDifference,
-  firstDifference,
-  oneChunk,
-  prng,
-  relatedTo,
-  scrambled,
-  setSpec,
-  type ChunkShape,
-  type ChunkSpec,
-  type SetSpec,
-} from './corpus';

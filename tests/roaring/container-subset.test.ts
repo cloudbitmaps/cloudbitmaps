@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { modelAnswer } from '../helpers/set-model';
 import { RoaringBitmap } from '@/index';
 import { ARRAY, BITSET, RUN, containersIntersect, containersSubset } from '@/ts-roaring/containers';
 import {
@@ -15,7 +15,7 @@ import {
 /**
  * Whether one container's values are all in another's, and whether two containers share a value, answered without
  * counting: every pair of kinds against a plain set, the cases that decide at the first and the last element, and
- * whole bitmaps against CRoaring.
+ * whole bitmaps against the `Set` model.
  */
 const isSubsetOf = (a: readonly number[], b: readonly number[]): boolean => {
   const inB = new Set(b);
@@ -224,7 +224,7 @@ describe('isSubset and intersects on whole bitmaps', () => {
 
   for (const [na, a] of Object.entries(kinds)) {
     for (const [nb, b] of Object.entries(kinds)) {
-      it(`${na} against ${nb} agree with CRoaring: a subset, a superset, a near miss, an overlap`, () => {
+      it(`${na} against ${nb} agree with the model: a subset, a superset, a near miss, an overlap`, () => {
         const small = [...lay(a, 1), ...lay(b, 4)];
         const big = [...small, ...lay(b, 2), ...lay(a, 9)];
         const miss = big.filter((v) => v !== small[small.length - 1]);
@@ -241,10 +241,8 @@ describe('isSubset and intersects on whole bitmaps', () => {
           const theirs = new RoaringBitmap(y);
           mine.runOptimize();
           theirs.runOptimize();
-          const nativeX = new RoaringBitmap32(x);
-          const nativeY = new RoaringBitmap32(y);
-          expect(mine.isSubset(theirs)).toBe(nativeX.isSubset(nativeY));
-          expect(mine.intersects(theirs)).toBe(nativeX.intersects(nativeY));
+          expect(mine.isSubset(theirs)).toBe(modelAnswer('isSubset', x, y));
+          expect(mine.intersects(theirs)).toBe(modelAnswer('intersects', x, y));
         }
       });
     }

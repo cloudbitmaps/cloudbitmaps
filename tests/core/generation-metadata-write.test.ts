@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import roaring from 'roaring';
 import { openGenerationReader } from '@/core/crbm-open';
 import { publishGeneration } from '../helpers/publish';
 import { IntegrityError } from '@/core/errors';
@@ -8,13 +7,11 @@ import type { GenerationMetadata, IRegistryDriver, IStorageDriver, SegmentRef } 
 import { openSummary, summaryAgrees, usableSummary } from '@/core/summary';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { CloudRoaring, MemoryStorage } from '@/index';
+import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 import { storeCodec } from '../helpers/store-codec';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { FINGERPRINT } from '../helpers/fingerprint';
 import { counterEntropy, testEntropy } from '../helpers/entropy';
-
-const { RoaringBitmap32 } = roaring;
 
 /**
  * What a load writes besides the ids: the metadata, in the object and, with the count, in the row's summary, by the
@@ -139,9 +136,9 @@ describe('a cleartext load with metadata', () => {
 
   it('writes it for a bitmap load', async () => {
     const { store, storage, registry } = cleartext();
-    const bitmap = new RoaringBitmap32([1, 2, 3, 70_000]);
+    const bitmap = new RoaringBitmap([1, 2, 3, 70_000]);
     await store.load(SEG, { bitmap }, { metadata: { from: 'bitmap' } });
-    const bytes = bitmap.serialize(true);
+    const bytes = bitmap.serialize();
     await store.load(
       { ...SEG, segment: 'b' },
       { serialized: bytes },

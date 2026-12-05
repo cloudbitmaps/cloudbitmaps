@@ -1,6 +1,5 @@
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import {
   BudgetExceededError,
   CloudRoaring,
@@ -9,6 +8,7 @@ import {
   UnsupportedError,
   ValidationError,
 } from '@/index';
+import { portableOf } from '../helpers/portable-fixtures';
 import type { CombineOptions, Segment } from '@/index';
 import { gcOrphanGenerations } from '@/core/generation-gc';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
@@ -317,8 +317,7 @@ describe('everyNth reads at most one chunk per boundary', () => {
 });
 
 describe('everyNth checks what the index promised (invariant 5)', () => {
-  const portable = (values: number[]) =>
-    new RoaringBitmap32(values).serialize(SerializationFormat.portable);
+  const portable = (values: number[]) => portableOf(values);
 
   /** A segment whose generation 1 is these chunks, the footer's total optionally forged. */
   async function craftedWith(chunks: RawChunk[], footerTotal?: number) {
@@ -443,5 +442,5 @@ describe('everyNth when the generation is swept mid-read', () => {
 });
 
 function portable8(values: number[]): Uint8Array {
-  return new RoaringBitmap32(values).serialize(SerializationFormat.portable);
+  return portableOf(values);
 }

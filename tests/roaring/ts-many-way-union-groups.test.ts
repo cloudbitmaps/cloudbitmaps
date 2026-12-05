@@ -1,5 +1,5 @@
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it } from 'vitest';
+import { modelUnion } from '../helpers/set-model';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
   ARRAY,
@@ -15,7 +15,7 @@ import {
 /**
  * The many-way union ORs bitset sources four a step into an accumulator the first group builds without copying a source.
  * Held to a plain set for 1, 3, 4, 5, 8 and 9 bitsets in a key (alone, and beside arrays and runs), with each source
- * differing from the others in every word, and to CRoaring for whole bitmaps with that many bitsets per key.
+ * differing from the others in every word, and to the model for whole bitmaps with that many bitsets per key.
  */
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -111,7 +111,7 @@ describe('TsBitmap.orMany with that many bitsets per key', () => {
   // Budget 10 s (the default is 5 s): the test took 3.2 s on the CI runner in a full run, 2.8 s on the other Node version.
   // Rule: the slowest measured time times three, rounded up to the next whole second.
   it(
-    'equals CRoaring for 1, 3, 4, 5, 8 and 9 bitmaps whose keys hold bitsets',
+    'equals the model for 1, 3, 4, 5, 8 and 9 bitmaps whose keys hold bitsets',
     { timeout: 10_000 },
     () => {
       for (const n of [1, 3, 4, 5, 8, 9]) {
@@ -128,9 +128,9 @@ describe('TsBitmap.orMany with that many bitsets per key', () => {
         const parts = lists.map((l) => TsBitmap.fromValues(l));
         const snapshots = parts.map((p) => p.toUint32Array());
         const out = TsBitmap.orMany(parts);
-        const want = RoaringBitmap32.orMany(lists.map((l) => RoaringBitmap32.from(l)));
-        expect(out.size).toBe(want.size);
-        expect([...out.toUint32Array()]).toEqual([...want.toUint32Array()]);
+        const want = modelUnion(lists);
+        expect(out.size).toBe(want.length);
+        expect([...out.toUint32Array()]).toEqual(want);
         parts.forEach((p, i) => expect(p.toUint32Array()).toEqual(snapshots[i]));
       }
     },

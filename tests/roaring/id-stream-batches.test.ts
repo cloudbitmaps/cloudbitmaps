@@ -7,8 +7,8 @@ import {
   IntegrityError,
   ValidationError,
 } from '@/index';
+import { portableOf } from '../helpers/portable-fixtures';
 import type { IdStream, Segment } from '@/index';
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
 import { collect, loadedStore } from '../helpers/loaded';
 
@@ -321,7 +321,7 @@ describe('a chunk the index lists but the source cannot produce', () => {
       }
     }
     const storage = new Listing();
-    const bytes = (v: number[]) => new RoaringBitmap32(v).serialize(SerializationFormat.portable);
+    const bytes = (v: number[]) => portableOf(v);
     storage.seed({ segment: 's', chunkKey: 1 }, bytes([1, 2]));
     storage.seed({ segment: 's', chunkKey: 3 }, bytes([5]));
     const store = new CloudRoaring({ storage });
@@ -432,14 +432,8 @@ describe('batches() fails and refuses exactly as the per-id stream does', () => 
 
   it('a corrupt chunk (a value past 16 bits) is refused on the batch path too', async () => {
     const storage = new MemoryStorageChunkSource();
-    storage.seed(
-      { segment: 'bad', chunkKey: 3 },
-      new RoaringBitmap32([1, 70_000]).serialize(SerializationFormat.portable),
-    );
-    storage.seed(
-      { segment: 'ok', chunkKey: 3 },
-      new RoaringBitmap32([1, 2]).serialize(SerializationFormat.portable),
-    );
+    storage.seed({ segment: 'bad', chunkKey: 3 }, portableOf([1, 70_000]));
+    storage.seed({ segment: 'ok', chunkKey: 3 }, portableOf([1, 2]));
     const store = new CloudRoaring({ storage });
     const bad = store.segment('bad');
     await expect(batchesOf(bad.iterate())).rejects.toBeInstanceOf(IntegrityError);

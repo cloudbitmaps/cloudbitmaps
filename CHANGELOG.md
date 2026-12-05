@@ -118,7 +118,7 @@ so, and so do the module headers in the code.
 - **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
   is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
 
-- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`).
+- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`), the S3 registry from a `HeadObject` (`Last-Modified` against the response's `Date`) and the GCS registry from an object-metadata request (`updated` against the response's `Date`).
   The retention sweep asks it before a purge, whether the purge removes the row for good or leaves a tombstone, and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before. A registry wrapper forwards `rowAgeMs`, or the sweep judges the grace by its own clock.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
@@ -212,6 +212,7 @@ so, and so do the module headers in the code.
   (it was 6, 589 and 3,732; the 1,768 PUT-class requests are unchanged), and the target-sized call takes 82 groups and
   19,234 range reads at the default budget (it was 78 and 18,870) and 6 groups and 3,570 at 2 GiB. Counted in memory, not
   measured; the guide's tables follow.
+- **On S3 and GCS, a retention purge waits for the storage service's clock.** A first create that got no answer is sent again by the publish, and a sweeper whose clock ran ahead of the clock of the process that retired the segment by more than `tombstoneGraceMs` could purge the row in between, so the resend wrote it back (the wrapped key a crypto-shred removed included, or a row pointing at a deleted generation). The purge now asks the registry how old the row is by the service's clock (one request per purged segment once its local grace has passed) and leaves a row inside its grace; a response with a missing or unparsable time leaves the row and is counted in `purgeFaults`. Nothing changes for loads or reads. AWS S3 and GCS are expected to serve both times from one clock (`scripts/probe-service-clock.mjs` checks it against a real bucket; it has not been run yet), and a host that omits `Date` or `Last-Modified` leaves every purge as a counted fault, with no option to turn the check off; purging stops for the call after three in a row. An empty segment's row, which holds nothing a resend could restore, is still removed at once. What is left is a single publish call whose resends outlive the grace ([the window](docs/guide/correctness.md#service-clock-s3-gcs)).
 - **`store.materializeMany` is measured on S3, by the batch suite at the defaults and at `publishConcurrency` 64, in one CloudShell session.**
   Two runs from AWS CloudShell in `us-east-1` on 2026-11-19 (UTC), the defaults first and the other value straight after,
   against the published `0.27.0` packages (`2026-11-19-cb5aa` and `2026-11-19-86991`), of one cold call of the refresh
@@ -352,6 +353,13 @@ so, and so do the module headers in the code.
   No library code changes.
 
 ### Fixed
+
+- **A warm `has()` no longer spells and hashes its chunk cache key on every call.** The engine now keeps each key it
+  spells and answers the same key again, on any segment: paired warm measurements show cleartext 777.3 to 536.4 ns and
+  encrypted 781.6 to 528.4 ns. An encrypted object's version carries its write id, which made its key about 80
+  characters, so the saving is largest there. An intersect or an iterate over a warm cache keeps its keys too. The key
+  is byte for byte the one spelled before, a segment's next version replaces its kept keys, and at 4096 keys the set
+  empties and fills again, so memory stays bounded.
 
 - **A calibration results file writes each id-range checksum grouped, so it never holds a standalone 12-digit run.** The
   multi suite's results recorded the checksum of the ids a layout holds as a JSON number, and one of exactly twelve digits

@@ -245,7 +245,7 @@ it is charged to `limit`, and the purges go on.
   is read, so live indexed rows equal to the cap followed by a pointer whose row is gone are refused too: size it above
   the live rows. Narrow with `namespace` (and, for an index scan, a smaller `lookbackBuckets`) before raising it.
 - `tombstoneGraceMs` (default 86,400,000, 24 h) is how long a retirement's tombstone fences the name before a later
-  sweep may purge it, at least one hour (3,600,000 ms; a smaller number throws `ValidationError`). Keep it well above the longest time a first load's registry write can still arrive: seconds on S3
+  sweep may purge it, at least one hour (3,600,000 ms; a smaller number throws `ValidationError`). On Azure Blob, S3 and GCS the grace is judged by the storage service's clock, through the registry's `rowAgeMs`, so a sweeper whose own clock is ahead cannot end it early ([the window](correctness.md#service-clock-s3-gcs)). Keep it well above the longest time a first load's registry write can still arrive: seconds on S3
   and GCS, over a minute on Azure Blob at the SDK's default retry schedule
   ([the Azure driver](../../packages/azure-blob/README.md)). A first load whose create landed and lost its answer sends
   it again when it finds no row, so a purge inside that window lets the create make the segment again, pointing at a
