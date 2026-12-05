@@ -1,8 +1,7 @@
 /**
  * Fixtures for the batch combine's core tests: operands seeded chunk by chunk into a recording source, a request
- * that publishes each output's ids into a map, and an oracle that evaluates an expression with native Roaring.
+ * that publishes each output's ids into a map, and a model that evaluates an expression on plain sets.
  */
-import roaring from 'roaring';
 import { compileCombineMany, runCombineMany } from '@/core/combine-many';
 import type {
   Expr,
@@ -15,9 +14,7 @@ import { joinId } from '@/core/bit-route';
 import { storeCodec } from './store-codec';
 import { StreamChunkSource } from './stream-chunk-source';
 import { seedSegment } from './loaded';
-
-const { RoaringBitmap32 } = roaring;
-type Native = InstanceType<typeof RoaringBitmap32>;
+import { modelCombine, modelOf, modelUnion } from './set-model';
 
 export interface OutputSpec {
   expr: Expr;
@@ -32,31 +29,30 @@ export interface Published {
   keys: number[];
 }
 
-export function nativeOf(expr: Expr, sets: Record<string, Native>): Native {
-  if (typeof expr === 'string') return RoaringBitmap32.from(sets[expr]!.toArray());
+/** The ids `expr` selects from `sets`, by the `Set` model: `and` intersects, `or` unites, `andNot` removes the rest from the first. */
+export function evaluate(expr: Expr, sets: Record<string, number[]>): number[] {
+  if (typeof expr === 'string') return modelOf(sets[expr]!);
   if ('and' in expr) {
-    const [first, ...rest] = expr.and.map((e) => nativeOf(e, sets));
-    for (const r of rest) first!.andInPlace(r);
-    return first!;
+    return expr.and
+      .map((e) => evaluate(e, sets))
+      .reduce((left, right) => modelCombine('and', left, right));
   }
-  if ('or' in expr) {
-    const out = new RoaringBitmap32();
-    for (const e of expr.or) out.orInPlace(nativeOf(e, sets));
-    return out;
-  }
-  const [first, ...rest] = expr.andNot.map((e) => nativeOf(e, sets));
-  for (const r of rest) first!.andNotInPlace(r);
-  return first!;
+  if ('or' in expr) return modelUnion(expr.or.map((e) => evaluate(e, sets)));
+  return expr.andNot
+    .map((e) => evaluate(e, sets))
+    .reduce((left, right) => modelCombine('andNot', left, right));
 }
 
-export function nativeOutput(spec: OutputSpec, sets: Record<string, Native>): Native {
-  const base = nativeOf(spec.expr, sets);
-  for (const e of spec.exclude ?? []) base.andNotInPlace(nativeOf(e, sets));
+/** The ids an output should publish: its expression, less every `exclude`. */
+export function expectedOutput(spec: OutputSpec, sets: Record<string, number[]>): number[] {
+  let base = evaluate(spec.expr, sets);
+  for (const e of spec.exclude ?? []) base = modelCombine('andNot', base, evaluate(e, sets));
   return base;
 }
 
-export function toNative(ids: Iterable<number>): Native {
-  return RoaringBitmap32.from(Uint32Array.from(ids));
+/** The model of a set: its ids, ascending and distinct. */
+export function toModel(ids: Iterable<number>): number[] {
+  return modelOf(ids);
 }
 
 export interface Setup {

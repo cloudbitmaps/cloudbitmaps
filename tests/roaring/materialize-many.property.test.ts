@@ -5,8 +5,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Expr, MaterializeManyOutput } from '@/index';
-import { batchWorld, bitmapOf, range } from '../helpers/batch-world';
-import type { Bitmap } from '../helpers/batch-world';
+import { batchWorld, range } from '../helpers/batch-world';
+import { expectedOutput } from '../helpers/combine-many';
 
 const at = (chunk: number, values: number[]): number[] => values.map((v) => chunk * 65_536 + v);
 const POOL: Record<string, number[]> = {
@@ -18,17 +18,6 @@ const POOL: Record<string, number[]> = {
   edges: [...at(0, range(0, 50, 3)), ...at(65_535, range(0, 40, 5))],
 };
 const NAMES = Object.keys(POOL);
-const native: Record<string, Bitmap> = Object.fromEntries(
-  Object.entries(POOL).map(([k, v]) => [k, bitmapOf(v)]),
-);
-
-const evalNative = (e: Expr): Bitmap => {
-  if (typeof e === 'string') return bitmapOf(native[e]!.toArray());
-  if ('and' in e) return e.and.map(evalNative).reduce((a, b) => (a.andInPlace(b), a));
-  if ('or' in e) return e.or.map(evalNative).reduce((a, b) => (a.orInPlace(b), a));
-  return e.andNot.map(evalNative).reduce((a, b) => (a.andNotInPlace(b), a));
-};
-
 const trees = new Map<number, fc.Arbitrary<Expr>>();
 const tree = (depth: number): fc.Arbitrary<Expr> => {
   let t = trees.get(depth);
@@ -93,7 +82,7 @@ describe('materializeMany is byte for byte what the ids would load', () => {
           });
           expect(many.outputs.map((o) => o.published)).toEqual(one.outputs.map((o) => o.published));
           for (let i = 0; i < exprs.length; i++) {
-            let want = evalNative(exprs[i]!).toArray();
+            let want = expectedOutput({ expr: exprs[i]! }, POOL);
             if (cut) want = want.filter((id) => id > cut.after && id <= cut.through);
             // the reference: the same ids loaded, where the result is not empty
             if (want.length === 0) {

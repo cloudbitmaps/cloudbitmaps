@@ -1,23 +1,23 @@
 import fc from 'fast-check';
 import { runInNewContext } from 'node:vm';
 import { setFlagsFromString } from 'node:v8';
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it } from 'vitest';
 import { RoaringBitmap, ValidationError } from '@/index';
 import {
   buildSet,
-  crOf,
   describeDifference,
   firstDifference,
   relatedTo,
   setSpec,
-} from '../helpers/roaring-oracle';
+} from '../helpers/corpus';
+import { ForeignBitmap } from '../helpers/portable-fixtures';
+import { modelCombine, modelOf, modelUnion } from '../helpers/set-model';
 
 vi.setConfig({ testTimeout: 120_000 });
 
 /**
- * The combines that return a new bitmap (`and`, `or`, `xor`, `andNot`, `orMany`) and `xorInPlace`, held to CRoaring
- * through the `roaring` package's public API on every data shape the class's other oracle tests use, ids at 2^31 and at
+ * The combines that return a new bitmap (`and`, `or`, `xor`, `andNot`, `orMany`) and `xorInPlace`, held to the `Set`
+ * model on every data shape the class's other oracle tests use, ids at 2^31 and at
  * 0xFFFFFFFF included; then the laws they obey, what copy-on-write keeps apart, what a result retains, and what is refused.
  */
 const TOP = 0xffff_ffff;
@@ -47,24 +47,18 @@ function expectSame(label: string, got: ArrayLike<number>, want: ArrayLike<numbe
   expect(firstDifference(got, want), describeDifference(label, got, want)).toBe(-1);
 }
 
-/** What CRoaring answers for `op` on two id lists, as the operation's own in-place form on a copy. */
-function oracleOf(op: Static, a: readonly number[], b: readonly number[]): RoaringBitmap32 {
-  const out = crOf(a);
-  const that = crOf(b);
-  if (op === 'and') out.andInPlace(that);
-  else if (op === 'or') out.orInPlace(that);
-  else if (op === 'xor') out.xorInPlace(that);
-  else out.andNotInPlace(that);
-  return out;
+/** What the model answers for `op` on two id lists. */
+function oracleOf(op: Static, a: readonly number[], b: readonly number[]): number[] {
+  return modelCombine(op, a, b);
 }
 
-function expectHolds(label: string, bitmap: RoaringBitmap, oracle: RoaringBitmap32): void {
-  expectSame(`${label}: contents`, bitmap.toUint32Array(), oracle.toUint32Array());
-  expect(bitmap.size, `${label}: size`).toBe(oracle.size);
-  expect(bitmap.isEmpty, `${label}: isEmpty`).toBe(oracle.isEmpty);
+function expectHolds(label: string, bitmap: RoaringBitmap, oracle: readonly number[]): void {
+  expectSame(`${label}: contents`, bitmap.toUint32Array(), Uint32Array.from(oracle));
+  expect(bitmap.size, `${label}: size`).toBe(oracle.length);
+  expect(bitmap.isEmpty, `${label}: isEmpty`).toBe(oracle.length === 0);
 }
 
-describe('the returning combines against CRoaring', () => {
+describe('the returning combines against the model', () => {
   const pairs = CORPUS.flatMap(([an, a]) =>
     CORPUS.map(([bn, b]) => [`${an} against ${bn}`, a, b] as const),
   );
@@ -77,8 +71,8 @@ describe('the returning combines against CRoaring', () => {
       expect(out, `${op} returns a new bitmap`).not.toBe(left);
       expect(out, `${op} returns a new bitmap`).not.toBe(right);
       expectHolds(op, out, oracleOf(op, a, b));
-      expectSame(`${op}: first operand`, left.toUint32Array(), crOf(a).toUint32Array());
-      expectSame(`${op}: second operand`, right.toUint32Array(), crOf(b).toUint32Array());
+      expectSame(`${op}: first operand`, left.toUint32Array(), Uint32Array.from(modelOf(a)));
+      expectSame(`${op}: second operand`, right.toUint32Array(), Uint32Array.from(modelOf(b)));
     }
   });
 
@@ -87,7 +81,7 @@ describe('the returning combines against CRoaring', () => {
     const right = new RoaringBitmap(b);
     expect(left.xorInPlace(right)).toBe(left);
     expectHolds('xorInPlace', left, oracleOf('xor', a, b));
-    expectSame('xorInPlace: operand', right.toUint32Array(), crOf(b).toUint32Array());
+    expectSame('xorInPlace: operand', right.toUint32Array(), Uint32Array.from(modelOf(b)));
   });
 
   it('a bitmap against itself', () => {
@@ -122,7 +116,7 @@ describe('the returning combines against CRoaring', () => {
     );
   });
 
-  it('orMany of 0, 1, 2 and 9 bitmaps, with repeats, equals the union CRoaring makes', () => {
+  it('orMany of 0, 1, 2 and 9 bitmaps, with repeats, equals the union by the model', () => {
     const lists = CORPUS.map(([, ids]) => ids);
     for (const count of [0, 1, 2, 9]) {
       const picked = Array.from(
@@ -130,11 +124,7 @@ describe('the returning combines against CRoaring', () => {
         (_, i) => lists[(i * 3) % lists.length] as number[],
       );
       const out = RoaringBitmap.orMany(picked.map((ids) => new RoaringBitmap(ids)));
-      expectHolds(
-        `orMany of ${count}`,
-        out,
-        RoaringBitmap32.orMany(picked.map((ids) => crOf(ids))),
-      );
+      expectHolds(`orMany of ${count}`, out, modelUnion(picked));
     }
     const same = new RoaringBitmap([5, HALF]);
     expect(RoaringBitmap.orMany([same, same, same]).toArray()).toEqual([5, HALF]);
@@ -419,7 +409,7 @@ describe('the returning combines: refusals', () => {
   }) as unknown as RoaringBitmap;
   const strangers: unknown[] = [
     duck,
-    crOf([1]),
+    new ForeignBitmap([1]),
     { size: 1 },
     null,
     undefined,
