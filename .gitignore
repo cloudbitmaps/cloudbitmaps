@@ -81,3 +81,5 @@ tests/**/*.generated.ts
 
 # The tarballs and the work folder of scripts/consumer-install.cjs
 .consumer-install-tmp-*/
+# The local billion-id run (`node bench/billion.cjs`) writes its record here; a published figure is committed from it by hand.
+bench/billion-local-run.json

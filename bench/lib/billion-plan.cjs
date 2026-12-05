@@ -1,0 +1,168 @@
+'use strict';
+/*
+ * What the billion-id suite's segments weigh and what reading them costs, before anything runs.
+ *
+ * Nothing here loads a billion ids. The size of an object is learned from the real engine on a handful of chunks
+ * (`calibrateObject`: the bytes of a one-chunk and a three-chunk object give the fixed bytes and the bytes of each chunk,
+ * which every full chunk of a shape repeats); the requests of a cold read are arithmetic over the engine's range rule (a
+ * read of chunks that sit side by side is one range request for each 1 MiB of them, whatever the object's size). `tests/bench/billion-plan.test.ts` holds each formula to a count of the engine's own requests on
+ * the smoke shapes, which are the same shapes at a smaller size.
+ *
+ * The prices are the harness's list prices (`priceOf` takes the `{ put, get }` of a request tally and the price table).
+ */
+const { firstChunksOf, segmentName } = require('./billion-shapes.cjs');
+const { PART_BYTES, MAX_COALESCED_READ_BYTES, partsOf } = require('./calibrate-large-stages.cjs');
+const { firstLoadRequests } = require('./calibrate-stages.cjs');
+
+/** The bytes an index entry takes in an object, at most (`docs/format.md`): the chunk's payload is the rest. */
+const INDEX_ENTRY_BYTES = 11;
+
+/**
+ * The object's bytes from the engine: load the first one and three chunks of `side` into memory and read the size each
+ * object was written as. Returns `{ fixedBytes, chunkBytes }`: an object of `n` full chunks is `fixedBytes + n * chunkBytes`.
+ * `engine` is the library's module (`CloudRoaring`, `MemoryStorage`), the one the stores of the run come from.
+ */
+async function calibrateObject(engine, plan, side) {
+  const { CloudRoaring, MemoryStorage } = engine;
+  const size = async (chunks) => {
+    const store = new CloudRoaring({ storage: new MemoryStorage(), cache: { genTtlMs: 0 } });
+    const written = await store.load({ segment: 's' }, firstChunksOf(plan, side, chunks), {
+      sorted: true,
+    });
+    return written.size;
+  };
+  const one = await size(1);
+  const three = await size(3);
+  const chunkBytes = (three - one) / 2;
+  if (!Number.isInteger(chunkBytes) || chunkBytes <= 0) {
+    throw new Error(
+      `the engine's objects of one and three chunks of the ${plan.kind} shape are ${one} and ${three} bytes; a chunk's bytes are not a whole number`,
+    );
+  }
+  return { fixedBytes: one - chunkBytes, chunkBytes };
+}
+
+/** The range requests that read `shared` side-by-side chunks of `chunkBytes` each (index entry included) from an object. */
+function rangesFor(shared, chunkBytes) {
+  if (shared === 0) return 0;
+  const payload = Math.max(1, chunkBytes - INDEX_ENTRY_BYTES);
+  const perRange = Math.max(1, Math.floor(MAX_COALESCED_READ_BYTES / payload));
+  return Math.ceil(shared / perRange);
+}
+
+/**
+ * The plan of one shape from its engine calibration (`calibrations`: `[side0, side1]` as `calibrateObject` returns them):
+ * the object sizes and parts, the requests of a load, of a cold `intersect` and `intersectCount`, and the bytes read.
+ */
+function describeShape(plan, calibrations) {
+  const sides = [0, 1].map((side) => {
+    const c = calibrations[side];
+    const objectBytes = c.fixedBytes + plan.sideChunks[side] * c.chunkBytes;
+    return {
+      segment: segmentName(plan.kind, side),
+      chunks: plan.sideChunks[side],
+      chunkBytes: c.chunkBytes,
+      objectBytes,
+      parts: partsOf(objectBytes),
+      ranges: rangesFor(plan.sharedChunks, c.chunkBytes),
+      rangeBytes: plan.sharedChunks * (c.chunkBytes - INDEX_ENTRY_BYTES),
+    };
+  });
+  const operands = sides.length;
+  // A pointer and a tail for each operand, and the ranges over the chunks both hold.
+  const intersectGets = operands * 2 + sides[0].ranges + sides[1].ranges;
+  const loads = sides.map((s) => firstLoadRequests(s.parts));
+  return {
+    kind: plan.kind,
+    letter: plan.letter,
+    ids: plan.ids,
+    chunks: plan.chunks,
+    sharedChunks: plan.sharedChunks,
+    sides,
+    objectBytes: sides[0].objectBytes + sides[1].objectBytes,
+    loadPuts: loads.reduce((n, r) => n + r.put, 0),
+    loadGets: loads.reduce((n, r) => n + r.get, 0),
+    // A cold `count()` is one request (the row's pointer); a cold `has()` a pointer, a tail and the range of its chunk.
+    count: { gets: 1 },
+    has: { gets: 3 },
+    // One cold `intersect` or `intersectCount`.
+    intersect: {
+      gets: intersectGets,
+      pointer: operands,
+      tail: operands,
+      range: sides[0].ranges + sides[1].ranges,
+      rangeBytes: sides[0].rangeBytes + sides[1].rangeBytes,
+    },
+    expected: plan.expected,
+  };
+}
+
+/**
+ * The requests of a run of `rounds` rounds over the described shapes: the loads of both sides, `rounds` cold `intersect`
+ * and `rounds` cold `intersectCount`, and a cold `count` (the row's pointer) per side and round.
+ */
+function requestsOf(shapes, rounds) {
+  let put = 0;
+  let get = 0;
+  for (const s of shapes) {
+    put += s.loadPuts;
+    get += s.loadGets;
+    get += 2 * rounds * s.intersect.gets;
+    get += 2 * rounds;
+  }
+  return { put, get };
+}
+
+/** Dollars for a `{ put, get }` tally at `prices` (`{ putPerMillion, getPerMillion }`): PUT-class and GET-class. */
+function dollars(tally, prices) {
+  return (tally.put * prices.putPerMillion + tally.get * prices.getPerMillion) / 1e6;
+}
+
+/** The storage dollars a month for `bytes` at `perGiBMonth`. */
+const storageMonth = (bytes, perGiBMonth) => (bytes / 1024 ** 3) * perGiBMonth;
+
+/**
+ * The lines the projection prints: for each shape its segments, object bytes, parts, the requests of a cold read and
+ * the bytes it reads, then the totals and the price. `prices` is `{ putPerMillion, getPerMillion, storagePerGiBMonth }`.
+ */
+function projectionLines({ shapes, rounds, prices, ceiling }) {
+  const pad = (v, w) => String(v).padStart(w);
+  const lines = [];
+  lines.push(
+    `  ${'shape'.padEnd(6)} ${'ids/segment'.padStart(13)} ${'chunks'.padStart(7)} ${'object B'.padStart(12)} ${'parts'.padStart(6)} ` +
+      `${'load PUT'.padStart(9)} ${'read GET'.padStart(9)} ${'range B/read'.padStart(14)} ${'result ids'.padStart(12)}`,
+  );
+  for (const s of shapes) {
+    lines.push(
+      `  ${s.kind.padEnd(6)} ${pad(s.ids, 13)} ${pad(s.chunks, 7)} ${pad(s.sides[0].objectBytes, 12)} ${pad(s.sides[0].parts, 6)} ` +
+        `${pad(s.loadPuts / 2, 9)} ${pad(s.intersect.gets, 9)} ${pad(s.intersect.rangeBytes, 14)} ${pad(s.expected.count, 12)}`,
+    );
+  }
+  const total = requestsOf(shapes, rounds);
+  const price = dollars(total, prices);
+  const bytes = shapes.reduce((n, s) => n + s.objectBytes, 0);
+  lines.push(
+    `  ${rounds} rounds of a cold intersect and a cold intersectCount per shape, each on a store that has read nothing`,
+  );
+  lines.push(`  requests     ${total.put} PUT-class, ${total.get} GET-class (derived)`);
+  lines.push(
+    `  object bytes ${bytes} in all, ${(bytes / 1024 ** 3).toFixed(3)} GiB (derived: ` +
+      `${(storageMonth(bytes, prices.storagePerGiBMonth) / 30).toFixed(6)} dollars a day while they exist)`,
+  );
+  lines.push(
+    `  projected $  ${price.toFixed(6)}` +
+      (ceiling === undefined ? '' : ` against a ceiling of $${ceiling}`),
+  );
+  return { lines, total, price, bytes };
+}
+
+module.exports = {
+  PART_BYTES,
+  calibrateObject,
+  rangesFor,
+  describeShape,
+  requestsOf,
+  dollars,
+  storageMonth,
+  projectionLines,
+};

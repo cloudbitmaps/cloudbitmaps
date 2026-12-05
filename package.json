@@ -41,6 +41,8 @@
     "lint:arch": "vitest run tests/arch",
     "bench": "pnpm run build && node bench/run.cjs",
     "bench:scale": "pnpm run build && node --expose-gc bench/scale.cjs",
+    "bench:billion": "pnpm run build && node --expose-gc bench/billion.cjs",
+    "bench:billion:smoke": "node --expose-gc bench/billion.cjs --smoke --rounds 1",
     "bench:sizing": "pnpm run build && node bench/sizing.cjs",
     "bench:sizing:check": "node bench/sizing.cjs --check",
     "bench:range-counts": "pnpm run build && node bench/range-counts.cjs",
