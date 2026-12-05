@@ -62,13 +62,9 @@ The generator reads the `roaring` it finds, refuses any version but 2.7.0, compu
 generated parts of the folder, and is seeded and free of dates, so a second run writes byte-identical files. A refusal
 midway (CRoaring decoding a case to something other than its recipe, say) leaves the folder as it was.
 
-```
-node scripts/oracle/generate-goldens.cjs
-```
-
-While `roaring` is a dev dependency of this repository that command is all there is. Once it is not, or to regenerate
-from a clean install of the pinned version either way, run it from a throwaway folder outside the repository, with
-`roaring` pinned by version and checked against the integrity in `manifest.json`, and no lockfile committed:
+This repository installs no `roaring`, so regenerating means running the generator from a throwaway folder outside the
+repository, with `roaring` pinned by version and checked against the integrity in `manifest.json`, and no lockfile
+committed:
 
 ```
 mkdir /tmp/regen && cd /tmp/regen

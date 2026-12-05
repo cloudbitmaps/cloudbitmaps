@@ -5,7 +5,10 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 /**
- * No test, bench or script loads the native `roaring` package, and no manifest or lockfile names it. The TypeScript
+ * No test, bench or script file (the `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `.mts` files under `tests/`, `bench/` and
+ * `scripts/`) loads the native `roaring` package, and no manifest or lockfile names it; the manifest and lockfile half
+ * is what closes every other file type (a shell script, a workflow, a config, the packages' sources): nothing resolves
+ * `roaring` without a declared dependency on it. The TypeScript
  * codec is held to CRoaring by committed golden files, the written format rule, a naive reader and a model; the one
  * place that still runs CRoaring is the live check (`scripts/oracle/`), which installs `roaring` in a throwaway folder
  * on purpose and is the only directory not scanned.
@@ -45,7 +48,7 @@ const scanned = (file: string): boolean =>
   SOURCE.test(file) &&
   !file.includes('/node_modules/');
 
-describe('nothing loads the native roaring package outside the live check', () => {
+describe('no test, bench or script file loads the native roaring package, and no manifest or lockfile names it', () => {
   const files = repoFiles().filter((f) => {
     try {
       readFileSync(resolve(ROOT, f));
@@ -70,6 +73,15 @@ describe('nothing loads the native roaring package outside the live check', () =
       .filter(scanned)
       .filter((f) => findRoaringImports(readFileSync(resolve(ROOT, f), 'utf8'), f).length > 0);
     expect(stray).toEqual([]);
+  });
+
+  it("no file under tests/ names the live check's native helpers, which only a bench or the live check may use", () => {
+    // The needle is built in two pieces, so this file does not name what it forbids.
+    const needle = 'scripts/oracle/' + 'native-';
+    const naming = files
+      .filter((f) => f.startsWith('tests/'))
+      .filter((f) => readFileSync(resolve(ROOT, f)).includes(needle));
+    expect(naming).toEqual([]);
   });
 
   it('MANIFESTS: no package.json names it, and no lockfile holds it', () => {
@@ -111,6 +123,10 @@ describe('the roaring-import detector fires at planted inputs, and stays quiet f
     ['createRequire, called at once', "createRequire(import.meta.url)('roaring');"],
     ['createRequire through a path', "createRequire(path.join(ROOT, 'package.json'))('roaring')"],
     ['a template specifier', 'require(`roaring`);'],
+    ['vi.importActual', "const m = await vi.importActual('roaring');"],
+    ['jest.requireActual', "const m = jest.requireActual('roaring');"],
+    ['import.meta.resolve', "const p = import.meta.resolve('roaring');"],
+    ['import.meta.resolve of a subpath', "const p = import.meta.resolve('roaring/package.json');"],
     ['an import after a regex literal holding a quote', "const r = /'/g; require('roaring');"],
   ])('finds %s', (_label, source) => {
     expect(findRoaringImports(source, 'planted.ts').length).toBeGreaterThan(0);
@@ -140,6 +156,10 @@ describe('the roaring-import detector fires at planted inputs, and stays quiet f
       'a method named in the join of a path',
       "path.join(ROOT, 'node_modules').startsWith('roaring');",
     ],
+    ['importActual of the scoped package', "await vi.importActual('@cloudbitmaps/roaring');"],
+    ['importActual of a relative path', "await vi.importActual('./roaring/layout');"],
+    ['import.meta.resolve of a relative path', "import.meta.resolve('./roaring/layout');"],
+    ['import.meta.resolve of the scoped package', "import.meta.resolve('@cloudbitmaps/roaring');"],
     ['a template that holds code', "const s = `require('roaring')`;"],
   ])('stays quiet for %s', (_label, source) => {
     expect(findRoaringImports(source, 'planted.ts')).toEqual([]);

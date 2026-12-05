@@ -9,7 +9,8 @@
  *              specifier that is `roaring` or a subpath of it, in the places a specifier can stand: `import ... from`,
  *              `export ... from`, `import 'roaring'`, `import x = require('roaring')`, `import('roaring')`,
  *              `import('roaring').T` in a type, and a call of a require-shaped function (`require`, `require_`,
- *              `createRequire(...)`'s result, `require.resolve`) whose first argument is that string. A string that
+ *              `createRequire(...)`'s result, `require.resolve`, `import.meta.resolve`, a test runner's `importActual` and
+ *              `requireActual`) whose first argument is that string. A string that
  *              merely holds such code, a comment, and the workspace package's short name (`packageOf('roaring')` names
  *              `packages/roaring`, not the native package) are not imports and are not reported.
  *   MANIFESTS  a `package.json` that names `roaring` as a dependency, an override or a build-script allowance, and a
@@ -40,7 +41,8 @@ function calleeName(callee) {
   return undefined;
 }
 
-const REQUIRE_SHAPED = /^_*(?:create)?require/i;
+/** `require`, `require_`, `createRequire`, `requireActual` (a test runner's), and `importActual`. */
+const REQUIRE_SHAPED = /^(?:_*(?:create)?require|importActual$)/i;
 
 /**
  * Whether a call's callee is shaped like a loader: `require`, `require_`, `require.resolve`, or the result of a call
@@ -51,7 +53,11 @@ function isLoader(callee) {
   if (ts.isCallExpression(callee)) return REQUIRE_SHAPED.test(calleeName(callee.expression) ?? '');
   if (ts.isParenthesizedExpression(callee)) return isLoader(callee.expression);
   if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'resolve') {
-    return isLoader(callee.expression) || isRequireShapedValue(callee.expression);
+    return (
+      isLoader(callee.expression) ||
+      isRequireShapedValue(callee.expression) ||
+      ts.isMetaProperty(callee.expression)
+    );
   }
   return REQUIRE_SHAPED.test(calleeName(callee) ?? '');
 }
