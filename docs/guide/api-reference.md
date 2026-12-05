@@ -1188,8 +1188,8 @@ registry can have written: the token's form, the row's own incarnation, and a co
 size in bytes and its footer checksum, `<size>:<checksum>` as `pinnedAt.fingerprint` spells it, and for an encrypted object its write id too, `<size>:<checksum>:<write id>`) and the metadata it was
 loaded with, and `tailBytes`, the bytes from the end of the object's last chunk payload to its end (its extension block, index
 and footer), which a cold open of a cleartext generation sizes its tail read from, so the open takes the whole index in one request however wide it is (an encrypted generation's open does not use it: its summary is sealed, and the key is asked for beside the tail read). It is in the clear on a cleartext segment (`{ generation, cardinality, fingerprint, tailBytes, metadata? }`) and sealed
-under the segment's data key on an encrypted one (`{ generation, sealed }`: the count, the size, the checksum and
-`tailBytes` fixed-width, then the metadata; at least 52 bytes), so the row shows none of them. `tailBytes` is an integer from 104, a
+under a key derived from the segment's data key on an encrypted one (`{ generation, sealed }`: the count, the size, the checksum, `tailBytes` and the write id
+fixed-width, then the metadata; at least 68 bytes once sealed), so the row shows none of them. `tailBytes` is an integer from 104, a
 footer, to the object's size less its 8-byte preamble, and at most 8,392,820, the most one open reads, else `ValidationError` on a write and
 `IntegrityError` on a read. A reader accepts bytes between an object's index and its footer, so an object this library
 did not write can report a larger tail: a rollback onto it writes no summary, and the row is correct without one. Every write that writes a summary writes its object's

@@ -321,7 +321,7 @@ to run, and the deletion is ours to perform correctly.** Practical patterns:
   cleartext segment, and on an encrypted one it *also* crypto-shreds, making it a strict superset there.
 - **A deleted row keeps its record only where the registry cannot remove it.** Where the registry reports
   `conditionalDelete` (the default for S3 when its client sends to an AWS S3 host, for
-  the local filesystem and memory; for Azure Blob only with `removeRows: true`), `registry.delete` and the retention sweep's purge of a tombstone remove
+  the local filesystem and memory; for Azure Blob only with `removeRows: true` and `conditionalDelete` on, its default), `registry.delete` and the retention sweep's purge of a tombstone remove
   the row from the bucket, and a re-create's random incarnation id keeps it apart from the removed row. Where it does not
   (an S3 client that sends to an S3-compatible store or an emulator, a GCS client or an Azure Blob client, by default, or
   `conditionalDelete: false`), a delete writes a deleted marker that holds the record, so the row's token counter
@@ -372,7 +372,7 @@ proven gone, except a segment that held no generation, whose row the same pass d
 registry reports `conditionalDelete`; elsewhere as a deleted marker that keeps the same fields), so it never waits out
 the grace. Then the sweep's purge removes the row, and the pointers it read to it, from the bucket, where the registry
 reports `conditionalDelete`: the default for S3 when its client sends to an AWS S3 host,
-for the local filesystem and memory, and for Azure Blob only with `removeRows: true`. Where rows are kept (Azure Blob by default), the due index files no purge
+for the local filesystem and memory, and for Azure Blob only with `removeRows: true` and `conditionalDelete` on, its default. Where rows are kept (Azure Blob by default), the due index files no purge
 pointers, since nothing is removed for good. **A pointer can outlive its row**, and with it the name in its key: a
 purge that ran with another `tombstoneGraceMs` than the sweep that filed the pointer, a delete that landed and lost its
 response, a removal the registry refused (`purgeFaults` counts it), or a pointer older than an index scan's

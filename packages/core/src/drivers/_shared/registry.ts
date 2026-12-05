@@ -8,6 +8,7 @@
  */
 import { IntegrityError, UnsupportedError, ValidationError } from '@/core/errors';
 import type { Entropy } from '@/core/determinism';
+import { checkWrappedDekShape } from '@/core/crypto';
 import { canonicalMetadataJson, MAX_METADATA_BYTES } from '@/core/metadata';
 import { fingerprintParts, sameIdentity } from '@/core/crbm/fingerprint';
 import { INCARNATION_TOKEN, incarnationOf } from '@/core/token';
@@ -63,9 +64,6 @@ const DRIVER_MANAGED: readonly string[] = ['token', 'pointerId'];
 const ENVELOPE_FIELDS: readonly string[] = ['schemaVersion', 'deleted', 'record'];
 /** Cap on a serialized governance blob (retention/residency) — bounds row size so a row can't be bricked. */
 const MAX_GOVERNANCE_BYTES = 64 * 1024;
-/** Bounds on the wrapped-DEK list (one DEK wrapped under a few KEKs) — keeps the row small + rejects abuse. */
-const MAX_WRAPPED_DEKS = 8;
-const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
 /**
  * A sealed summary's fixed part: a 12-byte nonce, the u64 count, the object's fingerprint (a u64 size and a u32 footer
  * checksum), the u32 `tailBytes`, and a 16-byte tag.
@@ -163,21 +161,7 @@ function validateWrappedDeks(value: unknown, origin: RecordOrigin): void {
   const fail = (msg: string): never => {
     throw origin === 'stored' ? new IntegrityError(msg) : new ValidationError(msg);
   };
-  if (!Array.isArray(value)) fail('wrappedDeks must be an array');
-  const list = value as unknown[];
-  if (list.length === 0) fail('wrappedDeks must be non-empty when present');
-  if (list.length > MAX_WRAPPED_DEKS)
-    fail(`wrappedDeks has ${list.length} entries, cap ${MAX_WRAPPED_DEKS}`);
-  for (const w of list) {
-    if (w === null || typeof w !== 'object') fail('wrappedDeks entry must be an object');
-    const { keyId, wrapped } = w as { keyId?: unknown; wrapped?: unknown };
-    if (typeof keyId !== 'string' || keyId.length === 0)
-      fail('wrappedDeks entry needs a non-empty keyId');
-    if (typeof wrapped !== 'string' || wrapped.length === 0)
-      fail('wrappedDeks entry needs a non-empty wrapped blob');
-    if ((wrapped as string).length > MAX_WRAPPED_DEK_BYTES)
-      fail(`wrappedDeks entry is ${(wrapped as string).length}B, cap ${MAX_WRAPPED_DEK_BYTES}B`);
-  }
+  checkWrappedDekShape(value, fail);
 }
 
 /** The standard base64 alphabet, whose index of a character is the six bits it carries. */
