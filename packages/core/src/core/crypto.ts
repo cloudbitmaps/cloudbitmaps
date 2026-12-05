@@ -7,7 +7,7 @@
  * crypto-shred = delete them.
  */
 
-import { UnsupportedError } from './errors';
+import { UnsupportedError, ValidationError } from './errors';
 
 /** One AEAD result: a fresh per-message nonce, the ciphertext, and the authentication tag. */
 export interface AeadSealed {
@@ -88,6 +88,31 @@ export interface IKeystore {
    * other error the keystore throws.
    */
   openDek(wrapped: readonly WrappedDek[], ctx: KeyContext): Promise<Aead>;
+}
+
+/** The most wrappings of one data key a registry row holds (one under each key-encryption key, with a recovery key). */
+export const MAX_WRAPPED_DEKS = 8;
+/** The longest `wrapped` string of one wrapping a registry row holds. */
+export const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
+
+/**
+ * Refuses, with {@link ValidationError} naming the limit, wrappings a keystore minted that no registry row can hold:
+ * more than {@link MAX_WRAPPED_DEKS}, or one longer than {@link MAX_WRAPPED_DEK_BYTES}. A load asks before it writes
+ * an object, so a keystore that returns too many leaves nothing behind.
+ */
+export function checkWrappedDeks(wrapped: readonly WrappedDek[]): void {
+  if (wrapped.length > MAX_WRAPPED_DEKS) {
+    throw new ValidationError(
+      `the keystore returned ${wrapped.length} wrapped keys; a segment holds at most ${MAX_WRAPPED_DEKS}`,
+    );
+  }
+  for (const w of wrapped) {
+    if (typeof w.wrapped === 'string' && w.wrapped.length > MAX_WRAPPED_DEK_BYTES) {
+      throw new ValidationError(
+        `the keystore returned a wrapped key of ${w.wrapped.length} characters; a segment holds at most ${MAX_WRAPPED_DEK_BYTES} for each`,
+      );
+    }
+  }
 }
 
 /** Which segment a key belongs to: its namespace (when it has one) and its name. */

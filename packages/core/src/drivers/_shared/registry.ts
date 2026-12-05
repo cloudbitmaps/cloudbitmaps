@@ -8,6 +8,7 @@
  */
 import { IntegrityError, UnsupportedError, ValidationError } from '@/core/errors';
 import type { Entropy } from '@/core/determinism';
+import { MAX_WRAPPED_DEKS, MAX_WRAPPED_DEK_BYTES } from '@/core/crypto';
 import { canonicalMetadataJson, MAX_METADATA_BYTES } from '@/core/metadata';
 import { fingerprintParts, sameIdentity } from '@/core/crbm/fingerprint';
 import { INCARNATION_TOKEN, incarnationOf } from '@/core/token';
@@ -63,9 +64,6 @@ const DRIVER_MANAGED: readonly string[] = ['token', 'pointerId'];
 const ENVELOPE_FIELDS: readonly string[] = ['schemaVersion', 'deleted', 'record'];
 /** Cap on a serialized governance blob (retention/residency) — bounds row size so a row can't be bricked. */
 const MAX_GOVERNANCE_BYTES = 64 * 1024;
-/** Bounds on the wrapped-DEK list (one DEK wrapped under a few KEKs) — keeps the row small + rejects abuse. */
-const MAX_WRAPPED_DEKS = 8;
-const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
 /**
  * A sealed summary's fixed part: a 12-byte nonce, the u64 count, the object's fingerprint (a u64 size and a u32 footer
  * checksum), the u32 `tailBytes`, and a 16-byte tag.
