@@ -50,9 +50,9 @@ interface VarintRead {
 }
 
 /**
- * Decode a LEB128 varint from `bytes` starting at `offset`. Throws `IntegrityError` on a truncated or
- * over-long (> 5-byte / > u32) encoding — the bytes are untrusted, so a malformed index must fail
- * cleanly, never loop or overflow.
+ * Decode a LEB128 varint from `bytes` starting at `offset`. Throws `IntegrityError` on a truncated,
+ * over-long (> 5-byte / > u32) or non-minimal (padded with a zero byte) encoding — the bytes are untrusted, so a
+ * malformed index must fail cleanly, never loop or overflow.
  */
 export function readVarint(bytes: Uint8Array, offset: number): VarintRead {
   let result = 0;
@@ -71,6 +71,10 @@ export function readVarint(bytes: Uint8Array, offset: number): VarintRead {
     // Integer arithmetic: the value stays a small integer where it fits, rather than a heap-boxed double.
     result = (result | ((byte & 0x7f) << shift)) >>> 0;
     if ((byte & 0x80) === 0) {
+      // A last byte of zero after a continuation byte is padding: the value has a shorter encoding.
+      if (byte === 0 && i > 0) {
+        throw crbmIntegrity('varint is not minimal');
+      }
       return { value: result, next: pos };
     }
     shift += 7;
