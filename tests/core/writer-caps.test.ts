@@ -1,22 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { BufferSink } from '@/core/blob';
-import { zeroEntropy } from '../helpers/entropy';
+import { testEntropy, zeroEntropy } from '../helpers/entropy';
 import { MAX_ROW_BYTES, ObjectStoreRegistry } from '@/drivers/_shared/object-registry';
 import type { ObjectRegistryStore, ObjectRow } from '@/drivers/_shared/object-registry';
 import { MAX_KNOWN_GENERATIONS } from '@/core/known-generations';
 import { DEFAULT_MAX_BITMAP_BYTES } from '@/core/crbm/format';
 import { MAX_METADATA_BYTES } from '@/core/metadata';
-import { WriteConflictError } from '@/core/errors';
+import { ValidationError, WriteConflictError } from '@/core/errors';
 import { loadSegment } from '@/core/load';
 import { MAX_WRAPPED_DEKS, MAX_WRAPPED_DEK_BYTES } from '@/core/crypto';
 import type { IKeystore } from '@/core/crypto';
-import { ValidationError } from '@/core/errors';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { storeCodec } from '../helpers/store-codec';
 import { range } from '../helpers/batch-world';
-import { testEntropy } from '../helpers/entropy';
 
 /**
  * A writer stays within every limit a reader enforces. The extension block, the index, a chunk payload, the registry
@@ -86,6 +84,33 @@ describe('a load refuses wrapped keys no registry row can hold, before it writes
     const refused = loadSegment(SEG, range(0, 4), { ...d, keystore });
     await expect(refused).rejects.toBeInstanceOf(ValidationError);
     await expect(refused).rejects.toThrow(new RegExp(`at most ${MAX_WRAPPED_DEK_BYTES}`));
+    expect(await objectsIn(d.storage)).toBe(0);
+  });
+
+  it.each([
+    ['an empty list', (): { keyId: string; wrapped: string }[] => []],
+    [
+      'an empty keyId',
+      (): { keyId: string; wrapped: string }[] => [{ keyId: '', wrapped: 'AAAA' }],
+    ],
+    [
+      'an empty wrapped blob',
+      (): { keyId: string; wrapped: string }[] => [{ keyId: 'k1', wrapped: '' }],
+    ],
+    [
+      'a wrapped blob that is not a string',
+      (): { keyId: string; wrapped: string }[] => [
+        { keyId: 'k1', wrapped: 7 as unknown as string },
+      ],
+    ],
+  ])('refuses %s with a ValidationError and writes no object', async (_what, shape) => {
+    const d = world();
+    const puts = vi.spyOn(d.storage, 'putImmutable');
+    const keystore = keystoreWith(shape);
+    await expect(loadSegment(SEG, range(0, 4), { ...d, keystore })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    expect(puts).not.toHaveBeenCalled();
     expect(await objectsIn(d.storage)).toBe(0);
   });
 });
@@ -189,7 +214,7 @@ describe('a write refuses a payload or metadata over what a reader opens', () =>
     await writer().addChunk(0, new Uint8Array(DEFAULT_MAX_BITMAP_BYTES), 1);
   });
 
-  it('refuses metadata one byte over its cap in a load', async () => {
+  it('refuses metadata over its cap in a load', async () => {
     const d = world();
     const metadata = { m: 'x'.repeat(MAX_METADATA_BYTES) };
     await expect(loadSegment(SEG, range(0, 4), d, { metadata })).rejects.toBeInstanceOf(

@@ -96,23 +96,41 @@ export const MAX_WRAPPED_DEKS = 8;
 export const MAX_WRAPPED_DEK_BYTES = 4 * 1024;
 
 /**
- * Refuses, with {@link ValidationError} naming the limit, wrappings a keystore minted that no registry row can hold:
- * more than {@link MAX_WRAPPED_DEKS}, or one longer than {@link MAX_WRAPPED_DEK_BYTES}. A load asks before it writes
- * an object, so a keystore that returns too many leaves nothing behind.
+ * The one shape rule for a list of wrapped data keys: a non-empty array of at most {@link MAX_WRAPPED_DEKS} objects,
+ * each with a non-empty string `keyId` and a non-empty string `wrapped` of at most {@link MAX_WRAPPED_DEK_BYTES}
+ * characters. It calls `fail` with the reason (and must not return from it) for the first rule broken. The registry
+ * checks a row's list with it, and a load checks a keystore's list with it before any object is written, so the two
+ * cannot disagree.
+ */
+export function checkWrappedDekShape(value: unknown, fail: (reason: string) => never): void {
+  if (!Array.isArray(value)) fail('wrappedDeks must be an array');
+  const list = value as unknown[];
+  if (list.length === 0) fail('wrappedDeks must be non-empty when present');
+  if (list.length > MAX_WRAPPED_DEKS)
+    fail(`wrappedDeks has ${list.length} entries; a segment holds at most ${MAX_WRAPPED_DEKS}`);
+  for (const w of list) {
+    if (w === null || typeof w !== 'object') fail('wrappedDeks entry must be an object');
+    const { keyId, wrapped } = w as { keyId?: unknown; wrapped?: unknown };
+    if (typeof keyId !== 'string' || keyId.length === 0)
+      fail('wrappedDeks entry needs a non-empty keyId');
+    if (typeof wrapped !== 'string' || wrapped.length === 0)
+      fail('wrappedDeks entry needs a non-empty wrapped blob');
+    if ((wrapped as string).length > MAX_WRAPPED_DEK_BYTES)
+      fail(
+        `wrappedDeks entry is ${(wrapped as string).length} characters; a segment holds at most ${MAX_WRAPPED_DEK_BYTES} for each`,
+      );
+  }
+}
+
+/**
+ * Refuses, with {@link ValidationError} naming the rule, wrappings a keystore minted that no registry row can hold
+ * (see {@link checkWrappedDekShape}). A load asks before it writes an object, so a keystore that returns such a list
+ * leaves nothing behind.
  */
 export function checkWrappedDeks(wrapped: readonly WrappedDek[]): void {
-  if (wrapped.length > MAX_WRAPPED_DEKS) {
-    throw new ValidationError(
-      `the keystore returned ${wrapped.length} wrapped keys; a segment holds at most ${MAX_WRAPPED_DEKS}`,
-    );
-  }
-  for (const w of wrapped) {
-    if (typeof w.wrapped === 'string' && w.wrapped.length > MAX_WRAPPED_DEK_BYTES) {
-      throw new ValidationError(
-        `the keystore returned a wrapped key of ${w.wrapped.length} characters; a segment holds at most ${MAX_WRAPPED_DEK_BYTES} for each`,
-      );
-    }
-  }
+  checkWrappedDekShape(wrapped, (reason) => {
+    throw new ValidationError(`the keystore returned wrapped keys no segment can hold: ${reason}`);
+  });
 }
 
 /** Which segment a key belongs to: its namespace (when it has one) and its name. */

@@ -123,7 +123,7 @@ describe('varintLength and writeVarintAt', () => {
     ['zero as two bytes', [0x80, 0x00]],
     ['one as two bytes', [0x81, 0x00]],
     ['300 as three bytes', [0xac, 0x82, 0x00]],
-    ['the largest u32 as six bytes', [0xff, 0xff, 0xff, 0xff, 0x8f, 0x00]],
+    ['2^28 - 1 as five bytes', [0xff, 0xff, 0xff, 0xff, 0x00]],
     ['a five-byte value with a padding byte of zero', [0x80, 0x80, 0x80, 0x80, 0x00]],
   ])('refuses %s, a value written with more bytes than its minimal form', (_what, bytes) => {
     expect(() => readVarint(Uint8Array.from(bytes), 0)).toThrow(IntegrityError);

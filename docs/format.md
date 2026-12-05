@@ -936,7 +936,7 @@ decisions behind the promise, by the number the rest of this page cites.
     object, the checksum catches corruption, and an encrypted index is authenticated.
 12. **Caps a writer promises to stay within.** A 1.x writer stays within every limit a 1.0 reader enforces: an extension
     block of 4 KiB, an index of 8 MiB, a chunk payload of 1 MiB, a registry row of 1 MiB, a wrapped key of 4 KiB and at
-    most 8 wrapped keys, governance objects of 64 KiB, metadata of 1 KiB, and `tailBytes` of at most 8,392,820. It writes
+    most 8 wrapped keys, governance objects of 64 Ki characters of JSON, metadata of 1 KiB, and `tailBytes` of at most 8,392,820. It writes
     a ledger of at most 192 entries and holds at most 64 live leases, below the 384 and 256 a reader accepts.
 13. **The associated data.** Answered. It binds the generation number, the footer's whole interpretation header and a per-write value, the write id ([section 8](#8-encryption-at-rest)).
 14. **The wrapped key.** Only the envelope of `wrappedDeks` (`keyId` and `wrapped`, their types and caps) is format. The
