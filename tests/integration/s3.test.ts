@@ -20,7 +20,7 @@ import { storageObjectKey } from '@cloudbitmaps/core/driver-kit';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { CloudRoaring } from '@/index';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { NotFoundError, TransientError, ValidationError, WriteConflictError } from '@/core/errors';
 import { brandAsBackend, type GenKey } from '@/core/ports';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
@@ -146,7 +146,7 @@ registryConcurrency('S3RegistryDriver (MinIO)', () => {
 });
 
 describe('S3StorageDriver specifics (MinIO)', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
 
   it('is write-once: a second put to the same key is a WriteConflictError', async () => {
@@ -158,7 +158,7 @@ describe('S3StorageDriver specifics (MinIO)', () => {
     // The original is intact.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
   });
 
   it('reports NotFoundError for a missing generation', async () => {
@@ -226,7 +226,7 @@ describe('S3StorageDriver specifics (MinIO)', () => {
     // CrbmStorageChunkSource, with no registry, resolves the highest generation in the bucket.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([9]);
+    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([9]);
   });
 
   it('end to end: load → S3 → engine count/iterate/intersect', async () => {
@@ -410,7 +410,7 @@ describe('S3 (MinIO): the requests one store.load() sends', () => {
 });
 
 describe('S3 (MinIO): a write-once object the client is told was throttled', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
   const throttle = (): Error =>
     Object.assign(new Error('Please reduce your request rate.'), {
@@ -505,7 +505,7 @@ describe('S3 (MinIO): a write-once object the client is told was throttled', () 
       new S3StorageDriver({ client, bucket: BUCKET, prefix }),
     );
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([4, 5]);
+    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([4, 5]);
   });
 
   it('stays a conflict when another writer took the key before the re-send', async () => {

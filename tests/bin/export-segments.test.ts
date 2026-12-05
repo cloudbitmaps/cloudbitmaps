@@ -1,4 +1,4 @@
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { LocalFsStorageDriver } from '@/drivers/localfs/storage';
 
 const roaringIds = (bytes: Uint8Array): number[] =>
-  SafeBitmap.safeDeserialize(bytes, 1 << 30)
+  TsBitmap.safeDeserialize(bytes, 1 << 30)
     .toArray()
     .sort((a, b) => a - b);
 

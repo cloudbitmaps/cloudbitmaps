@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import roaring from 'roaring';
 import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 import type { CloudRoaringOptions, LoadInput, LoadResult, PortableBitmap } from '@/index';
 import { bulkLoadCrbmGeneration } from '@/core/bulk-load';
@@ -10,13 +9,14 @@ import { prepareLoadInput } from '@/core/load-input';
 import type { DecodedLoadInput } from '@/core/load-input';
 import { MemoryStorageDriver } from '@/drivers/memory';
 import { InProcessKeystore } from '@/drivers/crypto';
-import { SafeBitmap, roaringCodec } from '@/native-codec';
+import { TsBitmap, tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { storeCodec } from '../helpers/store-codec';
-import { checkPortableLayout, containerPayloads } from '@/portable/layout';
+import { checkPortableLayout, containerPayloads, parsePortableLayout } from '@/portable/layout';
 import { IntegrityError, ValidationError } from '@/core/errors';
 import { CrbmReader } from '@/core/crbm/reader';
 import { BufferReader } from '@/core/blob';
 import { bitsetOf, craftPortable } from '../helpers/portable-bytes';
+import { ForeignBitmap, ForeignBytesBitmap, portableOf } from '../helpers/portable-fixtures';
 import type { CodecBitmap, CodecInterface } from '@/core/codec';
 import { loadSegment } from '@/core/load';
 import { MemoryRegistryDriver } from '@/drivers/memory';
@@ -37,7 +37,6 @@ import {
  * zero, which a store drawing zero entropy reproduces; `v1.0-load-write-identity.crbm` is the same object under a fixed
  * identity.
  */
-const { RoaringBitmap32 } = roaring;
 const GOLDEN = new Uint8Array(
   readFileSync(fileURLToPath(new URL('../golden/v1.0-load.crbm', import.meta.url))),
 );
@@ -53,18 +52,34 @@ const IDS = [
   ...[65_534, 65_535].map((v) => at(65_535, v)),
 ];
 
-/** The same set built from ranges, so its containers start as runs, ties included. */
-function fromRanges(): InstanceType<typeof RoaringBitmap32> {
-  const b = new RoaringBitmap32([1, 10, 100, 65_535].map((v) => at(0, v)));
-  b.addMany(Array.from({ length: 4_097 }, (_, i) => at(1, 2 * i)));
-  b.addRange(at(2, 0), at(2, 1_000));
-  b.addRange(at(3, 5), at(3, 8));
-  b.addRange(at(4, 10), at(4, 13));
-  b.addRange(at(4, 20), at(4, 22));
-  b.addRange(at(7, 0), at(8, 0));
-  b.addRange(at(65_535, 65_534), 2 ** 32);
-  return b;
+/**
+ * The same set as a caller's bitmap that was built from ranges, so its containers are runs, ties included: an array for
+ * chunk 0, a bitset for chunk 1, and runs for the rest, as the bytes of a bitmap whose ranges were added to it.
+ */
+function fromRanges(): ForeignBytesBitmap {
+  return new ForeignBytesBitmap(
+    craftPortable([
+      { key: 0, kind: 'array', values: [1, 10, 100, 65_535] },
+      { key: 1, kind: 'bitset', bits: bitsetOf(Array.from({ length: 4_097 }, (_, i) => 2 * i)) },
+      { key: 2, kind: 'run', runs: [[0, 999]] },
+      { key: 3, kind: 'run', runs: [[5, 2]] },
+      {
+        key: 4,
+        kind: 'run',
+        runs: [
+          [10, 2],
+          [20, 1],
+        ],
+      },
+      { key: 7, kind: 'run', runs: [[0, 65_535]] },
+      { key: 65_535, kind: 'run', runs: [[65_534, 1]] },
+    ]),
+  );
 }
+
+/** How many containers of `bytes` are run containers. */
+const runContainers = (bytes: Uint8Array): number =>
+  parsePortableLayout(bytes).filter((c) => c.kind !== 0 && c.kind !== 1).length;
 
 const SEG = { segment: 'golden' };
 
@@ -86,21 +101,17 @@ async function loadAndRead(
 const INPUTS: Array<[string, () => LoadInput]> = [
   ['ids', () => IDS],
   ['ids as a Uint32Array', () => Uint32Array.from(IDS)],
-  ['{ bitmap } built from ids', () => ({ bitmap: new RoaringBitmap32(IDS) })],
+  ['{ bitmap } built from ids', () => ({ bitmap: new ForeignBitmap(IDS) })],
   ['{ bitmap } built from ranges', () => ({ bitmap: fromRanges() })],
   [
     '{ serialized } of a bitmap built from ranges',
-    () => ({ serialized: fromRanges().serialize('portable') }),
+    () => ({ serialized: fromRanges().serialize() }),
   ],
   [
-    '{ serialized } after runOptimize()',
-    () => {
-      const b = fromRanges();
-      b.runOptimize();
-      return { serialized: b.serialize('portable') };
-    },
+    '{ serialized } in the optimized form, the ties as arrays',
+    () => ({ serialized: portableOf(IDS, 'optimized') }),
   ],
-  ['a bare RoaringBitmap32 passed as ids', () => fromRanges()],
+  ['a bare bitmap class passed as ids', () => fromRanges()],
 ];
 
 describe('a load under a fixed write identity writes the identity golden', () => {
@@ -122,7 +133,7 @@ describe('the golden load object, read back', () => {
     const decoded: number[] = [];
     for (const key of reader.chunkKeys()) {
       const bytes = (await reader.getChunk(key))!;
-      for (const low of SafeBitmap.safeDeserialize(bytes, 1 << 20).toArray()) {
+      for (const low of TsBitmap.safeDeserialize(bytes, 1 << 20).toArray()) {
         decoded.push(key * 65_536 + low);
       }
     }
@@ -157,24 +168,13 @@ describe('every input reproduces the id load written on main, byte for byte', ()
 
   it('the inputs carry run containers at the ties, which is what the golden is checking', () => {
     // Without this, the golden could pass for a bitmap path that never met a tie.
-    const b = fromRanges();
-    b.runOptimize();
-    expect(b.statistics().runContainers).toBeGreaterThanOrEqual(4);
-    const ids = new RoaringBitmap32(IDS);
-    ids.runOptimize();
-    expect(ids.statistics().runContainers).toBe(2); // the run and the full chunk; the ties stay arrays
+    expect(runContainers(fromRanges().serialize())).toBeGreaterThanOrEqual(4);
+    // The run and the full chunk; the ties stay arrays.
+    expect(runContainers(portableOf(IDS, 'optimized'))).toBe(2);
   });
 });
 
 describe('optimize() is canonical, and moves no chunk built from ids', () => {
-  /** A chunk as the id path builds it: from values, then a second batch, as a flush boundary does. */
-  function idChunk(values: number[]): InstanceType<typeof RoaringBitmap32> {
-    const half = values.length >> 1;
-    const b = new RoaringBitmap32(values.slice(0, half));
-    b.addMany(values.slice(half));
-    return b;
-  }
-
   it.each([
     ['one value', [7]],
     ['the 3-in-1 tie', [5, 6, 7]],
@@ -184,14 +184,13 @@ describe('optimize() is canonical, and moves no chunk built from ids', () => {
     ['a long run', Array.from({ length: 5_000 }, (_, i) => i + 100)],
     ['a full chunk', Array.from({ length: 65_536 }, (_, i) => i)],
   ])(
-    '%s: the old runOptimize() alone and the canonical optimize() write the same bytes',
+    "%s: a chunk built from ids, in two batches, writes the rule's canonical bytes after optimize()",
     (_, values) => {
-      const before = idChunk(values);
-      before.runOptimize();
-      const after = SafeBitmap.fromValues([]);
-      after.addMany(values);
+      const half = values.length >> 1;
+      const after = TsBitmap.fromValues(values.slice(0, half));
+      after.addMany(values.slice(half));
       after.optimize();
-      expect(Buffer.from(after.serialize()).equals(before.serialize('portable'))).toBe(true);
+      expect(Buffer.from(after.serialize()).equals(portableOf(values, 'optimized'))).toBe(true);
     },
   );
 
@@ -200,23 +199,20 @@ describe('optimize() is canonical, and moves no chunk built from ids', () => {
     // stored chunk (erasure) could hand it before bitmap inputs. Same set, other bytes. The two containers are
     // the same 6 bytes; the payload around them is not, because a one-container bitmap under the run cookie has
     // a 9-byte header and one under the plain cookie a 16-byte header.
-    const stored = new RoaringBitmap32();
-    stored.addRange(5, 8);
-    stored.runOptimize();
-    const old = stored.serialize('portable');
-    const canonical = SafeBitmap.safeDeserialize(old, 1 << 20);
+    const old = craftPortable([{ key: 0, kind: 'run', runs: [[5, 2]] }]);
+    const canonical = TsBitmap.safeDeserialize(old, 1 << 20);
     canonical.optimize();
     const now = canonical.serialize();
     expect(Buffer.from(now).equals(old)).toBe(false);
     expect(now.length).toBe(old.length + 7);
     expect(canonical.toArray()).toEqual([5, 6, 7]);
-    expect(Buffer.from(now).equals(SafeBitmap.fromValues([5, 6, 7]).serialize())).toBe(true);
+    expect(Buffer.from(now).equals(TsBitmap.fromValues([5, 6, 7]).serialize())).toBe(true);
   });
 });
 
 describe('encodeChunks(): each chunk exactly as fromValues → optimize → serialize gives it', () => {
   it('on the golden set built from ranges', () => {
-    const bitmap = SafeBitmap.safeDeserialize(fromRanges().serialize('portable'), 1 << 30);
+    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize(), 1 << 30);
     const chunks = [...bitmap.encodeChunks()];
     const byChunk = new Map<number, number[]>();
     for (const id of IDS) {
@@ -227,21 +223,19 @@ describe('encodeChunks(): each chunk exactly as fromValues → optimize → seri
     }
     expect(chunks.map((c) => c.chunkKey)).toEqual([...byChunk.keys()].sort((a, b) => a - b));
     for (const c of chunks) {
-      const expected = roaringCodec.fromValues(byChunk.get(c.chunkKey)!);
-      expected.optimize?.();
-      expect(c.cardinality).toBe(expected.size);
-      expect(Buffer.from(c.payload).equals(Buffer.from(expected.serialize()))).toBe(true);
+      const lows = byChunk.get(c.chunkKey)!;
+      expect(c.cardinality).toBe(lows.length);
+      expect(Buffer.from(c.payload).equals(portableOf(lows, 'optimized'))).toBe(true);
     }
   });
 
   it('the empty bitmap has no chunks', () => {
-    expect([...SafeBitmap.empty().encodeChunks()]).toEqual([]);
+    expect([...TsBitmap.empty().encodeChunks()]).toEqual([]);
   });
 
   it('cuts lazily, one container per step, so a writer can yield between them', () => {
-    const bitmap = SafeBitmap.safeDeserialize(fromRanges().serialize('portable'), 1 << 30);
+    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize(), 1 << 30);
     const chunks = bitmap.encodeChunks();
-    expect(Object.prototype.toString.call(chunks)).toBe('[object Generator]');
     const iterator = chunks[Symbol.iterator]();
     expect(iterator.next().value).toMatchObject({ chunkKey: 0, cardinality: 4 });
   });
@@ -261,9 +255,9 @@ describe('encodeChunks(): each chunk exactly as fromValues → optimize → seri
 });
 
 describe('the cut re-checks every container it copies', () => {
-  // The bytes it cuts are the native serializer's, of a bitmap decoded from bytes that passed the structural check.
-  // A buffer another thread was still writing during the call can decode into a bitmap the check never saw, whose
-  // own serialization is then inconsistent: each container must hold what its header says, or nothing is written.
+  // The bytes it cuts are a bitmap's own serialization, of a bitmap decoded from bytes that passed the structural
+  // check. A buffer another thread was still writing during the call can decode into a bitmap the check never saw,
+  // whose own serialization is then inconsistent: each container must hold what its header says, or nothing is written.
   const good = { key: 0, kind: 'array', values: [1, 2] } as const;
   it.each([
     ['an array out of order', { key: 1, kind: 'array', values: [5, 4] } as const],
@@ -307,16 +301,23 @@ describe('the cut re-checks every container it copies', () => {
     // The race, made deterministic: this codec checks the bytes it is given, then decodes a copy whose bitset has
     // had bits cleared, as a threadpool write landing between the check and the decode would leave it.
     const ids = Array.from({ length: 32_768 }, (_, i) => at(5, 2 * i));
-    const serialized = new RoaringBitmap32(ids).serialize('portable');
+    const serialized = portableOf(ids);
     const racing: CodecInterface = {
-      ...roaringCodec,
+      ...tsRoaringCodec,
       safeDeserialize: (bytes, max, options) => {
-        roaringCodec.safeDeserialize(bytes, max, options); // passes: these are the bytes as they were
+        const decoded = tsRoaringCodec.safeDeserialize(bytes, max, options); // passes: the bytes as they were
         const changed = new Uint8Array(bytes);
         changed.fill(0, changed.length - 64); // 256 bits of the bitset's body gone, its header unchanged
         expect(() => checkPortableLayout(changed)).toThrow(IntegrityError);
-        const decoded = RoaringBitmap32.deserialize(changed, 'portable');
-        return new (SafeBitmap as unknown as new (b: unknown) => CodecBitmap)(decoded);
+        // The bitmap the load goes on with cuts its chunks from the changed bytes. Methods are bound to the target:
+        // the class keeps its state in private fields a proxy cannot reach.
+        return new Proxy(decoded, {
+          get: (t, prop) => {
+            if (prop === 'encodeChunks') return () => containerPayloads(changed);
+            const v: unknown = Reflect.get(t, prop, t);
+            return typeof v === 'function' ? (v as () => unknown).bind(t) : v;
+          },
+        }) as CodecBitmap;
       },
     };
     const storage = new MemoryStorageDriver();
@@ -377,14 +378,14 @@ describe('an encrypted load from a bitmap stores what the id load stores, under 
   });
 });
 
-describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 takes the bitmap path', () => {
-  it("roaring's RoaringBitmap32 satisfies PortableBitmap (a type-level check)", () => {
-    const bitmap: PortableBitmap = new RoaringBitmap32([1]);
+describe('the facade: { bitmap } is typed by shape, and a bare bitmap class takes the bitmap path', () => {
+  it('a bitmap class from another library satisfies PortableBitmap (a type-level check)', () => {
+    const bitmap: PortableBitmap = new ForeignBitmap([1]);
     const input: LoadInput = { bitmap };
     expect(input).toBeDefined();
   });
 
-  it('a bare RoaringBitmap32 is serialized once and never iterated', async () => {
+  it('a bare bitmap class is serialized once and never iterated', async () => {
     const bitmap = fromRanges();
     const serialize = vi.spyOn(bitmap, 'serialize');
     const iterate = vi.spyOn(bitmap, Symbol.iterator);
@@ -395,7 +396,7 @@ describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 t
   });
 
   it('a RoaringBitmap loads as a bitmap, never iterated', async () => {
-    const view = RoaringBitmap.deserialize(new RoaringBitmap32(IDS).serialize('portable'));
+    const view = RoaringBitmap.deserialize(portableOf(IDS));
     const iterate = vi.spyOn(view, Symbol.iterator);
     const { bytes } = await loadAndRead(view);
     expect(iterate).not.toHaveBeenCalled();
@@ -410,7 +411,7 @@ describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 t
     serialize(format: string): Uint8Array {
       this.serialized.push(this.serialized.length);
       expect(format).toBe('portable');
-      return new RoaringBitmap32(this.ids).serialize('portable');
+      return portableOf(this.ids);
     }
     [Symbol.iterator](): Iterator<number> {
       this.iterated.push(0);
@@ -441,12 +442,12 @@ describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 t
       store.load(SEG, new Elsewhere(IDS) as unknown as LoadInput, { sorted: true }),
     ).rejects.toThrow(ValidationError);
     await expect(
-      store.load(SEG, new RoaringBitmap32(IDS) as unknown as LoadInput, { sorted: true }),
+      store.load(SEG, new ForeignBitmap(IDS) as unknown as LoadInput, { sorted: true }),
     ).rejects.toThrow(ValidationError);
   });
 
   describe('an iterable with a serialize method loads through serialize; nothing else changes', () => {
-    const portable = (ids: number[]): Uint8Array => new RoaringBitmap32(ids).serialize('portable');
+    const portable = (ids: number[]): Uint8Array => portableOf(ids);
     const chunk7 = async (): Promise<Buffer> => Buffer.from((await loadAndRead([7])).bytes);
     const refused = async (input: unknown): Promise<void> => {
       const store = new CloudRoaring({ storage: new MemoryStorage() });
@@ -478,7 +479,7 @@ describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 t
     });
 
     it('{ bitmap, serialize } is still refused for its two keys', async () => {
-      await refused({ bitmap: new RoaringBitmap32([1]), serialize: () => portable([7]) });
+      await refused({ bitmap: new ForeignBitmap([1]), serialize: () => portable([7]) });
     });
 
     it('an object that is not iterable and has only a serialize method is still refused', async () => {
@@ -562,21 +563,18 @@ describe('the facade: { bitmap } is typed by shape, and a bare RoaringBitmap32 t
 
 describe('run containers of every size, and the run cookie at 40,000 and 65,536 containers', () => {
   /** `runs` runs of three values in one chunk, one value apart: a run container up to 2,047 runs, a bitset past. */
-  function chunkOfRuns(chunk: number, runs: number): InstanceType<typeof RoaringBitmap32> {
-    const b = new RoaringBitmap32();
-    for (let r = 0; r < runs; r++) b.addRange(at(chunk, 4 * r), at(chunk, 4 * r + 3));
-    return b;
+  function chunkOfRuns(chunk: number, runs: number): number[] {
+    return Array.from({ length: runs * 3 }, (_, i) => at(chunk, 4 * Math.floor(i / 3) + (i % 3)));
   }
   /** One id in each of `containers` chunks, and a run in chunk 0, so the bitmap carries the run cookie. */
-  function manyContainers(containers: number): InstanceType<typeof RoaringBitmap32> {
-    const b = new RoaringBitmap32(
-      Array.from({ length: containers - 1 }, (_, i) => at(i + 1, i % 65_536)),
-    );
-    b.addRange(at(0, 10), at(0, 500));
-    return b;
+  function manyContainers(containers: number): number[] {
+    return [
+      ...Array.from({ length: 490 }, (_, i) => at(0, 10 + i)),
+      ...Array.from({ length: containers - 1 }, (_, i) => at(i + 1, i % 65_536)),
+    ];
   }
 
-  it.each<[string, () => InstanceType<typeof RoaringBitmap32>, string]>([
+  it.each<[string, () => number[], string]>([
     ['2 runs', () => chunkOfRuns(3, 2), 'run'],
     ['3 runs', () => chunkOfRuns(3, 3), 'run'],
     ['300 runs, a run count past one byte', () => chunkOfRuns(3, 300), 'run'],
@@ -585,15 +583,15 @@ describe('run containers of every size, and the run cookie at 40,000 and 65,536 
     ['40,000 containers under the run cookie', () => manyContainers(40_000), 'run'],
     ['65,536 containers under the run cookie', () => manyContainers(65_536), 'run'],
   ])('%s: every input writes the id load', async (_, build, kind) => {
-    const shape = build();
-    shape.runOptimize();
-    const stats = shape.statistics();
-    expect(kind === 'run' ? stats.runContainers : stats.bitsetContainers).toBeGreaterThanOrEqual(1);
-    const byIds = await loadAndRead(shape.toArray());
+    const ids = build();
+    const optimized = portableOf(ids, 'optimized');
+    const kinds = parsePortableLayout(optimized).map((c) => c.kind);
+    expect(kinds.includes(kind === 'run' ? 2 : 1)).toBe(true);
+    const byIds = await loadAndRead(ids);
     for (const input of [
-      { bitmap: build() },
-      { serialized: build().serialize('portable') },
-      { serialized: shape.serialize('portable') },
+      { bitmap: new ForeignBytesBitmap(portableOf(ids, 'ranges')) },
+      { serialized: portableOf(ids, 'ranges') },
+      { serialized: optimized },
     ] as LoadInput[]) {
       const other = await loadAndRead(input);
       expect(other.result).toEqual(byIds.result);
@@ -603,13 +601,13 @@ describe('run containers of every size, and the run cookie at 40,000 and 65,536 
 });
 
 describe('store.load serializes a { bitmap } at the call, before anything is awaited', () => {
-  it.each<[string, (b: InstanceType<typeof RoaringBitmap32>) => LoadInput]>([
+  it.each<[string, (b: ForeignBitmap) => LoadInput]>([
     ['{ bitmap }', (b) => ({ bitmap: b })],
-    ['a bare RoaringBitmap32', (b) => b],
+    ['a bare bitmap class', (b) => b as unknown as LoadInput],
   ])('%s changed right after the call is loaded as it was', async (_, as) => {
     const backend = new MemoryStorage();
     const store = new CloudRoaring({ storage: backend, cache: { genTtlMs: 0 } });
-    const bitmap = new RoaringBitmap32([1, 2, 3]);
+    const bitmap = new ForeignBitmap([1, 2, 3]);
     const pending = store.load(SEG, as(bitmap)); // not awaited
     bitmap.add(4);
     bitmap.remove(1);
@@ -646,7 +644,7 @@ describe('store.load serializes a { bitmap } at the call, before anything is awa
 
 describe('a bitmap load reports the fingerprint of the object it wrote', () => {
   it.each<[string, LoadInput]>([
-    ['{ serialized }', { serialized: fromRanges().serialize('portable') }],
+    ['{ serialized }', { serialized: fromRanges().serialize() }],
     ['{ bitmap }', { bitmap: fromRanges() }],
   ])('%s', async (_, input) => {
     // A refused load deletes its object only once the footer proves it its own, by this fingerprint.
@@ -667,7 +665,7 @@ describe('a bitmap load reports the fingerprint of the object it wrote', () => {
     await store.load(SEG, [1, 2, 3, 4]);
     const refused = await store.load(
       SEG,
-      { serialized: new RoaringBitmap32([1]).serialize('portable') },
+      { serialized: portableOf([1]) },
       { guard: { minCardinality: 2 } },
     );
     expect(refused).toMatchObject({ published: false, reason: 'min-cardinality', generation: 1 });

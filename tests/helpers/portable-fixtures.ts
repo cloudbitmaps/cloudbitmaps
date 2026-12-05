@@ -6,7 +6,7 @@
  * bitmap library to make them, so every such test builds its input here, from the written rule.
  */
 import { modelOf } from './set-model';
-import { chunksOf, portableBytes } from './format-rule';
+import { chunksOf, naiveDecode, portableBytes } from './format-rule';
 import { bitsetOf, craftPortable } from './portable-bytes';
 import type { CraftedContainer } from './portable-bytes';
 
@@ -70,6 +70,13 @@ export class ForeignBitmap implements Iterable<number> {
     return this;
   }
 
+  remove(id: number): boolean {
+    const at = this.ids.indexOf(id);
+    if (at === -1) return false;
+    this.ids.splice(at, 1);
+    return true;
+  }
+
   /** The bytes `serialize` would write, counted without writing them, as a bitmap that can say its size does. */
   getSerializationSizeInBytes(): number {
     return portableOf(this.ids, this.form).byteLength;
@@ -89,5 +96,27 @@ export class ForeignBitmap implements Iterable<number> {
 
   serialize(): Buffer {
     return portableOf(this.ids, this.form);
+  }
+}
+
+/**
+ * A {@link ForeignBitmap} that serializes to exactly the bytes it is given, whatever container forms they hold: for a
+ * test that needs a caller's bitmap whose containers are a particular mix (runs at the array ties, a bitset, an array)
+ * and not one of the rule's forms. The ids it iterates are what the naive reader reads from those bytes.
+ */
+export class ForeignBytesBitmap extends ForeignBitmap {
+  private readonly fixed: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    super(naiveDecode(bytes));
+    this.fixed = bytes;
+  }
+
+  override getSerializationSizeInBytes(): number {
+    return this.fixed.byteLength;
+  }
+
+  override serialize(): Buffer {
+    return Buffer.from(this.fixed);
   }
 }
