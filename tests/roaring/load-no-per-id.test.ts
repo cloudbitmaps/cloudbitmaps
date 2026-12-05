@@ -8,7 +8,7 @@ import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { SystemClock } from '@/system-clock';
 import { TsBitmap, tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { testEntropy } from '../helpers/entropy';
-import { ForeignBitmap, portableOf } from '../helpers/portable-fixtures';
+import { ForeignBitmap, portableOf, requirePortable } from '../helpers/portable-fixtures';
 
 /**
  * A load of a 12M-member bitmap runs no JavaScript per id: counted, not timed, so it holds on any machine.
@@ -74,10 +74,12 @@ function sparse12MBytes(): Uint8Array {
 class StandIn {
   readonly size = MEMBERS;
   private readonly bytes = sparse12MBytes();
-  serialize(): Uint8Array {
+  serialize(format?: unknown): Uint8Array {
+    requirePortable(format);
     return this.bytes;
   }
-  getSerializationSizeInBytes(): number {
+  getSerializationSizeInBytes(format?: unknown): number {
+    requirePortable(format);
     return this.bytes.byteLength;
   }
   [Symbol.iterator](): Iterator<number> {
@@ -175,7 +177,7 @@ describe('a 12M-member bitmap load runs no per-id JavaScript', () => {
 
   it.each<[string, () => LoadInput]>([
     ['{ bitmap }', () => ({ bitmap })],
-    ['{ serialized }', () => ({ serialized: bitmap.serialize() })],
+    ['{ serialized }', () => ({ serialized: bitmap.serialize('portable') })],
     ['a bare bitmap class', () => bitmap as unknown as LoadInput],
   ])('%s', async (_, input) => {
     expect(bitmap.size).toBe(MEMBERS);

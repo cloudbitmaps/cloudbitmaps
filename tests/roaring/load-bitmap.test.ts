@@ -105,7 +105,7 @@ const INPUTS: Array<[string, () => LoadInput]> = [
   ['{ bitmap } built from ranges', () => ({ bitmap: fromRanges() })],
   [
     '{ serialized } of a bitmap built from ranges',
-    () => ({ serialized: fromRanges().serialize() }),
+    () => ({ serialized: fromRanges().serialize('portable') }),
   ],
   [
     '{ serialized } in the optimized form, the ties as arrays',
@@ -168,7 +168,7 @@ describe('every input reproduces the id load written on main, byte for byte', ()
 
   it('the inputs carry run containers at the ties, which is what the golden is checking', () => {
     // Without this, the golden could pass for a bitmap path that never met a tie.
-    expect(runContainers(fromRanges().serialize())).toBeGreaterThanOrEqual(4);
+    expect(runContainers(fromRanges().serialize('portable'))).toBeGreaterThanOrEqual(4);
     // The run and the full chunk; the ties stay arrays.
     expect(runContainers(portableOf(IDS, 'optimized'))).toBe(2);
   });
@@ -212,7 +212,7 @@ describe('optimize() is canonical, and moves no chunk built from ids', () => {
 
 describe('encodeChunks(): each chunk exactly as fromValues → optimize → serialize gives it', () => {
   it('on the golden set built from ranges', () => {
-    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize(), 1 << 30);
+    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize('portable'), 1 << 30);
     const chunks = [...bitmap.encodeChunks()];
     const byChunk = new Map<number, number[]>();
     for (const id of IDS) {
@@ -234,10 +234,19 @@ describe('encodeChunks(): each chunk exactly as fromValues → optimize → seri
   });
 
   it('cuts lazily, one container per step, so a writer can yield between them', () => {
-    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize(), 1 << 30);
+    const bitmap = TsBitmap.safeDeserialize(fromRanges().serialize('portable'), 1 << 30);
+    const serialize = vi.spyOn(bitmap, 'serialize');
     const chunks = bitmap.encodeChunks();
     const iterator = chunks[Symbol.iterator]();
-    expect(iterator.next().value).toMatchObject({ chunkKey: 0, cardinality: 4 });
+    // Asking for the iterator cuts nothing: it is a generator, and the bitmap is not serialized, whole or in part.
+    expect(Object.prototype.toString.call(iterator)).toBe('[object Generator]');
+    expect(serialize).not.toHaveBeenCalled();
+    const first = iterator.next();
+    expect(first.done).toBe(false);
+    expect(first.value).toMatchObject({ chunkKey: 0, cardinality: 4 });
+    // One container per step: the first step left the other containers to later ones.
+    expect(iterator.next().value).toMatchObject({ chunkKey: 1 });
+    expect(serialize).not.toHaveBeenCalled();
   });
 
   it('cuts lazily: bytes that end after the first of three containers yield it, then refuse the second', () => {
@@ -383,6 +392,18 @@ describe('the facade: { bitmap } is typed by shape, and a bare bitmap class take
     const bitmap: PortableBitmap = new ForeignBitmap([1]);
     const input: LoadInput = { bitmap };
     expect(input).toBeDefined();
+  });
+
+  it('a { bitmap } load asks the bitmap for exactly the portable format, in its size and in its bytes', async () => {
+    const bitmap = fromRanges();
+    const serialize = vi.spyOn(bitmap, 'serialize');
+    const size = vi.spyOn(bitmap, 'getSerializationSizeInBytes');
+    await loadAndRead({ bitmap });
+    expect(serialize.mock.calls).toEqual([['portable']]);
+    expect(size.mock.calls).toEqual([['portable']]);
+    // the stand-in refuses any other format, so a load that asked for one would have failed above
+    expect(() => bitmap.serialize('unsafe_frozen_portable')).toThrow(/not 'portable'/);
+    expect(() => bitmap.getSerializationSizeInBytes()).toThrow(/not 'portable'/);
   });
 
   it('a bare bitmap class is serialized once and never iterated', async () => {
@@ -644,7 +665,7 @@ describe('store.load serializes a { bitmap } at the call, before anything is awa
 
 describe('a bitmap load reports the fingerprint of the object it wrote', () => {
   it.each<[string, LoadInput]>([
-    ['{ serialized }', { serialized: fromRanges().serialize() }],
+    ['{ serialized }', { serialized: fromRanges().serialize('portable') }],
     ['{ bitmap }', { bitmap: fromRanges() }],
   ])('%s', async (_, input) => {
     // A refused load deletes its object only once the footer proves it its own, by this fingerprint.

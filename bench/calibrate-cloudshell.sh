@@ -310,8 +310,14 @@ if [ -n "${CR_CALIBRATE_CODEC:-}" ]; then
     cp -R "packages/$pkg/src" "packages/$pkg/package.json" "packages/$pkg/tsconfig.json" "$WORK/packages/$pkg/"
   done
   cp tsconfig.base.json "$WORK/"
+  # The repository installs no `roaring`: the native comparison takes the version the live check pins, and the folder
+  # that holds the native codec's loader, and installs the addon in the scratch folder like the other packages.
   if [ "$CR_CALIBRATE_CODEC" = native ]; then
-    ROARING_VERSION="$(sed -n 's/^[[:space:]]*"roaring":[[:space:]]*"[^0-9]*\([0-9][^"]*\)".*/\1/p' package.json | head -n 1)"
+    ROARING_VERSION="$(node -p "require('./scripts/oracle/live-check-lib.cjs').ROARING_VERSION")"
+    mkdir -p "$WORK/scripts"
+    cp -R scripts/oracle "$WORK/scripts/oracle"
+    export ORACLE_ROARING_FROM="$WORK"
+    export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--require=$WORK/scripts/oracle/use-roaring-from.cjs"
   fi
   ESBUILD_VERSION="$(sed -n 's/^[[:space:]]*"esbuild":[[:space:]]*"[^0-9]*\([0-9][^"]*\)".*/\1/p' package.json | head -n 1)"
 fi
