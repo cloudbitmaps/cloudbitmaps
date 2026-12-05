@@ -1,14 +1,10 @@
-vi.mock('@/core/keys', async (original) => {
-  const keys = await original<typeof import('@/core/keys')>();
-  // A counted pass-through: how often a read spells a chunk's cache key.
-  return { ...keys, chunkKeyUnder: vi.fn(keys.chunkKeyUnder) };
-});
-
 import { randomBytes } from 'node:crypto';
 import fc from 'fast-check';
 import { CloudRoaring, MemoryStorage } from '@/index';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { KEPT_CHUNK_KEYS, KeptChunkKeys, chunkKeyUnder, segmentPrefix } from '@/core/keys';
+
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * A warm `has` looks its chunk up under a cache key that names the chunk and the object it was read from. For an
@@ -17,7 +13,33 @@ import { KEPT_CHUNK_KEYS, KeptChunkKeys, chunkKeyUnder, segmentPrefix } from '@/
  * spelling and nothing else, so a kept key is the one a spelling would give now.
  */
 
-const spelled = vi.mocked(chunkKeyUnder);
+async function collect(stream: AsyncIterable<number>): Promise<number[]> {
+  const out: number[] = [];
+  for await (const id of stream) out.push(id);
+  return out;
+}
+
+/**
+ * Every engine in the process keeps its keys in a {@link KeptChunkKeys}; this watches its `of`, and hands back the
+ * instances the engine called it on, so a test reads what the engine actually holds (the stored entries, not a count).
+ */
+function watchKept() {
+  const original = KeptChunkKeys.prototype.of;
+  const calls: { chunk: number; version: string | number | undefined }[] = [];
+  const spy = vi.spyOn(KeptChunkKeys.prototype, 'of').mockImplementation(function (
+    this: KeptChunkKeys,
+    prefix: string,
+    chunk: number,
+    version?: string | number,
+  ) {
+    calls.push({ chunk, version });
+    return original.call(this, prefix, chunk, version);
+  });
+  return {
+    calls,
+    instances: () => [...new Set(spy.mock.contexts as KeptChunkKeys[])],
+  };
+}
 const HI = 65_536;
 const CHUNKS = 8;
 const ids = Array.from({ length: CHUNKS }, (_, c) => c * HI + 7);
@@ -51,6 +73,7 @@ describe('KeptChunkKeys', () => {
           expect(kept.of(prefix, chunk, version)).toBe(chunkKeyUnder(prefix, chunk, version));
         }
         expect(kept.size).toBe(CHUNKS);
+        expect(kept.held).toBe(CHUNKS);
       }
     },
   );
@@ -87,6 +110,7 @@ describe('KeptChunkKeys', () => {
           for (const [p, chunk, version] of calls) {
             expect(kept.of(p, chunk, version)).toBe(chunkKeyUnder(p, chunk, version));
             expect(kept.size).toBeLessThanOrEqual(max);
+            expect(kept.held).toBe(kept.size);
           }
         },
       ),
@@ -111,20 +135,66 @@ describe('KeptChunkKeys', () => {
     for (let chunk = 0; chunk < 40; chunk++) {
       expect(kept.of(prefix, chunk, 'v')).toBe(chunkKeyUnder(prefix, chunk, 'v'));
       expect(kept.size).toBeLessThanOrEqual(4);
+      expect(kept.held).toBeLessThanOrEqual(4);
+      expect(kept.held).toBe(kept.size);
     }
     expect(KEPT_CHUNK_KEYS).toBeGreaterThan(0);
   });
+
+  it('a version switch takes the old version’s keys out of the count, so it fills to its bound before it empties', () => {
+    const kept = new KeptChunkKeys(4);
+    kept.of(prefix, 0, 'v1');
+    kept.of(prefix, 1, 'v1');
+    expect(kept.held).toBe(2);
+    kept.of(prefix, 0, 'v2');
+    expect([kept.size, kept.held]).toEqual([1, 1]);
+    kept.of(prefix, 1, 'v2');
+    kept.of(prefix, 2, 'v2');
+    kept.of(prefix, 3, 'v2');
+    // Four keys are held, none lost to a count that still included the two the version switch dropped.
+    expect([kept.size, kept.held]).toEqual([4, 4]);
+  });
 });
 
-describe.each([false, true])('a warm has (encrypted: %s)', (encrypted) => {
-  it('spells no chunk cache key', async () => {
+describe.each([false, true])('a warm read (encrypted: %s)', (encrypted) => {
+  it('has keeps one key per chunk in the engine, and asks for them again', async () => {
+    const watch = watchKept();
     const seg = await reader(encrypted);
     for (let round = 0; round < 2; round++) {
       for (let c = 0; c < CHUNKS; c++) expect(await seg.has(c * HI + 7)).toBe(true);
     }
-    spelled.mockClear();
+    const reads = watch.instances().filter((kept) => kept.held > 0);
+    expect(reads).toHaveLength(1);
+    const kept = reads[0]!;
+    expect(kept.held).toBe(CHUNKS);
     for (let i = 0; i < 200; i++) expect(await seg.has((i % CHUNKS) * HI + 7)).toBe(true);
     expect(await seg.has(5)).toBe(false);
-    expect(spelled.mock.calls.length).toBe(0);
+    // Still one key per chunk: none spelled afresh, and none kept under a version that changed between calls.
+    expect(kept.held).toBe(CHUNKS);
+    expect(kept.size).toBe(CHUNKS);
+    const versions = new Set(
+      watch.calls.map((call) => call.version).filter((v) => v !== undefined),
+    );
+    expect(versions.size).toBe(1);
+  });
+
+  it('an iterate over a cache that holds the later chunks keeps their keys, and a second pass asks for them again', async () => {
+    const seg = await reader(encrypted);
+    // Chunk 0 is not cached; every later chunk is, so the stream's first lookup finds them held.
+    for (let c = 1; c < CHUNKS; c++) expect(await seg.has(c * HI + 7)).toBe(true);
+    const watch = watchKept();
+    const first = await collect(seg.iterate());
+    expect(first).toHaveLength(CHUNKS);
+    const kept = watch.instances().filter((k) => k.held > 0)[0]!;
+    expect(kept.held).toBe(CHUNKS);
+    // The stream's own lookup of each later chunk went through the kept keys, beside the per-chunk read after it.
+    const later = watch.calls.filter(
+      (call) => call.chunk !== ids[0]! >> 16 && call.version !== undefined,
+    );
+    expect(later.length).toBeGreaterThanOrEqual(2 * (CHUNKS - 1));
+    const afterFirst = watch.calls.length;
+    await collect(seg.iterate());
+    expect(kept.held).toBe(CHUNKS);
+    expect(watch.calls.slice(afterFirst).every((call) => call.version !== undefined)).toBe(true);
   });
 });

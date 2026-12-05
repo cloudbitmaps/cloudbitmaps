@@ -88,8 +88,9 @@ export class KeptSegmentKeys {
 }
 
 /**
- * How many chunk cache keys a {@link KeptChunkKeys} holds before it empties: 4096 keys of about 100 characters, a few
- * hundred kilobytes.
+ * How many chunk cache keys a {@link KeptChunkKeys} holds before it empties: 4096 keys. A key is about 100 characters
+ * for an encrypted segment under a typical name, so a few hundred kilobytes; at the worst, a name of 256 characters
+ * that encodes to about three times as many makes a key of about 800 characters, and the bound is then a few megabytes.
  */
 export const KEPT_CHUNK_KEYS = 4096;
 
@@ -133,9 +134,16 @@ export class KeptChunkKeys {
     return key;
   }
 
-  /** How many chunk keys are kept. */
+  /** How many chunk keys the bound counts. */
   get size(): number {
     return this.kept;
+  }
+
+  /** How many chunk keys are actually held, counted from the stored entries rather than the running count. */
+  get held(): number {
+    let total = 0;
+    for (const segment of this.bySegment.values()) total += segment.keys.size;
+    return total;
   }
 }
 
