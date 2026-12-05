@@ -286,14 +286,36 @@ describe('the retry decision', () => {
     expect(v.ok).toBe(false);
     expect(rebuilds).toEqual([]);
   });
+
+  it('fails at once on a .node file the table does not cover, even beside a passing row, with no retry', () => {
+    const rebuilds: string[][] = [];
+    const out: string[] = [];
+    const v = verifyWithRetry({
+      verify: () => ({ missing: false, rows: [row('ok')], stray: ['build/Release/roaring.node'] }),
+      rebuild: (d) => rebuilds.push(d),
+      strict: true,
+      retryDownload: true,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    expect(v).toEqual({ ok: false, attempts: 1 });
+    expect(rebuilds).toEqual([]);
+    expect(out.join('\n')).toContain('build/Release/roaring.node');
+  });
 });
 
 describe('inspect', () => {
   const require = createRequire(import.meta.url);
   const { inspect } = require('../../scripts/oracle/verify-roaring-prebuilt.cjs') as {
-    inspect: (o: { nativeDir: string; version: string; known: Record<string, string> }) => {
+    inspect: (o: {
+      nativeDir: string;
+      version: string;
+      known: Record<string, string>;
+      packageDir?: string;
+    }) => {
       missing: boolean;
       nativeDir: string;
+      stray: string[];
       rows: {
         key: string;
         dir: string;
@@ -352,6 +374,38 @@ describe('inspect', () => {
       rows: [],
     });
   });
+
+  it('lists a .node file outside the recorded folders as stray, and not a nested package, a covered binary or other files', () => {
+    const pkg = join(root, 'pkg');
+    const nativeDir = join(pkg, 'native');
+    mkdirSync(join(nativeDir, 'A'), { recursive: true });
+    writeFileSync(join(nativeDir, 'A', 'roaring.node'), 'alpha');
+    mkdirSync(join(pkg, 'build', 'Release'), { recursive: true });
+    writeFileSync(join(pkg, 'build', 'Release', 'roaring.node'), 'built here');
+    mkdirSync(join(pkg, 'node_modules', 'dep'), { recursive: true });
+    writeFileSync(join(pkg, 'node_modules', 'dep', 'other.node'), 'nested');
+    writeFileSync(join(pkg, 'README.md'), 'not a binary');
+    const known = { '1.0.0/A': sha('alpha') };
+    const result = inspect({ nativeDir, version: '1.0.0', known, packageDir: pkg });
+    expect(result.stray).toEqual([join('build', 'Release', 'roaring.node')]);
+    expect(inspect({ nativeDir, version: '1.0.0', known }).stray).toEqual([]);
+    rmSync(join(pkg, 'build'), { recursive: true });
+    expect(inspect({ nativeDir, version: '1.0.0', known, packageDir: pkg }).stray).toEqual([]);
+  });
+
+  it('a stray binary beside a missing recorded one is stray too', () => {
+    const pkg = join(root, 'pkg');
+    mkdirSync(join(pkg, 'build', 'Release'), { recursive: true });
+    writeFileSync(join(pkg, 'build', 'Release', 'roaring.node'), 'built here');
+    const result = inspect({
+      nativeDir: join(pkg, 'native'),
+      version: '1.0.0',
+      known: {},
+      packageDir: pkg,
+    });
+    expect(result.missing).toBe(true);
+    expect(result.stray).toHaveLength(1);
+  });
 });
 
 describe('makeRebuild', () => {
@@ -364,6 +418,7 @@ describe('makeRebuild', () => {
       platform: string;
       spawn: Spawn;
       manager?: string;
+      extraArgs?: string[];
     }) => (dirs: string[]) => void;
   };
   let root: string;
@@ -380,13 +435,19 @@ describe('makeRebuild', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function build(platform: string, result: unknown = { status: 0 }, manager?: string) {
+  function build(
+    platform: string,
+    result: unknown = { status: 0 },
+    manager?: string,
+    extraArgs?: string[],
+  ) {
     const calls: unknown[][] = [];
     const rebuild = makeRebuild({
       nativeDir,
       cwd: '/work',
       platform,
       manager,
+      extraArgs,
       spawn: (cmd, ...rest) => {
         calls.push([cmd, ...rest]);
         return result;
@@ -419,6 +480,18 @@ describe('makeRebuild', () => {
     expect(win.calls[0]?.[0]).toBe('npm rebuild roaring');
     const failing = build('linux', { status: 3 }, 'npm');
     expect(() => failing.rebuild([])).toThrow('npm rebuild roaring exited with status 3');
+  });
+
+  it('passes the extra arguments to the rebuild, quoted in the windows string', () => {
+    const args = ['--userconfig=/w/user.npmrc', '--globalconfig=/w/a b/global.npmrc'];
+    const linux = build('linux', { status: 0 }, 'npm', args);
+    linux.rebuild([]);
+    expect(linux.calls[0]?.slice(0, 2)).toEqual(['npm', ['rebuild', 'roaring', ...args]]);
+    const win = build('win32', { status: 0 }, 'npm', args);
+    win.rebuild([]);
+    expect(win.calls[0]?.[0]).toBe(
+      'npm rebuild roaring "--userconfig=/w/user.npmrc" "--globalconfig=/w/a b/global.npmrc"',
+    );
   });
 
   it('on windows makes one call with the whole command as a string and a shell', () => {

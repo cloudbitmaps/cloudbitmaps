@@ -80,7 +80,11 @@ describe('the live CRoaring check workflow', () => {
     expect(job?.['timeout-minutes']).toBeGreaterThan(0);
     const runs = (job?.steps ?? []).map((s) => s.run ?? '');
     expect(runs).toContain('pnpm install --frozen-lockfile --ignore-scripts');
-    expect(runs.some((r) => /^node scripts\/oracle\/live-check\.cjs\b/.test(r))).toBe(true);
+    const line = runs.find((r) => /^node scripts\/oracle\/live-check\.cjs\b/.test(r));
+    expect(line).toBeDefined();
+    // Every check runs, at the size the README states: no switch turns one off.
+    expect(line).not.toMatch(/--no-/);
+    expect(line).toContain('--cases 1000 --budget-seconds 600');
   });
 
   it('never changes what publishes: it is not part of the release workflow', () => {

@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -39,7 +47,24 @@ const lib = require_(join(ORACLE, 'live-check-lib.cjs')) as {
 const { buildSet } = require_(join(ORACLE, 'corpus.cjs')) as {
   buildSet: (spec: Spec[]) => number[];
 };
-const { checkCase, run } = require_(join(ORACLE, 'cross-check.cjs')) as {
+const { main } = require_(join(ORACLE, 'live-check.cjs')) as {
+  main: (
+    argv: string[],
+    deps: {
+      run: (
+        command: string,
+        args: string[],
+        options?: { cwd?: string; env?: Record<string, string> },
+      ) => number;
+    },
+  ) => number;
+};
+const { checkCase, run, requiredCases, exitStatus, MIN_CASES } = require_(
+  join(ORACLE, 'cross-check.cjs'),
+) as {
+  requiredCases: (cases: number) => number;
+  exitStatus: (r: { ran: number; cases: number; failures: unknown[] }) => number;
+  MIN_CASES: number;
   checkCase: (ts: unknown, roaring: unknown, ids: number[]) => string[];
   run: (o: {
     ts: unknown;
@@ -267,6 +292,8 @@ interface FakeOptions {
   corruptBytes?: boolean;
   /** Decode to the right ids but one fewer. */
   dropOneOnDecode?: boolean;
+  /** Throw from deserialize, as CRoaring does for bytes it refuses. */
+  refuseDeserialize?: boolean;
 }
 function fakeRoaring(options: FakeOptions = {}) {
   class Fake {
@@ -297,6 +324,7 @@ function fakeRoaring(options: FakeOptions = {}) {
       return options.dropOneOnDecode ? out.slice(1) : out;
     }
     static deserialize(bytes: Uint8Array) {
+      if (options.refuseDeserialize) throw new Error('bad format');
       const decoded = tsRoaringCodec.safeDeserialize(bytes, 1 << 28) as {
         toUint32Array(): Uint32Array;
       };
@@ -351,6 +379,67 @@ describe('the cross-check judge', () => {
     expect(problems.some((p) => p.startsWith("codec reading CRoaring's plain bytes"))).toBe(true);
   });
 
+  it('fails a codec whose serialize is wrong after optimize (a mutant of the codec)', () => {
+    const broken = {
+      safeDeserialize: tsRoaringCodec.safeDeserialize,
+      fromValues: (ids: Iterable<number>) => {
+        const real = tsRoaringCodec.fromValues(ids);
+        let optimized = false;
+        return {
+          optimize: () => {
+            real.optimize?.();
+            optimized = true;
+          },
+          serialize: () => {
+            const bytes = real.serialize();
+            if (optimized) bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1;
+            return bytes;
+          },
+        };
+      },
+    };
+    const problems = checkCase(broken, fakeRoaring(), sets[0] ?? []);
+    expect(problems.some((p) => p.startsWith('optimized bytes, codec against CRoaring'))).toBe(
+      true,
+    );
+    expect(problems.some((p) => p.startsWith('plain bytes'))).toBe(false);
+  });
+
+  it('fails a codec that refuses what CRoaring wrote', () => {
+    const refusing = {
+      fromValues: tsRoaringCodec.fromValues,
+      safeDeserialize: () => {
+        throw new Error('nope');
+      },
+    };
+    const problems = checkCase(refusing, fakeRoaring(), sets[0] ?? []);
+    expect(problems.filter((p) => p.startsWith("codec refused CRoaring's"))).toHaveLength(3);
+  });
+
+  it('fails a CRoaring that refuses what the codec wrote', () => {
+    const problems = checkCase(
+      tsRoaringCodec,
+      fakeRoaring({ refuseDeserialize: true }),
+      sets[0] ?? [],
+    );
+    expect(problems.filter((p) => p.startsWith("CRoaring refused the codec's"))).toHaveLength(2);
+  });
+
+  it('fails a codec whose decoded size is wrong although its ids are right', () => {
+    const wrongSize = {
+      fromValues: tsRoaringCodec.fromValues,
+      safeDeserialize: (bytes: Uint8Array, cap: number) => {
+        const real = tsRoaringCodec.safeDeserialize(bytes, cap) as {
+          toUint32Array(): Uint32Array;
+          size: number;
+        };
+        return { size: real.size + 1, toUint32Array: () => real.toUint32Array() };
+      },
+    };
+    const problems = checkCase(wrongSize, fakeRoaring(), sets[0] ?? []);
+    expect(problems.some((p) => /^codec reading CRoaring's plain bytes: size /.test(p))).toBe(true);
+  });
+
   it('run stops at the case limit and reports each failure with its seed', () => {
     const messages: string[] = [];
     const ok = run({
@@ -385,5 +474,183 @@ describe('the cross-check judge', () => {
       log: () => undefined,
     });
     expect(r.ran).toBe(0);
+  });
+});
+
+describe('the cross-check verdict', () => {
+  it('requires every case it was asked for, up to the floor', () => {
+    expect(MIN_CASES).toBe(100);
+    expect(requiredCases(5)).toBe(5);
+    expect(requiredCases(100)).toBe(100);
+    expect(requiredCases(1000)).toBe(100);
+  });
+  it('passes when enough ran and nothing disagreed', () => {
+    expect(exitStatus({ ran: 1000, cases: 1000, failures: [] })).toBe(0);
+    expect(exitStatus({ ran: 100, cases: 1000, failures: [] })).toBe(0);
+    expect(exitStatus({ ran: 5, cases: 5, failures: [] })).toBe(0);
+  });
+  it('fails on a shortfall, on none run and on a disagreement', () => {
+    expect(exitStatus({ ran: 99, cases: 1000, failures: [] })).toBe(1);
+    expect(exitStatus({ ran: 4, cases: 5, failures: [] })).toBe(1);
+    expect(exitStatus({ ran: 0, cases: 1, failures: [] })).toBe(1);
+    expect(exitStatus({ ran: 1000, cases: 1000, failures: [{}] })).toBe(1);
+  });
+  it('the script run alone refuses to start without --roaring-from (exit 2)', () => {
+    const r = spawnSync(process.execPath, [join(ORACLE, 'cross-check.cjs')], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('--roaring-from <dir> is required');
+  });
+});
+
+describe('main: the order of the steps and what stops the run', () => {
+  const COMMITTED = join(ROOT, 'tests', 'golden', 'roaring');
+  type Outcome = Partial<{
+    install: number;
+    rebuild: number;
+    verify: number;
+    goldens: number | 'differ';
+    cross: number;
+    bench: number;
+  }>;
+  interface Call {
+    label: string;
+    args: string[];
+    env?: Record<string, string>;
+    cwd?: string;
+  }
+  const label = (command: string, args: string[]): string => {
+    if (command === 'npm') return `npm ${args[0]}`;
+    const script = args.find((a) => a.endsWith('.cjs')) ?? '';
+    return script.split('/').pop() ?? script;
+  };
+
+  function go(argv: string[], outcome: Outcome = {}) {
+    const calls: Call[] = [];
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((m: string) => {
+      lines.push(String(m));
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const code = main(['--work', scratch, ...argv], {
+        run: (command, args, options) => {
+          const name = label(command, args);
+          calls.push({ label: name, args, ...options });
+          switch (name) {
+            case 'npm install':
+              return outcome.install ?? 0;
+            case 'npm rebuild':
+              return outcome.rebuild ?? 0;
+            case 'verify-roaring-prebuilt.cjs':
+              return outcome.verify ?? 0;
+            case 'generate-goldens.cjs': {
+              const out = args[args.indexOf('--out') + 1] as string;
+              cpSync(COMMITTED, out, { recursive: true });
+              if (outcome.goldens === 'differ') writeFileSync(join(out, 'extra-file'), 'x');
+              return typeof outcome.goldens === 'number' ? outcome.goldens : 0;
+            }
+            case 'cross-check.cjs':
+              return outcome.cross ?? 0;
+            case 'ts-codec.cjs':
+              return outcome.bench ?? 0;
+            default:
+              throw new Error(`unexpected command ${name}`);
+          }
+        },
+      });
+      return { code, calls, result: lines.filter((l) => l.startsWith('RESULT ')) };
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+    }
+  }
+  const labels = (calls: Call[]) => calls.map((c) => c.label);
+  const leftovers = () => readdirSync(scratch).filter((f) => f.startsWith('cloudbitmaps-oracle-'));
+
+  it("runs install without scripts, then roaring's own install step alone, then verify, then the checks", () => {
+    const { code, calls, result } = go([]);
+    expect(code).toBe(0);
+    expect(result).toEqual(['RESULT live-check: pass']);
+    expect(labels(calls)).toEqual([
+      'npm install',
+      'npm rebuild',
+      'verify-roaring-prebuilt.cjs',
+      'generate-goldens.cjs',
+      'cross-check.cjs',
+      'ts-codec.cjs',
+    ]);
+    expect(calls[0]?.args).toContain('--ignore-scripts');
+    expect(calls[0]?.args).toContain('roaring@2.7.0');
+    expect(calls[1]?.args.slice(0, 2)).toEqual(['rebuild', 'roaring']);
+    expect(calls[1]?.args).not.toContain('--ignore-scripts');
+    expect(calls[2]?.args).toEqual(expect.arrayContaining(['--strict', '--retry-download']));
+  });
+
+  it('quotes the preload path it hands the bench in NODE_OPTIONS', () => {
+    const { calls } = go([]);
+    const preload = join(ORACLE, 'use-roaring-from.cjs');
+    expect(calls.at(-1)?.env?.NODE_OPTIONS).toContain(`--require ${JSON.stringify(preload)}`);
+  });
+
+  it('a failing verify is a hard gate: it starts no goldens, cross-check or bench, and exits 1', () => {
+    const { code, calls, result } = go([], { verify: 1 });
+    expect(code).toBe(1);
+    expect(result).toEqual(['RESULT live-check: fail (verify)']);
+    expect(labels(calls)).toEqual(['npm install', 'npm rebuild', 'verify-roaring-prebuilt.cjs']);
+  });
+
+  it('a goldens difference is named, and the later checks still run', () => {
+    const { code, calls, result } = go([], { goldens: 'differ' });
+    expect(code).toBe(1);
+    expect(result).toEqual(['RESULT live-check: fail (goldens)']);
+    expect(labels(calls)).toContain('cross-check.cjs');
+    expect(labels(calls)).toContain('ts-codec.cjs');
+  });
+
+  it('names every failing check after verify, in order', () => {
+    const { code, result } = go([], { goldens: 3, cross: 1, bench: 2 });
+    expect(code).toBe(1);
+    expect(result).toEqual(['RESULT live-check: fail (goldens, cross-check, bench)']);
+  });
+
+  it('exits 2, running nothing else, when the install fails', () => {
+    const { code, calls, result } = go([], { install: 1 });
+    expect(code).toBe(2);
+    expect(result).toEqual([]);
+    expect(labels(calls)).toEqual(['npm install']);
+  });
+
+  it("exits 2 when roaring's own install step fails", () => {
+    const { code, calls } = go([], { rebuild: 1 });
+    expect(code).toBe(2);
+    expect(labels(calls)).toEqual(['npm install', 'npm rebuild']);
+  });
+
+  it('deletes the throwaway folder at the end, on a pass, a failure and a failed install', () => {
+    for (const outcome of [{}, { verify: 1 }, { install: 1 }] as Outcome[]) {
+      const { calls } = go([], outcome);
+      const dir = calls[0]?.cwd as string;
+      expect(dir.startsWith(scratch)).toBe(true);
+      expect(leftovers()).toEqual([]);
+    }
+  });
+
+  it('keeps the folder with --keep', () => {
+    go(['--keep']);
+    expect(leftovers()).toHaveLength(1);
+  });
+
+  it('refuses a work folder inside the repository, before any command', () => {
+    const calls: string[] = [];
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const code = main(['--work', ROOT], {
+      run: (c) => {
+        calls.push(c);
+        return 0;
+      },
+    });
+    err.mockRestore();
+    expect(code).toBe(2);
+    expect(calls).toEqual([]);
   });
 });
