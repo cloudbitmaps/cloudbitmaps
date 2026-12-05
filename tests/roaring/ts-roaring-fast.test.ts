@@ -7,7 +7,7 @@ import type { DecodedLoadInput } from '@/core/load-input';
 import { MemoryStorageDriver } from '@/drivers/memory';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { testEntropy } from '../helpers/entropy';
-import { prng } from '../helpers/roaring-oracle';
+import { prng } from '../helpers/corpus';
 
 /**
  * The TypeScript codec's fast paths, held to a plain `Set`: every pair of container kinds through every in-place

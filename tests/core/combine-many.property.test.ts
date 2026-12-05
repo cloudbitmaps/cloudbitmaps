@@ -1,12 +1,12 @@
 /**
- * The batch combine against native Roaring over random expression trees (nesting up to 12), over operands of every shape
+ * The batch combine against the Set model over random expression trees (nesting up to 12), over operands of every shape
  * a chunk can take, with and without a range that cuts two chunks, in one group and in many.
  */
 import fc from 'fast-check';
 import { heavy } from '../helpers/strength';
 import { describe, expect, it } from 'vitest';
 import type { Expr } from '@/core/combine-many';
-import { nativeOutput, runBatch, toNative, widestOutputs } from '../helpers/combine-many';
+import { expectedOutput, runBatch, toModel, widestOutputs } from '../helpers/combine-many';
 import type { OutputSpec, Published } from '../helpers/combine-many';
 
 const range = (lo: number, hi: number, step = 1): number[] => {
@@ -79,7 +79,7 @@ const output: fc.Arbitrary<OutputSpec> = fc
   )
   .map(([expr, exclude]) => ({ expr, ...(exclude === undefined ? {} : { exclude }) }));
 
-const native = Object.fromEntries(Object.entries(POOL).map(([k, v]) => [k, toNative(v)]));
+const model = Object.fromEntries(Object.entries(POOL).map(([k, v]) => [k, toModel(v)]));
 
 function expectMatches(
   specs: OutputSpec[],
@@ -88,13 +88,13 @@ function expectMatches(
 ) {
   run.outputs.forEach((out, i) => {
     expect(out.ok).toBe(true);
-    let want = nativeOutput(specs[i]!, native).toArray();
+    let want = expectedOutput(specs[i]!, model);
     if (cut) want = want.filter((id) => id > cut[0] && id <= cut[1]);
     expect((out as { ok: true; value: Published }).value.ids).toEqual(want);
   });
 }
 
-describe('batch combine against native Roaring', () => {
+describe('batch combine against the Set model', () => {
   it('matches over random trees of depth up to 12, in one group', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(output, { minLength: 1, maxLength: 8 }), async (specs) => {

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it } from 'vitest';
+import { modelAnswer } from '../helpers/set-model';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
   ARRAY,
@@ -16,7 +16,7 @@ import {
 /**
  * The counting kernels of the codec: how many ids two bitmaps share, and the answers derived from that, without building
  * the combination. Every container-pair kind (array, bitset and run on both sides) is held to a plain `Set`; whole bitmaps,
- * with ids at 2^31 and at 0xFFFFFFFF, are held to CRoaring through `roaring` and to the identities between the counts.
+ * with ids at 2^31 and at 0xFFFFFFFF, are held to the `Set` model and to the identities between the counts.
  */
 const CAP = 1 << 27;
 const KINDS = [ARRAY, BITSET, RUN] as const;
@@ -333,25 +333,23 @@ function ts(ids: readonly number[], asStored: boolean): TsBitmap {
   return TsBitmap.safeDeserialize(bitmap.serialize(), CAP);
 }
 
-describe('the bitmap counting operations against CRoaring', () => {
-  it('every count, intersects, isSubset and isEqual answer what CRoaring and a set answer', () => {
+describe('the bitmap counting operations against the model', () => {
+  it('every count, intersects, isSubset and isEqual answer what the model answers', () => {
     fc.assert(
       fc.property(idsSet, idsSet, fc.boolean(), fc.boolean(), (a, b, storedA, storedB) => {
         const x = ts(a, storedA);
         const y = ts(b, storedB);
-        const cx = new RoaringBitmap32(a);
-        const cy = new RoaringBitmap32(b);
         const both = overlap(a, b);
         expect(x.andCardinality(y)).toBe(both);
-        expect(x.andCardinality(y)).toBe(cx.andCardinality(cy));
-        expect(x.orCardinality(y)).toBe(cx.orCardinality(cy));
-        expect(x.xorCardinality(y)).toBe(cx.xorCardinality(cy));
-        expect(x.andNotCardinality(y)).toBe(cx.andNotCardinality(cy));
-        expect(x.intersects(y)).toBe(cx.intersects(cy));
+        expect(x.andCardinality(y)).toBe(modelAnswer('andCardinality', a, b));
+        expect(x.orCardinality(y)).toBe(modelAnswer('orCardinality', a, b));
+        expect(x.xorCardinality(y)).toBe(modelAnswer('xorCardinality', a, b));
+        expect(x.andNotCardinality(y)).toBe(modelAnswer('andNotCardinality', a, b));
+        expect(x.intersects(y)).toBe(modelAnswer('intersects', a, b));
         expect(x.intersects(y)).toBe(both > 0);
-        expect(x.isSubset(y)).toBe(cx.isSubset(cy));
+        expect(x.isSubset(y)).toBe(modelAnswer('isSubset', a, b));
         expect(x.isSubset(y)).toBe(both === a.length);
-        expect(x.isEqual(y)).toBe(cx.isEqual(cy));
+        expect(x.isEqual(y)).toBe(modelAnswer('isEqual', a, b));
         expect(x.isEqual(y)).toBe(a.length === b.length && both === a.length);
       }),
       { numRuns: 150 },
@@ -366,12 +364,10 @@ describe('the bitmap counting operations against CRoaring', () => {
         const b = sortedUnique([...a, ...extra]);
         const x = ts(a, storedA);
         const y = ts(b, storedB);
-        const cx = new RoaringBitmap32(a);
-        const cy = new RoaringBitmap32(b);
         expect(x.isSubset(y)).toBe(true);
-        expect(x.isSubset(y)).toBe(cx.isSubset(cy));
+        expect(x.isSubset(y)).toBe(modelAnswer('isSubset', a, b));
         expect(x.isEqual(y)).toBe(b.length === a.length);
-        expect(x.isEqual(y)).toBe(cx.isEqual(cy));
+        expect(x.isEqual(y)).toBe(modelAnswer('isEqual', a, b));
         expect(y.isSubset(x)).toBe(b.length === a.length);
         expect(x.andCardinality(y)).toBe(a.length);
         if (a.length > 0) subsets++;
