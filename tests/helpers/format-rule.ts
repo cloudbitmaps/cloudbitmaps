@@ -64,9 +64,14 @@ function plainBody(card: number): number {
   return card <= ARRAY_MAX ? 2 * card : BITSET_BODY_BYTES;
 }
 
-function container(key: number, lows: readonly number[], allowRuns: boolean): Container {
+function container(
+  key: number,
+  lows: readonly number[],
+  form: 'plain' | 'optimized' | 'ranges',
+): Container {
   const runs = runsOf(lows);
-  const isRun = allowRuns && 2 + 4 * runs.length < plainBody(lows.length);
+  const isRun =
+    form === 'ranges' || (form === 'optimized' && 2 + 4 * runs.length < plainBody(lows.length));
   return {
     key,
     lows,
@@ -77,14 +82,26 @@ function container(key: number, lows: readonly number[], allowRuns: boolean): Co
 }
 
 /**
- * The bytes of the whole bitmap of the ascending distinct `ids` (any 32-bit id), in one of two forms:
+ * The bytes of the whole bitmap of the ascending distinct `ids` (any 32-bit id), in one of three forms:
  *
  *   - `plain`: what a bitmap built from ids and never re-encoded serializes to (what the export path writes). No
  *     container is a run, so the cookie is 12346 and each container is an array up to 4,096 values and a bitset above;
  *   - `optimized`: the canonical stored form, which depends on the set alone: each container is a run exactly when its
- *     run body is strictly smaller than its plain body, and the cookie is 12347 when any container is.
+ *     run body is strictly smaller than its plain body, and the cookie is 12347 when any container is;
+ *   - `ranges`: every container is a run container holding the maximal runs of its values, however large that is, the
+ *     shape a writer that adds each run as one range leaves (a valid but not canonical payload: the run is kept where
+ *     an array or bitset is smaller or equal). `golden-reads` holds this form byte for byte to the recorded
+ *     payloads of a writer that adds each run as one range where every container is a run (two small containers,
+ *     one run of all 65,536 values, one run long enough to be bitset-sized). It does not match that writer on
+ *     purpose where the writer leaves something else: a chunk that starts with a lone value, or holds a few short
+ *     runs, stays an array (the recorded "a single value stays an array" and "a lone value, then runs" payloads), and
+ *     thousands of short runs become a bitset (the recorded "more than 2,048 runs" payload). This form writes the
+ *     run container there; each is the same set and the golden-reads tests say so.
  */
-export function portableBytes(ids: readonly number[], form: 'plain' | 'optimized'): Uint8Array {
+export function portableBytes(
+  ids: readonly number[],
+  form: 'plain' | 'optimized' | 'ranges',
+): Uint8Array {
   let previous = -1;
   for (const id of ids) {
     if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff)
@@ -92,9 +109,7 @@ export function portableBytes(ids: readonly number[], form: 'plain' | 'optimized
     if (id <= previous) throw new RangeError('ids must be strictly ascending');
     previous = id;
   }
-  const containers = chunksOf(ids).map(({ key, lows }) =>
-    container(key, lows, form === 'optimized'),
-  );
+  const containers = chunksOf(ids).map(({ key, lows }) => container(key, lows, form));
   const n = containers.length;
   const runCookie = containers.some((c) => c.isRun);
   const flagBytes = runCookie ? (n + 7) >>> 3 : 0;

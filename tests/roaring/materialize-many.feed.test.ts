@@ -5,9 +5,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BudgetExceededError, StaleOperandError, ValidationError, errorKind } from '@/index';
 import type { MaterializeManyFeed, MaterializeResult } from '@/index';
-import type { RoaringBitmap32 } from 'roaring';
 import { batchWorld, bitmapOf, range } from '../helpers/batch-world';
-import type { BatchWorld } from '../helpers/batch-world';
+import type { Bitmap, BatchWorld } from '../helpers/batch-world';
 import { feedOf, lcg, recordsOf } from '../helpers/combine-feed';
 
 const DATA = {
@@ -418,7 +417,7 @@ describe('an erasure in the store while a fed call runs', () => {
 
 describe("the guide's recipe: sets you hold, fed", () => {
   // Copied from docs/guide/loading.md, "A set you hold: feed it".
-  function* chunksOf(bm: RoaringBitmap32): Generator<{ key: number; ids: Uint32Array }> {
+  function* chunksOf(bm: Bitmap): Generator<{ key: number; ids: Uint32Array }> {
     let key = -1;
     let ids: number[] = [];
     for (const id of bm) {
@@ -432,7 +431,7 @@ describe("the guide's recipe: sets you hold, fed", () => {
     if (ids.length > 0) yield { key, ids: Uint32Array.from(ids) };
   }
 
-  async function* feedOf(sets: Record<string, RoaringBitmap32>) {
+  async function* feedOf(sets: Record<string, Bitmap>) {
     const heads = Object.entries(sets).map(([name, bm]) => {
       const it = chunksOf(bm);
       return { name, it, next: it.next() };

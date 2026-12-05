@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { modelCombine, modelOf } from '../helpers/set-model';
 import { RoaringBitmap } from '@/index';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import { ARRAY, BITSET, RUN, WORDS, containerXor } from '@/ts-roaring/containers';
@@ -17,7 +17,7 @@ import {
 
 /**
  * The symmetric difference of two containers in one pass, for every pair of kinds, held to a plain set; and the
- * returning `xor` and `xorInPlace` of whole bitmaps held to CRoaring.
+ * returning `xor` and `xorInPlace` of whole bitmaps held to the `Set` model.
  */
 const xorOf = (a: readonly number[], b: readonly number[]): number[] => {
   const inB = new Set(b);
@@ -173,12 +173,10 @@ describe('xor and xorInPlace on whole bitmaps', () => {
 
   for (const [na, a] of sets) {
     for (const [nb, b] of sets) {
-      it(`${na} against ${nb}, same chunks and chunks one side lacks, agrees with CRoaring`, () => {
+      it(`${na} against ${nb}, same chunks and chunks one side lacks, agrees with the model`, () => {
         const left = [...lay(a, 0), ...lay(b, 2), ...lay(a, 5)];
         const right = [...lay(b, 0), ...lay(a, 3), ...lay(a, 5)];
-        const nativeA = new RoaringBitmap32(left);
-        const nativeB = new RoaringBitmap32(right);
-        const want = RoaringBitmap32.xor(nativeA, nativeB).toArray();
+        const want = modelCombine('xor', left, right);
         const mine = new RoaringBitmap(left);
         const other = new RoaringBitmap(right);
         // Run containers decoded from stored bytes take the run/run walk.
@@ -191,7 +189,7 @@ describe('xor and xorInPlace on whole bitmaps', () => {
         expect(inPlace.toArray()).toEqual(want);
         expect(inPlace.size).toBe(want.length);
         // The operand is untouched.
-        expect(other.toArray()).toEqual(nativeB.toArray());
+        expect(other.toArray()).toEqual(modelOf(right));
       });
     }
   }

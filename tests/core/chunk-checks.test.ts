@@ -1,4 +1,3 @@
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import {
   assertChunkCardinalityInRange,
   assertChunkKeyInRange,
@@ -6,6 +5,7 @@ import {
   checkedChunkKeys,
   decodeChunkBytes,
 } from '@/core/chunk-checks';
+import { portableOf } from '../helpers/portable-fixtures';
 import type { CodecBitmap } from '@/core/codec';
 import { SegmentEngine } from '@/core/engine';
 import { IntegrityError } from '@/core/errors';
@@ -119,8 +119,7 @@ describe('assertChunkPayloadInRange', () => {
 });
 
 describe('decodeChunkBytes', () => {
-  const bytes = (values: number[]): Uint8Array =>
-    new RoaringBitmap32(values).serialize(SerializationFormat.portable);
+  const bytes = (values: number[]): Uint8Array => portableOf(values);
 
   it('decodes a payload whose maximum is exactly 65,535', () => {
     const bitmap = decodeChunkBytes(storeCodec, bytes([0, 65_535]), 1 << 20);
@@ -216,19 +215,13 @@ describe('the engine reaches each check', () => {
 
   it('a read refuses a payload above 65,535 and serves one at exactly 65,535', async () => {
     const bad = new MemoryStorageChunkSource();
-    bad.seed(
-      { segment: 's', chunkKey: 0 },
-      new RoaringBitmap32([65_536]).serialize(SerializationFormat.portable),
-    );
+    bad.seed({ segment: 's', chunkKey: 0 }, portableOf([65_536]));
     await expect(
       collect(new SegmentEngine({ storage: bad, codec: storeCodec }).iterate({ segment: 's' })),
     ).rejects.toThrow(/outside the 16-bit remainder range/);
 
     const ok = new MemoryStorageChunkSource();
-    ok.seed(
-      { segment: 's', chunkKey: 1 },
-      new RoaringBitmap32([65_535]).serialize(SerializationFormat.portable),
-    );
+    ok.seed({ segment: 's', chunkKey: 1 }, portableOf([65_535]));
     const engine = new SegmentEngine({ storage: ok, codec: storeCodec });
     expect(await collect(engine.iterate({ segment: 's' }))).toEqual([131_071]);
   });

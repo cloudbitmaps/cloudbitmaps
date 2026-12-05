@@ -1,12 +1,13 @@
 import fc from 'fast-check';
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it, vi } from 'vitest';
 import { RoaringBitmap, ValidationError } from '@/index';
 import { TsBitmap } from '@/ts-roaring/bitmap';
-import { buildSet, crOf, relatedTo, setSpec } from './roaring-oracle';
+import { buildSet, relatedTo, setSpec } from './corpus';
+import { ForeignBitmap } from './portable-fixtures';
+import { modelAnswer, modelOf } from './set-model';
 
 /**
- * The public counting methods of `RoaringBitmap`, held to CRoaring through the `roaring` package's public API, to the
+ * The public counting methods of `RoaringBitmap`, held to the `Set` model in `set-model.ts`, to the
  * identities between each count and its returning form, to their refusals, and to "no operand changes". The same suite
  * runs once with the counts answered by the kernels and once with them answered by building the combination, so the
  * switch between the two routes cannot change an answer.
@@ -82,15 +83,13 @@ const VARIANTS: ReadonlyArray<readonly [boolean, boolean]> = [
   [true, true],
 ];
 
-/** What CRoaring answers for `method` on two id lists. */
+/** What the model answers for `method` on two id lists. */
 function oracle(
   method: (typeof ALL)[number],
   a: readonly number[],
   b: readonly number[],
 ): number | boolean {
-  const x: RoaringBitmap32 = crOf(a);
-  const y: RoaringBitmap32 = crOf(b);
-  return x[method](y);
+  return modelAnswer(method, a, b);
 }
 
 function snapshot(bitmap: RoaringBitmap): number[] {
@@ -141,7 +140,7 @@ export function describeCounts(title: string, route: 'kernels' | 'derived'): voi
       CORPUS.map(([bn, b]) => [`${an} against ${bn}`, a, b] as const),
     );
 
-    it.each(pairs)('%s agrees with CRoaring and changes neither operand', (_n, a, b) => {
+    it.each(pairs)('%s agrees with the model and changes neither operand', (_n, a, b) => {
       for (const [leftRuns, rightRuns] of VARIANTS) {
         const where = `runs in (${leftRuns}, ${rightRuns})`;
         const left = make(a, leftRuns);
@@ -150,8 +149,8 @@ export function describeCounts(title: string, route: 'kernels' | 'derived'): voi
           expect(left[method](right), `${method}, ${where}`).toBe(oracle(method, a, b));
           expect(right[method](left), `${method}, swapped, ${where}`).toBe(oracle(method, b, a));
         }
-        expect(snapshot(left), where).toEqual(Array.from(crOf(a).toUint32Array()));
-        expect(snapshot(right), where).toEqual(Array.from(crOf(b).toUint32Array()));
+        expect(snapshot(left), where).toEqual(modelOf(a));
+        expect(snapshot(right), where).toEqual(modelOf(b));
       }
     });
 
@@ -205,7 +204,7 @@ export function describeCounts(title: string, route: 'kernels' | 'derived'): voi
       return { a, b: relatedTo(a, m, s, buildSet(other)) };
     });
 
-    it('random sets of container shapes agree with CRoaring', () => {
+    it('random sets of container shapes agree with the model', () => {
       fc.assert(
         fc.property(pair, ({ a, b }) => {
           for (const [leftRuns, rightRuns] of VARIANTS) {
@@ -271,7 +270,7 @@ export function describeCounts(title: string, route: 'kernels' | 'derived'): voi
       }) as unknown as RoaringBitmap;
       const strangers: unknown[] = [
         duck,
-        crOf([1]),
+        new ForeignBitmap([1]),
         { size: 1 },
         null,
         undefined,

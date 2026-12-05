@@ -4,6 +4,7 @@ vi.mock('@/core/keys', async (original) => {
   return { ...keys, segmentKey: vi.fn(keys.segmentKey), segmentPrefix: vi.fn(keys.segmentPrefix) };
 });
 
+import { portableOf } from '../helpers/portable-fixtures';
 import { MemoryStorage } from '@/index';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import type { SegmentRef } from '@/index';
@@ -21,7 +22,6 @@ import { BoundedLru } from '@/core/lru';
 import type { CodecBitmap } from '@/core/codec';
 import type { ChunkRef } from '@/core/ports';
 import { storeCodec } from '../helpers/store-codec';
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 import { collect } from '../helpers/loaded';
 import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
@@ -202,8 +202,7 @@ describe('the chunk-key format', () => {
       }
     }
     const source = new Numbered();
-    const chunk = (remainder: number): Uint8Array =>
-      new RoaringBitmap32([remainder]).serialize(SerializationFormat.portable);
+    const chunk = (remainder: number): Uint8Array => portableOf([remainder]);
     const at = (chunkKey: number): ChunkRef => ({ segment: 's', chunkKey });
     source.seed(at(1), chunk(5));
     source.seed(at(12), chunk(7));

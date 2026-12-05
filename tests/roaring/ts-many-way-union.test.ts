@@ -1,6 +1,6 @@
 import fc from 'fast-check';
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it } from 'vitest';
+import { modelUnion } from '../helpers/set-model';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
   ARRAY,
@@ -15,7 +15,7 @@ import {
 
 /**
  * The many-way union: every container of one key OR-ed into one accumulator, counted once, the result in storage of its
- * own. Held to a plain `Set` for each mix of container kinds, and, for whole bitmaps, to CRoaring through `roaring`.
+ * own. Held to a plain `Set` for each mix of container kinds, and, for whole bitmaps, to the model.
  */
 const CAP = 1 << 27;
 const KINDS = [ARRAY, BITSET, RUN] as const;
@@ -143,16 +143,16 @@ const ids = fc
   );
 
 describe('TsBitmap.orMany', () => {
-  it('equals CRoaring on any list of bitmaps, leaves each as it was, and owns its containers', () => {
+  it('equals the model on any list of bitmaps, leaves each as it was, and owns its containers', () => {
     fc.assert(
       fc.property(fc.array(ids, { maxLength: 7 }), fc.boolean(), (lists, optimizeFirst) => {
         const parts = lists.map((l) => TsBitmap.fromValues(l));
         if (optimizeFirst) for (const p of parts) p.optimize();
         const snapshots = parts.map((p) => p.toUint32Array());
         const out = TsBitmap.orMany(parts);
-        const want = RoaringBitmap32.orMany(lists.map((l) => RoaringBitmap32.from(l)));
-        expect(out.size).toBe(want.size);
-        expect([...out.toUint32Array()]).toEqual([...want.toUint32Array()]);
+        const want = modelUnion(lists);
+        expect(out.size).toBe(want.length);
+        expect([...out.toUint32Array()]).toEqual(want);
         parts.forEach((p, i) => expect(p.toUint32Array()).toEqual(snapshots[i]));
         // A write to the result never reaches an operand, and the result's bytes round-trip.
         const bytes = out.serialize();

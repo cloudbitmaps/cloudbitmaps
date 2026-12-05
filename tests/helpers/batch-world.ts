@@ -3,18 +3,15 @@
  * `store.materializeMany`: operands loaded as generations, a hook before each range read and each registry
  * compare-and-swap, and the bytes of any generation.
  */
-import roaring from 'roaring';
-import { CloudRoaring, MemoryStorage } from '@/index';
+import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 import type { CloudRoaringOptions, MaterializeManyOutput } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
 import { withoutWriteIdentity } from './entropy';
 
-const { RoaringBitmap32 } = roaring;
-export type Bitmap = InstanceType<typeof RoaringBitmap32>;
+export type Bitmap = RoaringBitmap;
 
-export const bitmapOf = (ids: Iterable<number>): Bitmap =>
-  RoaringBitmap32.from(Uint32Array.from(ids));
+export const bitmapOf = (ids: Iterable<number>): Bitmap => new RoaringBitmap(ids);
 export const range = (lo: number, hi: number, step = 1): number[] => {
   const out: number[] = [];
   for (let v = lo; v < hi; v += step) out.push(v);

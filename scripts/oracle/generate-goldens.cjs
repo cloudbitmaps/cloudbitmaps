@@ -172,6 +172,12 @@ const bytes = byteCases().map(([name, recipe]) => {
 
 // --- reads ---------------------------------------------------------------------------------------------------------
 const apiBytes = (list, how) => plainBytes(list, how);
+/** The bytes CRoaring writes for `list` in one of its other layouts: `croaring` or `unsafe_frozen_croaring`. */
+const foreignBytes = (list, format) => {
+  const bitmap = crOf(list);
+  bitmap.runOptimize();
+  return new Uint8Array(bitmap.serialize(SerializationFormat[format]));
+};
 used.clear();
 const reads = [];
 function readRecord(name, data, expect, format, rule) {
@@ -197,7 +203,8 @@ function readRecord(name, data, expect, format, rule) {
   reads.push(entry);
   return entry;
 }
-for (const c of readCases({ apiBytes })) readRecord(c.name, c.bytes, c.expect, c.format, c.rule);
+for (const c of readCases({ apiBytes, foreignBytes }))
+  readRecord(c.name, c.bytes, c.expect, c.format, c.rule);
 
 const prefixes = [];
 for (const [name, data] of prefixCases()) {

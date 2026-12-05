@@ -1,7 +1,7 @@
+import { portableOf } from '../helpers/portable-fixtures';
 import { publishGeneration } from '../helpers/publish';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { CloudRoaring, IntegrityError } from '@/index';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { SafeBitmap, roaringCodec } from '@/native-codec';
@@ -37,7 +37,7 @@ const messageOf = (p: Promise<unknown>): Promise<string> =>
 
 /** A chunk payload carrying an illegal (>16-bit) value, bypassing every writer guard the way corrupt bytes do. */
 function forgeChunk(values: number[]): Uint8Array {
-  return new RoaringBitmap32(values).serialize(SerializationFormat.portable);
+  return portableOf(values);
 }
 
 /** A store whose segment `s` has one seeded chunk, at `chunkKey`, holding exactly `values`. */
@@ -124,9 +124,7 @@ describe('chunk payload value range', () => {
   it('leaves the general codec entry point free to hold u32 values', () => {
     // Exports serialize a whole segment's ids, which legitimately exceed 16 bits. The check must NOT live here
     // — this assertion fails if it does.
-    const big = new RoaringBitmap32([100_000, 4_000_000_000]).serialize(
-      SerializationFormat.portable,
-    );
+    const big = portableOf([100_000, 4_000_000_000]);
     expect(() => roaringCodec.safeDeserialize(big, CAP)).not.toThrow();
     expect(roaringCodec.safeDeserialize(big, CAP).toArray()).toEqual([100_000, 4_000_000_000]);
   });
