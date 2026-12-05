@@ -40,7 +40,7 @@ import {
 import type { IdWindow } from './id-window';
 import { InvalidationScope } from './invalidation-scope';
 import type { OpenRead } from './invalidation-scope';
-import { KeptChunkKeys, KeptSegmentKeys, chunkKeyUnder, segmentPrefix } from './keys';
+import { KeptChunkKeys, KeptSegmentKeys, segmentPrefix } from './keys';
 import type { BoundedLru } from './lru';
 import { NOOP_METRICS, safeMetrics } from './metrics';
 import type { IMetricsSink } from './metrics';
@@ -2143,7 +2143,7 @@ export class SegmentEngine {
       const empty = cache.size === 0;
       for (let i = 1; i < wanted.length; i++) {
         const chunkKey = wanted[i]!;
-        const hit = empty ? undefined : cache.get(chunkKeyUnder(prefix, chunkKey, gen));
+        const hit = empty ? undefined : cache.get(this.keptChunkKeys.of(prefix, chunkKey, gen));
         if (hit) misses ??= wanted.slice(0, i);
         else misses?.push(chunkKey);
         if (this.metricsOn) this.metrics.onEvent({ kind: 'cache', hit: hit !== undefined });
