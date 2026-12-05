@@ -87,6 +87,58 @@ export class KeptSegmentKeys {
   }
 }
 
+/**
+ * How many chunk cache keys a {@link KeptChunkKeys} holds before it empties: 4096 keys of about 100 characters, a few
+ * hundred kilobytes.
+ */
+export const KEPT_CHUNK_KEYS = 4096;
+
+/**
+ * The cache keys of the chunks a read looks up under a version ({@link chunkKeyUnder}), kept so a warm `has()` asks for
+ * a key it spelled before instead of spelling it again. A version that names an encrypted object carries its write id,
+ * which makes the key long, and spelling and hashing it for every lookup cost a tenth of a warm `has()`. Held by
+ * segment prefix, with the version they were spelled under: a segment's next version replaces them, so a key is never
+ * answered under a version it was not spelled for. A kept key is the one {@link chunkKeyUnder} gives now. Bounded: at
+ * `max` keys it empties and fills again.
+ */
+export class KeptChunkKeys {
+  private readonly bySegment = new Map<
+    string,
+    { readonly version: string | number; readonly keys: Map<number, string> }
+  >();
+  private kept = 0;
+
+  constructor(private readonly max: number = KEPT_CHUNK_KEYS) {}
+
+  /** The chunk's cache key under `version`; with no version there is nothing to keep and the key is spelled. */
+  of(prefix: string, chunkKey: number, version?: string | number): string {
+    if (version === undefined) return chunkKeyUnder(prefix, chunkKey);
+    let held = this.bySegment.get(prefix);
+    if (held?.version !== version) {
+      if (held !== undefined) this.kept -= held.keys.size;
+      held = { version, keys: new Map() };
+      this.bySegment.set(prefix, held);
+    }
+    const found = held.keys.get(chunkKey);
+    if (found !== undefined) return found;
+    const key = chunkKeyUnder(prefix, chunkKey, version);
+    if (this.kept >= this.max) {
+      this.bySegment.clear();
+      this.kept = 0;
+      held = { version, keys: new Map() };
+      this.bySegment.set(prefix, held);
+    }
+    held.keys.set(chunkKey, key);
+    this.kept += 1;
+    return key;
+  }
+
+  /** How many chunk keys are kept. */
+  get size(): number {
+    return this.kept;
+  }
+}
+
 export function chunkRefKey(ref: ChunkRef): string {
   return chunkKeyUnder(segmentPrefix(ref), ref.chunkKey);
 }

@@ -40,7 +40,7 @@ import {
 import type { IdWindow } from './id-window';
 import { InvalidationScope } from './invalidation-scope';
 import type { OpenRead } from './invalidation-scope';
-import { KeptSegmentKeys, chunkKeyUnder, segmentPrefix } from './keys';
+import { KeptChunkKeys, KeptSegmentKeys, chunkKeyUnder, segmentPrefix } from './keys';
 import type { BoundedLru } from './lru';
 import { NOOP_METRICS, safeMetrics } from './metrics';
 import type { IMetricsSink } from './metrics';
@@ -638,6 +638,8 @@ export class SegmentEngine {
    * chunk. A kept prefix is the one {@link invalidate} finds the segment's chunks by.
    */
   private readonly prefixes = new KeptSegmentKeys(segmentPrefix);
+  /** The cache keys of the chunks this engine looks up, kept rather than spelled for each lookup. */
+  private readonly keptChunkKeys = new KeptChunkKeys();
 
   constructor(deps: EngineDeps) {
     this.storage = deps.storage;
@@ -2293,7 +2295,7 @@ export class SegmentEngine {
 
   /** The cache key of a chunk: by the version it was read under, or by segment and key alone for a source with none. */
   private chunkCacheKey(ref: ChunkRef, version: string | number | undefined): string {
-    return chunkKeyUnder(this.prefixes.of(ref), ref.chunkKey, version);
+    return this.keptChunkKeys.of(this.prefixes.of(ref), ref.chunkKey, version);
   }
 
   /** The segment's chunk keys, ascending, checked as untrusted tier data. */
