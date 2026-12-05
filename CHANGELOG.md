@@ -348,11 +348,12 @@ so, and so do the module headers in the code.
 
 ### Fixed
 
-- **A warm `has()` on an encrypted segment no longer spells and hashes its long chunk cache key on every call.** An
-  encrypted object's version carries its write id, which made the key a read looks a chunk up under about 80
-  characters; the engine now keeps each key it spells and answers the same key again, which cost about a tenth of a warm
-  `has()`. The key is byte for byte the one spelled before, a segment's next version replaces its kept keys, and at 4096
-  keys the set empties and fills again, so memory stays bounded.
+- **A warm `has()` no longer spells and hashes its chunk cache key on every call.** The engine now keeps each key it
+  spells and answers the same key again, on any segment: paired warm measurements show cleartext 777.3 to 536.4 ns and
+  encrypted 781.6 to 528.4 ns. An encrypted object's version carries its write id, which made its key about 80
+  characters, so the saving is largest there. An intersect or an iterate over a warm cache keeps its keys too. The key
+  is byte for byte the one spelled before, a segment's next version replaces its kept keys, and at 4096 keys the set
+  empties and fills again, so memory stays bounded.
 
 - **A calibration results file writes each id-range checksum grouped, so it never holds a standalone 12-digit run.** The
   multi suite's results recorded the checksum of the ids a layout holds as a JSON number, and one of exactly twelve digits
