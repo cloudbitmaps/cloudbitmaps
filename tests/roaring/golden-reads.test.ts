@@ -210,3 +210,58 @@ describe('the rule form with every container a run', () => {
     expect(tsRead(ranges)).toEqual(ids);
   });
 });
+
+describe('the ranges form against the payloads a writer that adds each run as one range leaves', () => {
+  const ADDRANGE = manifest.reads.filter((c) => c.id.startsWith('written-by-addrange-'));
+
+  it('holds the shapes that decide the form: a lone value among runs, a full run, a long run, thousands of runs', () => {
+    expect(ADDRANGE.map((c) => c.id)).toEqual(
+      expect.arrayContaining([
+        'written-by-addrange-a-lone-value-then-runs-in-one-chunk',
+        'written-by-addrange-one-run-of-all-65-536-values',
+        'written-by-addrange-a-run-long-enough-to-be-bitset-sized',
+        'written-by-addrange-more-than-2-048-runs-in-one-container',
+      ]),
+    );
+  });
+
+  it.each(
+    ADDRANGE.filter(
+      (c) =>
+        c.id !== 'written-by-addrange-a-single-value-stays-an-array' &&
+        !c.id.includes('lone-value') &&
+        !c.id.includes('2-048-runs'),
+    ).map((c) => [c.name, c] as const),
+  )('%s: the rule writes the same bytes', (_name, c) => {
+    const ids = idsOf(c.expect!);
+    const rule = portableBytes(ids, 'ranges');
+    const bytes = readGolden(c.file);
+    expect(firstDifference(rule, bytes), describeDifference(c.name, rule, bytes)).toBe(-1);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+  });
+
+  it('a chunk that starts with a lone value stays an array in what a writer leaves, where the form writes runs: not the same bytes, the same set', () => {
+    const c = manifest.reads.find((r) => r.id.includes('lone-value-then-runs'))!;
+    const ids = idsOf(c.expect!);
+    const bytes = readGolden(c.file);
+    const rule = portableBytes(ids, 'ranges');
+    expect(Buffer.from(rule).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
+  });
+
+  it('thousands of runs in one container are a bitset in what a writer leaves, where the form keeps the runs: both read to the same set', () => {
+    const c = manifest.reads.find((r) => r.id.includes('2-048-runs'))!;
+    const ids = idsOf(c.expect!);
+    const bytes = readGolden(c.file);
+    const rule = portableBytes(ids, 'ranges');
+    expect(Buffer.from(rule).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
+  });
+});

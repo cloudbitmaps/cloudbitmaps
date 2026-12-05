@@ -91,8 +91,12 @@ function container(
  *   - `ranges`: every container is a run container holding the maximal runs of its values, however large that is, the
  *     shape a writer that adds each run as one range leaves (a valid but not canonical payload: the run is kept where
  *     an array or bitset is smaller or equal). `golden-reads` holds this form byte for byte to the recorded
- *     "every container a run" payload. A writer may leave a lone single value as an array (the recorded
- *     "a single value stays an array" payload); this form writes a run of one there, which is the same set.
+ *     payloads of a writer that adds each run as one range where every container is a run (two small containers,
+ *     one run of all 65,536 values, one run long enough to be bitset-sized). It does not match that writer on
+ *     purpose where the writer leaves something else: a chunk that starts with a lone value, or holds a few short
+ *     runs, stays an array (the recorded "a single value stays an array" and "a lone value, then runs" payloads), and
+ *     thousands of short runs become a bitset (the recorded "more than 2,048 runs" payload). This form writes the
+ *     run container there; each is the same set and the golden-reads tests say so.
  */
 export function portableBytes(
   ids: readonly number[],

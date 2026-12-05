@@ -9,6 +9,7 @@ import { craftPortable } from '../helpers/portable-bytes';
 import { ForeignBitmap, portableOf } from '../helpers/portable-fixtures';
 import { modelOf } from '../helpers/set-model';
 import { zeroEntropy } from '../helpers/entropy';
+import { manifest, readGolden } from '../helpers/roaring-goldens';
 
 /**
  * `RoaringBitmap.deserialize` decodes bytes a caller holds through the check a `{ serialized }` load makes first, so
@@ -199,8 +200,26 @@ describe('RoaringBitmap.deserialize: bytes it refuses, as a load refuses them', 
     }
   });
 
+  const NON_PORTABLE = manifest.reads.filter((c) => c.id.startsWith('the-library-'));
+
+  it('has recorded real serializations in both of the other layouts of the library', () => {
+    expect(NON_PORTABLE.map((c) => c.id).sort()).toEqual([
+      'the-library-frozen-layout-unsafe-frozen-croaring-a-few-containers',
+      'the-library-frozen-layout-unsafe-frozen-croaring-one-value',
+      'the-library-native-layout-croaring-a-few-containers',
+      'the-library-native-layout-croaring-one-value',
+    ]);
+  });
+
+  it.each(NON_PORTABLE.map((c) => [c.name, c] as const))(
+    'bytes the native library wrote in a non-portable layout are refused: %s',
+    (_name, c) => {
+      expect(() => RoaringBitmap.deserialize(readGolden(c.file))).toThrow(ValidationError);
+    },
+  );
+
   it.each([1, 2, 3] as const)(
-    'a payload that opens with the tag byte %s, as a non-portable layout does, is not portable bytes',
+    'a payload whose first four bytes are the non-portable tag %s is refused as a bad cookie',
     (tag) => {
       const foreign = sample().serialize();
       foreign.fill(0, 0, 4);

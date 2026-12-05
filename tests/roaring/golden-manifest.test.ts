@@ -115,7 +115,7 @@ describe('the golden manifest', () => {
     const stub = new Uint8Array(0);
     const cases = createRequire(import.meta.url)('../../scripts/oracle/cases.cjs') as {
       byteCases(): Array<[string, Recipe]>;
-      readCases(ctx: { apiBytes: () => Uint8Array }): Array<{
+      readCases(ctx: { apiBytes: () => Uint8Array; foreignBytes: () => Uint8Array }): Array<{
         name: string;
         bytes: Uint8Array;
         format: string;
@@ -125,7 +125,7 @@ describe('the golden manifest', () => {
       prefixCases(): Array<[string, Uint8Array]>;
       opCases(): Array<[Operand, Operand]>;
     };
-    const readCases = cases.readCases({ apiBytes: () => stub });
+    const readCases = cases.readCases({ apiBytes: () => stub, foreignBytes: () => stub });
 
     it('has the byte cases the manifest records, in order', () => {
       expect(cases.byteCases().map(([name, recipe]) => ({ name, recipe }))).toEqual(
@@ -149,8 +149,8 @@ describe('the golden manifest', () => {
       });
       expect(
         readCases.filter((c) => c.bytes === stub).length,
-        'cases written through the API',
-      ).toBe(3);
+        'cases written through the library at generation',
+      ).toBe(11);
     });
 
     it('has the prefix sources the manifest records', () => {
