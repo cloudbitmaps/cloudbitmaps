@@ -34,7 +34,7 @@ function bundleEngine({ root, withS3 = false, native = true }) {
     withS3 ? `export * as s3 from '../s3/src/index';` : '',
     `export { setFlagshipCodec } from './src/roaring-codec';`,
     native
-      ? `export { roaringCodec } from ${JSON.stringify(path.join(root, 'tests/helpers/native-codec'))};`
+      ? `export { roaringCodec } from ${JSON.stringify(path.join(root, 'scripts/oracle/native-codec'))};`
       : '',
     `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`,
   ].join('\n');

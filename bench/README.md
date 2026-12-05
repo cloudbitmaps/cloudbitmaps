@@ -59,7 +59,7 @@ figures again, run the live check, which installs the pinned `roaring` in a thro
 `ts-codec.cjs` against it (`node scripts/oracle/live-check.cjs`; [`scripts/oracle/README.md`](../scripts/oracle/README.md)
 says what it downloads, how to run one bench against it, such as `bitmap-api.cjs --all` or `ts-codec-engine.cjs --all`,
 through `scripts/oracle/use-roaring-from.cjs`, and every error). `encoding.cjs`, `load-input.cjs` and the
-real-cloud calibration with `CR_CALIBRATE_CODEC=native` also load `roaring` when they measure, and are taken the same way.
+real-cloud calibration with `CR_CALIBRATE_CODEC=native` also load `roaring` when they measure, and are taken the same way: they reach it only through `scripts/oracle/native-roaring.cjs` (and the codec benches through `scripts/oracle/native-codec.ts`), which resolve it from the throwaway install and stop with this page's instructions where it is not there. No test, and no bench file but those, imports `roaring`; `tests/arch/no-roaring-import.test.ts` holds that.
 
 ## The results files, and what reads them
 

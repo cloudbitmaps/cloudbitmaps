@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CloudRoaring, MemoryStorage } from '@/index';
+import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 
 // The batch suite (`--suite batch`): one refresh-shaped `materializeMany` call, measured on S3. It is a suite of its own,
 // with its own stages, bound, expected counts and evidence directory, so the default and large suites' projections and
@@ -205,7 +205,6 @@ const bench = require_(join(ROOT, 'bench', 'materialize-many-counts.cjs')) as {
   ) => { toArray: () => number[] };
   makeTree: (rnd: () => number, operands: number, depth: number) => unknown;
 };
-const native = require_('roaring') as { RoaringBitmap32: unknown };
 
 const src = (...parts: string[]): string => readFileSync(join(ROOT, ...parts), 'utf8');
 const harnessSrc = src('bench', 'calibrate-aws.cjs');
@@ -427,12 +426,12 @@ describe('the shape', () => {
     expect(stagesLib.DEFAULT_BATCH_SHAPE).toBe('refresh');
   });
 
-  it('builds the operands that file builds with the native binding: the same sorted distinct ids, kind by kind', () => {
+  it('builds the operands that file builds with the public bitmap class: the same sorted distinct ids, kind by kind', () => {
     const rnd = bench.lcg(777);
     const s = stagesLib.BATCH_SHAPES.small as { operands: number; idsPerOperand: number };
     let seen = 0;
     for (const { index, ids } of batchCounts.batchOperands('small')) {
-      const oracle = bench.makeOperand(native.RoaringBitmap32, rnd, index % 4, s.idsPerOperand);
+      const oracle = bench.makeOperand(RoaringBitmap, rnd, index % 4, s.idsPerOperand);
       expect(Array.from(ids), `operand ${index} (kind ${index % 4})`).toEqual(oracle.toArray());
       seen += 1;
     }

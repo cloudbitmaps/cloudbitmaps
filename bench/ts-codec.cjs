@@ -98,7 +98,7 @@ function loadCodecs(withNative) {
     stdin: {
       contents:
         (withNative
-          ? `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};\n`
+          ? `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'scripts/oracle/native-codec'))};\n`
           : '') +
         `export { tsRoaringCodec } from ${JSON.stringify(
           SRC_DIR ? path.join(SRC_DIR, 'src/ts-roaring/bitmap') : './src/ts-roaring/bitmap',

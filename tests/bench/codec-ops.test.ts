@@ -4,12 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CodecBitmap, CodecInterface } from '@cloudbitmaps/core';
 import { tsRoaringCodec } from '../../packages/roaring/src/ts-roaring/bitmap';
-import { roaringCodec } from '../helpers/native-codec';
 
 /**
  * The per-operation cells of the paired bench (`bench/lib/codec-ops.cjs`): the cells the design names exist, the cold
- * decode is a cell of its own, and every cell gives the same answer on the TypeScript codec and the native one, which
- * is how a harness knows two subjects ran the same work. Nothing here times a comparison.
+ * decode is a cell of its own, and every cell gives the same answer on two instances of the TypeScript codec, which
+ * is how a harness knows two subjects ran the same work. Agreement with CRoaring is the golden files' and the live
+ * check's: the repository installs no native package. Nothing here times a comparison.
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require_ = createRequire(join(ROOT, 'bench', 'sizing.cjs'));
@@ -40,7 +40,7 @@ const ops = require_('./lib/codec-ops.cjs') as {
   measureColdCpu: (fn: () => unknown) => { ns: number; cpuNs: number };
 };
 
-const bytes = ops.storedBytesOf(roaringCodec);
+const bytes = ops.storedBytesOf(tsRoaringCodec);
 const cells = ops.opCells(bytes);
 const names = cells.map((c) => c.name);
 
@@ -87,11 +87,11 @@ describe('the per-operation cells', () => {
     }
   });
 
-  it('gives the same answer on the TypeScript codec and the native one, for every cell', () => {
+  it('gives the same answer on two instances of the TypeScript codec, for every cell', () => {
+    const second: CodecInterface = { ...tsRoaringCodec };
     for (const c of cells) {
       const ts = ops.digest(c.make(tsRoaringCodec)());
-      const native = ops.digest(c.make(roaringCodec)());
-      expect(ts, c.name).toBe(native);
+      expect(ts, c.name).toBe(ops.digest(c.make(second)()));
     }
   });
 

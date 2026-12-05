@@ -47,7 +47,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 // The native bitmap the library's codec wraps, called the way a storage write calls it: portable format,
 // `runOptimize()` first. Used directly because the codec itself is not public.
-const { RoaringBitmap32, SerializationFormat } = require('roaring');
+// The repository installs no `roaring`: the live check's throwaway install supplies it (`scripts/oracle/README.md`).
+const { loadNativeRoaring } = require('../scripts/oracle/native-roaring.cjs');
+const { RoaringBitmap32, SerializationFormat } = loadNativeRoaring('encoding');
 
 /** Tiny seeded RNG (mulberry32) so every shape is reproducible. */
 function rng(seed) {

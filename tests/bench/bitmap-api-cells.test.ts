@@ -2,7 +2,6 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import roaring from 'roaring';
 import { RoaringBitmap } from '@/index';
 import { TsBitmap, tsRoaringCodec } from '@/ts-roaring/bitmap';
 
@@ -28,7 +27,7 @@ const lib = require_('./lib/bitmap-api-cells.cjs') as {
   nativeApi: (m: unknown) => Api;
   oursApi: (c: unknown) => Api;
   internalApi: (c: unknown) => Api;
-  storedBytesOf: (m: unknown, small: boolean) => Record<string, Uint8Array>;
+  storedBytesWith: (api: Api, small: boolean) => Record<string, Uint8Array>;
   dataOf: (dataset: string, small: boolean, bytes: Record<string, Uint8Array>) => unknown;
   cellsOf: (data: unknown) => Cell[];
   coldCellsOf: (data: unknown) => Cell[];
@@ -61,12 +60,12 @@ const lib = require_('./lib/bitmap-api-cells.cjs') as {
   };
 };
 
-const apis = () => [
-  lib.nativeApi(roaring),
-  lib.oursApi(RoaringBitmap),
-  lib.internalApi(tsRoaringCodec),
-];
-const bytes = lib.storedBytesOf(roaring, true);
+// The repository installs no native package, so the `native` subject is the class under the native name, as the bench's
+// own `--check` has it: every cell still runs on three subjects and the three must agree. Agreement with CRoaring is
+// the golden files' and the live check's.
+const nativeStandIn = (): Api => ({ ...lib.oursApi(RoaringBitmap), name: 'native' });
+const apis = () => [nativeStandIn(), lib.oursApi(RoaringBitmap), lib.internalApi(tsRoaringCodec)];
+const bytes = lib.storedBytesWith(nativeStandIn(), true);
 
 describe('the stored bytes', () => {
   it('round-trip through the text a child reads, for every data set and both operands', () => {
