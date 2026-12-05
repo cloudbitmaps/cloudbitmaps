@@ -224,6 +224,20 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
   it('a write of a few ids a key agrees with the model, bytes included, and leaves a clone alone', () => {
     const template = stored(base);
     const templateBytes = Buffer.from(template.serialize());
+    const baseModel = modelOf(base);
+    const baseSet = new Set(baseModel);
+    // The union of the sorted base with a few ids, by one merge: sorting the whole union on every run would dominate it.
+    const unionWith = (input: readonly number[]): number[] => {
+      const extra = modelOf(input.filter((v) => !baseSet.has(v)));
+      const out: number[] = [];
+      let i = 0;
+      let j = 0;
+      while (i < baseModel.length || j < extra.length) {
+        const takeBase = j >= extra.length || (i < baseModel.length && baseModel[i]! < extra[j]!);
+        out.push(takeBase ? baseModel[i++]! : extra[j++]!);
+      }
+      return out;
+    };
     fc.assert(
       fc.property(
         fc.array(
@@ -240,7 +254,7 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
           const m = template.clone();
           const twin = m.clone();
           m.addMany(input);
-          const union = modelOf([...base, ...input]);
+          const union = unionWith(input);
           expect(m.size).toBe(union.length);
           m.optimize();
           expect(Buffer.from(m.serialize()).equals(portableOf(union, 'optimized'))).toBe(true);
@@ -250,7 +264,7 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
       ),
       { numRuns: 150 },
     );
-  });
+  }, 15_000);
 
   it('a bitmap built of ids, and a large group beside a small one, still agree with the model', () => {
     const big = range(0, 40).map((v) => 5 * 65_536 + v * 3);

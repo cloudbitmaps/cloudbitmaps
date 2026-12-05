@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { IntegrityError } from '@cloudbitmaps/core';
 import { SafeBitmap } from '@/native-codec';
 import { decodePortableRoaring } from '@/portable/decode';
+import { checkPortableLayout } from '@/portable/layout';
 import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
 import { bitsetOf, craftPortable, type CraftedContainer } from '../helpers/portable-bytes';
 import { modelOf } from '../helpers/set-model';
@@ -372,8 +373,16 @@ describe('the portable-roaring structural check', () => {
           } catch (err) {
             expect(err).toBeInstanceOf(IntegrityError);
           }
+          // The readers allow bytes after the bitmap and the naive reader does not, so it reads the `end` bytes the
+          // layout check says the bitmap occupies (the check itself is the definition of where that is).
+          let end: number | undefined;
           try {
-            naive = naiveDecode(bytes);
+            end = checkPortableLayout(bytes);
+          } catch (err) {
+            expect(err).toBeInstanceOf(IntegrityError);
+          }
+          try {
+            naive = naiveDecode(end === undefined ? bytes : bytes.subarray(0, end));
           } catch (err) {
             expect(err).toBeInstanceOf(NaiveDecodeError);
           }
