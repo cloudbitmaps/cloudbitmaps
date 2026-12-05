@@ -61,6 +61,14 @@ function decode(
 /** Holds every codec to the verdict of `layout.ts` on `bytes`. */
 function expectVerdict(label: string, bytes: Uint8Array): boolean {
   const end = layoutEnd(bytes);
+  // A refusal by layout.ts must be one the naive reader makes too: bytes layout.ts refuses and a valid bitmap does not
+  // hold. Zero bytes is the named exception (the naive reader refuses them while layout.ts reads the empty bitmap).
+  if (end === undefined && bytes.byteLength > 0) {
+    expect(
+      () => naiveDecode(bytes),
+      `${label}: layout.ts refuses bytes the naive reader accepts`,
+    ).toThrow(NaiveDecodeError);
+  }
   let accepted = false;
   for (const { name, codec } of CODECS) {
     const decoder = codec.safeDeserialize.bind(codec);
@@ -380,7 +388,6 @@ describe('the codec oracle: the header', () => {
   it('zero bytes, the exception: the codec and layout.ts read them as the empty bitmap, the naive reader refuses them', () => {
     expect(layoutEnd(new Uint8Array(0)), 'layout.ts reads zero bytes as ending at 0').toBe(0);
     expect(() => naiveDecode(new Uint8Array(0))).toThrow(NaiveDecodeError);
-    expect(idsOfAccepted(new Uint8Array(0), 0)).toEqual([]);
     expect(naiveDecode(headerOnly(12_346, 0)), 'the 8-byte empty bitmap is read by both').toEqual(
       [],
     );

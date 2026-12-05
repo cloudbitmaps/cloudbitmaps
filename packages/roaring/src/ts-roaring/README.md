@@ -750,8 +750,7 @@ Everything here is a test, a workflow or a bench, not part of the module.
   stored-byte rule written from `docs/format.md` section 3 alone (`portableBytes` for a whole bitmap, `ruleBytes` for one
   chunk), and a plain `Set`. The rule is held to CRoaring's recorded bytes, and a naive reader to its recorded reads, by the
   golden files (`tests/golden/roaring/`). For each case: `fromValues` then `optimize()` then `serialize()` is
-  byte-identical to the rule's; operations give the model's contents; stored chunks are the
-  same bytes. The generators bias toward container boundaries and run ties, which a uniform random set almost never hits.
+  byte-identical to the rule's; operations give the model's contents; the stored bytes of a chunk are the same in every codec. The generators bias toward container boundaries and run ties, which a uniform random set almost never hits.
 - **The hostile-bytes half** (`tests/roaring/codec-oracle-hostile.test.ts`). `safeDeserialize` must throw `IntegrityError`
   exactly when `checkPortableLayout` throws, with `whole: true` must refuse exactly the buffers that hold trailing bytes,
   must refuse over the cap before reading, and must hold the same set the naive reader reads from the bytes `checkPortableLayout` says the bitmap occupies, for every accepted input (zero bytes is the named exception: the codec reads them as the empty bitmap, the naive reader refuses them). Inputs

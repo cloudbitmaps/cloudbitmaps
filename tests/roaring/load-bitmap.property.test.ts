@@ -16,7 +16,7 @@ vi.setConfig({ testTimeout: 60_000 });
  * sets over the whole id space, dense chunks either side of the 4,096 array/bitset line, runs, the run/array tie
  * (a chunk of `2 × runs + 1` values, built from ranges so it starts as a run), chunk keys and values at the
  * boundaries, results of `and` / `or` / `andNot` / `xor` of two such sets, each written plain, run-optimized and with
- * every container a run (the rule's three forms).
+ * every container a run (the rule's three forms), and with every second container a run (a bitmap some of whose containers were run-compressed).
  */
 const CHUNK = 65_536;
 
@@ -95,10 +95,15 @@ const op = fc
   })
   .map(({ a, b, how }) => modelCombine(how as 'and' | 'or' | 'andNot' | 'xor', a, b));
 
-/** A set, and the container form the bitmap that holds it writes: as built, run-optimized, or every container a run. */
+/** A set, and the container form the bitmap that holds it writes: as built, run-optimized, every container a run, or some containers runs and some not. */
 const anySet = fc.record({
   ids: fc.oneof(leaf, op),
-  form: fc.constantFrom('plain' as const, 'optimized' as const, 'ranges' as const),
+  form: fc.constantFrom(
+    'plain' as const,
+    'optimized' as const,
+    'ranges' as const,
+    'mixed' as const,
+  ),
 });
 
 async function load(input: LoadInput): Promise<{ result: LoadResult; bytes: string }> {
