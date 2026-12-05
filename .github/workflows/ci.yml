@@ -385,8 +385,8 @@ jobs:
     # The built packages must install, build, load under ESM and CJS and round-trip on every OS we claim to support:
     # Linux, macOS and Windows. They hold no native code, so this proves the JavaScript runs there, not that an addon
     # builds. It runs on every push and PR, because on a public repo the Windows and macOS minutes are free and "we
-    # support these platforms" should be a tested claim, not an on-demand one. The oracle's `roaring` devDependency is
-    # still installed and still a native binary on these runners, which is why its checksum check runs here.
+    # support these platforms" should be a tested claim, not an on-demand one. Nothing installed here is native: the
+    # repository's lockfile holds no `roaring` binary, so there is no checksum to verify on these runners.
     strategy:
       fail-fast: false
       matrix:
@@ -401,17 +401,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile # resolves the workspace, and the oracle's `roaring` binary for this OS + node ABI
-      # `--strict` is the point. Without it an UNKNOWN key prints `RECORD …` and exits 0 — and every key
-      # carries the roaring version, so a version bump makes all six unknown and all six of these jobs pass
-      # having verified nothing. Dependabot groups minor+patch monthly under `patterns: ['*']`, so that bump
-      # arrives in a routine PR that, without `--strict`, goes fully green while installing an unverified
-      # native binary on the runners. With it, a new version fails until a human runs the script, reads the
-      # printed hashes and records them. Only the oracle installs `roaring` now; the check goes when it does.
-      # `--retry-download` redoes a failed prebuilt download once (GitHub sometimes answers the asset with an
-      # error and node-pre-gyp then compiles from source, whose checksum is never in the table). It accepts
-      # nothing new: the same table decides, a real upstream change still fails, an unknown key fails at once.
-      - run: node scripts/verify-roaring-prebuilt.cjs --strict --retry-download # the oracle's addon checksum, per platform
+      - run: pnpm install --frozen-lockfile # resolves the workspace
       - run: pnpm build
       - run: node scripts/smoke.cjs # loads the built packages + round-trips under ESM + CJS on this OS
       # The default macOS volume is case-insensitive, which is what LocalFs's exact-case checks are for. The variable

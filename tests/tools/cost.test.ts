@@ -3,7 +3,8 @@ vi.mock('@/core/crbm/reader', async (original) =>
   (await import('../helpers/chunks-not-kept')).withoutKeptChunks(await original()),
 );
 
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
+import { portableBytes } from '../helpers/format-rule';
 import { CloudRoaring, ValidationError, type Segment } from '@/index';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import type { StorageChunkSource } from '@cloudbitmaps/core/driver-kit';
@@ -75,8 +76,8 @@ describe('AWS_US_EAST_1_ONDEMAND', () => {
 
 /** All these ids live in chunk 0 (they are < 65,536), so the segment is exactly one serialized bitmap. */
 const ONE_CHUNK_IDS = [1, 2, 3, 9, 77];
-/** Bytes that one chunk holds — derived independently of the store, so it is a real cross-check. */
-const ONE_CHUNK_BYTES = SafeBitmap.fromValues(ONE_CHUNK_IDS).serialize().length;
+/** Bytes that one chunk holds: the format rule's portable bytes of its ids, written without the store's codec. */
+const ONE_CHUNK_BYTES = portableBytes(ONE_CHUNK_IDS, 'optimized').length;
 
 // ---------------------------------------------------------------------------------------------------
 // Redis sized to the data. One $346 cluster is the wrong baseline for every workload, in both directions: 200 MB
@@ -839,7 +840,7 @@ describe('groundedReport (from stat().sizeBytes)', () => {
   it('grounded size flows through CrbmStorageChunkSource from the .crbm index', async () => {
     const driver = new MemoryStorageDriver();
     const { size } = await writeCrbmGeneration(driver, { segment: 'g', generation: 0 }, [
-      { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2, 3, 400_000]) },
+      { chunkKey: 0, bitmap: TsBitmap.fromValues([1, 2, 3, 400_000]) },
     ]);
     const store = new CloudRoaring({ storage: new CrbmStorageChunkSource(driver) });
     expect((await store.segment('g').stat()).sizeBytes).toBe(size);

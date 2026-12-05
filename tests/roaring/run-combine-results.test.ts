@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
+import { modelCombine } from '../helpers/set-model';
 import { RoaringBitmap } from '@/index';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
@@ -184,24 +185,17 @@ describe('bitmaps of run containers', () => {
     ['andNot', (a: RoaringBitmap, b: RoaringBitmap) => RoaringBitmap.andNot(a, b)],
     ['xor', (a: RoaringBitmap, b: RoaringBitmap) => RoaringBitmap.xor(a, b)],
   ] as const) {
-    it(`${name} returning, and the in-place form, agree with CRoaring and survive serialize and decode`, () => {
-      const nativeA = new RoaringBitmap32(left);
-      const nativeB = new RoaringBitmap32(right);
-      const want = {
-        and: RoaringBitmap32.and(nativeA, nativeB),
-        or: RoaringBitmap32.or(nativeA, nativeB),
-        andNot: RoaringBitmap32.andNot(nativeA, nativeB),
-        xor: RoaringBitmap32.xor(nativeA, nativeB),
-      }[name];
+    it(`${name} returning, and the in-place form, agree with the model and survive serialize and decode`, () => {
+      const want = modelCombine(name, left, right);
       const a = new RoaringBitmap(left);
       const b = new RoaringBitmap(right);
       a.runOptimize();
       b.runOptimize();
       const out = op(a, b);
-      expect(out.toArray()).toEqual(want.toArray());
+      expect(out.toArray()).toEqual(want);
       const bytes = out.serialize();
       // The decoder refuses runs that touch or overlap: every run a combine kept must pass it.
-      expect(RoaringBitmap.deserialize(bytes).toArray()).toEqual(want.toArray());
+      expect(RoaringBitmap.deserialize(bytes).toArray()).toEqual(want);
       const inPlace = a.clone();
       const method = {
         and: 'andInPlace',
@@ -210,11 +204,10 @@ describe('bitmaps of run containers', () => {
         xor: 'xorInPlace',
       }[name] as 'andInPlace' | 'orInPlace' | 'andNotInPlace' | 'xorInPlace';
       inPlace[method](b);
-      expect(inPlace.toArray()).toEqual(want.toArray());
-      // After the canonical re-encode the bytes are CRoaring's.
+      expect(inPlace.toArray()).toEqual(want);
+      // After the canonical re-encode the bytes are the format rule's for the model's set.
       out.runOptimize();
-      want.runOptimize();
-      expect(Buffer.from(out.serialize()).equals(Buffer.from(want.serialize(true)))).toBe(true);
+      expect(Buffer.from(out.serialize()).equals(portableOf(want, 'optimized'))).toBe(true);
     });
   }
 

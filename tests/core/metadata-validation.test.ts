@@ -1,15 +1,13 @@
-import roaring from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
 import { loadSegment } from '@/core/load';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
 import { brandAsBackend } from '@/core/ports';
 import { ValidationError } from '@/core/errors';
-import { CloudRoaring, MemoryStorage } from '@/index';
+import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 import { storeCodec } from '../helpers/store-codec';
 import { counting } from '../helpers/counting';
 import { objectFingerprint } from '../helpers/fingerprint';
 import { testEntropy } from '../helpers/entropy';
-
-const { RoaringBitmap32 } = roaring;
 
 /**
  * A load's `metadata` is checked before any request is made: over the cap, or breaking a type rule, it is a
@@ -97,13 +95,12 @@ const WITH_OPTIONS: Array<[string, OptionWriter, SegmentRef]> = [
   ['load of ids', (w, options) => w.store.load(SEG, ids, options as never), SEG],
   [
     'load of a serialized bitmap',
-    (w, options) =>
-      w.store.load(SEG, { serialized: new RoaringBitmap32(ids).serialize(true) }, options as never),
+    (w, options) => w.store.load(SEG, { serialized: portableOf(ids) }, options as never),
     SEG,
   ],
   [
     'load of a bitmap',
-    (w, options) => w.store.load(SEG, { bitmap: new RoaringBitmap32(ids) }, options as never),
+    (w, options) => w.store.load(SEG, { bitmap: new RoaringBitmap(ids) }, options as never),
     SEG,
   ],
   ['core load of ids', (w, options) => loadSegment(SEG, ids, w.deps, options as never), SEG],

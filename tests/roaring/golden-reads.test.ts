@@ -3,7 +3,7 @@ import { IntegrityError } from '@cloudbitmaps/core';
 import { RoaringBitmap, ValidationError } from '@/index';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { describeDifference, firstDifference } from '../helpers/corpus';
-import { naiveDecode, NaiveDecodeError } from '../helpers/format-rule';
+import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
 import { idsOf, idsSha256, manifest, readGolden } from '../helpers/roaring-goldens';
 
 /**
@@ -169,5 +169,99 @@ describe('the golden reads', () => {
         ).toBe('refused');
       }
     });
+  });
+});
+
+describe('the rule form with every container a run', () => {
+  const golden = (id: string): { bytes: Uint8Array; ids: number[] } => {
+    const c = manifest.reads.find((read) => read.id === id);
+    expect(c, `the reads hold ${id}`).toBeDefined();
+    return { bytes: readGolden(c!.file), ids: idsOf(c!.expect!) };
+  };
+
+  it('writes, byte for byte, the payload a writer that adds each run as one range leaves', () => {
+    const { bytes, ids } = golden('written-by-addrange-every-container-a-run');
+    const rule = portableBytes(ids, 'ranges');
+    expect(
+      firstDifference(rule, bytes),
+      describeDifference('the ranges form against the recorded payload', rule, bytes),
+    ).toBe(-1);
+    // Both containers are runs, so the cookie is the run cookie, with a flag bit for each.
+    expect(new DataView(rule.buffer, rule.byteOffset).getUint16(0, true)).toBe(12_347);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
+  });
+
+  it('differs from the canonical form where an array is no larger, and reads to the same set', () => {
+    const { ids } = golden('written-by-addrange-every-container-a-run');
+    const ranges = portableBytes(ids, 'ranges');
+    const optimized = portableBytes(ids, 'optimized');
+    expect(Buffer.from(ranges).equals(Buffer.from(optimized))).toBe(false);
+    expect(naiveDecode(optimized)).toEqual(ids);
+  });
+
+  it('is not what a writer leaves for one lone value, which stays an array: the form writes a run of one, the same set', () => {
+    const { bytes, ids } = golden('written-by-addrange-a-single-value-stays-an-array');
+    const plain = portableBytes(ids, 'plain');
+    expect(firstDifference(plain, bytes), 'a lone value is the plain form, an array').toBe(-1);
+    const ranges = portableBytes(ids, 'ranges');
+    expect(Buffer.from(ranges).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(ranges)).toEqual(ids);
+    expect(tsRead(ranges)).toEqual(ids);
+  });
+});
+
+describe('the ranges form against the payloads a writer that adds each run as one range leaves', () => {
+  const ADDRANGE = manifest.reads.filter((c) => c.id.startsWith('written-by-addrange-'));
+
+  it('holds the shapes that decide the form: a lone value among runs, a full run, a long run, thousands of runs', () => {
+    expect(ADDRANGE.map((c) => c.id)).toEqual(
+      expect.arrayContaining([
+        'written-by-addrange-a-lone-value-then-runs-in-one-chunk',
+        'written-by-addrange-one-run-of-all-65-536-values',
+        'written-by-addrange-a-run-long-enough-to-be-bitset-sized',
+        'written-by-addrange-more-than-2-048-runs-in-one-container',
+      ]),
+    );
+  });
+
+  it.each(
+    ADDRANGE.filter(
+      (c) =>
+        c.id !== 'written-by-addrange-a-single-value-stays-an-array' &&
+        !c.id.includes('lone-value') &&
+        !c.id.includes('2-048-runs'),
+    ).map((c) => [c.name, c] as const),
+  )('%s: the rule writes the same bytes', (_name, c) => {
+    const ids = idsOf(c.expect!);
+    const rule = portableBytes(ids, 'ranges');
+    const bytes = readGolden(c.file);
+    expect(firstDifference(rule, bytes), describeDifference(c.name, rule, bytes)).toBe(-1);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+  });
+
+  it('a chunk that starts with a lone value stays an array in what a writer leaves, where the form writes runs: not the same bytes, the same set', () => {
+    const c = manifest.reads.find((r) => r.id.includes('lone-value-then-runs'))!;
+    const ids = idsOf(c.expect!);
+    const bytes = readGolden(c.file);
+    const rule = portableBytes(ids, 'ranges');
+    expect(Buffer.from(rule).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
+  });
+
+  it('thousands of runs in one container are a bitset in what a writer leaves, where the form keeps the runs: both read to the same set', () => {
+    const c = manifest.reads.find((r) => r.id.includes('2-048-runs'))!;
+    const ids = idsOf(c.expect!);
+    const bytes = readGolden(c.file);
+    const rule = portableBytes(ids, 'ranges');
+    expect(Buffer.from(rule).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(naiveDecode(bytes)).toEqual(ids);
+    expect(tsRead(bytes)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
   });
 });

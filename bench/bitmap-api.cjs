@@ -81,6 +81,7 @@ const { idsOf } = require('./lib/codec-data.cjs');
 const { MIN_ROUNDS } = require('./lib/codec-verdict.cjs');
 const verdict = require('./lib/bitmap-api-verdict.cjs');
 const cellsLib = require('./lib/bitmap-api-cells.cjs');
+const { loadNativeRoaring, nativeRoaringVersion } = require('../scripts/oracle/native-roaring.cjs');
 const countRecord = require('./lib/bitmap-api-count.cjs');
 const paired = require('./lib/paired-verdict.cjs');
 const { treeState } = require('./lib/tree-state.cjs');
@@ -141,10 +142,30 @@ function waitForQuietMachine() {
 
 // ---- the subjects ---------------------------------------------------------------------------------------------------
 
+/**
+ * The `roaring` package module, from wherever Node resolves it (`node scripts/oracle/live-check.cjs` makes it
+ * resolvable from a throwaway install). The repository does not install it, so a measuring run without it stops here.
+ */
+function nativeModule() {
+  return loadNativeRoaring('bitmap-api');
+}
+
+/**
+ * In `--check`, which holds no native package, the `native` subject is the class itself under the native name: the pass
+ * still exercises every cell, the rounds and the record's shape, and the subjects `ours` and `internal` must still agree
+ * with it. Agreement with CRoaring is the golden files' and the live check's, not this mode's.
+ */
+function checkStandIn() {
+  const api = cellsLib.oursApi(
+    createRequire(path.join(ROOT, 'package.json'))('@cloudbitmaps/roaring').RoaringBitmap,
+  );
+  return { ...api, name: 'native' };
+}
+
 /** The uniform surface of a subject, in a process that holds only that subject (`work` is the prepared folder). */
 async function apiOf(subject, work) {
   if (subject === 'native') {
-    return cellsLib.nativeApi(createRequire(path.join(ROOT, 'package.json'))('roaring'));
+    return CHECK ? checkStandIn() : cellsLib.nativeApi(nativeModule());
   }
   if (subject === 'internal') {
     const engine = evaluate(fs.readFileSync(path.join(work, 'internal.cjs'), 'utf8'), ROOT);
@@ -157,10 +178,13 @@ async function apiOf(subject, work) {
 /** The folder the children read: the stored bytes of every data set, and the codec's own bitmap as one bundle. */
 function prepare() {
   const dir = workFolder.make(process.env.BITMAP_API_WORKDIR ?? os.tmpdir(), 'bitmap-api-');
-  const nativeModule = createRequire(path.join(ROOT, 'package.json'))('roaring');
   fs.writeFileSync(
     path.join(dir, 'inputs.json'),
-    cellsLib.bytesToJson(cellsLib.storedBytesOf(nativeModule, SMALL)),
+    cellsLib.bytesToJson(
+      CHECK
+        ? cellsLib.storedBytesWith(checkStandIn(), SMALL)
+        : cellsLib.storedBytesOf(nativeModule(), SMALL),
+    ),
   );
   fs.writeFileSync(
     path.join(dir, 'internal.cjs'),
@@ -509,12 +533,7 @@ function countRoute() {
 
 function environment() {
   const { tree, ...dirt } = treeState({ root: ROOT, record: RESULTS });
-  let roaring = 'unknown';
-  try {
-    roaring = createRequire(path.join(ROOT, 'package.json'))('roaring/package.json').version;
-  } catch {
-    /* recorded as unknown */
-  }
+  const roaring = nativeRoaringVersion() ?? 'unknown';
   return {
     node: process.version,
     platform: `${os.platform()} ${os.arch()}`,

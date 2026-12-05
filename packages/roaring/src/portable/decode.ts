@@ -15,8 +15,8 @@
  * against the buffer and checked the structure the lookups below rely on: keys and values ascending, runs
  * disjoint, cardinalities matching. That is the same check the codec's own decoder runs, so the two refuse the same
  * bytes. The format knowledge in `layout.ts` was written from the Roaring spec and then checked against
- * bytes actually produced by `roaring` (CRoaring), the reference the tests hold this to — and the differential tests
- * in `tests/roaring/portable-decode.test.ts` and `tests/roaring/portable-layout.test.ts` are what make it
+ * bytes CRoaring wrote, which the golden files record and the tests hold this to — and the tests in
+ * `tests/roaring/portable-decode.test.ts` and `tests/roaring/portable-layout.test.ts` are what make it
  * trustworthy, not the prose. If the two ever disagree, CRoaring is right.
  *
  * @see https://github.com/RoaringBitmap/RoaringFormatSpec

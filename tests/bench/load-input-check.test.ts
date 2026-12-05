@@ -4,7 +4,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import roaring from 'roaring';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // `pnpm bench:load-input:check` holds the loading guide's "How fast a bitmap loads" figures to the committed
@@ -290,13 +289,22 @@ describe('bench:load-input:check, once results are recorded', () => {
 });
 
 describe("the bench's sets have the layouts its figures depend on", () => {
-  const { RoaringBitmap32 } = roaring;
+  // A plain portable bitmap holds a container per 65,536-wide span of ids, an array up to 4,096 members and a bitset
+  // above, so the layout is counted from the ids themselves.
   const stats = (shape: string) => {
     const ids = shapeIds(shape);
     let ascending = true;
     for (let i = 1; i < ids.length; i++) if (ids[i]! <= ids[i - 1]!) ascending = false;
     expect(ascending).toBe(true);
-    return { members: ids.length, ...new RoaringBitmap32(ids).statistics() };
+    const perContainer = new Map<number, number>();
+    for (const id of ids) perContainer.set(id >>> 16, (perContainer.get(id >>> 16) ?? 0) + 1);
+    const counts = [...perContainer.values()];
+    return {
+      members: ids.length,
+      containers: counts.length,
+      arrayContainers: counts.filter((n) => n <= 4096).length,
+      bitsetContainers: counts.filter((n) => n > 4096).length,
+    };
   };
 
   it('density-10 and density-90 are the same 245 bitset containers, nine times the members apart', () => {

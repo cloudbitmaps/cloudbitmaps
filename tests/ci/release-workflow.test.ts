@@ -210,16 +210,13 @@ describe('release workflow shape', () => {
     expect(names.indexOf('Refuse to "publish" a still-private package')).toBeLessThan(iUpload);
   });
 
-  it('verifies the native oracle binary it installs before any test loads it', () => {
+  it('runs no native-binary checksum step: the install holds no native binary', () => {
     const runs = job('verify').steps.map((s) => s.run ?? '');
-    const iInstall = runs.findIndex((r) => /^pnpm install\b/.test(r));
-    const iVerify = runs.findIndex((r) =>
-      /^node scripts\/verify-roaring-prebuilt\.cjs --strict --retry-download$/.test(r),
-    );
-    const iTest = runs.findIndex((r) => /^pnpm test$/.test(r));
-    expect(iInstall, 'the install step is missing').toBeGreaterThan(-1);
-    expect(iVerify, 'the strict checksum step is missing').toBeGreaterThan(iInstall);
-    expect(iVerify).toBeLessThan(iTest);
+    expect(
+      runs.findIndex((r) => /^pnpm install\b/.test(r)),
+      'the install step is missing',
+    ).toBeGreaterThan(-1);
+    expect(runs.filter((r) => r.includes('verify-roaring-prebuilt'))).toEqual([]);
   });
 
   it('runs EVERY recoverable precondition before the irreversible step', () => {

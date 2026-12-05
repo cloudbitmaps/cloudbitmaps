@@ -1,4 +1,4 @@
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 vi.mock('@/core/crbm/reader', async (original) =>
   (await import('../helpers/chunks-not-kept')).withoutKeptChunks(await original()),
 );
@@ -38,9 +38,9 @@ describe('bench-as-test anchors', () => {
     // A loaded segment across several .crbm chunks — the steady state of every segment in this model.
     const driver = new MemoryStorageDriver();
     await writeCrbmGeneration(driver, { segment: 'counted', generation: 0 }, [
-      { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2, 3]) },
-      { chunkKey: 5, bitmap: SafeBitmap.fromValues([10, 20, 30, 40]) },
-      { chunkKey: 12, bitmap: SafeBitmap.fromValues([7]) },
+      { chunkKey: 0, bitmap: TsBitmap.fromValues([1, 2, 3]) },
+      { chunkKey: 5, bitmap: TsBitmap.fromValues([10, 20, 30, 40]) },
+      { chunkKey: 12, bitmap: TsBitmap.fromValues([7]) },
     ]);
     const metrics = new CountingMetricsSink();
     const store = new CloudRoaring({ storage: new CrbmStorageChunkSource(driver), metrics });

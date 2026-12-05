@@ -5,7 +5,6 @@
  * metric events, the audit events, what the call returns or throws, and the objects the destination holds after.
  */
 import { randomBytes } from 'node:crypto';
-import roaring from 'roaring';
 import { CloudRoaring, MemoryStorage, RecordingAuditSink } from '@/index';
 import type { CloudRoaringOptions, CombineOptions, MaterializeResult } from '@/index';
 import { brandAsBackend } from '@/core/ports';
@@ -16,9 +15,11 @@ import { openGenerationReader } from '@/core/crbm-open';
 import { incarnationOf } from '@/core/token';
 import type { MetricEvent } from '@/core/metrics';
 import { counterEntropy } from './entropy';
+import { portableOf } from './portable-fixtures';
+import { modelUnion } from './set-model';
 
-const { RoaringBitmap32 } = roaring;
-export type Bitmap = InstanceType<typeof RoaringBitmap32>;
+/** A set of ids, ascending and distinct: the model of an operand, loaded as the portable bytes the format rule writes. */
+export type Bitmap = number[];
 
 export type Verb = 'intersect' | 'union' | 'andNot';
 
@@ -34,16 +35,14 @@ export const DEST: SegmentRef = { segment: 'dest' };
 
 /** A range of ids, `[lo, hi)`, and every `step`-th id of one. */
 export function span(lo: number, hi: number, step = 1): Bitmap {
-  const b = new RoaringBitmap32();
-  if (step === 1) b.addRange(lo, hi);
-  else for (let i = lo; i < hi; i += step) b.add(i);
-  return b;
+  const ids: number[] = [];
+  for (let i = lo; i < hi; i += step) ids.push(i);
+  return ids;
 }
 
+/** The union of the sets, by the `Set` model. */
 export function merged(...parts: Bitmap[]): Bitmap {
-  const out = new RoaringBitmap32();
-  for (const p of parts) out.orInPlace(p);
-  return out;
+  return modelUnion(parts);
 }
 
 /** Three operands over six chunks, in every container shape: dense, sparse, run, and a chunk only one holds. */
@@ -140,9 +139,10 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     ...(keystore === undefined ? {} : { encryption: { keystore } }),
   });
   for (const [name, bitmap] of Object.entries(options.data ?? operands())) {
-    await store.load({ segment: name }, { bitmap });
+    await store.load({ segment: name }, { serialized: portableOf(bitmap, 'optimized') });
   }
-  if (options.dest !== undefined) await store.load(DEST, { bitmap: options.dest });
+  if (options.dest !== undefined)
+    await store.load(DEST, { serialized: portableOf(options.dest, 'optimized') });
   log.length = 0;
   metrics.length = 0;
   return { store, backend, log, metrics, audit: new RecordingAuditSink(), keystore, failRangeRead };

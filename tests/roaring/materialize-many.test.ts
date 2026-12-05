@@ -12,7 +12,8 @@ import {
   errorKind,
 } from '@/index';
 import type { MaterializeManyOutput, MaterializeResult, MetricEvent } from '@/index';
-import { batchWorld, bitmapOf, range } from '../helpers/batch-world';
+import { batchWorld, range } from '../helpers/batch-world';
+import { modelCombine, modelOf, modelUnion } from '../helpers/set-model';
 
 const DATA = {
   a: [...range(0, 70_000), ...range(200_000, 330_000, 7), ...range(500_000, 500_500)],
@@ -43,10 +44,7 @@ describe('store.materializeMany', () => {
     run.outputs.forEach((o) => published(o));
     await s('a').intersectInto(s('x-and'), [s('b')], { exclude: [s('optout')] });
     await s('a').unionInto(s('x-or'), [s('c')]);
-    const native = bitmapOf(DATA.a);
-    native.orInPlace(bitmapOf(DATA.b));
-    native.andInPlace(bitmapOf(DATA.c));
-    await w.load('x-nested', native.toArray());
+    await w.load('x-nested', modelCombine('and', modelUnion([DATA.a, DATA.b]), modelOf(DATA.c)));
     for (const [d, x] of [
       ['d-and', 'x-and'],
       ['d-or', 'x-or'],
@@ -97,6 +95,29 @@ describe('store.materializeMany', () => {
     expect(await w.ids('d-refused')).toEqual([1, 2, 3]);
   });
 
+  it('arrays that share chunks combine to the model, at the ends of their ranges too', async () => {
+    // Three thousand values each, in one chunk, ending on a value both hold: the kernels for two arrays of that size.
+    const left = range(0, 30_000, 10);
+    const right = range(5, 30_000, 15);
+    const w = await batchWorld({ left, right });
+    const s = (n: string) => w.store.segment(n);
+    const run = await w.store.materializeMany({
+      operands: { left: s('left'), right: s('right') },
+      outputs: [
+        { dest: s('d-and'), expr: { and: ['left', 'right'] } },
+        { dest: s('d-or'), expr: { or: ['left', 'right'] } },
+        { dest: s('d-not'), expr: { andNot: ['left', 'right'] } },
+        { dest: s('d-not-back'), expr: { andNot: ['right', 'left'] } },
+      ],
+      keep: 1,
+    });
+    run.outputs.forEach((o) => published(o));
+    expect(await w.ids('d-and')).toEqual(modelCombine('and', left, right));
+    expect(await w.ids('d-or')).toEqual(modelUnion([left, right]));
+    expect(await w.ids('d-not')).toEqual(modelCombine('andNot', left, right));
+    expect(await w.ids('d-not-back')).toEqual(modelCombine('andNot', right, left));
+  });
+
   it('reads each operand at the generation it had when the call started', async () => {
     const w = await batchWorld(DATA);
     const s = (n: string) => w.store.segment(n);
@@ -112,9 +133,7 @@ describe('store.materializeMany', () => {
       keep: 1,
     });
     published(run.outputs[0]);
-    const want = bitmapOf(DATA.a);
-    want.orInPlace(bitmapOf(DATA.b));
-    expect(await w.ids('d')).toEqual(want.toArray());
+    expect(await w.ids('d')).toEqual(modelUnion([DATA.a, DATA.b]));
     expect(run.stats.operands.a!).toMatchObject({ pinnedGeneration: 0, startGeneration: 0 });
   });
 

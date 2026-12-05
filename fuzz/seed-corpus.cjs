@@ -15,7 +15,9 @@
  * driving the `.crbm` writer class directly. That class is not public — and this is the better seed anyway,
  * because the bytes then come off exactly the code path that writes a real generation, so a corpus entry
  * cannot drift from the format the library actually emits. The bitmaps for the `safe-deserialize` target come
- * from the `roaring` package's portable serializer, the same bytes the library's TypeScript codec writes.
+ * from the library's own `RoaringBitmap` (the TypeScript writer), and from the golden files under
+ * `tests/golden/roaring/reads/` and `spec/` (bytes CRoaring and the format specification's Java implementation wrote,
+ * accepted and rejected shapes alike), so the corpus starts from bytes the TypeScript writer would never produce.
  *
  * Objects with an extension block, which carry a generation's metadata, come from the `.crbm` writer itself, through the fuzz
  * build (`fuzz/build/fuzz-core.js`): a load is not given metadata, so it writes format 1.0 only.
@@ -27,8 +29,9 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { CloudRoaring, MemoryStorage } = require('@cloudbitmaps/roaring');
-const { RoaringBitmap32, SerializationFormat } = require('roaring');
+const { CloudRoaring, MemoryStorage, RoaringBitmap } = require('@cloudbitmaps/roaring');
+
+const GOLDENS = path.join(__dirname, '..', 'tests', 'golden', 'roaring');
 
 const CORPUS = path.join(__dirname, 'corpus');
 
@@ -61,18 +64,37 @@ function valueSets() {
 }
 
 /**
+ * One seed for each golden read (bytes judged accepted or rejected by the format, with the shapes CRoaring is lax
+ * about) and for each of the format specification's two sample files, named by the golden's id.
+ */
+function seedGoldens(target) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(GOLDENS, 'manifest.json'), 'utf8'));
+  for (const read of manifest.reads) {
+    writeSeed(target, `golden-${read.id}.bin`, fs.readFileSync(path.join(GOLDENS, read.file)));
+  }
+  for (const spec of manifest.spec.files) {
+    writeSeed(
+      target,
+      `golden-spec-${spec.file.replace(/^spec\//, '')}`,
+      fs.readFileSync(path.join(GOLDENS, spec.file)),
+    );
+  }
+}
+
+/**
  * Seeds for the safe-deserialize target. Each set is written plain and with its run containers (the plain
  * serialization of a set has none), which reach the decoder's run paths.
  */
 function seedSafeDeserialize(target) {
+  seedGoldens(target);
   const sets = valueSets();
   for (const [name, vals] of Object.entries(sets)) {
     const forms = [['valid', false]];
     forms.push(['runs', true]);
     for (const [form, runs] of forms) {
-      const bitmap = new RoaringBitmap32(vals);
+      const bitmap = new RoaringBitmap(vals);
       if (runs) bitmap.runOptimize();
-      const ser = bitmap.serialize(SerializationFormat.portable);
+      const ser = bitmap.serialize();
       writeSeed(target, `${form}-${name}.bin`, ser);
       // A couple of near-miss mutants of each valid seed — great libFuzzer springboards toward the error paths.
       if (ser.length > 4) {
@@ -85,6 +107,21 @@ function seedSafeDeserialize(target) {
   }
 }
 
+/** The bitmap-ops framing, `[u16 n][n bytes][operation bytes]`, around each accepted golden read small enough for it. */
+function seedGoldenBitmaps(target) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(GOLDENS, 'manifest.json'), 'utf8'));
+  for (const read of manifest.reads) {
+    if (read.format !== 'accepted' || read.length === 0 || read.length > 0xffff) continue;
+    const ser = fs.readFileSync(path.join(GOLDENS, read.file));
+    const input = new Uint8Array(2 + ser.length + 11);
+    input[0] = ser.length & 0xff;
+    input[1] = ser.length >> 8;
+    input.set(ser, 2);
+    input.set([0, 0, 7, 0, 0, 3, 1, 0, 0, 0, 2], 2 + ser.length);
+    writeSeed(target, `golden-${read.id}.bin`, input);
+  }
+}
+
 /**
  * Seeds for the bitmap-ops target: `[u16 n][n bytes of a portable bitmap][operation bytes]`. The bitmaps are the
  * safe-deserialize seeds' (plain and with run containers, so the decode reaches runs, bitsets and a slab of arrays),
@@ -92,6 +129,7 @@ function seedSafeDeserialize(target) {
  * bytes at 65,535, so a seed too large for it is left out.
  */
 function seedBitmapOps(target) {
+  seedGoldenBitmaps(target);
   const everyOperation = Uint8Array.from(
     Array.from({ length: 15 }, (_, op) => [op, 0, 7, 0, 0, 3, 1, 0, 0, 0, 2]).flat(),
   );
@@ -100,9 +138,9 @@ function seedBitmapOps(target) {
       ['valid', false],
       ['runs', true],
     ]) {
-      const bitmap = new RoaringBitmap32(vals);
+      const bitmap = new RoaringBitmap(vals);
       if (runs) bitmap.runOptimize();
-      const ser = bitmap.serialize(SerializationFormat.portable);
+      const ser = bitmap.serialize();
       if (ser.length > 0xffff) continue;
       let state = ser.length + 1;
       const spread = Uint8Array.from({ length: 96 }, () => {
@@ -236,7 +274,7 @@ async function validCrbmWithMetadata(metadata) {
     entropy: (n) => new Uint8Array(n),
   });
   for (const key of [0, 256, 65535]) {
-    const payload = new RoaringBitmap32([1, 2, key + 3]).serialize(SerializationFormat.portable);
+    const payload = new RoaringBitmap([1, 2, key + 3]).serialize();
     await writer.addChunk(key, payload, 3);
   }
   await writer.finish();

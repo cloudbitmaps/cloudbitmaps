@@ -258,7 +258,6 @@ smuggles in a breaking change.
 
 | forced | reached us via | note |
 | --- | --- | --- |
-| `undici >=6.29.1 <7` | `roaring` (the test oracle, a dev dependency) -> `node-gyp` | |
 | `brace-expansion >=5.0.12 <6` | `eslint` / `typescript-eslint`, through `minimatch` minimatch 11 asks for the same floor itself; the override stays so a looser upstream range cannot lower it |
 | `nanoid >=3.3.18 <4` | the vitest toolchain | |
 | `uuid ^11.1.1` | `@google-cloud/storage` | |
@@ -286,9 +285,7 @@ ranges its own manifest declares. What a consumer actually gets is counted **per
 `@cloudbitmaps/core` and none for `@cloudbitmaps/tools`, none for the flavor, and one cloud SDK each for `/s3`, `/gcs` and `/azure-blob`
 (the table in [CONTRIBUTING](CONTRIBUTING.md#dependency-policy) is the source). Two of the packages above sit under a shipped SDK transitively, `uuid` under `@google-cloud/storage` and
 `fast-xml-parser` under both `@google-cloud/storage` and `@azure/storage-blob` (through `@azure/core-xml`), at whatever
-version that SDK itself resolves, which is the surface to reason about here, not our pinned one. `undici` is **not** in that
-category: it reaches this repo only through the test oracle's `roaring` dev dependency and its `node-gyp`, and never
-through a package a consumer installs.
+version that SDK itself resolves, which is the surface to reason about here, not our pinned one.
 
 **A consumer's `npm audit` lists two moderate findings through `@cloudbitmaps/gcs`**: `uuid` below 11.1.1
 ([GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq)) and `gaxios`, which depends on it, by the

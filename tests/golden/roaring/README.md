@@ -22,7 +22,7 @@ disagree.
 |---|---|---|
 | `manifest.json` | The `roaring` and CRoaring versions and the `roaring` tarball's integrity, the generator command, the raw-size limit, and for every case its recipe, its answers and a SHA-256 and length for each. One case per line, so a regenerated manifest diffs case by case. | `golden-manifest.test.ts` holds every file to its digest and length |
 | `bytes/` | For each case, the portable bytes CRoaring writes in two forms: `optimized` (after `removeRunCompression()` and `runOptimize()`: what the store keeps, which depends on the set alone) and `plain` (a bitmap built from ids and never re-encoded: what the export path writes). Where both forms are the same bytes, one file serves both. | `golden-bytes.test.ts`: the written rule and the TypeScript codec must write exactly these bytes |
-| `reads/` | Bytes, each with `format` (what the Roaring format specification and `docs/format.md` section 3 require of a reader handed one whole bitmap: `accepted` or `rejected` with the rule it breaks) and, beside it, what CRoaring did with the same bytes. An accepted case carries the set as a recipe, or a count and a SHA-256 of the ids where no recipe fits. A `prefixes` entry names a listed bitmap whose every proper prefix must be refused. | `golden-reads.test.ts`: the TypeScript reader and the naive reader must read each accepted case to its set and refuse each rejected one |
+| `reads/` | Bytes, each with `format` (what the Roaring format specification and `docs/format.md` section 3 require of a reader handed one whole bitmap: `accepted` or `rejected` with the rule it breaks) and, beside it, what CRoaring did with the same bytes. An accepted case carries the set as a recipe, or a count and a SHA-256 of the ids where no recipe fits. Among them are payloads a writer that adds each run as one range leaves (a lone value followed by runs, one run of all 65,536 values, a run long enough to be bitset-sized, and more than 2,048 runs in one container), which hold the test rule's `ranges` form to CRoaring's bytes where the two agree and record where they differ, and the bytes the library writes in its other two layouts (`croaring` and `unsafe_frozen_croaring`), which a reader of portable bytes must refuse. A `prefixes` entry names a listed bitmap whose every proper prefix must be refused. | `golden-reads.test.ts`: the TypeScript reader and the naive reader must read each accepted case to its set and refuse each rejected one |
 | `ops/` | For a fixed list of operand pairs (array, bitset and run operands, the run operands run-optimized so a run container reaches the combine, plus empty operands and the ends of the id space), the count and the stored bytes of `and`, `or`, `andNot` and `xor`. Each operand records its `form`, `plain` or `optimized`. | `golden-ops.test.ts`: the TypeScript codec's results must have the same count and, once optimized, the same bytes |
 | `spec/` | `bitmapwithoutruns.bin` and `bitmapwithruns.bin` from the Roaring format specification's `testdata/` (written by its Java implementation), and the specification's licence. | `golden-spec-files.test.ts`: both decode to the set the specification states |
 
@@ -62,13 +62,9 @@ The generator reads the `roaring` it finds, refuses any version but 2.7.0, compu
 generated parts of the folder, and is seeded and free of dates, so a second run writes byte-identical files. A refusal
 midway (CRoaring decoding a case to something other than its recipe, say) leaves the folder as it was.
 
-```
-node scripts/oracle/generate-goldens.cjs
-```
-
-While `roaring` is a dev dependency of this repository that command is all there is. Once it is not, run it from a
-throwaway folder outside the repository, with `roaring` pinned by version and checked against the integrity in
-`manifest.json`, and no lockfile committed:
+This repository installs no `roaring`, so regenerating means running the generator from a throwaway folder outside the
+repository, with `roaring` pinned by version and checked against the integrity in `manifest.json`, and no lockfile
+committed:
 
 ```
 mkdir /tmp/regen && cd /tmp/regen
@@ -80,12 +76,18 @@ node -e "console.log(require('./package-lock.json').packages['node_modules/roari
 Compare the printed integrity with `roaring.integrity` in `manifest.json` (they must be equal; with `--roaring-from` the
 generator reads that folder's `package-lock.json` and refuses a mismatch). The install script downloads a prebuilt
 binary, which the tarball's integrity does not cover: check the binary against the checksum list the repository keeps
-(`scripts/verify-roaring-prebuilt.cjs` and `scripts/roaring-prebuilt-checksums.json`) before running the generator. Then,
-from the repository, point the generator at that folder:
+(`node scripts/oracle/verify-roaring-prebuilt.cjs --from /tmp/regen --strict`, with its table in
+`scripts/oracle/roaring-prebuilt-checksums.json`) before running the generator. Then, from the repository, point the
+generator at that folder:
 
 ```
 node scripts/oracle/generate-goldens.cjs --roaring-from /tmp/regen
 ```
+
+`node scripts/oracle/live-check.cjs` does all of this, and more, in one command: it installs the pinned `roaring` in a
+throwaway folder, verifies the binary, regenerates the goldens into that folder and requires them to equal this folder
+byte for byte, then cross-checks the codec on seeded random sets and takes the native speed figures. It runs weekly and at a
+release tag in `.github/workflows/oracle-live.yml`; `scripts/oracle/README.md` is its manual.
 
 To check a regeneration against the committed folder, write it elsewhere and compare, one command per line:
 

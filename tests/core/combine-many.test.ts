@@ -4,11 +4,11 @@ import { compileCombineMany } from '@/core/combine-many';
 import { joinId } from '@/core/bit-route';
 import {
   collecting,
-  nativeOutput,
+  expectedOutput,
   request,
   runBatch,
   seed,
-  toNative,
+  toModel,
 } from '../helpers/combine-many';
 import type { Published } from '../helpers/combine-many';
 
@@ -16,7 +16,7 @@ const ids = (chunks: readonly number[], per = 3): number[] =>
   chunks.flatMap((c) => Array.from({ length: per }, (_, i) => joinId(c, i + 1)));
 
 describe('a batch over stored operands', () => {
-  it('computes each output the way native Roaring does', async () => {
+  it('computes each output the way the Set model does', async () => {
     const sets = { a: ids([1, 2, 3, 4]), b: ids([2, 3, 4, 9]), c: ids([3, 4, 7]) };
     const specs = [
       { expr: { and: ['a', 'b'] } },
@@ -26,11 +26,11 @@ describe('a batch over stored operands', () => {
       { expr: 'b' },
     ];
     const { run } = await runBatch(sets, specs);
-    const native = Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, toNative(v)]));
+    const model = Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, toModel(v)]));
     run.outputs.forEach((out, i) => {
       expect(out.ok).toBe(true);
       const got = (out as { value: Published }).value;
-      expect(got.ids).toEqual(nativeOutput(specs[i]!, native).toArray());
+      expect(got.ids).toEqual(expectedOutput(specs[i]!, model));
     });
   });
 

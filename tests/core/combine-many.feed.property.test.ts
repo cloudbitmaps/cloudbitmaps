@@ -7,7 +7,7 @@ import fc from 'fast-check';
 import { heavy } from '../helpers/strength';
 import { describe, expect, it } from 'vitest';
 import type { Expr } from '@/core/combine-many';
-import { nativeOutput, runBatch, toNative, widestOutputs } from '../helpers/combine-many';
+import { expectedOutput, runBatch, toModel, widestOutputs } from '../helpers/combine-many';
 import type { OutputSpec, Published } from '../helpers/combine-many';
 import { lcg, runFed } from '../helpers/combine-feed';
 
@@ -80,7 +80,7 @@ const output: fc.Arbitrary<OutputSpec> = fc
   )
   .map(([expr, exclude]) => ({ expr, ...(exclude === undefined ? {} : { exclude }) }));
 
-const native = Object.fromEntries(Object.entries(POOL).map(([k, v]) => [k, toNative(v)]));
+const model = Object.fromEntries(Object.entries(POOL).map(([k, v]) => [k, toModel(v)]));
 
 /** Which operands are fed: any subset, none and all included. */
 const fedSet = fc.subarray(NAMES);
@@ -92,7 +92,7 @@ function split(fedNames: string[]) {
   return { stored, fed };
 }
 
-describe('a fed call against native Roaring and against the same operands stored', () => {
+describe('a fed call against the Set model and against the same operands stored', () => {
   it('matches over random trees of depth up to 12, with operands fed or stored at random', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -111,7 +111,7 @@ describe('a fed call against native Roaring and against the same operands stored
           expect(got.run.outputs).toEqual(want.run.outputs);
           got.run.outputs.forEach((out, i) => {
             expect((out as { ok: true; value: Published }).value.ids).toEqual(
-              nativeOutput(specs[i]!, native).toArray(),
+              expectedOutput(specs[i]!, model),
             );
           });
         },

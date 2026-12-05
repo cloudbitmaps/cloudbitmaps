@@ -37,9 +37,9 @@ function pinnedMajor(manifest: Manifest): number | null {
   return major === undefined ? null : Number(major);
 }
 
-/** Whether the manifest lets `roaring` run its install script, the way pnpm 10 reads it. */
-function allowsRoaring(manifest: Manifest): boolean {
-  return manifest.pnpm?.onlyBuiltDependencies?.includes('roaring') === true;
+/** The dependencies the manifest lets run an install script, the way pnpm 10 reads it. */
+function allowedBuilds(manifest: Manifest): string[] {
+  return manifest.pnpm?.onlyBuiltDependencies ?? [];
 }
 
 /**
@@ -118,8 +118,8 @@ describe('the workspace stays on pnpm 10, whose lockfile Dependabot can read', (
     expect(lockfileProblem(lockfile)).toBeNull();
   });
 
-  it('lets roaring run its install script, or `require("roaring")` throws after a clean install', () => {
-    expect(allowsRoaring(manifest)).toBe(true);
+  it('lets no dependency run an install script: nothing installed is native, so a new entry is a decision', () => {
+    expect(allowedBuilds(manifest)).toEqual([]);
   });
 
   it('keeps the overrides and the audit triage in the `pnpm` block pnpm 10 and Dependabot read', () => {
@@ -181,11 +181,10 @@ describe('each check fails on a planted copy and passes on the legitimate look-a
     expect(pinnedMajor({ packageManager: 'pnpm@10.34.6' })).toBe(10);
   });
 
-  it('a manifest that does not allow roaring', () => {
-    expect(allowsRoaring({})).toBe(false);
-    expect(allowsRoaring({ pnpm: { onlyBuiltDependencies: [] } })).toBe(false);
-    expect(allowsRoaring({ pnpm: { onlyBuiltDependencies: ['esbuild'] } })).toBe(false);
-    expect(allowsRoaring({ pnpm: { onlyBuiltDependencies: ['roaring'] } })).toBe(true);
+  it('a manifest that allows an install script', () => {
+    expect(allowedBuilds({})).toEqual([]);
+    expect(allowedBuilds({ pnpm: { onlyBuiltDependencies: [] } })).toEqual([]);
+    expect(allowedBuilds({ pnpm: { onlyBuiltDependencies: ['esbuild'] } })).toEqual(['esbuild']);
   });
 
   it('a minimum release age and a cooldown that disagree, or one that is missing', () => {

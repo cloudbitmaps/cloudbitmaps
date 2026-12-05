@@ -1,15 +1,17 @@
-import { RoaringBitmap32 } from 'roaring';
 import { decodePortableRoaring } from '@/portable/decode';
 import { IntegrityError } from '@cloudbitmaps/core';
+import { naiveDecode, portableBytes } from '../helpers/format-rule';
+import { portableOf } from '../helpers/portable-fixtures';
+import { modelOf } from '../helpers/set-model';
 
 /**
- * The pure-JS portable-roaring reader, judged against the native library rather than against my reading of the
- * spec.
+ * The pure-JS portable-roaring reader, judged against the ids it was built from and against the naive reader
+ * (`helpers/format-rule.ts`), not against the reader's own reading of the format.
  *
- * This is the point of the whole file. A second decoder for a format someone else defines is only worth having
- * if it agrees with the first one on inputs nobody chose by hand — a suite of cases I invented would test the
- * format as I remember it, which is exactly the thing under suspicion. So `roaring` produces the bytes and the
- * answers, and these tests assert the pure-JS reader matches. Where they disagree, the native library is right.
+ * This is the point of the whole file. A reader is only worth having if it agrees on inputs nobody chose by hand,
+ * so the bytes come from the written format rule (`portableBytes`, held to CRoaring's recorded bytes and to the
+ * format specification's Java files by the golden tests), the answers are the known ids, and the naive reader is
+ * the second opinion on what the bytes hold. Where they disagree, the known ids are right.
  *
  * Deliberately driven across all three container encodings and both cookies, because the format's traps are
  * per-shape: the run-container flag bitmap only exists under one cookie, the offset header only exists above a
@@ -83,7 +85,7 @@ function probes(ids: number[], rand: () => number): number[] {
   return [...out];
 }
 
-describe('portable-roaring reader vs the native library', () => {
+describe('portable-roaring reader vs the known ids and the naive reader', () => {
   // Both serializations matter: `runOptimize()` switches the cookie and adds the run-flag bitmap, and only
   // the optimized form ever produces run containers. Testing one would leave half the format unexercised.
   describe.each([
@@ -93,18 +95,20 @@ describe('portable-roaring reader vs the native library', () => {
     it.each(SHAPES.map((s) => [s.name, s] as const))('%s', (_name, shape) => {
       const rand = mulberry32(0xc0ffee);
       const ids = shape.ids(rand);
-      const native = RoaringBitmap32.from(ids);
-      if (optimize) native.runOptimize();
+      const known = new Set(ids);
+      const sorted = modelOf(ids);
+      const bytes = portableBytes(sorted, optimize ? 'optimized' : 'plain');
 
-      const reader = decodePortableRoaring(new Uint8Array(native.serialize(true)));
+      const reader = decodePortableRoaring(bytes);
 
-      expect(reader.count()).toBe(native.size);
+      expect(reader.count()).toBe(sorted.length);
+      expect(naiveDecode(bytes), 'the naive reader reads the same ids').toEqual(sorted);
 
       const checked = probes(ids, mulberry32(0xbeef));
-      const mismatches = checked.filter((v) => reader.has(v) !== native.has(v));
+      const mismatches = checked.filter((v) => reader.has(v) !== known.has(v));
       expect(
         mismatches.slice(0, 10),
-        `${mismatches.length} of ${checked.length} probes disagreed with the native library`,
+        `${mismatches.length} of ${checked.length} probes disagreed with the known ids`,
       ).toEqual([]);
     });
   });
@@ -118,16 +122,18 @@ describe('portable-roaring reader vs the native library', () => {
       const span = [65536, 200000, 0xffff_ffff][Math.floor(rand() * 3)] as number;
       const size = Math.floor(rand() * 9000);
       const ids = Array.from({ length: size }, () => Math.floor(rand() * span));
-      const native = RoaringBitmap32.from(ids);
-      if (rand() < 0.5) native.runOptimize();
+      const known = new Set(ids);
+      const sorted = modelOf(ids);
+      const bytes = portableBytes(sorted, rand() < 0.5 ? 'optimized' : 'plain');
 
-      const reader = decodePortableRoaring(new Uint8Array(native.serialize(true)));
-      expect(reader.count(), `seed ${seed}: cardinality`).toBe(native.size);
+      const reader = decodePortableRoaring(bytes);
+      expect(reader.count(), `seed ${seed}: cardinality`).toBe(sorted.length);
+      expect(naiveDecode(bytes), `seed ${seed}: the naive reader`).toEqual(sorted);
 
       for (const v of probes(ids, mulberry32(seed + 100000)).slice(0, 600)) {
-        if (reader.has(v) !== native.has(v)) {
+        if (reader.has(v) !== known.has(v)) {
           throw new Error(
-            `seed ${seed}: disagreed on ${v} — reader ${reader.has(v)}, native ${native.has(v)}`,
+            `seed ${seed}: disagreed on ${v} — reader ${reader.has(v)}, known ${known.has(v)}`,
           );
         }
       }
@@ -138,8 +144,7 @@ describe('portable-roaring reader vs the native library', () => {
 describe('portable-roaring reader — hostile bytes', () => {
   // These bytes come off a storage tier, so they are untrusted (hard invariant #5). Every one of these must be
   // a typed rejection, never a wrong answer and never an out-of-bounds read.
-  const valid = (): Uint8Array =>
-    new Uint8Array(RoaringBitmap32.from([1, 2, 3, 70000]).serialize(true));
+  const valid = (): Uint8Array => new Uint8Array(portableOf([1, 2, 3, 70000]));
 
   it('rejects an unrecognized cookie', () => {
     const bytes = valid();
@@ -180,8 +185,7 @@ describe('portable-roaring reader — hostile bytes', () => {
     // `has` binary-searches the descriptive header, which is only correct if keys ascend. Left unchecked, a
     // crafted file would produce silently wrong membership answers — a wrong answer being strictly worse than
     // a rejection is the whole premise of the untrusted-bytes invariant.
-    const native = RoaringBitmap32.from([1, 70000, 140000]);
-    const bytes = new Uint8Array(native.serialize(true));
+    const bytes = new Uint8Array(portableOf([1, 70000, 140000]));
     const view = new DataView(bytes.buffer);
     // NO_RUNCONTAINER layout: cookie(4) + count(4) then (key,card-1) pairs. Swap the first two keys.
     const k0 = view.getUint16(8, true);
