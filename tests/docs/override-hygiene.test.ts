@@ -22,30 +22,50 @@ import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
 
-const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
-  pnpm?: { overrides?: Record<string, string> };
-};
-const lockfile = readFileSync(join(ROOT, 'pnpm-lock.yaml'), 'utf8');
-const security = readFileSync(join(ROOT, 'SECURITY.md'), 'utf8');
+type Manifest = { pnpm?: { overrides?: Record<string, string> } };
 
-const OVERRIDES = Object.keys(manifest.pnpm?.overrides ?? {});
+/**
+ * The two dependency graphs that carry overrides: the workspace's, and the fuzz toolchain's, which is installed
+ * on its own (`pnpm fuzz:install`) with its own manifest and lockfile. Each override is checked against the
+ * lockfile beside the manifest that declares it.
+ */
+const GRAPHS = [
+  { name: 'root', dir: ROOT },
+  { name: 'fuzz', dir: join(ROOT, 'fuzz') },
+].map(({ name, dir }) => ({
+  name,
+  manifest: JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Manifest,
+  lockfile: readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8'),
+}));
+const security = readFileSync(join(ROOT, 'SECURITY.md'), 'utf8');
 
 /** `nanoid@3` is an override KEY carrying a major selector; the package it binds to is `nanoid`. */
 const packageOf = (override: string): string => override.replace(/@\d+$/, '');
 
 /**
- * Resolved package entries in the lockfile, as a set of bare names.
+ * Resolved package entries in a lockfile, as a set of bare names.
  *
  * Parsed from `  name@version:` keys in the packages/snapshots sections — NOT a substring search. The
  * `overrides:` block at the top of the lockfile echoes every override back verbatim, so a naive
  * `lockfile.includes(name)` would find every entry protecting nothing and call it live. That is precisely the
  * failure this gate exists to catch, and a substring search catches none of it.
  */
-const RESOLVED = new Set(
-  [...lockfile.matchAll(/^ {2}((?:@[^/\s]+\/)?[^@\s/][^@\s]*)@\d[^:\s]*:/gm)].map(
-    (m) => m[1] as string,
-  ),
-);
+const resolvedIn = (lockfile: string): Set<string> =>
+  new Set(
+    [...lockfile.matchAll(/^ {2}((?:@[^/\s]+\/)?[^@\s/][^@\s]*)@\d[^:\s]*:/gm)].map(
+      (m) => m[1] as string,
+    ),
+  );
+
+const ENTRIES = GRAPHS.flatMap(({ name, manifest, lockfile }) => {
+  const resolved = resolvedIn(lockfile);
+  return Object.keys(manifest.pnpm?.overrides ?? {}).map((override) => ({
+    label: `${name}: ${override}`,
+    override,
+    resolved,
+  }));
+});
+const ROOT_RESOLVED = resolvedIn(GRAPHS[0]?.lockfile ?? '');
 
 /** The package each override table row is ABOUT: the first backticked token of its first cell. */
 const TABLE_ROWS = new Set(
@@ -58,23 +78,27 @@ const TABLE_ROWS = new Set(
 
 describe('pnpm overrides are live, and SECURITY.md matches them', () => {
   it('the lockfile parsed into real package names (a zero-row sweep would prove nothing)', () => {
-    expect(RESOLVED.size).toBeGreaterThan(100);
-    expect(OVERRIDES.length).toBeGreaterThan(0);
+    expect(ROOT_RESOLVED.size).toBeGreaterThan(100);
+    expect(ENTRIES.some((e) => e.label.startsWith('root: '))).toBe(true);
+    expect(ENTRIES.some((e) => e.label.startsWith('fuzz: '))).toBe(true);
     // The parser must not have picked up the `overrides:` echo block, which is indented the same way but
     // carries a range rather than a resolved version.
-    expect(RESOLVED.has('adm-zip')).toBe(false);
+    expect(ROOT_RESOLVED.has('adm-zip')).toBe(false);
   });
 
-  it.each(OVERRIDES)('%s overrides a package that is actually installed', (override) => {
-    expect(
-      RESOLVED.has(packageOf(override)),
-      `pnpm.overrides pins "${override}", but no package by that name resolves in pnpm-lock.yaml. ` +
-        'An override that binds to nothing protects nothing and cannot be tested — remove it, or, if it is ' +
-        'deliberately preventive, say so in SECURITY.md and add it to the exemption here with a reason.',
-    ).toBe(true);
-  });
+  it.each(ENTRIES)(
+    '$label overrides a package that is actually installed',
+    ({ override, resolved }) => {
+      expect(
+        resolved.has(packageOf(override)),
+        `pnpm.overrides pins "${override}", but no package by that name resolves in pnpm-lock.yaml. ` +
+          'An override that binds to nothing protects nothing and cannot be tested — remove it, or, if it is ' +
+          'deliberately preventive, say so in SECURITY.md and add it to the exemption here with a reason.',
+      ).toBe(true);
+    },
+  );
 
-  it.each(OVERRIDES)('%s has a row in the SECURITY.md table', (override) => {
+  it.each(ENTRIES)('$label has a row in the SECURITY.md table', ({ override }) => {
     // The package must head a TABLE ROW, not merely appear somewhere in the file. A substring search over the
     // whole document passes a pin for `vitest` because another row's prose says "`vitest` -> `vite`" — the
     // document mentions most of these names in passing, so "is it written down?" and "is it documented?" are
@@ -87,7 +111,7 @@ describe('pnpm overrides are live, and SECURITY.md matches them', () => {
   });
 
   it('SECURITY.md lists no override the manifest has dropped', () => {
-    const pinned = new Set(OVERRIDES.map(packageOf));
+    const pinned = new Set(ENTRIES.map((e) => packageOf(e.override)));
     const orphans = [...TABLE_ROWS].filter((name) => !pinned.has(name));
     expect(
       orphans,

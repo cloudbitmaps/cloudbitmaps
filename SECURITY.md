@@ -267,10 +267,13 @@ smuggles in a breaking change.
 | `shell-quote >=1.11.0 <2` | the changesets CLI: `@changesets/cli` -> `launch-editor` | |
 | `launch-editor >=2.14.2 <3` | the changesets CLI: `@changesets/cli` -> `launch-editor` | |
 | `fast-xml-parser >=5.12.0 <6` | the Azure and GCS drivers' SDKs: `@azure/storage-blob` -> `@azure/core-xml`, and `@google-cloud/storage` | a runtime dependency of `@cloudbitmaps/azure-blob` and `@cloudbitmaps/gcs`; the SDKs' own ranges (`^5.5.9`, `^5.3.4`) allow the patched version |
+| `tar >=8.0.2 <9` | the fuzz lockfile only (`fuzz/package.json` → `pnpm.overrides`): `@jazzer.js/core` -> `@jazzer.js/fuzzer` -> `cmake-js`, and `node-gyp` | closes the open `tar` advisories (Dependabot alerts 65 to 68 and the newer ones, none withdrawn), fixed in 8; 8.0.2 is the newest version past the 7-day release-age rule on 2026-12-05, and no age exception is used. It goes when `cmake-js` and `node-gyp` accept `tar` 8 themselves |
+
+The root lockfile's `tar` (through `roaring`'s native install: `@mapbox/node-pre-gyp`, `node-gyp`) cannot be overridden: `tar` 8 removed the stream form of `extract()` that `@mapbox/node-pre-gyp` 2.0.3, its latest release, calls when `roaring` installs, so the install fails. It leaves the root lockfile with `roaring` when the native test oracle is removed.
 
 An override is a **claim that the forced version still works**, which is only worth making if it is tested, and
 only meaningful while something in the tree actually resolves to it. Every row above binds to at least one
-package in `pnpm-lock.yaml` — `tests/docs/override-hygiene.test.ts` fails the build otherwise, because an
+package in `pnpm-lock.yaml` (the `tar` row, in `fuzz/pnpm-lock.yaml`) — `tests/docs/override-hygiene.test.ts` fails the build otherwise, because an
 override matching nothing cannot be tested by any suite and quietly becomes a claim about a package that is not
 here. Each was verified against the full `pnpm test:integration` suite (against the real backends in
 containers — MinIO, fake-gcs-server and Azurite), which matters most for the two under a cloud SDK: `uuid` under
