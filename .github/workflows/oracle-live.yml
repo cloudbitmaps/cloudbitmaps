@@ -1,0 +1,62 @@
+name: Live CRoaring check (weekly, and at a release tag)
+
+# Holds the repository to a live CRoaring, off to the side of every pull request.
+#
+# The TypeScript Roaring codec is tested against committed golden files (what CRoaring 4.5.0 wrote, read and answered)
+# and a simple model, so no pull request installs `roaring`. This job is the second opinion that keeps those files
+# honest: `scripts/oracle/live-check.cjs` installs the pinned `roaring` in a throwaway folder outside the checkout,
+# verifies its downloaded binary against the recorded checksum, regenerates the golden files and requires them to equal
+# the committed ones byte for byte, cross-checks the codec's bytes and reads on seeded random sets against the live
+# library, and takes the native figures of the codec speed bench. Nothing it installs reaches a lockfile.
+#
+# Triggers: weekly; on demand (run it before tagging: RELEASING.md lists it in the checklist before the tag); and on
+# the same version tag the release workflow publishes from. On a tag it runs BESIDE the release workflow, never as a
+# step of it: it cannot hold, change or block a publish, and a red run is a reason to look, not a gate.
+#
+# Not a required check and not a pull request check: it gates nothing on a pull request. A scheduled run that fails
+# shows red on the Actions tab for `main`; GitHub notifies one user for it, whoever last changed the cron line, as that
+# user's notification settings allow.
+#
+# Read-only token, no secret, no cache writes. The install of the repository's own dependencies runs no install script
+# (`--ignore-scripts`): the job needs esbuild's binary, which arrives without one. The one thing the job downloads and
+# runs is `roaring`'s prebuilt binary in the throwaway folder, and the checksum check refuses it unless its hash is the
+# recorded one for this runner's platform and Node.
+
+on:
+  schedule:
+    - cron: '0 7 * * 1' # 07:00 UTC Mondays, after the Sunday fuzz soak has finished
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*'] # the tag push the release workflow publishes from
+
+permissions:
+  contents: read
+
+# Restoring still works; only writing is refused. A job must not set its own `cache-mode`: a job's setting overrides this.
+cache-mode: read
+
+# Per event, and never cancelled: a manual run must not cancel the week's scheduled one.
+concurrency:
+  group: oracle-live-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-check:
+    name: live CRoaring check
+    runs-on: ubuntu-latest
+    # The install and the binary download take a minute or two, the goldens a few seconds, the cross-check at most its
+    # own 10 minute budget and the codec bench a few minutes.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          # Off whatever `packageManager` says: setup-node's own cache is not used here.
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Live CRoaring check
+        run: node scripts/oracle/live-check.cjs --cases 1000 --budget-seconds 600
