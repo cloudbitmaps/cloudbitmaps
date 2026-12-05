@@ -214,7 +214,7 @@ describe('release workflow shape', () => {
     const runs = job('verify').steps.map((s) => s.run ?? '');
     const iInstall = runs.findIndex((r) => /^pnpm install\b/.test(r));
     const iVerify = runs.findIndex((r) =>
-      /^node scripts\/verify-roaring-prebuilt\.cjs --strict --retry-download$/.test(r),
+      /^node scripts\/oracle\/verify-roaring-prebuilt\.cjs --strict --retry-download$/.test(r),
     );
     const iTest = runs.findIndex((r) => /^pnpm test$/.test(r));
     expect(iInstall, 'the install step is missing').toBeGreaterThan(-1);

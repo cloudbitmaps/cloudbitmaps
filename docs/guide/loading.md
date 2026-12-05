@@ -1025,10 +1025,10 @@ Counted in memory (`bench/materialize-many-counts.cjs`, the `target` shape: 100 
 
 | budget | groups | range reads | chunk reads (the `budget` unit) | ledger high water |
 |---|---|---|---|---|
-| 256 MiB, the default | 78 | 18,870 | 4,815,000 | 201 MiB |
-| 2 GiB | 6 | 3,570 | 900,000 | 1,472 MiB |
+| 256 MiB, the default | 82 | 19,234 | 4,911,000 | 211 MiB |
+| 2 GiB | 6 | 3,570 | 900,000 | 1,467 MiB |
 
-so at that size the default makes 4,815,000 chunk reads in 78 groups, about 32 times the 150,000 that one read of every chunk of every operand (100 operands of 1,500 chunks) makes, and 5.3 times the 2 GiB call's; a larger `maxBufferedBytes` is the lever.
+so at that size the default makes 4,911,000 chunk reads in 82 groups, about 33 times the 150,000 that one read of every chunk of every operand (100 operands of 1,500 chunks) makes, and 5.5 times the 2 GiB call's; a larger `maxBufferedBytes` is the lever.
 The groups, and with them the range and chunk reads, depend on when each publish settles, since a group's buffers are
 released only as its publishes settle: a publish that makes one more request, or a store with other latencies, can close
 a group at another output. These figures are of this engine over the in-memory backend, not a property of the shape alone.
@@ -1059,7 +1059,7 @@ demand with `node bench/materialize-many-counts.cjs --check --all`.
 | | range reads | tail reads | row reads | **GET-class** | **PUT-class** | scratch segments |
 |---|---|---|---|---|---|---|
 | 1,000 `*Into` calls, nested groups through scratch segments | 127,458 | 2,736 | 4,220 | **134,414** | **3,404** | 818 |
-| one `materializeMany`, default 256 MiB (6 groups) | 589 | 1,100 | 2,043 | **3,732** | **1,768** | 0 |
+| one `materializeMany`, default 256 MiB (8 groups) | 722 | 1,100 | 2,091 | **3,913** | **1,768** | 0 |
 
 GET-class is range reads, tail reads and registry row reads; PUT-class is object writes, registry writes and listings;
 deletes are free and not counted. The publishes, one object and one pointer write per output, are the floor of any
@@ -1084,7 +1084,7 @@ GET-class count; the counts are side by side in the JSON.
 **The budget.** `budget` counts chunk reads over all the groups, re-reads included. A call that passes none gets, when the store
 was built with a `budget` of its own, that one, so a store ceiling below the plan throws `BudgetExceededError` before any chunk
 is read, as it does for every other operation, and it can refuse a realistic call: the `target` shape above plans
-4,815,000 chunk reads at the default memory budget and 900,000 at 2 GiB, against a library default of
+4,911,000 chunk reads at the default memory budget and 900,000 at 2 GiB, against a library default of
 1,000,000. When the store is on the library default (a store whose `budget` is exactly 1,000,000 is treated as one on it), the
 call sizes its own from its plan, twice the chunk reads the plan needs and a thousand, so it trips only when an output has to
 run again past it. Pass `budget` to set one for the call, or `false` to lift it. `stats.budget` has the limit, the chunk reads

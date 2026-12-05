@@ -75,7 +75,8 @@
  *
  * `--check` times nothing a threshold reads: it runs every part once at a tiny scale (reads in both ways, the write path,
  * start-up and the memory pass, whose output it parses) and fails only if the output is malformed, the codecs disagree on
- * an answer, a store did not use the codec it was built for, or the codecs wrote different bytes. Nothing here ever
+ * an answer, a store did not use the codec it was built for, or the codecs wrote different bytes (in `--check` both are
+ * the TypeScript codec, so this proves the pipeline runs, not agreement with CRoaring). Nothing here ever
  * compares a duration with a bound in `--check`.
  *
  * HONESTY BOUNDARY
@@ -199,8 +200,9 @@ const ORDERS = [
 const keep = new Array(16).fill(0);
 globalThis.__tsEngineKeep = keep;
 
+/** In `--check` nothing loads the native codec: its subjects run the TypeScript codec under the native name. */
 function engineOf(codec) {
-  return engineWith(codec, { root: ROOT });
+  return engineWith(codec, { root: ROOT, native: !CHECK });
 }
 
 const smallestFirstCodecs = new WeakMap();
@@ -868,7 +870,9 @@ function startupMeasure() {
       moduleBundle(
         dir,
         'native',
-        `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
+        CHECK
+          ? `export { tsRoaringCodec as roaringCodec } from './src/ts-roaring/bitmap';`
+          : `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
       ),
       moduleBundle(dir, 'typescript', `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`),
     ];

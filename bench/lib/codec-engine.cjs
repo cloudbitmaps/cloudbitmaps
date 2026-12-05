@@ -23,18 +23,24 @@ const CODECS = ['native', 'typescript'];
 /**
  * The bundled engine: `{ roaring, s3?, setFlagshipCodec, roaringCodec, tsRoaringCodec }`, where `roaring` is the
  * roaring package's namespace and `s3` the S3 driver's. `root` is the checkout (or a copy of its `packages/` and
- * `tsconfig*.json`); `withS3` adds the S3 driver, whose SDK must then be installed beside `root`.
+ * `tsconfig*.json`); `withS3` adds the S3 driver, whose SDK must then be installed beside `root`. With `native: false`
+ * the bundle never loads the native codec (nothing then needs `roaring`): `roaringCodec` is a copy of the TypeScript
+ * codec's object, so a harness that wants two subjects still has two, both TypeScript. Only a check run, whose answers are
+ * not figures, does this.
  */
-function bundleEngine({ root, withS3 = false }) {
+function bundleEngine({ root, withS3 = false, native = true }) {
   const entry = [
     `export * as roaring from './src/index';`,
     withS3 ? `export * as s3 from '../s3/src/index';` : '',
     `export { setFlagshipCodec } from './src/roaring-codec';`,
-    `export { roaringCodec } from ${JSON.stringify(path.join(root, 'tests/helpers/native-codec'))};`,
+    native
+      ? `export { roaringCodec } from ${JSON.stringify(path.join(root, 'tests/helpers/native-codec'))};`
+      : '',
     `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`,
   ].join('\n');
   const text = bundleText({ root, entry, sourcefile: 'codec-engine-entry.ts' });
   const engine = evaluate(text, root);
+  if (!native) engine.roaringCodec = { ...engine.tsRoaringCodec };
   // The text the engine runs from, which the calibration harness reads the engine's constants out of.
   Object.defineProperty(engine, 'bundleText', { value: text, enumerable: false });
   return engine;

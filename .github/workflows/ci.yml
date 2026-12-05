@@ -411,7 +411,7 @@ jobs:
       # `--retry-download` redoes a failed prebuilt download once (GitHub sometimes answers the asset with an
       # error and node-pre-gyp then compiles from source, whose checksum is never in the table). It accepts
       # nothing new: the same table decides, a real upstream change still fails, an unknown key fails at once.
-      - run: node scripts/verify-roaring-prebuilt.cjs --strict --retry-download # the oracle's addon checksum, per platform
+      - run: node scripts/oracle/verify-roaring-prebuilt.cjs --strict --retry-download # the oracle's addon checksum, per platform
       - run: pnpm build
       - run: node scripts/smoke.cjs # loads the built packages + round-trips under ESM + CJS on this OS
       # The default macOS volume is case-insensitive, which is what LocalFs's exact-case checks are for. The variable

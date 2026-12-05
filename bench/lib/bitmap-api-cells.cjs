@@ -218,7 +218,11 @@ function storedIds(dataset, small) {
 
 /** The stored bytes of every data set, as the native codec writes them: runs optimized, portable. */
 function storedBytesOf(nativeModule, small, datasets = DATASETS) {
-  const api = nativeApi(nativeModule);
+  return storedBytesWith(nativeApi(nativeModule), small, datasets);
+}
+
+/** The same through any subject's surface (`--check`, which holds no native package, uses the class's own). */
+function storedBytesWith(api, small, datasets = DATASETS) {
   const out = {};
   for (const dataset of datasets) {
     const { a, b } = storedIds(dataset, small);
@@ -681,6 +685,7 @@ module.exports = {
   SCALE,
   TINY,
   nativeApi,
+  storedBytesWith,
   oursApi,
   internalApi,
   digest,
