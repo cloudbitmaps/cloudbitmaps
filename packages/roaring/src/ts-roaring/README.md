@@ -2,8 +2,8 @@
 
 `packages/roaring/src/ts-roaring/` is a Roaring bitmap written in TypeScript on typed arrays, with no native addon. It
 sits behind core's codec seam (`packages/core/src/core/codec.ts`) and reads and writes the
-same portable Roaring bytes as CRoaring (through the `roaring` package, which only the tests and benches load, as the
-reference), byte for byte: a `.crbm` generation written through one is read by the other, and the same set written
+same portable Roaring bytes as CRoaring (held to it by committed golden files of what CRoaring wrote, and by a live check
+that installs the `roaring` package in a throwaway folder; the repository installs no `roaring`), byte for byte: a `.crbm` generation written through one is read by the other, and the same set written
 twice is the same object.
 
 Users of the package: [docs/guide/roaring-codec.md](../../../../docs/guide/roaring-codec.md) says what this codec guarantees, what it costs and how to use its bitmap on its own. The public class over this module's bitmap is [section 13](#13-the-public-class-roaringbitmap).
@@ -38,9 +38,9 @@ Where a statement below is about a test, a bench or a workflow rather than the m
                                    v
                            the codec seam                        (core/codec.ts)
                               |                       |
-   native codec (tests only) ---+                       +--- THIS MODULE: tsRoaringCodec, the store's codec
+   native codec (live check's benches only) ---+        +--- THIS MODULE: tsRoaringCodec, the store's codec
    a bitmap class over CRoaring                         TsBitmap -> Container (array | bitset | run)
-   (tests/helpers/native-codec.ts)
+   (scripts/oracle/native-codec.ts)
 
   An id splits in two 16-bit halves:
 
@@ -65,9 +65,9 @@ benches can build one; no package entry re-exports either.
 
 **Which codec runs.** The shipped store uses this codec. `flagshipCodec()` in `roaring-codec.ts` returns it unless a
 harness has called `setFlagshipCodec(...)`, which is internal: no public entry exports it and a store cannot be
-configured with a codec. The native codec (`tests/helpers/native-codec.ts`) exists only in the tests and benches, as the
-reference the oracle and the comparisons hold this codec to, and the tests that compare the two flip the switch to it
-for the length of one test. Nothing in `packages/` loads CRoaring.
+configured with a codec. The native codec (`scripts/oracle/native-codec.ts`) exists only for the benches' native legs, which only the live check
+runs, against its throwaway install of `roaring`, and a bench flips the switch to it for the length of its run. No test
+loads it, and nothing in `packages/` loads CRoaring.
 
 ## 2. The four files
 
@@ -82,7 +82,7 @@ for the length of one test. Nothing in `packages/` loads CRoaring.
   tsRoaringCodec.safeDeserialize(bytes, maxBytes, { whole?, detached? })
        |  size cap
        v
-  wire.decodeContainers --> portable/layout.parsePortableLayout   (the one structural check, which the tests' native codec runs too)
+  wire.decodeContainers --> portable/layout.parsePortableLayout   (the one structural check)
        |  copies bytes the layout vouched for
        v
   TsBitmap { keys[], conts[], size }  <---- bitmap.ts ---->  containers.ts kernels
@@ -744,9 +744,9 @@ In this module `has` of a bad id answers false, and `remove` and `removeMany` of
 
 Everything here is a test, a workflow or a bench, not part of the module.
 
-- **The codec oracle** (`tests/roaring/codec-oracle.test.ts`, with the shared helpers `tests/helpers/roaring-oracle.ts`,
+- **The codec oracle** (`tests/roaring/codec-oracle.test.ts`, with the shared helpers `tests/helpers/codecs-under-test.ts`,
   `tests/helpers/format-rule.ts` and `tests/helpers/set-model.ts`).
-  Every codec in the helper's `CODECS` list (the native one and this one, the store's) is held to two answers: the
+  Every codec in the helper's `CODECS` list (this one, the store's) is held to two answers: the
   stored-byte rule written from `docs/format.md` section 3 alone (`portableBytes` for a whole bitmap, `ruleBytes` for one
   chunk), and a plain `Set`. The rule is held to CRoaring's recorded bytes, and a naive reader to its recorded reads, by the
   golden files (`tests/golden/roaring/`). For each case: `fromValues` then `optimize()` then `serialize()` is
@@ -755,12 +755,12 @@ Everything here is a test, a workflow or a bench, not part of the module.
   exactly when `checkPortableLayout` throws, with `whole: true` must refuse exactly the buffers that hold trailing bytes,
   must refuse over the cap before reading, and must hold the same set the naive reader reads from the bytes `checkPortableLayout` says the bitmap occupies, for every accepted input (zero bytes is the named exception: the codec reads them as the empty bitmap, the naive reader refuses them). Inputs
   are a table of malformed shapes, then real payloads with bytes overwritten, truncated and extended.
-- **The oracle pin** (`tests/roaring/oracle-pin.test.ts`). The pinned `roaring` and its bundled CRoaring versions are
-  checked, because the bytes CRoaring writes at run ties changed between CRoaring versions; moving the pin is a deliberate
-  edit, and the stored-byte rule does not move with a dependency.
+- **The golden manifest** (`tests/roaring/golden-manifest.test.ts`). The golden files record the `roaring` and CRoaring
+  versions that wrote them, because the bytes CRoaring writes at run ties changed between CRoaring versions; moving the
+  pin is a deliberate edit of the live check, and the stored-byte rule does not move with a dependency.
 - **The codec's own books** (`tests/roaring/ts-roaring.test.ts`): `size` stays the true cardinality through every kind
   change from an empty bitmap, from ids and from a decoded run container; ids refused; operands that are not mixed.
-- **Fast paths against a `Set` and against the native codec** (`tests/roaring/ts-roaring-fast.test.ts`,
+- **Fast paths against a `Set` and the stored-byte rule** (`tests/roaring/ts-roaring-fast.test.ts`,
   `tests/roaring/ts-roaring-fast-paths.test.ts`): every pair of container kinds through every in-place combine, bulk adds
   and removes across many keys, decoded bitmaps whose small containers share a slab, the class iterator, lazy
   `encodeChunks` from a snapshot, the gallop around its skew of 16, the bitset word loops, run edges and word boundaries,
@@ -784,9 +784,8 @@ Everything here is a test, a workflow or a bench, not part of the module.
   end (a count on an unrelated pair would see it). Each kernel was held by mutating it and watching a test fail.
 - **The store's suites on this codec.** This codec is the store's default in every vitest project, so the flavor's,
   core's, the engine's end-to-end and the memory and local-file drivers' suites all run on it. A first test
-  (`tests/roaring/codec-switch.test.ts`) fails if this codec is not the one in force. A test that compares the two
-  codecs, or needs the native binding, runs under `withNativeCodec` (`tests/helpers/codec-leg.ts`), which puts the native
-  codec behind the store for that test alone.
+  (`tests/roaring/codec-switch.test.ts`) fails if this codec is not the one in force. A test of the switch itself flips it to a second codec for that test
+  alone.
 - **Strength and nightly runs.** The oracle's property counts, its small-window subset counts and the hostile-byte
   mutation count are reduced on a pull request and full strength when `CB_TEST_STRENGTH=full`, which the nightly
   full-strength workflow sets (`tests/helpers/strength.ts`: oracle properties 40 reduced, 200 full; subsets 4,096 and
@@ -991,4 +990,4 @@ which defines the portable bytes this module reads and writes. The papers the im
 
 The tests hold this codec's contents and results to a plain `Set`, and its stored bytes and reads to the format rule and
 a naive reader, which are in turn held to CRoaring's recorded bytes and reads and to the format specification's two
-sample files by the golden files; the differential tests that remain (the fast paths) still run the native codec.
+sample files by the golden files; no test runs the native codec, and the live check does, off to the side of every pull request.

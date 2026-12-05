@@ -34,8 +34,9 @@ What "no native code" changes for you:
 
 - no install script to allow, no prebuilt binary to download, nothing to rebuild when Node's major version changes, and
   the install is the same under `--ignore-scripts`;
-- no package of this family depends on `roaring` (the npm binding of CRoaring). It stays a pinned development
-  dependency: the tests hold this codec to it, as the reference.
+- no package of this family depends on `roaring` (the npm binding of CRoaring), and neither does the repository: no
+  lockfile of it holds the package. The tests hold this codec to CRoaring through committed files of what CRoaring wrote
+  (below), and a weekly and release-tag check installs `roaring` in a throwaway folder and compares them again.
 
 What stays the same: a project that imports `roaring` itself (the samples that build a bitmap do) still installs and
 allows it, as that package documents ([the note in Loading in depth](loading.md#what-a-load-accepts)).
@@ -54,14 +55,15 @@ CRoaring versions, so the pin moves only by a deliberate edit and the rule does 
 
 | claim | evidence (all in this repository) |
 |---|---|
-| the same bytes as CRoaring for every set tried | the differential oracle [`tests/roaring/codec-oracle.test.ts`](../../tests/roaring/codec-oracle.test.ts), with its helper [`tests/helpers/roaring-oracle.ts`](../../tests/helpers/roaring-oracle.ts): per case, build then `optimize()` then `serialize()` is byte-identical to CRoaring's stored bytes and to the rule written from the format document alone, and contents and results agree with a plain `Set`. The generators are biased to container boundaries and run ties. 40 properties on a pull request, 200 at full strength (nightly) |
-| the same refusals as the repository's structural check, and the same set from every accepted input | [`tests/roaring/codec-oracle-hostile.test.ts`](../../tests/roaring/codec-oracle-hostile.test.ts): `IntegrityError` exactly where the layout check throws, a refusal over the size cap before any byte is read, trailing bytes refused when one bitmap is required, and the same set CRoaring decodes from every accepted input; mutated payloads, 10,000 on a pull request and 100,000 at full strength |
-| the reference has not moved | [`tests/roaring/oracle-pin.test.ts`](../../tests/roaring/oracle-pin.test.ts) checks the pinned `roaring` version and the CRoaring version it bundles |
+| the same bytes as CRoaring for every set tried | the oracle [`tests/roaring/codec-oracle.test.ts`](../../tests/roaring/codec-oracle.test.ts), with its helper [`tests/helpers/codecs-under-test.ts`](../../tests/helpers/codecs-under-test.ts): per case, build then `optimize()` then `serialize()` is byte-identical to the rule written from the format document alone, and contents and results agree with a plain `Set`. The rule is held to CRoaring by the golden files in [`tests/golden/roaring/`](../../tests/golden/roaring/) (what the pinned CRoaring wrote for the recorded cases, plain and run-optimized, checked by [`golden-bytes.test.ts`](../../tests/roaring/golden-bytes.test.ts)) and, for run containers and whole bitmaps, to the format specification's two Java-written sample files ([`golden-spec-files.test.ts`](../../tests/roaring/golden-spec-files.test.ts)). The generators are biased to container boundaries and run ties. 40 properties on a pull request, 200 at full strength (nightly) |
+| the same refusals as the repository's structural check, and the same set from every accepted input | [`tests/roaring/codec-oracle-hostile.test.ts`](../../tests/roaring/codec-oracle-hostile.test.ts): `IntegrityError` exactly where the layout check throws, a refusal over the size cap before any byte is read, trailing bytes refused when one bitmap is required, and the set the naive reader (written from the format document, and held to CRoaring's recorded reads by [`golden-reads.test.ts`](../../tests/roaring/golden-reads.test.ts)) decodes from every accepted input; mutated payloads, 10,000 on a pull request and 100,000 at full strength |
+| the reference has not moved, and the files are still what CRoaring writes | the golden files record the `roaring` and CRoaring versions that wrote them, and [`golden-manifest.test.ts`](../../tests/roaring/golden-manifest.test.ts) holds the files to that record; the weekly and release-tag live check (`node scripts/oracle/live-check.cjs`) installs the pinned `roaring` in a throwaway folder, regenerates the files and requires them to equal the committed ones byte for byte |
 | hostile bytes do not crash or corrupt | the coverage-guided target [`fuzz/targets/safe-deserialize.mjs`](../../fuzz/targets/safe-deserialize.mjs) feeds adversarial bytes to this codec's safe decode every night ([`fuzz-nightly.yml`](../../.github/workflows/fuzz-nightly.yml)); the committed reproducers are replayed on every pull request by [`tests/core/crbm/fuzz-corpus.test.ts`](../../tests/core/crbm/fuzz-corpus.test.ts); only `deser` fuzzes the codec's decode, and `crbm` reaches it by opening valid seed segments; the `index` and `ext` targets fuzz the parsers beside it, not the codec ([`fuzz/README.md`](../../fuzz/README.md)) |
 | the store works on it | the flavor, core, engine and driver suites run on this codec by default, and [`tests/roaring/codec-switch.test.ts`](../../tests/roaring/codec-switch.test.ts) fails if another codec is in force; [`full-nightly.yml`](../../.github/workflows/full-nightly.yml) runs the whole suite at full strength |
 
-**What is still open.** The oracle proves what CRoaring writes for the pinned version, not what every other Roaring
-library writes. "A codec no more than 5% slower" is a measured bar, not a bound. The week of nightly fuzz with no difference
+**What is still open.** The golden files and the live check prove what CRoaring writes for the pinned version, not what
+every other Roaring library writes, and no pull request runs CRoaring: random and mutated inputs are judged by the rule
+and the naive reader, which one author wrote, and are tied to CRoaring only by the goldens and the live check. "A codec no more than 5% slower" is a measured bar, not a bound. The week of nightly fuzz with no difference
 on this codec, which the comparison asked for before the switch, had not run when the comparison was taken; the switch
 shipped on 2026-10-23 without it, so the nightly fuzz that has run since is the evidence, and its history is the
 [fuzz workflow's](../../.github/workflows/fuzz-nightly.yml) run list. The comparison's report is a record of that day and
@@ -328,8 +330,8 @@ nothing was ported from CRoaring or from the `roaring` package.
   an Optimized Software Library", *Software: Practice and Experience* 48(4), 2018.
   [arXiv:1709.07821](https://arxiv.org/abs/1709.07821)
 
-CRoaring, through the `roaring` package, is the test oracle: the tests compare this codec's contents, results and stored
-bytes with it.
+CRoaring is the reference this codec is held to: the bytes, reads and answers it produced are committed as golden files
+the tests compare with, and a weekly and release-tag check runs it live from a throwaway install of the `roaring` package.
 
 ## Reproduce
 
