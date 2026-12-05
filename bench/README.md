@@ -54,7 +54,7 @@ For what each published number means, how it was measured, and what it does *not
 The repository's pull-request checks install no `roaring` package, so a figure of the native library in a results file
 (`ts-codec-results.json`, `ts-codec-comparison-results.json`, `bitmap-api-results.json`, and the pages that quote them) is
 a record of what the native library did on the machine and the day that file says, not something a pull request can
-re-take. Every `--check` mode above is native-free and compares the TypeScript side with the record. To take native
+re-take. Every `--check` mode above is native-free: it checks that the TypeScript side runs and, for `ts-codec` and `materialize-many-counts`, that its cells or counts are the recorded ones. Agreement with CRoaring is the golden files' and the live check's, not the `--check` modes'. To take native
 figures again, run the live check, which installs the pinned `roaring` in a throwaway folder, verifies its binary and runs
 `ts-codec.cjs` against it (`node scripts/oracle/live-check.cjs`; [`scripts/oracle/README.md`](../scripts/oracle/README.md)
 says what it downloads, how to run one bench against it, such as `bitmap-api.cjs --all` or `ts-codec-engine.cjs --all`,
