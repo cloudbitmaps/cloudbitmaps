@@ -9,7 +9,7 @@ import { parse } from 'yaml';
 /**
  * The checksum table of the oracle's `roaring` binary covers every platform CI verifies, at the version the root pins.
  *
- * WHY THIS EXISTS. `scripts/verify-roaring-prebuilt.cjs` keys its table on `<roaring version>/<platform dir>`
+ * WHY THIS EXISTS. `scripts/oracle/verify-roaring-prebuilt.cjs` keys its table on `<roaring version>/<platform dir>`
  * and, without `--strict`, prints `RECORD …` and **exits 0** for a key it has never seen. Every key carries
  * the version — so a `roaring` version bump makes all six keys unknown at once, and all six `cross-os`
  * jobs pass having verified nothing at all. Dependabot groups minor+patch monthly under `patterns: ['*']`,
@@ -25,7 +25,7 @@ import { parse } from 'yaml';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 const table = JSON.parse(
-  readFileSync(join(ROOT, 'scripts', 'roaring-prebuilt-checksums.json'), 'utf8'),
+  readFileSync(join(ROOT, 'scripts', 'oracle', 'roaring-prebuilt-checksums.json'), 'utf8'),
 ) as Record<string, string>;
 
 const roaringVersion = (
@@ -120,7 +120,7 @@ describe('the oracle binary checksum table matches what CI verifies', () => {
     expect(
       missing,
       `the checksum table has no row for these matrix pairs (present: ${forVersion.join(', ')}). Run ` +
-        '`node scripts/verify-roaring-prebuilt.cjs` on each platform, verify the printed hashes against the ' +
+        '`node scripts/oracle/verify-roaring-prebuilt.cjs` on each platform, verify the printed hashes against the ' +
         'upstream artifacts, and record them.',
     ).toEqual([]);
 
@@ -135,7 +135,7 @@ describe('the oracle binary checksum table matches what CI verifies', () => {
 
 describe('the retry decision', () => {
   const require = createRequire(import.meta.url);
-  const { verifyWithRetry } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
+  const { verifyWithRetry } = require('../../scripts/oracle/verify-roaring-prebuilt.cjs') as {
     verifyWithRetry: (o: {
       verify: () => unknown;
       rebuild: (dirs: string[]) => void;
@@ -151,7 +151,7 @@ describe('the retry decision', () => {
     key: `2.7.0/${dir}`,
     dir,
     // Any real file: the mismatch report re-reads it for its size and hash.
-    file: join(ROOT, 'scripts', 'roaring-prebuilt-checksums.json'),
+    file: join(ROOT, 'scripts', 'oracle', 'roaring-prebuilt-checksums.json'),
     sha256: 'a'.repeat(64),
     expected: 'b'.repeat(64),
     status,
@@ -286,14 +286,36 @@ describe('the retry decision', () => {
     expect(v.ok).toBe(false);
     expect(rebuilds).toEqual([]);
   });
+
+  it('fails at once on a .node file the table does not cover, even beside a passing row, with no retry', () => {
+    const rebuilds: string[][] = [];
+    const out: string[] = [];
+    const v = verifyWithRetry({
+      verify: () => ({ missing: false, rows: [row('ok')], stray: ['build/Release/roaring.node'] }),
+      rebuild: (d) => rebuilds.push(d),
+      strict: true,
+      retryDownload: true,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    expect(v).toEqual({ ok: false, attempts: 1 });
+    expect(rebuilds).toEqual([]);
+    expect(out.join('\n')).toContain('build/Release/roaring.node');
+  });
 });
 
 describe('inspect', () => {
   const require = createRequire(import.meta.url);
-  const { inspect } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
-    inspect: (o: { nativeDir: string; version: string; known: Record<string, string> }) => {
+  const { inspect } = require('../../scripts/oracle/verify-roaring-prebuilt.cjs') as {
+    inspect: (o: {
+      nativeDir: string;
+      version: string;
+      known: Record<string, string>;
+      packageDir?: string;
+    }) => {
       missing: boolean;
       nativeDir: string;
+      stray: string[];
       rows: {
         key: string;
         dir: string;
@@ -352,17 +374,51 @@ describe('inspect', () => {
       rows: [],
     });
   });
+
+  it('lists a .node file outside the recorded folders as stray, and not a nested package, a covered binary or other files', () => {
+    const pkg = join(root, 'pkg');
+    const nativeDir = join(pkg, 'native');
+    mkdirSync(join(nativeDir, 'A'), { recursive: true });
+    writeFileSync(join(nativeDir, 'A', 'roaring.node'), 'alpha');
+    mkdirSync(join(pkg, 'build', 'Release'), { recursive: true });
+    writeFileSync(join(pkg, 'build', 'Release', 'roaring.node'), 'built here');
+    mkdirSync(join(pkg, 'node_modules', 'dep'), { recursive: true });
+    writeFileSync(join(pkg, 'node_modules', 'dep', 'other.node'), 'nested');
+    writeFileSync(join(pkg, 'README.md'), 'not a binary');
+    const known = { '1.0.0/A': sha('alpha') };
+    const result = inspect({ nativeDir, version: '1.0.0', known, packageDir: pkg });
+    expect(result.stray).toEqual([join('build', 'Release', 'roaring.node')]);
+    expect(inspect({ nativeDir, version: '1.0.0', known }).stray).toEqual([]);
+    rmSync(join(pkg, 'build'), { recursive: true });
+    expect(inspect({ nativeDir, version: '1.0.0', known, packageDir: pkg }).stray).toEqual([]);
+  });
+
+  it('a stray binary beside a missing recorded one is stray too', () => {
+    const pkg = join(root, 'pkg');
+    mkdirSync(join(pkg, 'build', 'Release'), { recursive: true });
+    writeFileSync(join(pkg, 'build', 'Release', 'roaring.node'), 'built here');
+    const result = inspect({
+      nativeDir: join(pkg, 'native'),
+      version: '1.0.0',
+      known: {},
+      packageDir: pkg,
+    });
+    expect(result.missing).toBe(true);
+    expect(result.stray).toHaveLength(1);
+  });
 });
 
 describe('makeRebuild', () => {
   const require = createRequire(import.meta.url);
   type Spawn = (cmd: string, ...rest: unknown[]) => unknown;
-  const { makeRebuild } = require('../../scripts/verify-roaring-prebuilt.cjs') as {
+  const { makeRebuild } = require('../../scripts/oracle/verify-roaring-prebuilt.cjs') as {
     makeRebuild: (o: {
       nativeDir: string;
       cwd: string;
       platform: string;
       spawn: Spawn;
+      manager?: string;
+      extraArgs?: string[];
     }) => (dirs: string[]) => void;
   };
   let root: string;
@@ -379,12 +435,19 @@ describe('makeRebuild', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function build(platform: string, result: unknown = { status: 0 }) {
+  function build(
+    platform: string,
+    result: unknown = { status: 0 },
+    manager?: string,
+    extraArgs?: string[],
+  ) {
     const calls: unknown[][] = [];
     const rebuild = makeRebuild({
       nativeDir,
       cwd: '/work',
       platform,
+      manager,
+      extraArgs,
       spawn: (cmd, ...rest) => {
         calls.push([cmd, ...rest]);
         return result;
@@ -406,6 +469,29 @@ describe('makeRebuild', () => {
     expect(opts.timeout).toBe(600000);
     expect(opts.killSignal).toBe('SIGKILL');
     expect(opts.cwd).toBe('/work');
+  });
+
+  it('for a throwaway install (--from) rebuilds with npm, on linux and on windows', () => {
+    const linux = build('linux', { status: 0 }, 'npm');
+    linux.rebuild(['B']);
+    expect(linux.calls[0]?.slice(0, 2)).toEqual(['npm', ['rebuild', 'roaring']]);
+    const win = build('win32', { status: 0 }, 'npm');
+    win.rebuild(['B']);
+    expect(win.calls[0]?.[0]).toBe('npm rebuild roaring');
+    const failing = build('linux', { status: 3 }, 'npm');
+    expect(() => failing.rebuild([])).toThrow('npm rebuild roaring exited with status 3');
+  });
+
+  it('passes the extra arguments to the rebuild, quoted in the windows string', () => {
+    const args = ['--userconfig=/w/user.npmrc', '--globalconfig=/w/a b/global.npmrc'];
+    const linux = build('linux', { status: 0 }, 'npm', args);
+    linux.rebuild([]);
+    expect(linux.calls[0]?.slice(0, 2)).toEqual(['npm', ['rebuild', 'roaring', ...args]]);
+    const win = build('win32', { status: 0 }, 'npm', args);
+    win.rebuild([]);
+    expect(win.calls[0]?.[0]).toBe(
+      'npm rebuild roaring "--userconfig=/w/user.npmrc" "--globalconfig=/w/a b/global.npmrc"',
+    );
   });
 
   it('on windows makes one call with the whole command as a string and a shell', () => {

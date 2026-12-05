@@ -1873,7 +1873,7 @@ describe('the memory it needs is read from the container as well as from the hos
 
     it('says everywhere it cites the suite that it measures new destinations, not the guide’s refresh figures', () => {
       expect(readme).toMatch(/does not measure, and cannot confirm, the guide's refresh figures/);
-      expect(bench).toMatch(/neither measures nor confirms the 3,732, 1,768 and 6/);
+      expect(bench).toMatch(/neither measures nor confirms the 3,913, 1,768 and 8/);
       expect(roadmap).toMatch(/does not measure the guide's refresh call/);
       expect(roadmap).toMatch(
         /not the guide's refresh call onto destinations that already hold a generation/,
