@@ -184,6 +184,9 @@ export const ROUTED: readonly string[] = [
 
 /** Run under ids only, each with the reason routing would change what the file tests. */
 export const IDS_ONLY: Readonly<Record<string, string>> = {
+  'tests/core/count-above-int32.test.ts':
+    'loads every segment from a portable bitmap it builds, since a segment of billions of ids cannot be given as ids; ' +
+    'a rerouting would change nothing',
   'tests/core/load-sorted.test.ts':
     'tests the sorted input itself (its refusals, when it reads the ids, that it reads them once); a serialized rerouting ' +
     'would make each load a bitmap load, which refuses sorted: true',
