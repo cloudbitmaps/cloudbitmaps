@@ -264,7 +264,9 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
       ),
       { numRuns: 150 },
     );
-  });
+    // Budget: 2.8 to 3.1 s on a CI runner (1.5 s on a laptop), over half of the 5 s default: each case rebuilds the
+    // union's portable bytes over about a hundred thousand ids; 15 s is the load-scaled budget.
+  }, 15_000);
 
   it('a bitmap built of ids, and a large group beside a small one, still agree with the model', () => {
     const big = range(0, 40).map((v) => 5 * 65_536 + v * 3);

@@ -354,7 +354,9 @@ describe('the bitmap counting operations against the model', () => {
       }),
       { numRuns: 150 },
     );
-  });
+    // Budget: 2.4 to 3.1 s on a CI runner (1.4 to 1.8 s on a laptop), over half of the 5 s default, because every case builds
+    // bitmaps over up to millions of ids and the model sorts them; 15 s is the load-scaled budget.
+  }, 15_000);
 
   it('a bitmap inside a bigger one is a subset, and equal only when the extra ids are already there', () => {
     let subsets = 0;
