@@ -7,7 +7,7 @@ import { checkPortableLayout } from '@/portable/layout';
 import { bitsetOf, craftPortable, type CraftedContainer } from '../helpers/portable-bytes';
 import { buildSet, describeDifference, firstDifference, prng, setSpec } from '../helpers/corpus';
 import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
-import { CODECS } from '../helpers/roaring-oracle';
+import { CODECS } from '../helpers/codecs-under-test';
 import { heavy } from '../helpers/strength';
 
 /**
