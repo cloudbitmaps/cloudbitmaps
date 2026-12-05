@@ -769,6 +769,12 @@ backend's upload buffer comes on top of all of it:
 
 ## The TypeScript codec against native
 
+> **The native figures are a dated record.** The repository no longer installs the native `roaring` package, so a pull
+> request cannot re-take a figure of it: the native numbers on this page are what the native library did on the day and
+> machine each record states, and the checks that guard this page compare the TypeScript side with that record. They are
+> re-taken with the live check (`node scripts/oracle/live-check.cjs`, which installs the pinned `roaring` in a throwaway
+> folder and runs the codec bench against it), which also runs weekly and at a release tag.
+
 > **Measured**, on one machine, on 2026-10-22, by `node --expose-gc bench/ts-codec-engine.cjs --all` (about an hour),
 > through the store (`CloudRoaring` over `MemoryStorage`, warm cache). The machine was an Apple M3 Pro with 11 cores
 > running macOS and Node v24.22.1, with the bench's load gate off, so every figure in the record carries the load beside

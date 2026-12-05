@@ -199,8 +199,9 @@ const ORDERS = [
 const keep = new Array(16).fill(0);
 globalThis.__tsEngineKeep = keep;
 
+/** In `--check` nothing loads the native codec: its subjects run the TypeScript codec under the native name. */
 function engineOf(codec) {
-  return engineWith(codec, { root: ROOT });
+  return engineWith(codec, { root: ROOT, native: !CHECK });
 }
 
 const smallestFirstCodecs = new WeakMap();
@@ -868,7 +869,9 @@ function startupMeasure() {
       moduleBundle(
         dir,
         'native',
-        `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
+        CHECK
+          ? `export { tsRoaringCodec as roaringCodec } from './src/ts-roaring/bitmap';`
+          : `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
       ),
       moduleBundle(dir, 'typescript', `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`),
     ];
