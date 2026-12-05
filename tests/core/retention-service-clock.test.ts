@@ -156,6 +156,21 @@ describe('a purge on a registry that removes rows and has a service clock', () =
     expect(res.firstPurgeFault).toBe('failed: no Date in the answer');
   });
 
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1])(
+    'refuses an age of %s as a fault and leaves the row',
+    async (bad) => {
+      const w = world({ conditionalDelete: true, age: async () => bad });
+      await w.seedAndRetire();
+      w.advance(GRACE + 1);
+      const rowsBefore = w.rows();
+      const res = await sweep(w);
+      expect(res.tombstonesPurged).toBe(0);
+      expect(res.purgeFaults).toBe(1);
+      expect(res.entries).toContainEqual(expect.objectContaining({ ...ref, action: 'skipped' }));
+      expect(w.rows()).toBe(rowsBefore);
+    },
+  );
+
   it('asks nothing of the service while the sweeper itself says the grace has not passed', async () => {
     const w = world({ conditionalDelete: true, age: async () => GRACE * 2 });
     await w.seedAndRetire();
