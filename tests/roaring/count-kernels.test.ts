@@ -354,7 +354,7 @@ describe('the bitmap counting operations against the model', () => {
       }),
       { numRuns: 150 },
     );
-  }, 15_000);
+  });
 
   it('a bitmap inside a bigger one is a subset, and equal only when the extra ids are already there', () => {
     let subsets = 0;
@@ -378,7 +378,7 @@ describe('the bitmap counting operations against the model', () => {
     // The generator reaches both a true subset that is proper and one that is equal.
     expect(subsets).toBeGreaterThan(20);
     expect(equals).toBeGreaterThan(0);
-  }, 15_000);
+  });
 
   it('the ids 2^31 and 0xFFFFFFFF count, and a bitmap differing only there is not equal', () => {
     const base = [0, 2 ** 31 - 1];

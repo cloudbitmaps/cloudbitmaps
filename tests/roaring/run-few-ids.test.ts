@@ -264,7 +264,7 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
       ),
       { numRuns: 150 },
     );
-  }, 15_000);
+  });
 
   it('a bitmap built of ids, and a large group beside a small one, still agree with the model', () => {
     const big = range(0, 40).map((v) => 5 * 65_536 + v * 3);

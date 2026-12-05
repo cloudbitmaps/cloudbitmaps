@@ -46,7 +46,28 @@ export function modelIsSubset(a: Iterable<number>, b: Iterable<number>): boolean
   return true;
 }
 
-/** The answer the model gives for the bitmap method `method` called on `a` with `b`. */
+/** How many ids two ascending, distinct lists share, by one two-pointer merge. */
+function sharedCount(a: readonly number[], b: readonly number[]): number {
+  let shared = 0;
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i]! < b[j]!) i++;
+    else if (a[i]! > b[j]!) j++;
+    else {
+      shared++;
+      i++;
+      j++;
+    }
+  }
+  return shared;
+}
+
+/**
+ * The answer the model gives for the bitmap method `method` called on `a` with `b`: both sets are put in order once and
+ * every answer is counted from the ids they share, so a property that asks all seven pays one pair of sorts and a merge
+ * for each, not a set build for each.
+ */
 export function modelAnswer(
   method:
     | 'andCardinality'
@@ -59,21 +80,24 @@ export function modelAnswer(
   a: Iterable<number>,
   b: Iterable<number>,
 ): number | boolean {
+  const left = modelOf(a);
+  const right = modelOf(b);
+  const shared = sharedCount(left, right);
   switch (method) {
     case 'andCardinality':
-      return modelCombine('and', a, b).length;
+      return shared;
     case 'orCardinality':
-      return modelCombine('or', a, b).length;
+      return left.length + right.length - shared;
     case 'xorCardinality':
-      return modelCombine('xor', a, b).length;
+      return left.length + right.length - 2 * shared;
     case 'andNotCardinality':
-      return modelCombine('andNot', a, b).length;
+      return left.length - shared;
     case 'intersects':
-      return modelCombine('and', a, b).length > 0;
+      return shared > 0;
     case 'isSubset':
-      return modelIsSubset(a, b);
+      return shared === left.length;
     case 'isEqual':
-      return modelIsSubset(a, b) && modelIsSubset(b, a);
+      return shared === left.length && shared === right.length;
   }
 }
 
