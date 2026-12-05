@@ -4,8 +4,8 @@ import { ValidationError } from '@/core/errors';
 import type { CodecBitmap, CodecInterface } from '@/core/codec';
 import type { SegmentRef } from '@/index';
 import type { IRegistryDriver, IStorageDriver } from '@cloudbitmaps/core/driver-kit';
+import { ForeignBitmap } from '../helpers/portable-fixtures';
 import { storeCodec } from '../helpers/store-codec';
-import roaring from 'roaring';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { counterEntropy } from '../helpers/entropy';
 
@@ -15,7 +15,6 @@ import { counterEntropy } from '../helpers/entropy';
  * a u16 and above the one before, the values 16-bit, an empty chunk left out. Anything it refuses it refuses before it
  * has written an object or moved the pointer.
  */
-const { RoaringBitmap32 } = roaring;
 const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
 
 const chunk = (
@@ -171,7 +170,7 @@ describe('only bitmaps the codec made are written', () => {
       'a bitmap with no maximum()',
       { isEmpty: false, size: 2, serialize: () => new Uint8Array([1]) },
     ],
-    ["roaring's own bitmap, which is not the codec's", new RoaringBitmap32([1, 2])],
+    ["another library's bitmap, which is not the codec's", new ForeignBitmap([1, 2])],
     ['no bitmap at all', undefined],
   ];
   it.each(foreign)('%s is refused before anything is written', async (_, bitmap) => {

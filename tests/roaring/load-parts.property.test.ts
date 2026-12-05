@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import roaring from 'roaring';
 import ts from 'typescript';
 import * as library from '@/index';
 import { CloudRoaring, MemoryStorage, ValidationError } from '@/index';
@@ -9,6 +8,7 @@ import { brandAsBackend } from '@/core/ports';
 import { counting } from '../helpers/counting';
 import { craftPortable } from '../helpers/portable-bytes';
 import { counterEntropy } from '../helpers/entropy';
+import { modelOf } from '../helpers/set-model';
 
 // Many random cases, and a shrink after a failure, can outrun the default 5 s limit on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
@@ -25,8 +25,8 @@ vi.setConfig({ testTimeout: 60_000 });
  * check; and the recipe makes the requests of one load, however many
  * parts there are.
  */
-const { RoaringBitmap32 } = roaring;
-type Bitmap = InstanceType<typeof RoaringBitmap32>;
+/** A set of ids, ascending and distinct: the model of one part or of the whole. */
+type Bitmap = number[];
 type Ref = { segment: string; namespace?: string };
 const CHUNK = 65_536;
 const SPAN = 6 * CHUNK;
@@ -81,7 +81,7 @@ function recipeFromGuide(): Recipe {
       esModuleInterop: true,
     },
   }).outputText;
-  const modules: Record<string, unknown> = { roaring, '@cloudbitmaps/roaring': library };
+  const modules: Record<string, unknown> = { '@cloudbitmaps/roaring': library };
   const require = (name: string): unknown => {
     if (!(name in modules))
       throw new Error(`the recipe imports ${name}, which this test does not provide`);
@@ -94,9 +94,8 @@ function recipeFromGuide(): Recipe {
 
 const recipe = recipeFromGuide();
 
-/** A part as the recipe's workers hold it: a `RoaringBitmap` of the ids of an oracle bitmap. */
-const asPart = (oracle: Bitmap): library.RoaringBitmap =>
-  new library.RoaringBitmap(oracle.toUint32Array());
+/** A part as the recipe's workers hold it: a `RoaringBitmap` of the ids of a model set. */
+const asPart = (ids: Bitmap): library.RoaringBitmap => new library.RoaringBitmap(ids);
 const ref: Ref = { segment: 'parts' };
 
 /** Ids over six chunks: scattered ones, and sometimes a dense run that fills a chunk past the array/bitset line. */
@@ -111,11 +110,14 @@ const wholeSet = fc
       { nil: undefined },
     ),
   })
-  .map(({ scattered, dense }) => {
-    const set = new RoaringBitmap32(scattered);
-    if (dense !== undefined) set.addRange(dense.from, dense.from + dense.length);
-    return set;
-  });
+  .map(({ scattered, dense }) =>
+    modelOf([
+      ...scattered,
+      ...(dense === undefined
+        ? []
+        : Array.from({ length: dense.length }, (_, i) => dense.from + i)),
+    ]),
+  );
 
 /** 0 to 7 cut points, each inside a chunk or exactly on a chunk boundary. */
 const cuts = fc.array(
@@ -133,7 +135,7 @@ const cuts = fc.array(
 const splitCase = fc
   .record({ set: wholeSet, cuts, picks: fc.array(fc.nat(), { maxLength: 4 }) })
   .map(({ set, cuts: cutPoints, picks }) => {
-    const ids = set.toArray();
+    const ids = set;
     const atMembers =
       ids.length === 0 ? [] : picks.map((n) => (ids[n % ids.length] as number) + (n % 2));
     return { set, cutPoints: [...cutPoints, ...atMembers].slice(0, 7) };
@@ -142,12 +144,12 @@ const splitCase = fc
 /** The ids of `set` in each range between consecutive cuts: disjoint, and together exactly `set`. */
 function split(set: Bitmap, cutPoints: number[]): Bitmap[] {
   const edges = [0, ...[...cutPoints].sort((a, b) => a - b), 2 ** 32];
-  const ids = set.toArray();
+  const ids = set;
   const parts: Bitmap[] = [];
   for (let i = 0; i + 1 < edges.length; i++) {
     const lo = edges[i] as number;
     const hi = edges[i + 1] as number;
-    parts.push(new RoaringBitmap32(ids.filter((id) => id >= lo && id < hi)));
+    parts.push(ids.filter((id) => id >= lo && id < hi));
   }
   return parts;
 }
@@ -169,7 +171,7 @@ async function loadWhole(
   const result = await new CloudRoaring({
     storage: backend,
     seams: { entropy: counterEntropy() },
-  }).load(ref, set.toArray(), {
+  }).load(ref, set, {
     allowEmpty: true,
   });
   return { result, objects: await stored(backend) };
@@ -204,9 +206,9 @@ describe('the parts recipe in the loading guide', () => {
         const parts = split(set, cutPoints);
         expect(parts.length).toBeGreaterThanOrEqual(1);
         expect(parts.length).toBeLessThanOrEqual(8);
-        expect(parts.reduce((n, p) => n + p.size, 0)).toBe(set.size);
+        expect(parts.reduce((n, p) => n + p.length, 0)).toBe(set.length);
         // An empty union is refused by any load, so there is nothing to compare.
-        fc.pre(set.size > 0);
+        fc.pre(set.length > 0);
         const whole = await loadWhole(set);
         const joined = await loadViaRecipe(parts);
         expect(joined.result).toEqual(whole.result);
@@ -218,9 +220,12 @@ describe('the parts recipe in the loading guide', () => {
   });
 
   it('cuts inside a chunk and on a chunk boundary both load', async () => {
-    const set = new RoaringBitmap32();
-    set.addRange(CHUNK - 10, CHUNK + 10); // a chunk boundary in the middle of the run
-    set.addRange(2 * CHUNK + 5, 2 * CHUNK + 6_000); // a dense chunk
+    const rangeOf = (from: number, to: number): number[] =>
+      Array.from({ length: to - from }, (_, i) => from + i);
+    const set = modelOf([
+      ...rangeOf(CHUNK - 10, CHUNK + 10), // a chunk boundary in the middle of the run
+      ...rangeOf(2 * CHUNK + 5, 2 * CHUNK + 6_000), // a dense chunk
+    ]);
     for (const cutPoints of [
       [CHUNK + 3],
       [CHUNK],
@@ -240,13 +245,14 @@ describe('the parts recipe in the loading guide', () => {
         fc.nat(),
         async ({ set, cutPoints }, pickFrom, pickTo) => {
           const parts = split(set, cutPoints);
-          const filled = parts.map((p, i) => ({ p, i })).filter(({ p }) => p.size > 0);
+          const filled = parts.map((p, i) => ({ p, i })).filter(({ p }) => p.length > 0);
           fc.pre(filled.length >= 2);
           const from = filled[pickFrom % filled.length]!;
           const others = filled.filter(({ i }) => i !== from.i);
           const to = others[pickTo % others.length]!;
           // One id of `from` is also in `to`: the parts now overlap by exactly it.
-          to.p.add(from.p.toArray()[0] as number);
+          to.p.push(from.p[0] as number);
+          to.p.sort((a, b) => a - b);
           const backend = new MemoryStorage();
           await expect(
             recipe.loadParts(
@@ -267,7 +273,7 @@ describe('the parts recipe in the loading guide', () => {
     const bits = new Uint8Array(8_192);
     bits[0] = 0b111;
     const forged = craftPortable([{ key: 0, kind: 'bitset', bits, cardinality: 5 }]);
-    const good = recipe.partBytes(asPart(new RoaringBitmap32([CHUNK + 1, CHUNK + 2])));
+    const good = recipe.partBytes(asPart([CHUNK + 1, CHUNK + 2]));
     const backend = new MemoryStorage();
     await expect(
       recipe.loadParts(new CloudRoaring({ storage: backend }), ref, [good, forged]),
@@ -281,8 +287,11 @@ describe('the parts recipe in the loading guide', () => {
   });
 
   it('makes the requests of one load, whatever the number of parts', async () => {
-    const set = new RoaringBitmap32();
-    for (let c = 0; c < 6; c++) set.addRange(c * CHUNK + 7, c * CHUNK + 7 + 900 * (c + 1));
+    const set = modelOf(
+      Array.from({ length: 6 }, (_, c) =>
+        Array.from({ length: 900 * (c + 1) }, (_, i) => c * CHUNK + 7 + i),
+      ).flat(),
+    );
 
     const requestsOf = async (
       run: (store: CloudRoaring) => Promise<library.LoadResult>,
@@ -301,7 +310,7 @@ describe('the parts recipe in the loading guide', () => {
       return { storage, registry };
     };
 
-    const single = await requestsOf((store) => store.load(ref, set.toArray()));
+    const single = await requestsOf((store) => store.load(ref, set));
     expect(Object.values(single.storage).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     expect(Object.values(single.registry).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     for (const n of [1, 3, 8]) {

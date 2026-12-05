@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import roaring from 'roaring';
+import { ForeignBitmap, portableOf } from '../helpers/portable-fixtures';
 import { loadSegment } from '@/core/load';
 import { MAX_SERIALIZED_LOAD_BYTES } from '@/core/load-input';
 import type { CodecBitmap, CodecInterface } from '@/core/codec';
@@ -18,7 +18,6 @@ import { counterEntropy } from '../helpers/entropy';
  * Every refusal here happens before the first round trip, so each case counts the calls the load made on its
  * drivers and expects none.
  */
-const { RoaringBitmap32 } = roaring;
 const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
 
 /** Count every method call made on a driver. */
@@ -60,7 +59,7 @@ describe('a byte array passed as ids is refused, not loaded byte by byte', () =>
     ['Uint8Array', new Uint8Array([58, 48, 0, 0])],
     ['Buffer', Buffer.from([1, 2, 3])],
     ['Uint8ClampedArray', new Uint8ClampedArray([1, 2, 3])],
-    ['a portable serialization itself', new RoaringBitmap32([1, 2, 3]).serialize('portable')],
+    ['a portable serialization itself', portableOf([1, 2, 3])],
   ])(
     '%s → ValidationError naming { serialized } and Uint32Array, before any request',
     async (_, bytes) => {
@@ -120,7 +119,7 @@ describe('a byte array passed as ids is refused, not loaded byte by byte', () =>
     }
     const a = world();
     const b = world();
-    const portable = Array.from(new RoaringBitmap32(IDS).serialize('portable'));
+    const portable = Array.from(portableOf(IDS));
     const foreign = runInNewContext(`new Uint8Array(${JSON.stringify(portable)})`) as Uint8Array;
     expect(await loadSegment(SEG, { serialized: foreign }, b.deps)).toEqual(
       await loadSegment(SEG, IDS, a.deps),
@@ -133,17 +132,13 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
     const a = world();
     const b = world();
     const byIds = await loadSegment(SEG, IDS, a.deps);
-    const bySerialized = await loadSegment(
-      SEG,
-      { serialized: new RoaringBitmap32(IDS).serialize('portable') },
-      b.deps,
-    );
+    const bySerialized = await loadSegment(SEG, { serialized: portableOf(IDS) }, b.deps);
     expect(bySerialized).toEqual(byIds);
     expect(await wholeObject(b.storage, 0)).toEqual(await wholeObject(a.storage, 0));
   });
 
   it('the empty bitmap, as 8 bytes or as none, is an empty load (refused over a non-empty segment)', async () => {
-    for (const serialized of [new RoaringBitmap32().serialize('portable'), new Uint8Array(0)]) {
+    for (const serialized of [portableOf([]), new Uint8Array(0)]) {
       const w = world();
       expect(await loadSegment(SEG, { serialized }, w.deps)).toMatchObject({
         published: true,
@@ -167,7 +162,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
       ]),
     ],
     ['values out of order', craftPortable([{ key: 0, kind: 'array', values: [3, 2] }])],
-    ['a truncated buffer', new RoaringBitmap32([1, 2, 3]).serialize('portable').subarray(0, 10)],
+    ['a truncated buffer', portableOf([1, 2, 3]).subarray(0, 10)],
     ['an unknown cookie', new Uint8Array([1, 0, 0, 0, 1, 0, 0, 0])],
   ])('%s → ValidationError, and nothing is read or written', async (_, serialized) => {
     const w = world();
@@ -253,12 +248,12 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   });
 
   it('bytes after the bitmap are refused: one buffer is one bitmap, and parts are combined first', async () => {
-    const a = new RoaringBitmap32([1, 2, 3]).serialize('portable');
-    const b = new RoaringBitmap32([70_000, 70_001]).serialize('portable');
+    const a = portableOf([1, 2, 3]);
+    const b = portableOf([70_000, 70_001]);
     for (const serialized of [
       Buffer.concat([a, b]), // two parts back to back: only the first would have loaded
       Buffer.concat([a, Buffer.from([0])]),
-      Buffer.concat([new RoaringBitmap32().serialize('portable'), Buffer.from([1, 2, 3, 4])]),
+      Buffer.concat([portableOf([]), Buffer.from([1, 2, 3, 4])]),
     ]) {
       const w = world();
       const err = await loadSegment(SEG, { serialized }, w.deps).catch((e: unknown) => e);
@@ -272,7 +267,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   });
 
   it('a view at an offset into a larger buffer loads the bytes it views', async () => {
-    const portable = new RoaringBitmap32(IDS).serialize('portable');
+    const portable = portableOf(IDS);
     const larger = new Uint8Array(portable.length + 20).fill(0xff);
     larger.set(portable, 7);
     const view = larger.subarray(7, 7 + portable.length);
@@ -286,7 +281,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   });
 
   it('bytes in a SharedArrayBuffer reach the codec as a copy no other thread can change', async () => {
-    const portable = new RoaringBitmap32(IDS).serialize('portable');
+    const portable = portableOf(IDS);
     const shared = new Uint8Array(new SharedArrayBuffer(portable.length));
     shared.set(portable);
     const { codec, calls } = recordingCodec();
@@ -302,7 +297,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   });
 
   it('a SharedArrayBuffer is known by its brand, not by a tag it can be given', async () => {
-    const portable = new RoaringBitmap32(IDS).serialize('portable');
+    const portable = portableOf(IDS);
     const disguised = new SharedArrayBuffer(portable.length);
     Object.defineProperty(disguised, Symbol.toStringTag, { value: 'ArrayBuffer' });
     expect(Object.prototype.toString.call(disguised)).toBe('[object ArrayBuffer]');
@@ -383,7 +378,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
     ];
 
     it.each(kinds)('$name: copied is $copied, seen by a write after the load', async (kind) => {
-      const portable = new RoaringBitmap32(IDS).serialize('portable');
+      const portable = portableOf(IDS);
       const view = new Uint8Array(kind.make(portable.length));
       view.set(portable);
       const seen: Uint8Array[] = [];
@@ -409,7 +404,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
     });
 
     it('a Proxy over a Uint8Array is refused, never read as ordinary memory', async () => {
-      const portable = new RoaringBitmap32(IDS).serialize('portable');
+      const portable = portableOf(IDS);
       const proxy = new Proxy(new Uint8Array(portable), {});
       const { codec, calls } = recordingCodec();
       const err = await loadSegment(SEG, { serialized: proxy }, world(codec).deps).catch(
@@ -440,7 +435,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
   });
 
   it('a detached buffer holds no bytes, and loads as the empty bitmap', async () => {
-    const bytes = new RoaringBitmap32([1, 2, 3]).serialize('portable');
+    const bytes = portableOf([1, 2, 3]);
     const detached = new Uint8Array(bytes);
     structuredClone(detached.buffer, { transfer: [detached.buffer] });
     expect(detached.byteLength).toBe(0);
@@ -455,7 +450,7 @@ describe('{ serialized }: portable Roaring bytes, checked before anything is rea
 describe('{ bitmap }: sugar for { serialized: bitmap.serialize("portable") }', () => {
   it('serializes once, at the call, so a later change to the bitmap is not loaded', async () => {
     const w = world();
-    const bitmap = new RoaringBitmap32([1, 2, 3]);
+    const bitmap = new ForeignBitmap([1, 2, 3]);
     const serialize = vi.spyOn(bitmap, 'serialize');
     const pending = loadSegment(SEG, { bitmap }, w.deps);
     expect(serialize).toHaveBeenCalledTimes(1);
@@ -495,8 +490,8 @@ describe('{ bitmap }: sugar for { serialized: bitmap.serialize("portable") }', (
     expect((err as Error).message).toContain('runOptimize()');
     expect(serialize).not.toHaveBeenCalled();
     expect(w.calls()).toEqual([]);
-    // RoaringBitmap32 can, and is asked in the format it is about to be serialized in.
-    const real = new RoaringBitmap32([1, 2, 3]);
+    // A bitmap that can say its size is asked in the format it is about to be serialized in.
+    const real = new ForeignBitmap([1, 2, 3]);
     const size = vi.spyOn(real, 'getSerializationSizeInBytes');
     await loadSegment(SEG, { bitmap: real }, world().deps);
     expect(size).toHaveBeenCalledWith('portable');
@@ -517,7 +512,7 @@ describe('{ bitmap }: sugar for { serialized: bitmap.serialize("portable") }', (
 
 describe('an input that is none of the three is refused', () => {
   it.each([
-    ['both wrappers at once', { bitmap: new RoaringBitmap32([1]), serialized: new Uint8Array(0) }],
+    ['both wrappers at once', { bitmap: new ForeignBitmap([1]), serialized: new Uint8Array(0) }],
     ['a misspelled wrapper', { serialised: new Uint8Array(0) }],
     ['a wrapper with an extra key', { serialized: new Uint8Array(0), keep: 0 }],
     ['an empty object', {}],
@@ -552,7 +547,7 @@ describe('a codec without encodeChunks loads a bitmap input through its ids', ()
     const a = world();
     const b = world(withoutEncode);
     const byIds = await loadSegment(SEG, IDS, a.deps);
-    const byBitmap = await loadSegment(SEG, { bitmap: new RoaringBitmap32(IDS) }, b.deps);
+    const byBitmap = await loadSegment(SEG, { bitmap: new ForeignBitmap(IDS) }, b.deps);
     expect(byBitmap).toEqual(byIds);
     expect(await wholeObject(b.storage, 0)).toEqual(await wholeObject(a.storage, 0));
   });
