@@ -2,24 +2,17 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { IntegrityError } from '@cloudbitmaps/core';
 import type { CodecBitmap } from '@cloudbitmaps/core';
-import { DeserializationFormat, RoaringBitmap32 } from 'roaring';
 import { RoaringBitmap, ValidationError } from '@/index';
 import { checkPortableLayout } from '@/portable/layout';
 import { bitsetOf, craftPortable, type CraftedContainer } from '../helpers/portable-bytes';
-import {
-  CODECS,
-  buildSet,
-  crPlainBytes,
-  describeDifference,
-  firstDifference,
-  prng,
-  setSpec,
-} from '../helpers/roaring-oracle';
+import { buildSet, describeDifference, firstDifference, prng, setSpec } from '../helpers/corpus';
+import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
+import { CODECS } from '../helpers/roaring-oracle';
 import { heavy } from '../helpers/strength';
 
 /**
  * The hostile-bytes side of the codec oracle: whatever a codec is handed, it must refuse what `portable/layout.ts`
- * refuses, with `IntegrityError`, and accept what it accepts as the same set CRoaring decodes.
+ * refuses, with `IntegrityError`, and accept what it accepts as the same set the naive reader (`helpers/format-rule.ts`) reads from the same bytes.
  *
  * `layout.ts` is the definition, because it is the one validator in front of every decoder: a codec that accepts
  * bytes it refuses answers `has`, `size` and `maximum` from a bitmap whose invariants are false, and a codec that
@@ -28,7 +21,13 @@ import { heavy } from '../helpers/strength';
  *   - `safeDeserialize` throws `IntegrityError` exactly when `checkPortableLayout` throws, and nothing else;
  *   - with `whole: true`, it also refuses exactly the buffers that hold bytes after the bitmap;
  *   - past `maxBytes` it refuses before reading;
- *   - what it accepts holds the set CRoaring's own decoder reads from the same bytes, and answers consistently.
+ *   - what it accepts holds the set the naive reader reads from the same bytes, and answers consistently.
+ *
+ * The naive reader is held to CRoaring's recorded reads by `golden-reads.test.ts` and to the format specification's
+ * Java files by `golden-spec-files.test.ts`; nothing here runs CRoaring. Where the reader and layout.ts could differ,
+ * layout.ts decides what is accepted and the naive reader decides what the accepted bytes hold, over exactly the
+ * bytes layout.ts says the bitmap occupies (a lax decode allows bytes after the bitmap; the naive reader does not).
+ * Zero bytes is the one named exception, below.
  *
  * The inputs are the table of malformed shapes below, then real payloads with bytes overwritten, truncated and
  * extended (`codecOracleMutations` of them: 10,000 on a pull request, 100,000 nightly). The structural check itself is
@@ -75,8 +74,7 @@ function expectVerdict(label: string, bytes: Uint8Array): boolean {
     );
     if (lax === undefined) continue;
     accepted = true;
-    const cr = RoaringBitmap32.deserialize(bytes, DeserializationFormat.portable);
-    const want = cr.toUint32Array();
+    const want = idsOfAccepted(bytes, end!);
     const got = lax.toArray();
     expect(
       firstDifference(got, want),
@@ -93,6 +91,21 @@ function expectVerdict(label: string, bytes: Uint8Array): boolean {
     }
   }
   return accepted;
+}
+
+/**
+ * The ids the naive reader reads from the `end` bytes layout.ts says a bitmap occupies. Zero bytes is the named
+ * exception: the codec's reader and layout.ts take them as "nothing stored", the empty bitmap, and the naive reader
+ * refuses them, because the format's empty bitmap is its 8-byte header (see the test of zero bytes below).
+ */
+function idsOfAccepted(bytes: Uint8Array, end: number): number[] {
+  if (bytes.byteLength === 0) return [];
+  return naiveDecode(bytes.subarray(0, end));
+}
+
+/** The portable bytes of ascending `ids`, in the rule's form `how`: `runs` is the optimized form. */
+function formBytes(ids: readonly number[], how: 'plain' | 'runs' | 'ranges'): Uint8Array {
+  return portableBytes(ids, how === 'runs' ? 'optimized' : how);
 }
 
 const allBits = new Uint8Array(8_192).fill(0xff);
@@ -204,7 +217,7 @@ describe('the codec oracle: hostile bytes', () => {
   });
 
   it('refuses a buffer longer than its cap', () => {
-    const bytes = crPlainBytes([1, 2, 3], 'plain');
+    const bytes = formBytes([1, 2, 3], 'plain');
     for (const { name, codec } of CODECS) {
       expect(() => codec.safeDeserialize(bytes, bytes.length - 1), name).toThrow(IntegrityError);
       expect(() => codec.safeDeserialize(bytes, bytes.length), name).not.toThrow();
@@ -212,8 +225,8 @@ describe('the codec oracle: hostile bytes', () => {
   });
 
   it('refuses two bitmaps back to back when asked for one, and reads the first when not', () => {
-    const one = crPlainBytes([5, 6], 'plain');
-    const two = new Uint8Array([...one, ...crPlainBytes([9], 'plain')]);
+    const one = formBytes([5, 6], 'plain');
+    const two = new Uint8Array([...one, ...formBytes([9], 'plain')]);
     for (const { name, codec } of CODECS) {
       expect(() => codec.safeDeserialize(two, CAP, { whole: true }), name).toThrow(IntegrityError);
       expect(codec.safeDeserialize(two, CAP).toArray(), name).toEqual([5, 6]);
@@ -324,7 +337,7 @@ describe('the codec oracle: the header', () => {
   });
 
   it('refuses a cookie that is neither 12346 nor 12347', () => {
-    const valid = crPlainBytes([1, 2, 3], 'plain');
+    const valid = formBytes([1, 2, 3], 'plain');
     for (const cookie of [0, 1, 12_345, 12_348, 0x303a_0000, 0xffff_ffff, 12_346 | 0x1_0000]) {
       const bytes = valid.slice();
       new DataView(bytes.buffer).setUint32(0, cookie >>> 0, true);
@@ -362,6 +375,15 @@ describe('the codec oracle: the header', () => {
       expect(layoutEnd(bytes), `layout.ts refuses count ${count}`).toBeUndefined();
       expectVerdict(`count ${count}`, bytes);
     }
+  });
+
+  it('zero bytes, the exception: the codec and layout.ts read them as the empty bitmap, the naive reader refuses them', () => {
+    expect(layoutEnd(new Uint8Array(0)), 'layout.ts reads zero bytes as ending at 0').toBe(0);
+    expect(() => naiveDecode(new Uint8Array(0))).toThrow(NaiveDecodeError);
+    expect(idsOfAccepted(new Uint8Array(0), 0)).toEqual([]);
+    expect(naiveDecode(headerOnly(12_346, 0)), 'the 8-byte empty bitmap is read by both').toEqual(
+      [],
+    );
   });
 
   it('reads a zero-length buffer as the empty bitmap, as layout.ts does', () => {
@@ -425,7 +447,7 @@ describe('the codec oracle: mutated real payloads', () => {
         fc.integer({ min: 0, max: 0x7fffffff }),
         (spec, how, seed) => {
           const ids = buildSet(spec).slice(0, 70_000);
-          const source = new Uint8Array(crPlainBytes(ids, how));
+          const source = new Uint8Array(formBytes(ids, how));
           const next = prng(seed);
           for (let i = 0; i < each; i++) {
             const bytes = mutate(source, next);
@@ -462,8 +484,8 @@ function mutate(source: Uint8Array, next: () => number): Uint8Array {
 
 /**
  * The public door, `RoaringBitmap.deserialize`, is the same decode behind core's `decodeSerialized`: the same bytes
- * refused, with `ValidationError` (a caller's bytes), the empty buffer refused, and what it accepts holds what CRoaring
- * decodes from them.
+ * refused, with `ValidationError` (a caller's bytes), the empty buffer refused, and what it accepts holds what the naive
+ * reader reads from them.
  */
 function expectDoorVerdict(label: string, bytes: Uint8Array): boolean {
   const end = layoutEnd(bytes);
@@ -479,7 +501,7 @@ function expectDoorVerdict(label: string, bytes: Uint8Array): boolean {
     `${label}: the door accepts exactly one whole well-formed bitmap`,
   ).toBe(wants);
   if (door === undefined) return false;
-  const want = RoaringBitmap32.deserialize(bytes, DeserializationFormat.portable).toUint32Array();
+  const want = naiveDecode(bytes);
   expect(firstDifference(door.toUint32Array(), want), `${label}: contents`).toBe(-1);
   expect(door.size, `${label}: size`).toBe(want.length);
   expect(door.maximum(), `${label}: maximum`).toBe(want.length === 0 ? undefined : want.at(-1));
@@ -527,7 +549,7 @@ describe('the public door: hostile bytes', () => {
         fc.constantFrom('plain', 'runs', 'ranges'),
         fc.integer({ min: 0, max: 0x7fffffff }),
         (spec, how, seed) => {
-          const source = new Uint8Array(crPlainBytes(buildSet(spec).slice(0, 70_000), how));
+          const source = new Uint8Array(formBytes(buildSet(spec).slice(0, 70_000), how));
           const next = prng(seed);
           for (let i = 0; i < each; i++) {
             if (expectDoorVerdict(`mutation ${i} of seed ${seed}`, mutate(source, next)))

@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
+import { modelOf } from '../helpers/set-model';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
   ARRAY,
@@ -249,7 +250,7 @@ describe('which way a run container united with an array is written', () => {
   });
 });
 
-describe('a bitmap holding large run containers, written with large arrays, against CRoaring', () => {
+describe('a bitmap holding large run containers, written with large arrays, against the model and the rule', () => {
   const stored = (ids: number[]) => {
     const m = TsBitmap.fromValues(ids);
     m.optimize();
@@ -276,12 +277,10 @@ describe('a bitmap holding large run containers, written with large arrays, agai
           const m = stored(base);
           if (how === 'addMany') m.addMany(ids);
           else m.orInPlace(TsBitmap.fromValues(ids));
-          const native = new RoaringBitmap32(base);
-          native.addMany(ids);
-          expect(m.size).toBe(native.size);
+          const union = modelOf([...base, ...ids]);
+          expect(m.size).toBe(union.length);
           m.optimize();
-          native.runOptimize();
-          expect(Buffer.from(m.serialize()).equals(Buffer.from(native.serialize(true)))).toBe(true);
+          expect(Buffer.from(m.serialize()).equals(portableOf(union, 'optimized'))).toBe(true);
         },
       ),
       { numRuns: 40 },

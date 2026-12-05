@@ -3,7 +3,7 @@ import { IntegrityError } from '@cloudbitmaps/core';
 import { RoaringBitmap, ValidationError } from '@/index';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { describeDifference, firstDifference } from '../helpers/corpus';
-import { naiveDecode, NaiveDecodeError } from '../helpers/format-rule';
+import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
 import { idsOf, idsSha256, manifest, readGolden } from '../helpers/roaring-goldens';
 
 /**
@@ -169,5 +169,44 @@ describe('the golden reads', () => {
         ).toBe('refused');
       }
     });
+  });
+});
+
+describe('the rule form with every container a run', () => {
+  const golden = (id: string): { bytes: Uint8Array; ids: number[] } => {
+    const c = manifest.reads.find((read) => read.id === id);
+    expect(c, `the reads hold ${id}`).toBeDefined();
+    return { bytes: readGolden(c!.file), ids: idsOf(c!.expect!) };
+  };
+
+  it('writes, byte for byte, the payload a writer that adds each run as one range leaves', () => {
+    const { bytes, ids } = golden('written-by-addrange-every-container-a-run');
+    const rule = portableBytes(ids, 'ranges');
+    expect(
+      firstDifference(rule, bytes),
+      describeDifference('the ranges form against the recorded payload', rule, bytes),
+    ).toBe(-1);
+    // Both containers are runs, so the cookie is the run cookie, with a flag bit for each.
+    expect(new DataView(rule.buffer, rule.byteOffset).getUint16(0, true)).toBe(12_347);
+    expect(naiveDecode(rule)).toEqual(ids);
+    expect(tsRead(rule)).toEqual(ids);
+  });
+
+  it('differs from the canonical form where an array is no larger, and reads to the same set', () => {
+    const { ids } = golden('written-by-addrange-every-container-a-run');
+    const ranges = portableBytes(ids, 'ranges');
+    const optimized = portableBytes(ids, 'optimized');
+    expect(Buffer.from(ranges).equals(Buffer.from(optimized))).toBe(false);
+    expect(naiveDecode(optimized)).toEqual(ids);
+  });
+
+  it('is not what a writer leaves for one lone value, which stays an array: the form writes a run of one, the same set', () => {
+    const { bytes, ids } = golden('written-by-addrange-a-single-value-stays-an-array');
+    const plain = portableBytes(ids, 'plain');
+    expect(firstDifference(plain, bytes), 'a lone value is the plain form, an array').toBe(-1);
+    const ranges = portableBytes(ids, 'ranges');
+    expect(Buffer.from(ranges).equals(Buffer.from(bytes))).toBe(false);
+    expect(naiveDecode(ranges)).toEqual(ids);
+    expect(tsRead(ranges)).toEqual(ids);
   });
 });

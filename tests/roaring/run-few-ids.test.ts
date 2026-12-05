@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
+import { modelOf } from '../helpers/set-model';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
   ARRAY,
@@ -18,7 +19,7 @@ import {
  * A group of one to four ids written into a key's container goes in id by id, with no container built for the group:
  * a run container is edited by a search per id, a bitset has its bits set (in place unless it is shared) and an array
  * has each id inserted. The result is what the merge of two containers gives for the same ids, and the cardinality,
- * the kind by the size rule and the sharing rules hold. Held to a plain set at the container level and to CRoaring on
+ * the kind by the size rule and the sharing rules hold. Held to a plain set at the container level and to the model and the rule on
  * whole bitmaps.
  */
 const CAP = 1 << 27;
@@ -220,11 +221,9 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
     ...range(4 * 65_536, 4 * 65_536 + 50_000), // key 4: one run
   ];
 
-  it('a write of a few ids a key agrees with CRoaring, bytes included, and leaves a clone alone', () => {
+  it('a write of a few ids a key agrees with the model, bytes included, and leaves a clone alone', () => {
     const template = stored(base);
     const templateBytes = Buffer.from(template.serialize());
-    const nativeTemplate = new RoaringBitmap32(base);
-    nativeTemplate.runOptimize();
     fc.assert(
       fc.property(
         fc.array(
@@ -241,12 +240,10 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
           const m = template.clone();
           const twin = m.clone();
           m.addMany(input);
-          const native = nativeTemplate.clone();
-          native.addMany(input);
-          expect(m.size).toBe(native.size);
+          const union = modelOf([...base, ...input]);
+          expect(m.size).toBe(union.length);
           m.optimize();
-          native.runOptimize();
-          expect(Buffer.from(m.serialize()).equals(Buffer.from(native.serialize(true)))).toBe(true);
+          expect(Buffer.from(m.serialize()).equals(portableOf(union, 'optimized'))).toBe(true);
           expect(twin.size).toBe(base.length);
           expect(Buffer.from(twin.serialize()).equals(templateBytes)).toBe(true);
         },
@@ -255,15 +252,14 @@ describe('addMany with one to four ids a key, into containers of every kind', ()
     );
   });
 
-  it('a bitmap built of ids, and a large group beside a small one, still agree with CRoaring', () => {
+  it('a bitmap built of ids, and a large group beside a small one, still agree with the model', () => {
     const big = range(0, 40).map((v) => 5 * 65_536 + v * 3);
     const small = [9, 65_536 + 9, 2 * 65_536 + 9];
     const m = stored(base);
     m.addMany([...small, ...big]);
-    const native = new RoaringBitmap32(base);
-    native.addMany([...small, ...big]);
-    expect([...m]).toEqual(native.toArray());
-    expect(m.size).toBe(native.size);
+    const union = modelOf([...base, ...small, ...big]);
+    expect([...m]).toEqual(union);
+    expect(m.size).toBe(union.length);
   });
 
   it('ids already present change nothing, size included', () => {

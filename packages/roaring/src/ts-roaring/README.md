@@ -744,16 +744,17 @@ In this module `has` of a bad id answers false, and `remove` and `removeMany` of
 
 Everything here is a test, a workflow or a bench, not part of the module.
 
-- **The oracle against CRoaring** (`tests/roaring/codec-oracle.test.ts`, with the shared helper `tests/helpers/roaring-oracle.ts`).
-  Every codec in the helper's `CODECS` list (the native one, which proves the oracle against itself, and this one, the store's) is held
-  to three answers: CRoaring through the pinned `roaring` package (contents, operation results, and the bytes it stores
-  after `removeRunCompression()` and `runOptimize()`); the stored-byte rule written from `docs/format.md` section 3
-  alone (`ruleBytes`); and a plain `Set`. For each case: `fromValues` then `optimize()` then `serialize()` is
-  byte-identical to CRoaring's stored bytes and to the rule's; operations give identical contents; stored chunks are the
+- **The codec oracle** (`tests/roaring/codec-oracle.test.ts`, with the shared helpers `tests/helpers/roaring-oracle.ts`,
+  `tests/helpers/format-rule.ts` and `tests/helpers/set-model.ts`).
+  Every codec in the helper's `CODECS` list (the native one and this one, the store's) is held to two answers: the
+  stored-byte rule written from `docs/format.md` section 3 alone (`portableBytes` for a whole bitmap, `ruleBytes` for one
+  chunk), and a plain `Set`. The rule is held to CRoaring's recorded bytes, and a naive reader to its recorded reads, by the
+  golden files (`tests/golden/roaring/`). For each case: `fromValues` then `optimize()` then `serialize()` is
+  byte-identical to the rule's; operations give the model's contents; stored chunks are the
   same bytes. The generators bias toward container boundaries and run ties, which a uniform random set almost never hits.
 - **The hostile-bytes half** (`tests/roaring/codec-oracle-hostile.test.ts`). `safeDeserialize` must throw `IntegrityError`
   exactly when `checkPortableLayout` throws, with `whole: true` must refuse exactly the buffers that hold trailing bytes,
-  must refuse over the cap before reading, and must hold the same set CRoaring decodes from every accepted input. Inputs
+  must refuse over the cap before reading, and must hold the same set the naive reader reads from the bytes `checkPortableLayout` says the bitmap occupies, for every accepted input (zero bytes is the named exception: the codec reads them as the empty bitmap, the naive reader refuses them). Inputs
   are a table of malformed shapes, then real payloads with bytes overwritten, truncated and extended.
 - **The oracle pin** (`tests/roaring/oracle-pin.test.ts`). The pinned `roaring` and its bundled CRoaring versions are
   checked, because the bytes CRoaring writes at run ties changed between CRoaring versions; moving the pin is a deliberate
@@ -768,15 +769,15 @@ Everything here is a test, a workflow or a bench, not part of the module.
   itself, and decodes that must not alias their input (a `Uint8Array`, a `Buffer`, a pooled `Buffer`, a
   `SharedArrayBuffer`, an offset subarray).
 - **The small-body loops** (`tests/roaring/small-body-loops.test.ts`): `appendIds` of run containers at every length around the
-  old table threshold and with every base, and the bytes of bodies of 0 to 70 values against CRoaring.
+  old table threshold and with every base, and the bytes of bodies of 0 to 70 values against the rule.
 - **Run results** (`tests/roaring/run-combine-results.test.ts`): every combine of two run containers is exact, canonical (maximal
-  ascending runs) and in its smallest kind, on whole bitmaps against CRoaring, through serialize and decode.
+  ascending runs) and in its smallest kind, on whole bitmaps against the `Set` model and the rule, through serialize and decode.
 - **The subset kernel** (`tests/roaring/container-subset.test.ts`): `containersSubset` and `containersIntersect` on every pair
-  of kinds against a plain set, at the first and last element, and on whole bitmaps against CRoaring.
+  of kinds against a plain set, at the first and last element, and on whole bitmaps against the `Set` model.
 - **The counting kernels** (`tests/roaring/count-kernels.test.ts`): `containerAndCard` and `containersIntersect` against a
   `Set` for each of the nine ordered pairs of kinds (array, bitset, run on both sides, with the 16-bit kinds stored at an
   offset in a shared slab), over generated sets that pick every branch (few, many, runs, the chunk ends, one side far longer);
-  the seven bitmap operations against CRoaring and a `Set` over ids at 2^31 and 0xFFFFFFFF, bitmaps built from ids and
+  the seven bitmap operations against a `Set` over ids at 2^31 and 0xFFFFFFFF, bitmaps built from ids and
   decoded from run bytes; the identities between the counts and the built union, intersection and difference;
   `isEqual` after `serialize` and `safeDeserialize`; empty bitmaps; a bitmap that is not a `TsBitmap`; the edge sizes of each
   branch (31, 32 and 33 values, and 16 times the values less one, exactly and plus one, for array against array and array
@@ -941,9 +942,8 @@ and one `RangeError` that is the runtime's own, from `toArray` or `toUint32Array
 
 **What watches it.**
 
-- `tests/roaring/roaring-bitmap.test.ts`: every method against CRoaring (through `roaring`), the stored-byte rule and a
-  plain `Set`, on generators biased to container boundaries, run ties, and ids at 2^31 and at 0xFFFFFFFF.
-- `tests/roaring/roaring-bitmap-algebra.test.ts`: the statics and `xorInPlace` against CRoaring on every pair of the oracle's
+- `tests/roaring/roaring-bitmap.test.ts`: every method against a plain `Set` and the stored-byte rule, on generators biased to container boundaries, run ties, and ids at 2^31 and at 0xFFFFFFFF.
+- `tests/roaring/roaring-bitmap-algebra.test.ts`: the statics and `xorInPlace` against the `Set` model on every pair of the oracle's
   shapes (ids at 2^31 and 0xFFFFFFFF included) and on random container shapes; the laws (commutativity, associativity, `a xor a`
   empty, `andNot` against `and` with a complement over the universe of the test, `orMany` equal to the fold of `or`,
   `xorInPlace` equal to `xor`, absorption); that a result never changes when an operand later does and an operand never changes
@@ -951,7 +951,7 @@ and one `RangeError` that is the runtime's own, from `toArray` or `toUint32Array
   of the same bitmap twice; that a result keeps neither a decoded operand nor its input alive, `orMany`'s own result included;
   and each refusal.
 - `tests/roaring/roaring-bitmap-counts.kernels.test.ts` and `tests/roaring/roaring-bitmap-counts.derived.test.ts`: the seven
-  counts and comparisons against CRoaring on every pair of the oracle's shapes (ids at 2^31 and 0xFFFFFFFF, empty, a bitmap
+  counts and comparisons against the `Set` model on every pair of the oracle's shapes (ids at 2^31 and 0xFFFFFFFF, empty, a bitmap
   against itself and its clone) and on random container shapes, the identities against the returning forms
   (`andCardinality(a, b) == and(a, b).size`, `intersects == andCardinality > 0`, `isSubset(a, b) == andNot(a, b).isEmpty`,
   `isEqual` symmetric and equal to element-wise equality), that no operand or earlier clone changes, and each refusal, once with
@@ -990,5 +990,6 @@ which defines the portable bytes this module reads and writes. The papers the im
   of an Optimized Software Library", *Software: Practice and Experience* 48(4), 2018.
   [arXiv:1709.07821](https://arxiv.org/abs/1709.07821)
 
-CRoaring, through the `roaring` package, is the test oracle: the tests compare this codec's contents, results and stored
-bytes with it.
+The tests hold this codec's contents and results to a plain `Set`, and its stored bytes and reads to the format rule and
+a naive reader, which are in turn held to CRoaring's recorded bytes and reads and to the format specification's two
+sample files by the golden files; the differential tests that remain (the fast paths) still run the native codec.

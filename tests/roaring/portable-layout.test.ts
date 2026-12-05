@@ -1,9 +1,10 @@
 import fc from 'fast-check';
-import { RoaringBitmap32, SerializationFormat } from 'roaring';
 import { IntegrityError } from '@cloudbitmaps/core';
 import { SafeBitmap } from '@/native-codec';
 import { decodePortableRoaring } from '@/portable/decode';
+import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
 import { bitsetOf, craftPortable, type CraftedContainer } from '../helpers/portable-bytes';
+import { modelOf } from '../helpers/set-model';
 
 /**
  * The structural check on portable-roaring bytes, held at both of the places bytes are decoded: the native path
@@ -220,7 +221,7 @@ describe('the portable-roaring structural check', () => {
     });
   });
 
-  it('writes the bytes the native serializer writes, so each forged field is the only difference', () => {
+  it('writes the bytes the format rule writes, so each forged field is the only difference', () => {
     // The hostile shapes are only evidence if the helper that builds them is right about everything else.
     const run = (start: number, count: number): number[] =>
       Array.from({ length: count }, (_, i) => start + i);
@@ -272,10 +273,8 @@ describe('the portable-roaring structural check', () => {
       },
     ];
     for (const c of cases) {
-      const native = RoaringBitmap32.from(c.ids);
-      if (c.optimize) native.runOptimize();
       expect(craftPortable(c.containers)).toEqual(
-        new Uint8Array(native.serialize(SerializationFormat.portable)),
+        portableBytes(c.ids, c.optimize ? 'optimized' : 'plain'),
       );
     }
   });
@@ -329,14 +328,16 @@ describe('the portable-roaring structural check', () => {
       const native = SafeBitmap.safeDeserialize(bytes, CAP);
       const reader = decodePortableRoaring(bytes);
       expect(native.toArray()).toEqual(t.ids);
+      expect(naiveDecode(bytes), 'the naive reader reads the same ids').toEqual(t.ids);
       expect(reader.count()).toBe(t.ids.length);
       expect(t.ids.every((id) => reader.has(id))).toBe(true);
     }
   });
 
-  it('keeps the two decoders in agreement on mutated real payloads, and whatever both accept is consistent', () => {
+  it('keeps the decoders and the naive reader in agreement on mutated real payloads, and whatever they accept is consistent', () => {
     // The table above is shapes someone thought of. This takes bytes a writer really produced, overwrites a few
-    // of them, and holds both decoders to one verdict: both refuse, or both accept and give the same answers.
+    // of them, and holds the decoders and the naive reader to one verdict: all refuse, or all accept and give the
+    // same ids.
     // Half the overwrites land in the first 48 bytes, where the cookie, the keys, the cardinalities and the
     // offsets are, because a flip in the middle of a bitset is only a different set.
     const ids = fc
@@ -358,19 +359,23 @@ describe('the portable-roaring structural check', () => {
         fc.boolean(),
         fc.array(overwrite, { minLength: 1, maxLength: 3 }),
         (v, optimize, edits) => {
-          const source = RoaringBitmap32.from(v);
-          if (optimize) source.runOptimize();
-          const bytes = new Uint8Array(source.serialize(SerializationFormat.portable));
+          const bytes = portableBytes(modelOf(v), optimize ? 'optimized' : 'plain');
           for (const [inHeader, at, byte] of edits) {
             bytes[at % (inHeader ? Math.min(48, bytes.length) : bytes.length)] = byte;
           }
 
           let native: SafeBitmap | undefined;
           let reader: ReturnType<typeof decodePortableRoaring> | undefined;
+          let naive: number[] | undefined;
           try {
             native = SafeBitmap.safeDeserialize(bytes, CAP);
           } catch (err) {
             expect(err).toBeInstanceOf(IntegrityError);
+          }
+          try {
+            naive = naiveDecode(bytes);
+          } catch (err) {
+            expect(err).toBeInstanceOf(NaiveDecodeError);
           }
           try {
             reader = decodePortableRoaring(bytes);
@@ -380,9 +385,16 @@ describe('the portable-roaring structural check', () => {
           expect(native === undefined, 'the native path and the reader disagree on accepting').toBe(
             reader === undefined,
           );
-          if (native === undefined || reader === undefined) return;
+          expect(naive === undefined, 'the naive reader and the reader disagree on accepting').toBe(
+            reader === undefined,
+          );
+          if (native === undefined || reader === undefined || naive === undefined) return;
 
-          expect(reader.count()).toBe(native.size);
+          expect(reader.count()).toBe(naive.length);
+          expect([...native], 'the native path holds the ids the naive reader reads').toEqual(
+            naive,
+          );
+          expect(native.size).toBe(naive.length);
           let previous = -1;
           let seen = 0;
           for (const value of native) {

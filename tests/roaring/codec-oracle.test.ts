@@ -9,41 +9,37 @@ import { BufferReader } from '@/core/blob';
 import { CrbmReader } from '@/core/crbm/reader';
 import { checkPortableLayout } from '@/portable/layout';
 import {
-  CODECS,
   buildSet,
-  chunksOf,
-  crOf,
-  crPlainBytes,
-  crStoredBytes,
   describeDifference,
   firstDifference,
   oneChunk,
-  plainRuleBytes,
   prng,
   relatedTo,
-  ruleBytes,
   scrambled,
   setSpec,
   type ChunkShape,
   type SetSpec,
-} from '../helpers/roaring-oracle';
+} from '../helpers/corpus';
+import { CODECS } from '../helpers/roaring-oracle';
+import { chunksOf, plainRuleBytes, portableBytes, ruleBytes } from '../helpers/format-rule';
 import { heavy } from '../helpers/strength';
 
 /**
- * The differential oracle: every codec behind `CodecInterface` is held to CRoaring (the pinned `roaring` package) and
- * to the stored-byte rule written from `docs/format.md` section 3 (`ruleBytes`, in the helper).
+ * The codec oracle: every codec behind `CodecInterface` is held to the stored-byte rule written from
+ * `docs/format.md` section 3 (`portableBytes` and `ruleBytes`, in `helpers/format-rule.ts`) and to a plain `Set`. The
+ * rule is held to CRoaring's recorded bytes by the golden files (`golden-bytes.test.ts`), so no live second
+ * implementation stands behind a case.
  *
  * WHY. The bytes a codec stores are the contract: a generation written by one codec must be one every other reads, and
  * one written twice from the same ids must be the same object. So each case asserts, for every codec in `CODECS`:
  *
- *   - stored bytes: `fromValues`, then `optimize()`, then `serialize()` are byte-identical to CRoaring's canonical
- *     bytes for the same set, and, for one chunk, to the rule's;
- *   - decoded contents: what `safeDeserialize` returns, and what the bitmap itself answers, are CRoaring's;
+ *   - stored bytes: `fromValues`, then `optimize()`, then `serialize()` are byte-identical to the rule's canonical
+ *     bytes for the same set, and, for one chunk, to the single-chunk rule's;
+ *   - decoded contents: what `safeDeserialize` returns, and what the bitmap itself answers, are the set's;
  *   - results: `andInPlace`, `orInPlace`, `andNotInPlace`, `has`, `size`, `isEmpty`, `maximum`, iteration, `toArray`
  *     and `clone` agree in content. An operation result's container kind is not compared; only what is stored is.
  *
- * ADDING A CODEC is one line in `CODECS` (`helpers/roaring-oracle.ts`). The list holds the native codec, so this file
- * also proves the oracle against the rule and a plain `Set` (CRoaring is checked as well as used), and the TypeScript codec.
+ * ADDING A CODEC is one line in `CODECS` (`helpers/roaring-oracle.ts`).
  */
 const CAP = 1 << 24;
 const FOUR_GIB = 0xffffffff;
@@ -86,19 +82,25 @@ function expectContents(label: string, bitmap: CodecBitmap, ids: readonly number
   for (const v of probes(ids)) expect(bitmap.has(v), `${label}: has(${v})`).toBe(member.has(v));
 }
 
-/** The set a plain `Set` holds, ascending: what CRoaring itself is checked against. */
+/** The set a plain `Set` holds, ascending. */
 function ascending(ids: Iterable<number>): number[] {
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
-/** CRoaring against a plain `Set`: the oracle's own answers, checked before they are used. */
-function expectOracleSound(ids: readonly number[]): void {
-  const cr = crOf(ids);
-  expect(cr.size).toBe(ids.length);
-  expectSame('CRoaring toArray', cr.toArray(), ids);
+/** The canonical stored bytes of the whole bitmap of the ascending ids: the rule's optimized form. */
+function storedBytes(ids: readonly number[]): Uint8Array {
+  return portableBytes(ids, 'optimized');
 }
 
-/** The stored bytes of one chunk, three ways: the codec's, CRoaring's and the rule's. */
+/**
+ * A payload as another writer may leave it, from the rule's forms: `plain` from ids; `runs` after a run
+ * optimization (an array stays an array at a tie); `ranges` with every container a run.
+ */
+function formBytes(ids: readonly number[], how: 'plain' | 'runs' | 'ranges'): Uint8Array {
+  return portableBytes(ids, how === 'runs' ? 'optimized' : how);
+}
+
+/** The stored bytes of one chunk: the codec's, by every route to the same set, against the rule's. */
 function expectChunkStored(
   label: string,
   codec: CodecInterface,
@@ -106,9 +108,6 @@ function expectChunkStored(
   salt: number,
 ): void {
   const ruled = ruleBytes(lows);
-  const native = crStoredBytes(lows);
-  expectSame(`${label}: CRoaring's stored bytes against the written rule`, native, ruled);
-
   const built = codec.fromValues(scrambled(salt, lows));
   built.optimize?.();
   expectSame(
@@ -131,9 +130,9 @@ function expectChunkStored(
 
   for (const how of ['plain', 'runs', 'ranges'] as const) {
     // A payload as another writer left it, with or without run containers: decoded, then stored, it is the rule's.
-    const decoded = codec.safeDeserialize(crPlainBytes(lows, how), CAP, { whole: true });
+    const decoded = codec.safeDeserialize(formBytes(lows, how), CAP, { whole: true });
     // Before optimize(): a decoded bitmap serializes to the bytes it was given, runs and ties kept.
-    const given = crPlainBytes(lows, how);
+    const given = formBytes(lows, how);
     expectSame(
       `${label}: decoded ${how} bytes, serialize before optimize`,
       decoded.serialize(),
@@ -157,14 +156,8 @@ function expectChunkStored(
 
 /** One set, end to end: contents, whole-bitmap bytes, every chunk's payload, and the decoded round trip. */
 function checkSet(label: string, ids: readonly number[], salt: number): void {
-  expectOracleSound(ids);
-  const nativeWhole = crStoredBytes(ids);
+  const wholeStored = storedBytes(ids);
   const plain = plainRuleBytes(ids);
-  expectSame(
-    `${label}: CRoaring's unoptimized bytes against the written form`,
-    crPlainBytes(ids, 'plain'),
-    plain,
-  );
   for (const { name, codec } of CODECS) {
     const where = `${name}, ${label}`;
     // serialize() with no optimize(): what the export path writes. Array or bitset by cardinality, never stale.
@@ -185,7 +178,7 @@ function checkSet(label: string, ids: readonly number[], salt: number): void {
 
     const encoded = bitmap.encodeChunks?.();
     bitmap.optimize?.();
-    expectSame(`${where}: whole bitmap stored bytes`, bitmap.serialize(), nativeWhole);
+    expectSame(`${where}: whole bitmap stored bytes`, bitmap.serialize(), wholeStored);
     expectContents(`${where}: contents after optimize`, bitmap, ids);
 
     const chunks = chunksOf(ids);
@@ -206,7 +199,7 @@ function checkSet(label: string, ids: readonly number[], salt: number): void {
       expectChunkStored(`${where}, chunk ${key}`, codec, lows, salt + key),
     );
 
-    const decoded = codec.safeDeserialize(nativeWhole, CAP, { whole: true });
+    const decoded = codec.safeDeserialize(wholeStored, CAP, { whole: true });
     expectContents(`${where}: decoded whole bitmap`, decoded, ids);
   }
 }
@@ -223,9 +216,9 @@ function expectedCombine(op: Combine, a: readonly number[], b: readonly number[]
 }
 
 /**
- * How an operand is built. `values` is `fromValues` (array and bitset containers only); `runs` is decoded from bytes
- * CRoaring wrote after `runOptimize()` (a run only where it is smaller; an array stays at a tie); `ranges` is decoded
- * from bytes built by `addRange` per maximal run, so every container is a run, ties and bitsets included.
+ * How an operand is built. `values` is `fromValues` (array and bitset containers only); `runs` is decoded from the rule's
+ * optimized form (a run only where it is smaller; an array stays at a tie); `ranges` is decoded from its form with
+ * every container a run, ties and bitsets included.
  */
 type Route = 'values' | 'runs' | 'ranges';
 const ROUTES: readonly Route[] = ['values', 'runs', 'ranges'];
@@ -237,7 +230,7 @@ function buildBitmap(
   salt: number,
 ): CodecBitmap {
   if (route === 'values') return codec.fromValues(scrambled(salt, ids));
-  return codec.safeDeserialize(crPlainBytes(ids, route), CAP, { whole: true });
+  return codec.safeDeserialize(formBytes(ids, route), CAP, { whole: true });
 }
 
 /** What every codec must give for `a op b`, with the operand `b` and an earlier clone of `a` untouched. */
@@ -250,10 +243,7 @@ function checkCombine(
   routes: readonly [Route, Route] = ['values', 'values'],
 ): void {
   const want = expectedCombine(op, a, b);
-  const raw = crOf(a);
-  raw[op](crOf(b));
-  expectSame(`CRoaring ${label}: ${op}`, raw.toArray(), want);
-  const wantBytes = crStoredBytes(want);
+  const wantBytes = storedBytes(want);
 
   for (const { name, codec } of CODECS) {
     const where = `${name}, ${label} (${routes[0]} / ${routes[1]}): ${op}`;
@@ -439,16 +429,15 @@ describe('the codec oracle: the corpus', () => {
 
   it('holds 62,000 chunks, as a bulk load writes them', () => {
     const ids = bulkLoadIds();
-    expectOracleSound(ids);
     const chunks = chunksOf(ids);
     expect(chunks.length).toBe(62_000);
-    const nativeWhole = crStoredBytes(ids);
+    const wholeStored = storedBytes(ids);
     for (const { name, codec } of CODECS) {
       const bitmap = codec.fromValues(ids);
       expectContents(`${name}, 62,000 chunks`, bitmap, ids);
       const encoded = bitmap.encodeChunks?.();
       bitmap.optimize?.();
-      expectSame(`${name}: whole bitmap stored bytes`, bitmap.serialize(), nativeWhole);
+      expectSame(`${name}: whole bitmap stored bytes`, bitmap.serialize(), wholeStored);
       if (encoded !== undefined) {
         let i = 0;
         for (const chunk of encoded) {
@@ -466,7 +455,7 @@ describe('the codec oracle: the corpus', () => {
       }
       expectContents(
         `${name}: decoded`,
-        codec.safeDeserialize(nativeWhole, CAP << 4, { whole: true }),
+        codec.safeDeserialize(wholeStored, CAP << 4, { whole: true }),
         ids,
       );
     }
@@ -480,15 +469,15 @@ describe('the codec oracle: the corpus', () => {
       );
       const rest = ids.filter((v) => !gone.has(v));
       for (const { name, codec } of CODECS) {
-        const bitmap = codec.safeDeserialize(crPlainBytes(ids, 'ranges'), CAP, { whole: true });
+        const bitmap = codec.safeDeserialize(formBytes(ids, 'ranges'), CAP, { whole: true });
         bitmap.removeMany([...gone]);
         expectContents(`${name}, erased ${removed}`, bitmap, rest);
         bitmap.optimize?.();
         expectSame(`${name}, erased ${removed}: stored bytes`, bitmap.serialize(), ruleBytes(rest));
         expectSame(
-          `${name}, erased ${removed}: against CRoaring`,
+          `${name}, erased ${removed}: against the whole-bitmap rule`,
           bitmap.serialize(),
-          crStoredBytes(rest),
+          storedBytes(rest),
         );
       }
     }
@@ -523,7 +512,7 @@ describe('the codec oracle: the corpus', () => {
       emptied.andNotInPlace(codec.fromValues([5, 6, 7]));
       emptied.optimize?.();
       expectContents(`${name}: emptied`, emptied, []);
-      expectSame(`${name}: emptied bitmap's bytes`, emptied.serialize(), crStoredBytes([]));
+      expectSame(`${name}: emptied bitmap's bytes`, emptied.serialize(), storedBytes([]));
       expect(emptied.serialize().length).toBe(8);
       const none = codec.empty();
       none.andInPlace(codec.fromValues([1]));
@@ -559,7 +548,11 @@ function everySubset(positions: readonly number[]): void {
       const built = codec.fromValues(ids);
       built.optimize?.();
       const label = `${name}: subset ${mask} of the window at ${positions[0]}`;
-      expectSame(`${label}: stored bytes against CRoaring`, built.serialize(), crStoredBytes(ids));
+      expectSame(
+        `${label}: stored bytes against the whole-bitmap rule`,
+        built.serialize(),
+        storedBytes(ids),
+      );
       expectSame(`${label}: stored bytes against the rule`, built.serialize(), ruleBytes(ids));
       expectSame(`${label}: contents`, built.toArray(), ids);
     }
@@ -589,7 +582,7 @@ const mode = fc.constantFrom('subset', 'superset', 'shift', 'copy', 'stranger');
 const route = fc.constantFrom(...ROUTES);
 
 describe('the codec oracle: properties over biased random sets', () => {
-  it('stores one chunk as the rule and CRoaring write it, however the set was built', () => {
+  it('stores one chunk as the rule writes it, however the set was built', () => {
     fc.assert(
       fc.property(oneChunk, salt, (spec, s) => {
         checkSet('one chunk', buildSet(spec), s);
@@ -598,7 +591,7 @@ describe('the codec oracle: properties over biased random sets', () => {
     );
   }, 300_000);
 
-  it('stores sets of several chunks as CRoaring does, and each chunk as the rule does', () => {
+  it('stores sets of several chunks as the rule does, and each chunk as the single-chunk rule does', () => {
     fc.assert(
       fc.property(setSpec(3), salt, (spec, s) => {
         checkSet('several chunks', buildSet(spec), s);
@@ -607,7 +600,7 @@ describe('the codec oracle: properties over biased random sets', () => {
     );
   }, 300_000);
 
-  it('combines two sets as CRoaring does, leaving the operand and an earlier clone alone', () => {
+  it('combines two sets as the model does, leaving the operand and an earlier clone alone', () => {
     fc.assert(
       fc.property(
         setSpec(2),
@@ -669,10 +662,9 @@ const stepArb: fc.Arbitrary<Step> = fc.oneof(
   fc.record({ op: fc.constant('optimize' as const), at: fc.nat(2) }),
 );
 
-/** The model of one bitmap: a plain `Set`, the CRoaring bitmap that has had the same calls, and the codec's. */
+/** One bitmap under test and the plain `Set` that has had the same calls. */
 interface Triple {
   model: Set<number>;
-  raw: ReturnType<typeof crOf>;
   bitmap: CodecBitmap;
 }
 
@@ -684,7 +676,6 @@ function applyStep(all: Triple[], step: Step): void {
     case 'remove': {
       const call = step.op;
       t.bitmap[call](step.id);
-      t.raw[call](step.id);
       if (call === 'add') t.model.add(step.id);
       else t.model.delete(step.id);
       return;
@@ -693,7 +684,6 @@ function applyStep(all: Triple[], step: Step): void {
     case 'removeMany': {
       const values = scrambled(step.salt, buildSet(step.spec));
       t.bitmap[step.op](values);
-      t.raw[step.op](values);
       for (const v of values) {
         if (step.op === 'addMany') t.model.add(v);
         else t.model.delete(v);
@@ -703,7 +693,6 @@ function applyStep(all: Triple[], step: Step): void {
     case 'clone': {
       all[step.other % all.length] = {
         model: new Set(t.model),
-        raw: t.raw.clone(),
         bitmap: t.bitmap.clone(),
       };
       return;
@@ -715,7 +704,6 @@ function applyStep(all: Triple[], step: Step): void {
       const o = all[step.other % all.length]!;
       if (o === t) return;
       t.bitmap[step.op](o.bitmap);
-      t.raw[step.op](o.raw);
       const want = expectedCombine(step.op, ascending(t.model), ascending(o.model));
       t.model = new Set(want);
     }
@@ -723,7 +711,7 @@ function applyStep(all: Triple[], step: Step): void {
 }
 
 describe('the codec oracle: random sequences of adds, removes and combines', () => {
-  it('keeps every bitmap equal to CRoaring and to a Set after every step, and stores the same bytes', () => {
+  it('keeps every bitmap equal to a Set after every step, and stores the bytes of the rule', () => {
     fc.assert(
       fc.property(
         fc.array(setSpec(2), { minLength: 2, maxLength: 3 }),
@@ -735,7 +723,6 @@ describe('the codec oracle: random sequences of adds, removes and combines', () 
               const ids = buildSet(spec);
               return {
                 model: new Set(ids),
-                raw: crOf(ids),
                 bitmap: buildBitmap(codec, ids, routes[i]!, i),
               };
             });
@@ -743,45 +730,39 @@ describe('the codec oracle: random sequences of adds, removes and combines', () 
               applyStep(all, step);
               const t = all[step.at % all.length]!;
               const label = `${name}, step ${n} (${step.op})`;
-              expectSame(`${label}: against CRoaring`, t.bitmap.toArray(), t.raw.toArray());
-              expect(t.bitmap.size, `${label}: size`).toBe(t.raw.size);
-              expect(t.bitmap.isEmpty, `${label}: isEmpty`).toBe(t.raw.isEmpty);
+              const want = ascending(t.model);
+              expectSame(`${label}: against the Set`, t.bitmap.toArray(), want);
+              expect(t.bitmap.size, `${label}: size`).toBe(want.length);
+              expect(t.bitmap.isEmpty, `${label}: isEmpty`).toBe(want.length === 0);
               if (t.bitmap.maximum !== undefined) {
-                expect(t.bitmap.maximum(), `${label}: maximum`).toBe(
-                  t.raw.isEmpty ? undefined : t.raw.maximum(),
-                );
+                expect(t.bitmap.maximum(), `${label}: maximum`).toBe(want.at(-1));
               }
               if (step.op === 'clone') {
                 const c = all[step.other % all.length]!;
-                expectSame(`${label}: the clone`, c.bitmap.toArray(), t.raw.toArray());
+                expectSame(`${label}: the clone`, c.bitmap.toArray(), want);
               }
               if (step.op === 'optimize') {
                 expectSame(
                   `${label}: stored bytes`,
                   t.bitmap.serialize(),
-                  crStoredBytes(ascending(t.model)),
+                  storedBytes(ascending(t.model)),
                 );
               }
             });
             for (const [i, t] of all.entries()) {
               const ids = ascending(t.model);
-              expectSame(
-                `${name}, end, bitmap ${i}: CRoaring against the Set`,
-                t.raw.toArray(),
-                ids,
-              );
               expectContents(`${name}, end, bitmap ${i}`, t.bitmap, ids);
               t.bitmap.optimize?.();
               expectSame(
                 `${name}, end, bitmap ${i}: stored bytes`,
                 t.bitmap.serialize(),
-                crStoredBytes(ids),
+                storedBytes(ids),
               );
               for (const { key, lows } of chunksOf(ids)) {
                 if (key === 0)
                   expectSame(
                     `${name}, end, bitmap ${i}: chunk 0 against the rule`,
-                    crStoredBytes(lows),
+                    storedBytes(lows),
                     ruleBytes(lows),
                   );
               }
@@ -831,7 +812,7 @@ describe('the codec oracle: every pair of container kinds, for every combine', (
   it('builds the operands as the kinds it names', () => {
     for (const kind of KINDS) {
       for (const { name, ids } of OPERANDS[kind]) {
-        const bytes = crPlainBytes(ids, kind === 'run' ? 'ranges' : 'plain');
+        const bytes = formBytes(ids, kind === 'run' ? 'ranges' : 'plain');
         const cookie = new DataView(bytes.buffer, bytes.byteOffset).getUint16(0, true);
         expect(cookie, `${kind} operand ${name}`).toBe(kind === 'run' ? 12_347 : 12_346);
         if (kind !== 'run')
@@ -973,7 +954,7 @@ describe('the codec oracle: add and remove of one id', () => {
         bitmap.removeMany([65_000, 65_001]);
         expect(bitmap.size, `${name}, ${what}: size after remove of absent ids`).toBe(ids.length);
         bitmap.optimize?.();
-        expectSame(`${name}, ${what}: stored`, bitmap.serialize(), crStoredBytes(ids));
+        expectSame(`${name}, ${what}: stored`, bitmap.serialize(), storedBytes(ids));
       }
     }
   });
@@ -1008,7 +989,7 @@ describe('the codec oracle: add and remove of one id', () => {
       for (const v of HIGH) model.add(v - 7);
       expectContents(`${name}: after addMany`, bitmap, ascending(model));
       bitmap.optimize?.();
-      expectSame(`${name}: stored`, bitmap.serialize(), crStoredBytes(ascending(model)));
+      expectSame(`${name}: stored`, bitmap.serialize(), storedBytes(ascending(model)));
       bitmap.remove(2 ** 31);
       bitmap.removeMany([FOUR_GIB, 2 ** 31 + 1]);
       for (const v of [2 ** 31, FOUR_GIB, 2 ** 31 + 1]) model.delete(v);
@@ -1017,7 +998,7 @@ describe('the codec oracle: add and remove of one id', () => {
       expectSame(
         `${name}: stored after removes`,
         bitmap.serialize(),
-        crStoredBytes(ascending(model)),
+        storedBytes(ascending(model)),
       );
     }
   });

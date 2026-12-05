@@ -1,11 +1,13 @@
-import roaring from 'roaring';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudRoaring, MemoryStorage, RoaringBitmap, ValidationError } from '@/index';
 import type { LoadInput } from '@/index';
 import { MAX_SERIALIZED_LOAD_BYTES, decodeSerialized } from '@/core/load-input';
 import type { CodecInterface } from '@/core/codec';
 import { TsBitmap, tsRoaringCodec } from '@/ts-roaring/bitmap';
+import { naiveDecode } from '../helpers/format-rule';
 import { craftPortable } from '../helpers/portable-bytes';
+import { ForeignBitmap, portableOf } from '../helpers/portable-fixtures';
+import { modelOf } from '../helpers/set-model';
 import { zeroEntropy } from '../helpers/entropy';
 
 /**
@@ -13,17 +15,37 @@ import { zeroEntropy } from '../helpers/entropy';
  * the two accept and refuse the same bytes, except the empty buffer, which a store load reads as "nothing stored" and
  * the public door refuses.
  */
-const { RoaringBitmap32 } = roaring;
-type Bitmap = InstanceType<typeof RoaringBitmap32>;
 const CHUNK = 65_536;
 
 afterEach(() => vi.restoreAllMocks());
 
-function sample(): Bitmap {
-  const b = new RoaringBitmap32([1, 5, 70_000, 2 ** 32 - 1]);
-  b.addRange(3 * CHUNK + 10, 3 * CHUNK + 9_000); // a bitset
-  b.addRange(5 * CHUNK, 5 * CHUNK + 40_000); // a run once optimized
-  return b;
+const span = (from: number, to: number): number[] =>
+  Array.from({ length: to - from }, (_, i) => from + i);
+
+/** The ids of the sample bitmap, ascending, and what the rule writes for them. */
+interface Sample {
+  readonly ids: number[];
+  readonly size: number;
+  has(id: number): boolean;
+  serialize(form?: 'plain' | 'optimized'): Buffer;
+}
+
+function sample(): Sample {
+  const ids = modelOf([
+    1,
+    5,
+    70_000,
+    2 ** 32 - 1,
+    ...span(3 * CHUNK + 10, 3 * CHUNK + 9_000), // a bitset
+    ...span(5 * CHUNK, 5 * CHUNK + 40_000), // a run once optimized
+  ]);
+  const known = new Set(ids);
+  return {
+    ids,
+    size: ids.length,
+    has: (id) => known.has(id),
+    serialize: (form = 'plain') => portableOf(ids, form),
+  };
 }
 
 /** Whether a load of `bytes` as `{ serialized }` is refused with `ValidationError`, on a store of its own. */
@@ -38,30 +60,30 @@ async function loadRefuses(bytes: unknown): Promise<boolean> {
 }
 
 describe('RoaringBitmap.deserialize: bytes that are one well-formed bitmap', () => {
-  it('give the ids RoaringBitmap32.deserialize gives, as written and run-optimized', () => {
-    const optimized = sample();
-    optimized.runOptimize();
-    for (const b of [sample(), optimized, new RoaringBitmap32()]) {
-      const bytes = b.serialize('portable');
+  it('give the ids the bytes hold, as written and run-optimized, as the naive reader reads them', () => {
+    const empty = { size: 0, serialize: () => portableOf([]) };
+    for (const b of [
+      { size: sample().size, serialize: () => sample().serialize('plain') },
+      { size: sample().size, serialize: () => sample().serialize('optimized') },
+      empty,
+    ]) {
+      const bytes = b.serialize();
       const decoded = RoaringBitmap.deserialize(bytes);
-      expect([...decoded]).toEqual(RoaringBitmap32.deserialize(bytes, 'portable').toArray());
+      expect([...decoded]).toEqual(naiveDecode(bytes));
       expect(decoded.size).toBe(b.size);
       expect(Buffer.from(decoded.serialize('portable'))).toEqual(Buffer.from(bytes));
       expect(Buffer.from(decoded.serialize())).toEqual(Buffer.from(bytes));
     }
   });
 
-  it('is not a RoaringBitmap32 at run time', () => {
-    expect(RoaringBitmap.deserialize(sample().serialize('portable'))).not.toBeInstanceOf(
-      RoaringBitmap32,
-    );
+  it('is not a bitmap of another library at run time', () => {
+    expect(RoaringBitmap.deserialize(sample().serialize())).not.toBeInstanceOf(ForeignBitmap);
   });
 
   it('answers has for members, non-members, 2^32 - 1, and at the edges of a bitset and a run chunk', () => {
-    const optimized = sample();
-    optimized.runOptimize();
-    for (const b of [sample(), optimized]) {
-      const decoded = RoaringBitmap.deserialize(b.serialize('portable'));
+    for (const form of ['plain', 'optimized'] as const) {
+      const b = sample();
+      const decoded = RoaringBitmap.deserialize(b.serialize(form));
       const members = [
         1,
         5,
@@ -90,13 +112,13 @@ describe('RoaringBitmap.deserialize: bytes that are one well-formed bitmap', () 
   });
 
   it('iterates ascending', () => {
-    const ids = [...RoaringBitmap.deserialize(sample().serialize('portable'))];
+    const ids = [...RoaringBitmap.deserialize(sample().serialize())];
     expect(ids.length).toBeGreaterThan(40_000);
     expect(ids).toEqual([...ids].sort((x, y) => x - y));
   });
 
   it('are read from a Buffer and from a view at an offset into a larger buffer', () => {
-    const bytes = sample().serialize('portable');
+    const bytes = sample().serialize();
     expect(RoaringBitmap.deserialize(Buffer.from(bytes)).size).toBe(sample().size);
     const padded = new Uint8Array(bytes.length + 7);
     padded.set(bytes, 3);
@@ -106,17 +128,17 @@ describe('RoaringBitmap.deserialize: bytes that are one well-formed bitmap', () 
   });
 
   it('are read from a SharedArrayBuffer as a copy, which a later write to the shared bytes does not reach', () => {
-    const bytes = sample().serialize('portable');
+    const bytes = sample().serialize();
     const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
     shared.set(bytes);
     const decoded = RoaringBitmap.deserialize(shared);
     expect(decoded.size).toBe(sample().size);
     shared.fill(0xff);
-    expect(decoded.toArray()).toEqual(RoaringBitmap32.deserialize(bytes, 'portable').toArray());
+    expect(decoded.toArray()).toEqual(naiveDecode(bytes));
   });
 
   it('are accepted by a load too; an empty buffer is the one input they differ on', async () => {
-    expect(await loadRefuses(sample().serialize('portable'))).toBe(false);
+    expect(await loadRefuses(sample().serialize())).toBe(false);
     expect(await loadRefuses(new Uint8Array(0))).toBe(false);
     expect(() => RoaringBitmap.deserialize(new Uint8Array(0))).toThrow(ValidationError);
     expect(() => RoaringBitmap.deserialize(new Uint8Array(0))).toThrow(
@@ -142,7 +164,7 @@ describe('RoaringBitmap.deserialize: bytes that are one well-formed bitmap', () 
 describe('RoaringBitmap.deserialize: bytes it refuses, as a load refuses them', () => {
   const bits = new Uint8Array(8_192);
   bits[0] = 0b111;
-  const good = (): Uint8Array => sample().serialize('portable');
+  const good = (): Uint8Array => sample().serialize();
   const cases: Array<[string, () => unknown]> = [
     [
       'a header cardinality that disagrees with the bits',
@@ -177,10 +199,13 @@ describe('RoaringBitmap.deserialize: bytes it refuses, as a load refuses them', 
     }
   });
 
-  it.each(['croaring', 'unsafe_frozen_croaring'] as const)(
-    'a %s serialization is not portable bytes',
-    (format) => {
-      expect(() => RoaringBitmap.deserialize(sample().serialize(format))).toThrow(ValidationError);
+  it.each([1, 2, 3] as const)(
+    'a payload that opens with the tag byte %s, as a non-portable layout does, is not portable bytes',
+    (tag) => {
+      const foreign = sample().serialize();
+      foreign.fill(0, 0, 4);
+      foreign[0] = tag;
+      expect(() => RoaringBitmap.deserialize(foreign)).toThrow(ValidationError);
     },
   );
 
@@ -320,7 +345,7 @@ describe('a decoded RoaringBitmap, loaded', () => {
   }
 
   it.each(loads)('%s writes the object { serialized } writes', async (_name, make) => {
-    const bytes = sample().serialize('portable');
+    const bytes = sample().serialize();
     const expected = await written({ serialized: bytes });
     expect(Buffer.from(await written(make(RoaringBitmap.deserialize(bytes))))).toEqual(
       Buffer.from(expected),
@@ -328,7 +353,7 @@ describe('a decoded RoaringBitmap, loaded', () => {
   });
 
   it.each(loads)('%s is serialized once and never iterated', async (_name, make) => {
-    const decoded = RoaringBitmap.deserialize(sample().serialize('portable'));
+    const decoded = RoaringBitmap.deserialize(sample().serialize());
     const serialize = vi.spyOn(decoded, 'serialize');
     const iterate = vi.spyOn(decoded, Symbol.iterator);
     await written(make(decoded));
@@ -337,7 +362,7 @@ describe('a decoded RoaringBitmap, loaded', () => {
   });
 
   it('bare, with sorted: true, is refused as a bitmap is', async () => {
-    const decoded = RoaringBitmap.deserialize(sample().serialize('portable'));
+    const decoded = RoaringBitmap.deserialize(sample().serialize());
     const store = new CloudRoaring({ storage: new MemoryStorage() });
     await expect(store.load(SEG, decoded, { sorted: true })).rejects.toBeInstanceOf(
       ValidationError,
@@ -346,7 +371,7 @@ describe('a decoded RoaringBitmap, loaded', () => {
 });
 
 describe('RoaringBitmap.deserialize: its second argument', () => {
-  const bytes = (): Uint8Array => sample().serialize('portable');
+  const bytes = (): Uint8Array => sample().serialize();
   const call = (second: unknown): unknown =>
     (RoaringBitmap.deserialize as (a: Uint8Array, b: unknown) => unknown)(bytes(), second);
 

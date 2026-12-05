@@ -381,7 +381,7 @@ describe('property: every verb, over random operands and options, writes what th
   const operand = fc.tuple(idSet, ranges).map(([ids, rs]) => {
     const out = merged();
     out.addMany(ids);
-    for (const [lo, n] of rs) out.addRange(lo, lo + n);
+    for (const [lo, n] of rs) out.addMany(Array.from({ length: n }, (_, i) => lo + i));
     return out;
   });
   const bound = fc.option(fc.integer({ min: 0, max: 330_000 }), { nil: undefined });
