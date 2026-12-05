@@ -336,6 +336,6 @@ bytes with it.
 ```
 node --expose-gc bench/ts-codec-engine.cjs --all   # the store comparison (about an hour; wants an idle machine)
 node bench/ts-codec.cjs                            # one operation on one chunk
-pnpm bench:ts-codec:check                          # both codecs answer alike, every cell present (times nothing)
+pnpm bench:ts-codec:check                          # the TypeScript codec answers every cell and the cells are the recorded ones (times nothing)
 pnpm fuzz:deser                                    # the decoder fuzz target
 ```

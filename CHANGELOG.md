@@ -183,7 +183,7 @@ so, and so do the module headers in the code.
   `CR_CALIBRATE_SUITE=batch`) loads the refresh shape of `bench/materialize-many-counts.cjs` (100 operands of 200,000 ids)
   and runs one cold `materializeMany` of its 1,000 outputs three times, each sample onto destinations of its own that
   nothing has written: a first materialization (4,449 GET-class and 2,000 PUT-class a sample, in 8 groups), not the guide's
-  refresh call onto destinations that already hold a generation (3,732, 1,768 and 6 groups), which the suite does not
+  refresh call onto destinations that already hold a generation (3,913, 1,768 and 8 groups), which the suite does not
   measure and a run does not confirm. It records the time, outputs a second, the requests by class and by kind of read,
   the bytes read and written and the groups the call made. Each output is held to the size plain set arithmetic over the generator's ids gives, by the call's own answer and by
   the count the store records for each stored output, read back after the call (untimed, its requests counted; one pointer read each, the object is not read), and each stage is held to the engine's
@@ -207,8 +207,12 @@ so, and so do the module headers in the code.
 
 ### Changed
 
+- **The guide's counted `materializeMany` figures are re-counted.** The committed counts (`bench/materialize-many-counts.json`)
+  had fallen behind the library: the refresh-shaped call now counts 8 groups, 722 range reads and 3,913 GET-class requests
+  (it was 6, 589 and 3,732; the 1,768 PUT-class requests are unchanged), and the target-sized call takes 82 groups and
+  19,234 range reads at the default budget (it was 78 and 18,870) and 6 groups and 3,570 at 2 GiB. Counted in memory, not
+  measured; the guide's tables follow.
 - **On S3 and GCS, a retention purge waits for the storage service's clock.** A first create that got no answer is sent again by the publish, and a sweeper whose clock ran ahead of the clock of the process that retired the segment by more than `tombstoneGraceMs` could purge the row in between, so the resend wrote it back (the wrapped key a crypto-shred removed included, or a row pointing at a deleted generation). The purge now asks the registry how old the row is by the service's clock (one request per purged segment once its local grace has passed) and leaves a row inside its grace; a response with a missing or unparsable time leaves the row and is counted in `purgeFaults`. Nothing changes for loads or reads. AWS S3 and GCS are expected to serve both times from one clock (`scripts/probe-service-clock.mjs` checks it against a real bucket; it has not been run yet), and a host that omits `Date` or `Last-Modified` leaves every purge as a counted fault, with no option to turn the check off; purging stops for the call after three in a row. An empty segment's row, which holds nothing a resend could restore, is still removed at once. What is left is a single publish call whose resends outlive the grace ([the window](docs/guide/correctness.md#service-clock-s3-gcs)).
-
 - **`store.materializeMany` is measured on S3, by the batch suite at the defaults and at `publishConcurrency` 64, in one CloudShell session.**
   Two runs from AWS CloudShell in `us-east-1` on 2026-11-19 (UTC), the defaults first and the other value straight after,
   against the published `0.27.0` packages (`2026-11-19-cb5aa` and `2026-11-19-86991`), of one cold call of the refresh
@@ -230,8 +234,8 @@ so, and so do the module headers in the code.
   three calls each from one session, which is weak evidence against the inference above and no more. The 9 groups and the extra
   GET-class requests are what the engine plans for that setting, computed in memory before the run. From one session, one run of three calls each,
   the two medians differ by less than either run's own spread of three calls, so no call at 64 is claimed faster or slower than one
-  at 8, and no default is chosen here. This is a first materialization onto new destinations: the guide's refresh figures (3,732
-  GET-class, 1,768 PUT-class, 6 groups, onto destinations that already hold a generation) are counted in memory and still not
+  at 8, and no default is chosen here. This is a first materialization onto new destinations: the guide's refresh figures (3,913
+  GET-class, 1,768 PUT-class, 8 groups, onto destinations that already hold a generation) are counted in memory and still not
   measured, and neither run confirms them; other `publishConcurrency` values, `concurrency`, `maxBufferedBytes`, the `target` shape
   and the `*Into` side are not measured either. The benchmarks page, the roadmap, the site and the calibration READMEs say so. No library code changes.
 - **The at-scale figures were re-measured on one run, after the settled heap reading and the faster LocalFs listing.** One
@@ -330,7 +334,7 @@ so, and so do the module headers in the code.
   different CloudShell sessions are not comparable, so neither is set against the other. The median call averaged about five
   requests in flight (5.11 in the second run, 4.63 in the first) and peaked at 49 against the client's 128 sockets, which fits a call that publishes 8 outputs at a
   time (an inference from the defaults, not something the runs varied). `peakRssMB` was 724 to 754 MiB. This is a
-  first materialization onto new destinations: the guide's refresh figures (3,732 GET-class, 1,768 PUT-class, 6 groups,
+  first materialization onto new destinations: the guide's refresh figures (3,913 GET-class, 1,768 PUT-class, 8 groups,
   onto destinations that already hold a generation) are counted in memory and still not measured, and neither run
   confirms them; the `target` shape and the `*Into` side are not measured either, and both runs were at the defaults (the entry above records a run at another value).
   The benchmarks page, the roadmap, the site and the calibration READMEs say so. No library code changes.
