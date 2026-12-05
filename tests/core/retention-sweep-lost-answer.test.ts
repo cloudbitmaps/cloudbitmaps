@@ -303,6 +303,8 @@ describe('a purge over a store that turns the resend of a landed delete into a c
         now: () => T0,
       });
       await registry.create(ref, staleTombstone);
+      // The purge waits for the service's own clock: GCS answers that the row is two days old.
+      stub.serviceNow += 2 * DAY;
       stub.arm({
         op: 'delete',
         status: 503,

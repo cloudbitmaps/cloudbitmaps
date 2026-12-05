@@ -1,21 +1,21 @@
 import fc from 'fast-check';
-import { RoaringBitmap32 } from 'roaring';
 import { describe, expect, it } from 'vitest';
 import { RoaringBitmap, ValidationError } from '@/index';
 import {
   buildSet,
-  crOf,
-  crStoredBytes,
   describeDifference,
   firstDifference,
   relatedTo,
   setSpec,
-} from '../helpers/roaring-oracle';
+} from '../helpers/corpus';
+import { ForeignBitmap } from '../helpers/portable-fixtures';
+import { portableBytes } from '../helpers/format-rule';
+import { ModelBitmap } from '../helpers/set-model';
 
 vi.setConfig({ testTimeout: 60_000 });
 
 /**
- * The public class held to CRoaring, through the `roaring` package's public API, on every method it has: the ids it holds,
+ * The public class held to a `Set` model on every method it has: the ids it holds,
  * its extremes, the boolean `remove` answers, the in-place combines, `runOptimize`'s bytes, and the bytes a decode
  * reads back. Sets reach 2^31 and 0xFFFFFFFF, which a uniform random set almost never hits.
  */
@@ -27,7 +27,7 @@ function expectSame(label: string, got: ArrayLike<number>, want: ArrayLike<numbe
   expect(firstDifference(got, want), describeDifference(label, got, want)).toBe(-1);
 }
 
-function expectHolds(label: string, bitmap: RoaringBitmap, oracle: RoaringBitmap32): void {
+function expectHolds(label: string, bitmap: RoaringBitmap, oracle: ModelBitmap): void {
   expectSame(`${label}: contents`, bitmap.toUint32Array(), oracle.toUint32Array());
   expect(bitmap.size, `${label}: size`).toBe(oracle.size);
   expect(bitmap.isEmpty, `${label}: isEmpty`).toBe(oracle.isEmpty);
@@ -53,11 +53,11 @@ const CORPUS: ReadonlyArray<readonly [string, number[]]> = [
   ['an array at the boundary', Array.from({ length: 4_096 }, (_, i) => i * 3)],
 ];
 
-describe('RoaringBitmap against CRoaring: building', () => {
+describe('RoaringBitmap against the model: building', () => {
   it.each(CORPUS)(
     '%s: built from an array, a Uint32Array, a Set, another bitmap and a decode',
     (_n, ids) => {
-      const oracle = crOf(ids);
+      const oracle = new ModelBitmap(ids);
       expectHolds('array', new RoaringBitmap(ids), oracle);
       expectHolds('Uint32Array', new RoaringBitmap(Uint32Array.from(ids)), oracle);
       expectHolds('Set', new RoaringBitmap(new Set(ids)), oracle);
@@ -90,10 +90,10 @@ describe('RoaringBitmap against CRoaring: building', () => {
   });
 });
 
-describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
+describe('RoaringBitmap against the model: has, add, remove, clear', () => {
   it.each(CORPUS)('%s: has agrees on members, on non-members and on the edges', (_n, ids) => {
     const bitmap = new RoaringBitmap(ids);
-    const oracle = crOf(ids);
+    const oracle = new ModelBitmap(ids);
     const probes = [
       ...EDGES,
       ...ids.filter((_, i) => i % 97 === 0),
@@ -139,13 +139,12 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
   ];
 
   it.each(KINDS)(
-    'remove answers as CRoaring does on %s, across the bitset-to-array line and at each end',
+    'remove answers as the model does on %s, across the bitset-to-array line and at each end',
     (_name, ids, optimize) => {
       const bitmap = new RoaringBitmap(ids);
-      const oracle = crOf(ids);
+      const oracle = new ModelBitmap(ids);
       if (optimize) {
         bitmap.runOptimize();
-        oracle.runOptimize();
       }
       const first = ids[0]!;
       const last = ids.at(-1)!;
@@ -171,13 +170,12 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
   );
 
   it.each(KINDS)(
-    'removeMany leaves what CRoaring leaves on %s, step by step across the bitset-to-array line',
+    'removeMany leaves what the model leaves on %s, step by step across the bitset-to-array line',
     (_name, ids, optimize) => {
       const bitmap = new RoaringBitmap(ids);
-      const oracle = crOf(ids);
+      const oracle = new ModelBitmap(ids);
       if (optimize) {
         bitmap.runOptimize();
-        oracle.runOptimize();
       }
       const steps = [
         [ids[1]!],
@@ -188,7 +186,7 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
       ];
       for (const step of steps) {
         bitmap.removeMany(step);
-        oracle.remove(...step);
+        oracle.removeMany(step);
         expectHolds(`after removeMany of ${step.length}`, bitmap, oracle);
       }
       bitmap.removeMany(new RoaringBitmap(ids));
@@ -208,9 +206,7 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
     expect(bitmap.maximum()).toBeUndefined();
   });
 
-  it('minimum and maximum are undefined when empty, where roaring answers 0xFFFFFFFF and 0', () => {
-    const oracle = new RoaringBitmap32();
-    expect([oracle.minimum(), oracle.maximum()]).toEqual([TOP, 0]);
+  it('minimum and maximum are undefined when empty', () => {
     expect([new RoaringBitmap().minimum(), new RoaringBitmap().maximum()]).toEqual([
       undefined,
       undefined,
@@ -219,9 +215,9 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
     expect(new RoaringBitmap([TOP]).minimum()).toBe(TOP);
   });
 
-  it('addMany, removeMany and clear agree with CRoaring, and chain', () => {
+  it('addMany, removeMany and clear agree with the model, and chain', () => {
     const bitmap = new RoaringBitmap([1, 2, 3]);
-    const oracle = crOf([1, 2, 3]);
+    const oracle = new ModelBitmap([1, 2, 3]);
     expect(bitmap.addMany([HALF, TOP, 70_000, 2])).toBe(bitmap);
     oracle.addMany([HALF, TOP, 70_000, 2]);
     expectHolds('addMany', bitmap, oracle);
@@ -229,7 +225,7 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
     oracle.removeMany([2, 70_000, 99, TOP]);
     expectHolds('removeMany', bitmap, oracle);
     expect(bitmap.clear()).toBeUndefined();
-    expectHolds('clear', bitmap, new RoaringBitmap32());
+    expectHolds('clear', bitmap, new ModelBitmap());
     bitmap.add(4);
     expect(bitmap.toArray()).toEqual([4]);
   });
@@ -243,7 +239,7 @@ describe('RoaringBitmap against CRoaring: has, add, remove, clear', () => {
   });
 });
 
-describe('RoaringBitmap against CRoaring: in-place combines', () => {
+describe('RoaringBitmap against the model: in-place combines', () => {
   const pairs = CORPUS.flatMap(([an, a]) =>
     CORPUS.map(([bn, b]) => [`${an} against ${bn}`, a, b] as const),
   );
@@ -256,14 +252,14 @@ describe('RoaringBitmap against CRoaring: in-place combines', () => {
     ] as const) {
       const left = new RoaringBitmap(a);
       const right = new RoaringBitmap(b);
-      const oracle = crOf(a);
+      const oracle = new ModelBitmap(a);
       expect(left[mine](right), `${name} returns this`).toBe(left);
-      oracle[theirs](crOf(b));
+      oracle[theirs](new ModelBitmap(b));
       expectHolds(name, left, oracle);
       expectSame(
         `${name}: the operand is untouched`,
         right.toUint32Array(),
-        crOf(b).toUint32Array(),
+        new ModelBitmap(b).toUint32Array(),
       );
     }
   });
@@ -288,9 +284,9 @@ describe('RoaringBitmap against CRoaring: in-place combines', () => {
           const b = relatedTo(a, mode, salt, buildSet(other));
           for (const op of ['andInPlace', 'orInPlace', 'andNotInPlace'] as const) {
             const mine = new RoaringBitmap(a);
-            const oracle = crOf(a);
+            const oracle = new ModelBitmap(a);
             mine[op](new RoaringBitmap(b));
-            oracle[op](crOf(b));
+            oracle[op](new ModelBitmap(b));
             expectHolds(`${op} (${mode})`, mine, oracle);
           }
         },
@@ -300,17 +296,15 @@ describe('RoaringBitmap against CRoaring: in-place combines', () => {
   });
 });
 
-describe('RoaringBitmap against CRoaring: bytes', () => {
-  it.each(CORPUS)('%s: runOptimize then serialize is CRoaring’s stored bytes', (_n, ids) => {
+describe('RoaringBitmap against the model: bytes', () => {
+  it.each(CORPUS)('%s: runOptimize then serialize is the rule’s stored bytes', (_n, ids) => {
     const bitmap = new RoaringBitmap(ids);
-    const oracle = crOf(ids);
-    oracle.removeRunCompression();
-    const hadRuns = oracle.runOptimize();
+    const want = portableBytes(ids, 'optimized');
+    const hadRuns = new DataView(want.buffer, want.byteOffset).getUint16(0, true) === 12_347;
     expect(bitmap.runOptimize(), 'true when a run container is held afterwards').toBe(hadRuns);
-    const want = crStoredBytes(ids);
     expect(Buffer.from(bitmap.serialize()).equals(Buffer.from(want))).toBe(true);
     expect(Buffer.from(bitmap.serialize('portable')).equals(Buffer.from(want))).toBe(true);
-    expectHolds('after runOptimize', bitmap, crOf(ids));
+    expectHolds('after runOptimize', bitmap, new ModelBitmap(ids));
   });
 
   it('runOptimize answers a membership-neutral true or false that does not mean something changed', () => {
@@ -330,12 +324,10 @@ describe('RoaringBitmap against CRoaring: bytes', () => {
     expect(RoaringBitmap.deserialize(bitmap.serialize()).toArray()).toEqual([1, 70_000, TOP]);
   });
 
-  it('decodes what CRoaring wrote, run containers included, and keeps the runs', () => {
-    const oracle = new RoaringBitmap32();
-    oracle.addRange(10, 40_000);
-    oracle.add(TOP);
-    oracle.runOptimize();
-    const bytes = oracle.serialize('portable' as never);
+  it('decodes run containers written by the rule, and keeps the runs', () => {
+    const ids = [...Array.from({ length: 39_990 }, (_, i) => 10 + i), TOP];
+    const oracle = new ModelBitmap(ids);
+    const bytes = portableBytes(ids, 'optimized');
     const decoded = RoaringBitmap.deserialize(bytes);
     expectHolds('decoded', decoded, oracle);
     expect(Buffer.from(decoded.serialize()).equals(Buffer.from(bytes))).toBe(true);
@@ -399,7 +391,7 @@ describe('RoaringBitmap: what is not part of it', () => {
 
   it('is refused by a ValidationError, not a TypeError, as an operand when it is not one of this package', () => {
     const mine = new RoaringBitmap([1]);
-    for (const other of [crOf([1]), { size: 1 }, null, undefined, 5, [1]]) {
+    for (const other of [new ForeignBitmap([1]), { size: 1 }, null, undefined, 5, [1]]) {
       for (const op of ['andInPlace', 'orInPlace', 'andNotInPlace'] as const) {
         expect(() => mine[op](other as unknown as RoaringBitmap)).toThrow(ValidationError);
       }

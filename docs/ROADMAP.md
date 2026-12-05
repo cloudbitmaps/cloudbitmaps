@@ -486,12 +486,12 @@ between here and there:
      name was created again by another writer and purged a second time. What is left to do: a create sent once, as S3 and
      GCS send theirs, is a spike against real Azure, which needs a test account, and removal could then become the Azure
      default again;
-   - on S3 and GCS, whose retention sweep judges the tombstone grace by its own clock, a first create that got no answer is
-     sent again by the publish when it then reads no row, with the same minted wrapped keys. A sweeper whose clock runs ahead
-     of the grace can purge the row in between, and the resend writes the keys back (S3's removal by create-only over an
-     absent row, GCS's tombstone through the create overwrite). A candidate fix is the same service-clock read on each
-     (S3's `Last-Modified` from a HEAD against the response `Date`, GCS's `updated` against the response `Date`), not verified
-     against either service;
+   - on S3 and GCS a first create that got no answer is sent again by the publish when it then reads no row, with the same
+     minted wrapped keys, and a sweeper whose clock ran ahead of the grace could purge the row in between. **Closed:** the
+     purge now judges the grace by the service's clock on both (S3's `Last-Modified` from a HEAD against the response
+     `Date`, GCS's `updated` against the response `Date`), through `IRegistryDriver.rowAgeMs`, one request per purged
+     segment ([the window](guide/correctness.md#service-clock-s3-gcs)). Left, as on Azure: a single publish call whose
+     resends outlive the grace. Not yet run against real S3 or GCS: `scripts/probe-service-clock.mjs` is written for it;
    - the erasure's own collections on an active row, which are not held to the row they worked from (one round trip,
      and the collection spares what the row names): they should decline quietly when the row changed;
    - the erasure's two passes over a tombstone: an erasure that finds the row tombstoned mid-call (the first pass

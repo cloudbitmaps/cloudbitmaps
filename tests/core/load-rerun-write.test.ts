@@ -1,11 +1,11 @@
-import roaring from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
 import type { BlobSink } from '@/core/blob';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import { IntegrityError, TransientError } from '@/core/errors';
 import { loadSegment, loadSegmentChunks } from '@/core/load';
 import { type GenKey, type IStorageDriver, type SegmentRef, brandAsBackend } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { CloudRoaring } from '@/index';
+import { CloudRoaring, RoaringBitmap } from '@/index';
 import { storeCodec } from '../helpers/store-codec';
 import { counterEntropy, withoutWriteIdentity } from '../helpers/entropy';
 
@@ -20,7 +20,6 @@ import { counterEntropy, withoutWriteIdentity } from '../helpers/entropy';
  * reads them once, so its second run throws `IntegrityError` and nothing is committed.
  */
 
-const { RoaringBitmap32 } = roaring;
 const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
 const CHUNK = 65_536;
 /** Twelve chunks, so an object takes more than four sink writes and the first run fails part way. */
@@ -89,8 +88,8 @@ describe('a driver that runs write again after a failed attempt', () => {
   it.each<[string, () => Parameters<typeof loadSegment>[1]]>([
     ['unsorted ids', () => [...IDS].reverse()],
     ['an async source of ids', () => async(IDS)],
-    ['{ bitmap }', () => ({ bitmap: new RoaringBitmap32(IDS) })],
-    ['{ serialized }', () => ({ serialized: new RoaringBitmap32(IDS).serialize('portable') })],
+    ['{ bitmap }', () => ({ bitmap: new RoaringBitmap(IDS) })],
+    ['{ serialized }', () => ({ serialized: portableOf(IDS) })],
   ])(
     'gets the whole object again from a load of %s, and the load records that run',
     async (_, input) => {

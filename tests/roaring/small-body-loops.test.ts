@@ -1,13 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import { ARRAY, RUN, appendIds } from '@/ts-roaring/containers';
 import { containerOf, range, sortedUnique } from '../helpers/container-kinds';
 
 /**
  * The two loops over many small containers: `appendIds` of run containers (the ids of every run, each plus the chunk's
- * base) and the bytes `serialize` writes for small array and run bodies, held to a plain expansion and to CRoaring's bytes.
+ * base) and the bytes `serialize` writes for small array and run bodies, held to a plain expansion and to the rule's bytes.
  */
 const CAP = 1 << 27;
 
@@ -88,7 +88,7 @@ describe('appendIds of a run container', () => {
 });
 
 describe('serialize of small bodies', () => {
-  it('arrays and runs of 0 to 70 values, held at odd offsets, are CRoaring bytes', () => {
+  it('arrays and runs of 0 to 70 values, held at odd offsets, are the bytes of the rule', () => {
     fc.assert(
       fc.property(
         fc.array(
@@ -99,14 +99,10 @@ describe('serialize of small bodies', () => {
         (chunks, optimize) => {
           const ids = chunks.flatMap((lows, k) => lows.map((v) => k * 65_536 + v));
           const mine = TsBitmap.fromValues(ids);
-          const native = new RoaringBitmap32(ids);
-          if (optimize) {
-            mine.optimize();
-            native.runOptimize();
-          }
-          expect(Buffer.from(mine.serialize()).equals(Buffer.from(native.serialize(true)))).toBe(
-            true,
-          );
+          if (optimize) mine.optimize();
+          expect(
+            Buffer.from(mine.serialize()).equals(portableOf(ids, optimize ? 'optimized' : 'plain')),
+          ).toBe(true);
           // And what a decode of those bytes holds, small containers in one slab, writes the same bytes again.
           const again = TsBitmap.safeDeserialize(mine.serialize(), CAP);
           expect(Buffer.from(again.serialize()).equals(Buffer.from(mine.serialize()))).toBe(true);
@@ -120,17 +116,13 @@ describe('serialize of small bodies', () => {
     for (const n of [1, 63, 64, 65, 66]) {
       const spaced = sortedUnique(range(0, n).map((v) => v * 9 + 1));
       const m = TsBitmap.fromValues(spaced);
-      expect(
-        Buffer.from(m.serialize()).equals(Buffer.from(new RoaringBitmap32(spaced).serialize(true))),
-      ).toBe(true);
+      expect(Buffer.from(m.serialize()).equals(portableOf(spaced, 'plain'))).toBe(true);
     }
     for (const pairs of [31, 32, 33, 34]) {
       const ids = range(0, pairs).flatMap((r) => range(r * 100, r * 100 + 20));
       const m = TsBitmap.fromValues(ids);
       m.optimize();
-      const native = new RoaringBitmap32(ids);
-      native.runOptimize();
-      expect(Buffer.from(m.serialize()).equals(Buffer.from(native.serialize(true)))).toBe(true);
+      expect(Buffer.from(m.serialize()).equals(portableOf(ids, 'optimized'))).toBe(true);
     }
   });
 });

@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import roaring from 'roaring';
 import { loadSegment, loadSegmentChunks } from '@/core/load';
 import { openGenerationReader } from '@/core/crbm-open';
 import { destroySegment } from '@/core/erasure';
@@ -17,6 +16,7 @@ import type { GenKey, IStorageDriver, SegmentRef } from '@/core/ports';
 import { InProcessKeystore } from '@/drivers/crypto';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import { CloudRoaring, MemoryStorage, RecordingAuditSink } from '@/index';
+import { ForeignBitmap } from '../helpers/portable-fixtures';
 import { storeCodec } from '../helpers/store-codec';
 import { counterEntropy } from '../helpers/entropy';
 
@@ -29,7 +29,6 @@ import { counterEntropy } from '../helpers/entropy';
  * refused wherever it would do nothing.
  */
 
-const { RoaringBitmap32 } = roaring;
 const SEG: SegmentRef = { namespace: 'ns', segment: 's' };
 const CHUNK = 65_536;
 const U32_MAX = 2 ** 32 - 1;
@@ -556,8 +555,8 @@ describe('sorted is refused wherever it would do nothing, before any request', (
   });
 
   it('refuses it with { serialized }, { bitmap } and a bare bitmap, which are written from their own chunks', async () => {
-    const bitmap = new RoaringBitmap32([1, 2, 3]);
-    for (const input of [{ serialized: bitmap.serialize('portable') }, { bitmap }]) {
+    const bitmap = new ForeignBitmap([1, 2, 3]);
+    for (const input of [{ serialized: bitmap.serialize() }, { bitmap }]) {
       const { w, calls } = untouched();
       const err = await rejection(loadSegment(SEG, input, w.deps, { sorted: true }));
       expect(err).toBeInstanceOf(ValidationError);

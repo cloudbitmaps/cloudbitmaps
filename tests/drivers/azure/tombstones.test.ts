@@ -45,6 +45,10 @@ class FakeContainer {
   omitDate = false;
   /** Leave the `Last-Modified` out of properties answers. */
   omitLastModified = false;
+  /** The exact `Date` header text of properties answers, instead of the service's clock. */
+  dateText: string | undefined;
+  /** The exact `Last-Modified` header text of properties answers, instead of the blob's time. */
+  lastModifiedText: string | undefined;
   /** Every upload, in order, with the conditions it carried. */
   readonly uploads: Array<{ name: string; ifNoneMatch?: string; ifMatch?: string }> = [];
   /**
@@ -88,6 +92,24 @@ class FakeContainer {
           contentLength: blob.bytes.length,
           ...(this.omitLastModified ? {} : { lastModified: new Date(blob.lastModified) }),
           ...(this.omitDate ? {} : { date: new Date(this.serviceNow) }),
+          // The raw header text, as the SDK keeps it beside the parsed dates.
+          _response: {
+            headers: {
+              get: (header: string): string | undefined => {
+                if (header === 'date') {
+                  return this.omitDate
+                    ? undefined
+                    : (this.dateText ?? new Date(this.serviceNow).toUTCString());
+                }
+                if (header === 'last-modified') {
+                  return this.omitLastModified
+                    ? undefined
+                    : (this.lastModifiedText ?? new Date(blob.lastModified).toUTCString());
+                }
+                return undefined;
+              },
+            },
+          },
         };
       },
       upload: async (
@@ -367,6 +389,23 @@ describe("Azure Blob: a row's age by the service's clock", () => {
     container.omitLastModified = true;
     await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
   });
+
+  it.each(['2099', '1', 'Thu, 03 Dec 2026 10:00:07'])(
+    'is refused when the Date or the Last-Modified text is %j, not an HTTP date',
+    async (text) => {
+      const container = new FakeContainer();
+      const { registry } = new AzureBlobStorage({
+        containerClient: container.client(),
+        removeRows: true,
+      });
+      await registry.create(ref, { currentGen: 0 });
+      container.dateText = text;
+      await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
+      container.dateText = undefined;
+      container.lastModifiedText = text;
+      await expect(registry.rowAgeMs!(ref)).rejects.toBeInstanceOf(IntegrityError);
+    },
+  );
 
   it('is never negative: a service Date before the blob Last-Modified is an age of zero', async () => {
     const container = new FakeContainer();

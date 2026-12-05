@@ -326,7 +326,38 @@ function readCases(ctx) {
     'ranges',
   );
   viaApi('written by addRange: a single value stays an array', [42], 'ranges');
+  const viaRanges = (name, recipe) => ok(name, ctx.apiBytes(buildRecipe(recipe), 'ranges'), recipe);
+  viaRanges(
+    'written by addRange: a lone value, then runs, in one chunk',
+    union(ids(100), range(200, 60), range(300, 10), range(65_536 + 7, 40)),
+  );
+  viaRanges('written by addRange: one run of all 65,536 values', range(0, 65_536));
+  viaRanges(
+    'written by addRange: a run long enough to be bitset-sized',
+    union(range(1_000, 29_000), range(65_536 + 5, 6_000)),
+  );
+  viaRanges(
+    'written by addRange: more than 2,048 runs in one container',
+    runs(Array(3_000).fill(2), 4, 0),
+  );
   viaApi('written plain, never run-optimized', [0, 1, 2, 3, 4, 100, 200, 65_536, 70_000], 'plain');
+
+  // What the same library writes in its two other layouts: not the portable format, so a reader of portable bytes refuses them.
+  const foreign = (name, list, format) =>
+    no(name, ctx.foreignBytes(buildRecipe(list), format), 'the cookie must be 12346 or 12347');
+  const sample = union(ids(3, 9, 70_000), range(131_072, 5_000), spaced(300, 7, 3 * 65_536));
+  foreign('the library native layout (croaring), a few containers', sample, 'croaring');
+  foreign(
+    'the library frozen layout (unsafe_frozen_croaring), a few containers',
+    sample,
+    'unsafe_frozen_croaring',
+  );
+  foreign('the library native layout (croaring), one value', ids(42), 'croaring');
+  foreign(
+    'the library frozen layout (unsafe_frozen_croaring), one value',
+    ids(42),
+    'unsafe_frozen_croaring',
+  );
 
   const hostile = (name, containers, rule, options) => no(name, craft(containers, options), rule);
   hostile('containers out of order', [array(1, [5]), array(0, [7])], 'container keys must ascend');

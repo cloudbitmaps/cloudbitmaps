@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { CloudRoaring, MemoryStorage, RoaringBitmap } from '@/index';
 import type { LoadInput } from '@/index';
-import { buildSet, firstDifference, relatedTo, setSpec } from '../helpers/roaring-oracle';
+import { buildSet, firstDifference, relatedTo, setSpec } from '../helpers/corpus';
 import { zeroEntropy } from '../helpers/entropy';
 
 vi.setConfig({ testTimeout: 120_000 });

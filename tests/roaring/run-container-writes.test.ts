@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { RoaringBitmap32 } from 'roaring';
+import { portableOf } from '../helpers/portable-fixtures';
+import { modelOf } from '../helpers/set-model';
 import { parsePortableLayout } from '@/portable/layout';
 import { TsBitmap } from '@/ts-roaring/bitmap';
 import {
@@ -19,7 +20,7 @@ import {
  * A write into a run container stays a run write: the ids merge into the run list (extending, joining neighbours,
  * inserting), the cardinality is exact, and the container is a run while that is the smaller form (a body of
  * `2 + 4 * runs` bytes strictly under the plain one) and an array or a bitset when it is not. Held to a plain set at
- * the container level and to CRoaring on whole bitmaps.
+ * the container level and to the model and the rule on whole bitmaps.
  */
 const CAP = 1 << 27;
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i);
@@ -276,7 +277,7 @@ describe('a bitmap holding run containers, written to', () => {
   };
   const wide = range(0, 200).flatMap((i) => range(i * 300, i * 300 + 120));
 
-  it('addMany and orInPlace with an array leave run containers runs, and agree with CRoaring', () => {
+  it('addMany and orInPlace with an array leave run containers runs, and agree with the model', () => {
     const extra = [1_000_000 + 5, 125, 421, 540, 69_000];
     const ids = [...wide, ...wide.map((v) => v + 3 * 65_536), 7 * 65_536 + 2];
     for (const how of ['addMany', 'orInPlace'] as const) {
@@ -286,14 +287,12 @@ describe('a bitmap holding run containers, written to', () => {
       if (how === 'addMany') m.addMany(extra);
       else m.orInPlace(TsBitmap.fromValues(extra));
       expect(kindsOf(m).filter((k) => k === 2).length, how).toBeGreaterThanOrEqual(runsBefore);
-      const native = new RoaringBitmap32(ids);
-      native.addMany(extra);
-      expect([...m], how).toEqual(native.toArray());
-      expect(m.size).toBe(native.size);
+      const union = modelOf([...ids, ...extra]);
+      expect([...m], how).toEqual(union);
+      expect(m.size).toBe(union.length);
       m.optimize();
-      native.runOptimize();
       expect(
-        Buffer.from(m.serialize()).equals(Buffer.from(native.serialize(true))),
+        Buffer.from(m.serialize()).equals(portableOf(union, 'optimized')),
         `${how}: bytes`,
       ).toBe(true);
     }

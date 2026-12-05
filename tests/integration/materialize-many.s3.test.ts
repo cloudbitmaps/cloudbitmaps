@@ -1,14 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CreateBucketCommand, ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
-import roaring from 'roaring';
 import { S3Storage } from '@cloudbitmaps/s3';
-import { CloudRoaring, WriteConflictError } from '@/index';
+import { CloudRoaring, RoaringBitmap, WriteConflictError } from '@/index';
 import type { MaterializeResult } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver } from '@/core/ports';
 import { withoutWriteIdentity } from '../helpers/entropy';
-
-const { RoaringBitmap32 } = roaring;
+import { portableOf } from '../helpers/portable-fixtures';
 
 // Runs against MinIO from docker-compose: `docker compose up -d` then `pnpm test:integration`.
 const ENDPOINT = process.env.S3_ENDPOINT ?? 'http://127.0.0.1:9000';
@@ -44,14 +42,32 @@ beforeAll(async () => {
 });
 
 /** Pseudo-random ids over 2^27, so a few million of them fill 2,048 chunks with arrays a few KiB each. */
-function spread(count: number, seed: number): InstanceType<typeof RoaringBitmap32> {
-  const b = new RoaringBitmap32();
+function spreadIds(count: number, seed: number): Uint32Array {
+  const ids = new Uint32Array(count);
   let x = seed;
   for (let i = 0; i < count; i++) {
     x = (Math.imul(x, 1_664_525) + 1_013_904_223) >>> 0;
-    b.add(x >>> 5);
+    ids[i] = x >>> 5;
   }
-  return b;
+  return ids;
+}
+
+function spread(count: number, seed: number): RoaringBitmap {
+  return new RoaringBitmap(spreadIds(count, seed));
+}
+
+/** The ids of the sets united: ascending and distinct, the model of their union. */
+function unionOf(...sets: Uint32Array[]): Uint32Array {
+  const all = new Uint32Array(sets.reduce((sum, s) => sum + s.length, 0));
+  let at = 0;
+  for (const s of sets) {
+    all.set(s, at);
+    at += s.length;
+  }
+  all.sort();
+  let out = 0;
+  for (let i = 0; i < all.length; i++) if (i === 0 || all[i] !== all[i - 1]) all[out++] = all[i]!;
+  return all.subarray(0, out);
 }
 
 const published = (o: unknown): MaterializeResult => {
@@ -96,8 +112,7 @@ describe('materializeMany against S3 (MinIO)', () => {
     await store.load({ segment: 'b' }, { bitmap: b });
     await store.load({ segment: 'small' }, { bitmap: small });
     await store.load({ segment: 'raced' }, { bitmap: small });
-    const union = RoaringBitmap32.from(a.toArray());
-    union.orInPlace(b);
+    const union = unionOf(spreadIds(3_000_000, 1), spreadIds(3_000_000, 2));
     const s = (n: string) => store.segment(n);
     race = async () => {
       await other.load({ segment: 'raced' }, { bitmap: spread(10, 9) });
@@ -122,7 +137,7 @@ describe('materializeMany against S3 (MinIO)', () => {
     });
     // the same ids loaded are the same object but for each write's identity: compared as digests, since a failed
     // equality of two multi-megabyte strings makes the runner diff them and starves it before it reports
-    await store.load({ segment: 'big-ref' }, { bitmap: union });
+    await store.load({ segment: 'big-ref' }, { serialized: portableOf(union, 'optimized') });
     const driver = storage.storage;
     const digest = async (segment: string): Promise<string> =>
       createHash('sha256')
@@ -131,7 +146,7 @@ describe('materializeMany against S3 (MinIO)', () => {
         )
         .digest('hex');
     expect(await digest('big')).toBe(await digest('big-ref'));
-    expect(await s('big').count()).toBe(union.size);
+    expect(await s('big').count()).toBe(union.length);
     expect(run.stats.groups).toBe(1);
     expect(run.stats.requests.rangeReads).toBeGreaterThan(0);
   }, 120_000);
