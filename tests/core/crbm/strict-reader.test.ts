@@ -65,6 +65,14 @@ function refooted(
   return out;
 }
 
+/** `value` as a varint with one padding byte: the continuation bit on its last byte and a zero byte after it. */
+function writeOverlongVarint(out: number[], value: number): void {
+  const minimal: number[] = [];
+  writeVarint(minimal, value);
+  minimal[minimal.length - 1]! |= 0x80;
+  out.push(...minimal, 0);
+}
+
 /** A cleartext object laid out by hand: `gaps[i]` zero bytes before payload i, `tailGap` after the last, `slack` before the footer. */
 function laidOut(opts: {
   readonly gaps?: readonly number[];
@@ -72,6 +80,8 @@ function laidOut(opts: {
   readonly slack?: number;
   readonly noChunks?: boolean;
   readonly indexNonce?: Uint8Array;
+  /** Which varint of the first index entry (0 key delta, 1 gap, 2 length, 3 cardinality) is written with a padding byte. */
+  readonly overlong?: number;
 }): Uint8Array {
   const chunks = opts.noChunks === true ? [] : CHUNKS;
   const region: number[] = [];
@@ -81,10 +91,11 @@ function laidOut(opts: {
   chunks.forEach((c, i) => {
     const gap = opts.gaps?.[i] ?? 0;
     for (let g = 0; g < gap; g++) region.push(0);
-    writeVarint(index, c.chunkKey - prevKey);
-    writeVarint(index, gap);
-    writeVarint(index, c.payload.length);
-    writeVarint(index, c.cardinality);
+    const fields = [c.chunkKey - prevKey, gap, c.payload.length, c.cardinality];
+    fields.forEach((value, field) => {
+      if (i === 0 && opts.overlong === field) writeOverlongVarint(index, value);
+      else writeVarint(index, value);
+    });
     const crc = crc32c(c.payload);
     index.push(crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, (crc >>> 24) & 0xff);
     region.push(...c.payload);
@@ -126,6 +137,23 @@ const encrypted = (): Promise<Uint8Array> =>
 const cleartext = (): Promise<Uint8Array> => writeCrbm(CHUNKS, { generation: 4 });
 
 describe('the reader refuses bytes no writer writes', () => {
+  describe('an index varint written with more bytes than its minimal form', () => {
+    it.each([
+      ['the key delta', 0],
+      ['the gap', 1],
+      ['the length', 2],
+      ['the cardinality', 3],
+    ])('refuses it in %s', async (_what, field) => {
+      const bytes = laidOut({ overlong: field });
+      await expect(open(bytes)).rejects.toThrow(/varint is not minimal/);
+      await expect(open(bytes)).rejects.toBeInstanceOf(IntegrityError);
+    });
+
+    it('opens the same object written with minimal varints', async () => {
+      expect((await open(laidOut({}))).chunkKeys()).toEqual([0, 9]);
+    });
+  });
+
   describe('a footer field that carries no meaning', () => {
     it.each([['a non-zero reserved2', (f: Uint8Array) => (f[FOOTER.reserved2] = 1), /reserved2/]])(
       'refuses %s, cleartext and encrypted',
