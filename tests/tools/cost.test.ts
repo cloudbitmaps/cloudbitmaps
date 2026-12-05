@@ -4,6 +4,7 @@ vi.mock('@/core/crbm/reader', async (original) =>
 );
 
 import { TsBitmap } from '@/ts-roaring/bitmap';
+import { portableBytes } from '../helpers/format-rule';
 import { CloudRoaring, ValidationError, type Segment } from '@/index';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import type { StorageChunkSource } from '@cloudbitmaps/core/driver-kit';
@@ -75,8 +76,8 @@ describe('AWS_US_EAST_1_ONDEMAND', () => {
 
 /** All these ids live in chunk 0 (they are < 65,536), so the segment is exactly one serialized bitmap. */
 const ONE_CHUNK_IDS = [1, 2, 3, 9, 77];
-/** Bytes that one chunk holds — derived independently of the store, so it is a real cross-check. */
-const ONE_CHUNK_BYTES = TsBitmap.fromValues(ONE_CHUNK_IDS).serialize().length;
+/** Bytes that one chunk holds: the format rule's portable bytes of its ids, written without the store's codec. */
+const ONE_CHUNK_BYTES = portableBytes(ONE_CHUNK_IDS, 'optimized').length;
 
 // ---------------------------------------------------------------------------------------------------
 // Redis sized to the data. One $346 cluster is the wrong baseline for every workload, in both directions: 200 MB

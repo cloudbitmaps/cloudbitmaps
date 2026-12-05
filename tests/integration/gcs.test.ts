@@ -22,6 +22,7 @@ import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { CloudRoaring } from '@/index';
 import { TsBitmap } from '@/ts-roaring/bitmap';
+import { naiveDecode } from '../helpers/format-rule';
 import { NotFoundError, ValidationError, WriteConflictError } from '@/core/errors';
 import { brandAsBackend, type GenKey } from '@/core/ports';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
@@ -178,7 +179,7 @@ describe('GcsStorageDriver specifics (fake-gcs-server)', () => {
     // The original is intact.
     const source = new CrbmStorageChunkSource(driver);
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   // The write-once test above stays under the 8 MiB threshold, so it exercises only the SIMPLE upload path.
@@ -207,8 +208,8 @@ describe('GcsStorageDriver specifics (fake-gcs-server)', () => {
     const source = new CrbmStorageChunkSource(driver);
     const c0 = await source.getChunk({ segment: 's', chunkKey: 0 });
     const c7 = await source.getChunk({ segment: 's', chunkKey: 7 });
-    expect(TsBitmap.safeDeserialize(c0!, 1 << 20).toArray()).toEqual([1, 2, 3]);
-    expect(TsBitmap.safeDeserialize(c7!, 1 << 20).toArray()).toEqual([500, 70_000]);
+    expect(naiveDecode(c0!)).toEqual([1, 2, 3]);
+    expect(naiveDecode(c7!)).toEqual([500, 70_000]);
   });
 
   it('reports NotFoundError for a missing generation', async () => {
@@ -345,7 +346,7 @@ describe('GCS resumable conflict against the write own id (fake-gcs-server)', ()
     ]);
     const source = new CrbmStorageChunkSource(resumable(storage, prefix));
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   it('stays a conflict when another writer holds the key', async () => {
@@ -560,7 +561,7 @@ describe('GCS (fake-gcs-server): a single-request upload the client is told was 
         new GcsStorageDriver({ storage, bucket: BUCKET, prefix }),
       );
       const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-      expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([4, 5]);
+      expect(naiveDecode(bytes!)).toEqual([4, 5]);
     },
   );
 });

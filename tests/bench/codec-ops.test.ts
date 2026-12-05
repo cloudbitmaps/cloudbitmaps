@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CodecBitmap, CodecInterface } from '@cloudbitmaps/core';
 import { tsRoaringCodec } from '../../packages/roaring/src/ts-roaring/bitmap';
+import { naiveDecode, portableBytes } from '../helpers/format-rule';
 
 /**
  * The per-operation cells of the paired bench (`bench/lib/codec-ops.cjs`): the cells the design names exist, the cold
- * decode is a cell of its own, and every cell gives the same answer on two instances of the TypeScript codec, which
- * is how a harness knows two subjects ran the same work. Agreement with CRoaring is the golden files' and the live
+ * decode is a cell of its own, every cell gives the same answer on two instances of the TypeScript codec (which is
+ * how a harness knows two subjects ran the same work, and says nothing of whether the answer is right), and the decode,
+ * toUint32 and serialize cells give what the naive reader and the format rule give. Agreement with CRoaring is the golden files' and the live
  * check's: the repository installs no native package. Nothing here times a comparison.
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -87,11 +89,34 @@ describe('the per-operation cells', () => {
     }
   });
 
-  it('gives the same answer on two instances of the TypeScript codec, for every cell', () => {
+  it('is deterministic: two instances of the TypeScript codec give the same answer for every cell', () => {
     const second: CodecInterface = { ...tsRoaringCodec };
     for (const c of cells) {
       const ts = ops.digest(c.make(tsRoaringCodec)());
       expect(ts, c.name).toBe(ops.digest(c.make(second)()));
+    }
+  });
+
+  it('holds the stored bytes to the format rule, and the decode, toUint32 and serialize cells to the naive reader and the rule', () => {
+    const cell = (name: string) => cells.find((c) => c.name === name)!;
+    for (const shape of ['dense', 'sparse', 'run', 'many']) {
+      const stored = bytes[shape]!;
+      const ids = naiveDecode(stored);
+      expect(Buffer.from(stored).equals(Buffer.from(portableBytes(ids, 'optimized'))), shape).toBe(
+        true,
+      );
+      const want = ops.digest(Uint32Array.from(ids));
+      expect(ops.digest(cell(`decode ${shape}`).make(tsRoaringCodec)()), `decode ${shape}`).toBe(
+        want,
+      );
+      expect(
+        ops.digest(cell(`toUint32 ${shape}`).make(tsRoaringCodec)()),
+        `toUint32 ${shape}`,
+      ).toBe(want);
+      expect(
+        ops.digest(cell(`serialize ${shape}`).make(tsRoaringCodec)()),
+        `serialize ${shape}`,
+      ).toBe(ops.digest(portableBytes(ids, 'optimized')));
     }
   });
 

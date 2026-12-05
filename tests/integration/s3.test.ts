@@ -21,6 +21,7 @@ import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { CloudRoaring } from '@/index';
 import { TsBitmap } from '@/ts-roaring/bitmap';
+import { naiveDecode } from '../helpers/format-rule';
 import { NotFoundError, TransientError, ValidationError, WriteConflictError } from '@/core/errors';
 import { brandAsBackend, type GenKey } from '@/core/ports';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
@@ -158,7 +159,7 @@ describe('S3StorageDriver specifics (MinIO)', () => {
     // The original is intact.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   it('reports NotFoundError for a missing generation', async () => {
@@ -226,7 +227,7 @@ describe('S3StorageDriver specifics (MinIO)', () => {
     // CrbmStorageChunkSource, with no registry, resolves the highest generation in the bucket.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([9]);
+    expect(naiveDecode(bytes!)).toEqual([9]);
   });
 
   it('end to end: load → S3 → engine count/iterate/intersect', async () => {
@@ -505,7 +506,7 @@ describe('S3 (MinIO): a write-once object the client is told was throttled', () 
       new S3StorageDriver({ client, bucket: BUCKET, prefix }),
     );
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(TsBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([4, 5]);
+    expect(naiveDecode(bytes!)).toEqual([4, 5]);
   });
 
   it('stays a conflict when another writer took the key before the re-send', async () => {

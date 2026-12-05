@@ -8,6 +8,7 @@ import { InProcessKeystore } from '@/drivers/crypto';
 import { UnsupportedError, ValidationError } from '@/core/errors';
 import { counting } from '../helpers/counting';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
+import { naiveDecode } from '../helpers/format-rule';
 import { brandAsBackend } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import type { IRegistryDriver, IStorageDriver } from '@/core/ports';
@@ -50,10 +51,7 @@ function captureSink(): {
   return { sink, files };
 }
 
-const roaringIds = (bytes: Uint8Array): number[] =>
-  TsBitmap.safeDeserialize(bytes, 1 << 30)
-    .toArray()
-    .sort((a, b) => a - b);
+const roaringIds = (bytes: Uint8Array): number[] => naiveDecode(bytes);
 const ndjsonIds = (bytes: Uint8Array): number[] =>
   Buffer.from(bytes)
     .toString('utf8')

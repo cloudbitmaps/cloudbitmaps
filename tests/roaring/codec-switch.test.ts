@@ -5,16 +5,25 @@ import { flagshipCodec, setFlagshipCodec } from '@/roaring-codec';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { portableOf } from '../helpers/portable-fixtures';
 
+/** The bitmaps {@link otherCodec} made, so its `owns` claims exactly those and no other codec's. */
+const madeByOther = new WeakSet<object>();
+
 /**
- * A second codec for the switch tests: the TypeScript codec's behaviour under another identity, so a bitmap it makes
- * is its own (`owns`) and not the TypeScript codec's, and the intersect order is the one a codec gets by default.
+ * A second codec for the switch tests: the TypeScript codec's building under another identity, so a bitmap it makes is
+ * its own (`owns`) and not the TypeScript codec's, and the intersect order is the one a codec gets by default. It
+ * refuses to decode, so a path that decodes through the switch fails where the public class must not use it.
  */
 const otherCodec: CodecInterface = {
   empty: () => tsRoaringCodec.empty(),
-  fromValues: (values) => tsRoaringCodec.fromValues(values),
-  safeDeserialize: (bytes, maxBytes, options) =>
-    tsRoaringCodec.safeDeserialize(bytes, maxBytes, options),
-  owns: () => false,
+  fromValues: (values) => {
+    const made = tsRoaringCodec.fromValues(values);
+    madeByOther.add(made as object);
+    return made;
+  },
+  safeDeserialize: () => {
+    throw new Error('the public class decoded through the switch');
+  },
+  owns: (bitmap) => madeByOther.has(bitmap as object),
 };
 
 /**
@@ -36,6 +45,7 @@ describe('the store package codec switch', () => {
     // a bitmap the codec made reads back through the codec that is in force
     expect(flagshipCodec().owns!(flagshipCodec().fromValues([1]))).toBe(true);
     expect(otherCodec.owns!(flagshipCodec().fromValues([1]))).toBe(false);
+    expect(otherCodec.owns!(otherCodec.fromValues([1]))).toBe(true);
   });
 
   it('names which codec asks for the smallest-first intersect order: the TypeScript codec, not another by default', () => {
@@ -46,6 +56,9 @@ describe('the store package codec switch', () => {
   it('does not move the public class: RoaringBitmap.deserialize decodes in TypeScript when the switch holds another codec', () => {
     const was = setFlagshipCodec(otherCodec);
     try {
+      expect(() => otherCodec.safeDeserialize(portableOf([5, 9]), 1 << 20)).toThrow(
+        /through the switch/,
+      );
       const decoded = RoaringBitmap.deserialize(portableOf([5, 9]));
       expect(flagshipCodec()).toBe(otherCodec);
       expect([...decoded]).toEqual([5, 9]);

@@ -5,7 +5,7 @@ import type { CodecBitmap } from '@cloudbitmaps/core';
 import { checkPortableLayout } from '@/portable/layout';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { prng } from '../helpers/corpus';
-import { naiveDecode, portableBytes } from '../helpers/format-rule';
+import { NaiveDecodeError, naiveDecode, portableBytes } from '../helpers/format-rule';
 
 /**
  * What the codec oracle cannot see from outside: the TypeScript codec's own bookkeeping. The oracle holds its answers
@@ -254,12 +254,19 @@ describe('the TypeScript codec reads hostile bytes as the rule and the naive rea
     }
   }
   // The verdict the definition gives: `layout.ts` says whether the bytes are a bitmap and where it ends (zero bytes are
-  // the empty bitmap there), the naive reader says what the bytes hold, and `whole` refuses bytes after the end.
+  // the empty bitmap there), the naive reader says what the bytes hold and, independently of `layout.ts`, that bytes the
+  // layout check refuses are refused, and `whole` refuses bytes after the end.
   function expected(bytes: Uint8Array, whole: boolean): string {
     let end: number;
     try {
       end = checkPortableLayout(bytes);
     } catch (error) {
+      // The layout check is the codec's own function, so the refusal is judged by the naive reader as well: bytes the
+      // check refuses are bytes the naive reader refuses.
+      expect(
+        () => naiveDecode(bytes),
+        'the naive reader accepts what the layout check refuses',
+      ).toThrow(NaiveDecodeError);
       return error instanceof IntegrityError ? 'IntegrityError' : `other:${String(error)}`;
     }
     if (whole && end !== bytes.byteLength) return 'IntegrityError';
