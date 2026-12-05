@@ -9,14 +9,18 @@
  *   node scripts/oracle/live-check.cjs [--work <dir>] [--keep] [--no-bench] [--no-goldens] [--no-cross-check]
  *                                      [--cases N] [--seed S] [--budget-seconds T] [--bench-only <text>]
  *
- * Steps, in order (a step that fails does not stop the later ones, so one run shows every problem):
- *   install      npm installs roaring@2.7.0 in the throwaway folder, from the public npm registry, with a clean npm config;
- *   verify       verify-roaring-prebuilt.cjs --strict --retry-download against the recorded checksum of the binary;
+ * Steps, in order:
+ *   install      npm installs roaring@2.7.0 in the throwaway folder, from the public npm registry, with a clean npm config
+ *                and `--ignore-scripts` (no package's install script runs), then `npm rebuild roaring` runs roaring's own
+ *                install step alone (it downloads the prebuilt binary);
+ *   verify       verify-roaring-prebuilt.cjs --strict --retry-download against the recorded checksum of the binary. A hard
+ *                gate: when it fails nothing after it runs, because every later step loads that binary;
  *   goldens      generate-goldens.cjs writes the golden files there; they must equal tests/golden/roaring byte for byte
  *                (the committed README.md aside);
  *   cross-check  cross-check.cjs: seeded random sets, the codec's bytes and reads against the live library;
  *   bench        bench/ts-codec.cjs, the TypeScript codec against the native one, written to a results file in the
  *                throwaway folder and printed; the committed bench/ts-codec-results.json is never touched.
+ * Once verify has passed, a failing step does not stop the later ones, so one run shows every problem.
  * The last line is `RESULT live-check: pass` or `RESULT live-check: fail (<steps>)`. Exit 0 pass, 1 a check failed,
  * 2 it could not start (bad option, work folder inside the repository, install failed).
  */
@@ -35,7 +39,7 @@ const STEP_TIMEOUT_MS = 30 * 60 * 1000;
 const log = (m) => console.log(`live-check: ${m}`);
 
 /** Runs a command, inheriting stdout and stderr; returns its exit status (a spawn failure or a timeout is -1). */
-function run(command, args, options) {
+function realRun(command, args, options) {
   const r = spawnSync(command, args, {
     stdio: 'inherit',
     timeout: STEP_TIMEOUT_MS,
@@ -49,7 +53,11 @@ function run(command, args, options) {
   return r.status ?? -1;
 }
 
-function install(dir) {
+/**
+ * Installs the pinned `roaring` without running any install script, then runs roaring's own install step alone.
+ * Returns 0 when both succeeded.
+ */
+function install(dir, run) {
   fs.writeFileSync(
     path.join(dir, 'package.json'),
     `${JSON.stringify({ name: 'oracle-live-throwaway', private: true, version: '0.0.0' }, null, 2)}\n`,
@@ -59,27 +67,41 @@ function install(dir) {
   const globalconfig = path.join(dir, 'global.npmrc');
   fs.writeFileSync(userconfig, `registry=${REGISTRY}\n`);
   fs.writeFileSync(globalconfig, '');
-  return run(
+  const config = [
+    `--registry=${REGISTRY}`,
+    `--userconfig=${userconfig}`,
+    `--globalconfig=${globalconfig}`,
+  ];
+  const installed = run(
     'npm',
     [
       'install',
       `roaring@${lib.ROARING_VERSION}`,
       '--save-exact',
+      '--ignore-scripts',
       '--no-audit',
       '--no-fund',
       '--loglevel=error',
-      `--registry=${REGISTRY}`,
-      `--userconfig=${userconfig}`,
-      `--globalconfig=${globalconfig}`,
+      ...config,
     ],
     { cwd: dir, timeout: INSTALL_TIMEOUT_MS },
   );
+  if (installed !== 0) return installed;
+  return run('npm', ['rebuild', 'roaring', '--loglevel=error', ...config], {
+    cwd: dir,
+    timeout: INSTALL_TIMEOUT_MS,
+  });
 }
 
-function main() {
+/**
+ * Runs the whole check; returns the exit code. `deps.run` replaces the command runner (tests pass a recorder, so no
+ * process starts and nothing is installed).
+ */
+function main(argv, deps = {}) {
+  const run = deps.run ?? realRun;
   let opts;
   try {
-    opts = lib.parseArgs(process.argv.slice(2));
+    opts = lib.parseArgs(argv);
   } catch (err) {
     console.error(`live-check: ${err.message}`);
     return 2;
@@ -102,14 +124,44 @@ function main() {
     cleaned = true;
     fs.rmSync(dir, { recursive: true, force: true });
   };
+  // A SIGKILL or a runner timeout skips this and leaves the folder (on a runner it dies with the machine).
+  const onSignal = () => process.exit(130);
   process.on('exit', cleanup);
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
-  log(`throwaway folder ${dir}${opts.keep ? ' (kept: --keep)' : ' (deleted at the end)'}`);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, onSignal);
+  try {
+    log(`throwaway folder ${dir}${opts.keep ? ' (kept: --keep)' : ' (deleted at the end)'}`);
+    return check(dir, opts, run);
+  } finally {
+    cleanup();
+    process.off('exit', cleanup);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal);
+  }
+}
 
-  log(`step install: roaring@${lib.ROARING_VERSION} from ${REGISTRY}`);
-  if (install(dir) !== 0) {
+function check(dir, opts, run) {
+  log(
+    `step install: roaring@${lib.ROARING_VERSION} from ${REGISTRY}, scripts off, then roaring's own install step`,
+  );
+  if (install(dir, run) !== 0) {
     console.error('live-check: the install failed; nothing else can run');
     return 2;
+  }
+
+  // The gate: the binary that every later step loads has to be the recorded one first.
+  log('step verify');
+  const verified =
+    run(process.execPath, [
+      path.join(__dirname, 'verify-roaring-prebuilt.cjs'),
+      '--from',
+      dir,
+      '--strict',
+      '--retry-download',
+    ]) === 0;
+  log(`step verify: ${verified ? 'ok' : 'FAILED'}`);
+  if (!verified) {
+    console.error('live-check: verify failed; no step that loads roaring was started');
+    console.log('RESULT live-check: fail (verify)');
+    return 1;
   }
 
   const failed = [];
@@ -125,18 +177,6 @@ function main() {
     log(`step ${name}: ${ok ? 'ok' : 'FAILED'}`);
     if (!ok) failed.push(name);
   };
-
-  step(
-    'verify',
-    () =>
-      run(process.execPath, [
-        path.join(__dirname, 'verify-roaring-prebuilt.cjs'),
-        '--from',
-        dir,
-        '--strict',
-        '--retry-download',
-      ]) === 0,
-  );
 
   if (opts.goldens)
     step('goldens', () => {
@@ -190,13 +230,16 @@ function main() {
           env: {
             ...process.env,
             ORACLE_ROARING_FROM: dir,
-            NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${preload}`.trim(),
+            NODE_OPTIONS:
+              `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(preload)}`.trim(),
             TS_CODEC_RESULTS: results,
           },
         },
       );
       if (status === 2)
         console.error('live-check: bench: the bench refused to time (the machine is busy)');
+      if (status === 3)
+        console.error('live-check: bench: the bench could not resolve the roaring package');
       return status === 0;
     });
 
@@ -205,4 +248,6 @@ function main() {
   return failed.length === 0 ? 0 : 1;
 }
 
-process.exitCode = main();
+module.exports = { main };
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));

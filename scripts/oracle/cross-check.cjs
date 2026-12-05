@@ -14,9 +14,10 @@
  *           `addRange`) to exactly the set, with the size CRoaring reports; and CRoaring decodes the two byte forms the
  *           codec wrote to exactly the set.
  *
- * It stops at `--cases` (default 200) or `--budget-seconds` (default 120), whichever comes first, and says how many ran.
- * The codec is bundled from `packages/roaring/src` with esbuild, so nothing needs building. Exit 0: every case agreed
- * (and at least one ran); 1: a disagreement, each printed with its case number, seed and first difference; 2: the
+ * It stops at `--cases` (default 200) or `--budget-seconds` (default 120), whichever comes first, and says "ran N of M".
+ * A run that the budget stopped before `min(--cases, 100)` cases ran fails: a slow machine must not pass on a handful
+ * of cases. The codec is bundled from `packages/roaring/src` with esbuild, so nothing needs building. Exit 0: every case
+ * agreed and enough ran; 1: a disagreement (printed with its case number, seed and first difference) or a shortfall; 2: the
  * script could not run (a missing option, `roaring` not found or not the pinned version).
  */
 const { Buffer } = require('node:buffer');
@@ -27,6 +28,8 @@ const lib = require('./live-check-lib.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const CAP = 1 << 28;
+/** The fewest cases a run may stop at, on its time budget, and still pass (a run asked for fewer must run them all). */
+const MIN_CASES = 100;
 
 function loadCodec() {
   const { buildSync } = require('esbuild');
@@ -167,7 +170,15 @@ function run({ ts, roaring, cases, seed, budgetMs, log }) {
   return { ran, failures };
 }
 
-module.exports = { checkCase, run, loadCodec, loadRoaring };
+/** The cases a passing run must have run: all it was asked for, up to `MIN_CASES`. */
+const requiredCases = (cases) => Math.min(cases, MIN_CASES);
+
+/** The exit status for a finished run: 0 when nothing disagreed and enough cases ran, else 1. */
+function exitStatus({ ran, cases, failures }) {
+  return failures.length === 0 && ran >= requiredCases(cases) ? 0 : 1;
+}
+
+module.exports = { checkCase, run, loadCodec, loadRoaring, exitStatus, requiredCases, MIN_CASES };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -211,6 +222,13 @@ if (require.main === module) {
     budgetMs: opts.budgetSeconds * 1000,
     log: (m) => console.error(`cross-check: ${m}`),
   });
-  console.log(`cross-check: ${ran} cases (seed ${opts.seed}), ${failures.length} disagreement(s)`);
-  process.exit(failures.length === 0 && ran > 0 ? 0 : 1);
+  console.log(
+    `cross-check: ran ${ran} of ${opts.cases} cases (seed ${opts.seed}), ${failures.length} disagreement(s)`,
+  );
+  const status = exitStatus({ ran, cases: opts.cases, failures });
+  if (failures.length === 0 && status === 1)
+    console.error(
+      `cross-check: only ${ran} of ${opts.cases} cases ran inside the ${opts.budgetSeconds} second budget; at least ${requiredCases(opts.cases)} must run`,
+    );
+  process.exit(status);
 }

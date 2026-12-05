@@ -45,7 +45,10 @@ function lcg(seed) {
   return () => (x = (Math.imul(x, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32;
 }
 
-/** The ids from `from` up to `to`, added in slices so a long range holds no array of its own length. */
+/**
+ * The ids from `from` up to `to`, added in slices so a long range holds no array of its own length. The caller then
+ * calls `runOptimize()`, so a range is stored as run containers, as it was when the library's `addRange` made them.
+ */
 function addRange(bitmap, from, to) {
   for (let at = from; at < to; at += 1 << 20) {
     const end = Math.min(to, at + (1 << 20));
@@ -65,11 +68,13 @@ function makeOperand(RoaringBitmap, rnd, kind, ids, chunks) {
   } else if (kind === 2) {
     const lo = Math.floor(rnd() * 2 ** 26);
     addRange(b, lo, lo + ids);
+    b.runOptimize();
   } else {
     for (let r = 0; r < 200; r++) {
       const lo = Math.floor(rnd() * 2 ** 27);
       addRange(b, lo, lo + ids / 200);
     }
+    b.runOptimize();
   }
   return b;
 }

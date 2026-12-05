@@ -127,7 +127,7 @@ function loadCodecs(withNative) {
           'Take native figures with `node scripts/oracle/live-check.cjs` (see scripts/oracle/README.md); ' +
           '`--check` needs no native codec.',
       );
-      process.exit(2);
+      process.exit(3);
     }
     throw err;
   }

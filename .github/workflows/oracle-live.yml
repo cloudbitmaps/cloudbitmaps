@@ -18,9 +18,11 @@ name: Live CRoaring check (weekly, and at a release tag)
 # user's notification settings allow.
 #
 # Read-only token, no secret, no cache writes. The install of the repository's own dependencies runs no install script
-# (`--ignore-scripts`): the job needs esbuild's binary, which arrives without one. The one thing the job downloads and
-# runs is `roaring`'s prebuilt binary in the throwaway folder, and the checksum check refuses it unless its hash is the
-# recorded one for this runner's platform and Node.
+# (`--ignore-scripts`): the job needs esbuild's binary, which arrives without one. In the throwaway folder the install
+# also runs no install script, apart from `roaring`'s own, which downloads its prebuilt binary. That binary is hashed
+# before anything loads it, and when its hash is not the recorded one for this runner's platform and Node, the run stops
+# there and loads nothing of roaring's. The JavaScript of the installer (node-pre-gyp) floats with the registry: an
+# accepted risk on a read-only runner with no secret.
 
 on:
   schedule:

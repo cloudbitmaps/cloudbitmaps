@@ -26,6 +26,9 @@
  *     fails on both attempts, and so does a retry that does not recreate a binary that failed. An unknown key under
  *     `--strict` fails at once with no retry, because a second download cannot record its row. Each attempt prints
  *     what it saw and why it retried.
+ * - A `.node` file anywhere else under the package is a failure: Node loads `native/<key>/roaring.node` when it exists
+ *   and falls back to a `build/Release` or `build/Debug` binary otherwise, so a from-source build, or any binary the
+ *   table does not cover, could be the one that runs. It is not retried (the retry only removes `native/<key>/`).
  * `--from <dir>` inspects the `roaring` that Node resolves from `<dir>` (a folder with its own `node_modules`, installed
  * with npm) instead of the repository's, and the retry's rebuild then runs `npm rebuild roaring` in `<dir>`.
  * The key is the prebuilt's own directory name (version + node ABI + platform + arch + libc), so a from-source
@@ -41,9 +44,11 @@ const sha256Of = (file) => crypto.createHash('sha256').update(fs.readFileSync(fi
 
 /**
  * Reads `nativeDir` once and classifies every binary against the table.
- * Returns { missing, nativeDir, rows: [{ key, dir, file, sha256, status: 'ok' | 'mismatch' | 'unknown', expected }] }.
+ * `packageDir`, when given, is searched for every other `.node` file (nested `node_modules` aside): they come back as
+ * `stray`, a list of paths relative to it.
+ * Returns { missing, nativeDir, stray, rows: [{ key, dir, file, sha256, status: 'ok' | 'mismatch' | 'unknown', expected }] }.
  */
-function inspect({ nativeDir, version, known }) {
+function inspect({ nativeDir, version, known, packageDir }) {
   const dirs = fs.existsSync(nativeDir)
     ? fs
         .readdirSync(nativeDir)
@@ -57,15 +62,37 @@ function inspect({ nativeDir, version, known }) {
     const status = expected === undefined ? 'unknown' : expected === sha256 ? 'ok' : 'mismatch';
     return { key, dir, file, sha256, status, expected };
   });
-  return { missing: rows.length === 0, rows, nativeDir };
+  const covered = new Set(rows.map((r) => r.file));
+  const stray = packageDir
+    ? findNodeFiles(packageDir)
+        .filter((f) => !covered.has(f))
+        .map((f) => path.relative(packageDir, f))
+    : [];
+  return { missing: rows.length === 0, rows, nativeDir, stray };
+}
+
+/** Every `*.node` file under `dir`, not entering a nested `node_modules` folder; sorted. */
+function findNodeFiles(dir) {
+  const found = [];
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules') walk(full);
+      } else if (entry.name.endsWith('.node')) found.push(full);
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir);
+  return found.sort();
 }
 
 /**
  * The verdict for one inspection: 'pass', 'fail' (final) or 'retry' (a second download could change it).
  * Only a missing binary or a checksum mismatch is retryable. An unknown key under --strict is final even
- * beside a mismatch, because a retry cannot record its row.
+ * beside a mismatch, because a retry cannot record its row, and so is a `.node` file the table does not cover.
  */
 function classify(result, strict) {
+  if (result.stray && result.stray.length > 0) return 'fail';
   if (strict && result.rows.some((r) => r.status === 'unknown')) return 'fail';
   if (result.missing || result.rows.some((r) => r.status === 'mismatch')) return 'retry';
   return 'pass';
@@ -116,6 +143,11 @@ function verifyWithRetry({ verify, rebuild, strict, retryDownload, log, warn }) 
 
 function report(result, strict, attempt, log, warn) {
   const tag = `verify-roaring-prebuilt: attempt ${attempt}:`;
+  if (result.stray && result.stray.length > 0)
+    warn(
+      `${tag} a .node file the table does not cover is in the package: ${result.stray.join(', ')}. ` +
+        'Node can load it instead of the verified binary; it is not retried',
+    );
   if (result.missing) {
     warn(`${tag} no roaring.node found under ${result.nativeDir}`);
     return;
@@ -154,19 +186,25 @@ function report(result, strict, attempt, log, warn) {
 /**
  * Builds the retry's download step. The returned function deletes the `native/<dir>/` folder of each failed binary
  * (node-pre-gyp keeps an existing binary and skips the download), then re-runs roaring's own install script with
- * `<manager> rebuild roaring` (`pnpm`, or `npm` for a `--from` folder), killed after ten minutes. On Windows pnpm is a `.cmd` file, which Node refuses to spawn
+ * `<manager> rebuild roaring [extraArgs]` (`pnpm`, or `npm` for a `--from` folder), killed after ten minutes. On Windows pnpm is a `.cmd` file, which Node refuses to spawn
  * without a shell, so the command goes through one as a single string (Node 24 warns about an argument array
  * beside a shell). It throws when the spawn fails, times out or exits non-zero.
  */
-function makeRebuild({ nativeDir, cwd, platform, spawn, manager = 'pnpm' }) {
+function makeRebuild({ nativeDir, cwd, platform, spawn, manager = 'pnpm', extraArgs = [] }) {
   return (failedDirs) => {
     for (const d of failedDirs)
       fs.rmSync(path.join(nativeDir, d), { recursive: true, force: true });
     const opts = { cwd, stdio: 'inherit', timeout: 600000, killSignal: 'SIGKILL' };
     const r =
       platform === 'win32'
-        ? spawn(`${manager} rebuild roaring`, { ...opts, shell: true })
-        : spawn(manager, ['rebuild', 'roaring'], opts);
+        ? spawn(
+            `${[manager, 'rebuild', 'roaring', ...extraArgs.map((a) => JSON.stringify(a))].join(' ')}`,
+            {
+              ...opts,
+              shell: true,
+            },
+          )
+        : spawn(manager, ['rebuild', 'roaring', ...extraArgs], opts);
     if (r.error) throw r.error;
     if (r.status !== 0)
       throw new Error(
@@ -193,15 +231,29 @@ if (require.main === module) {
   const nativeDir = path.join(path.dirname(pkgJson), 'native');
   const table = path.join(__dirname, 'roaring-prebuilt-checksums.json');
   const known = fs.existsSync(table) ? JSON.parse(fs.readFileSync(table, 'utf8')) : {};
+  // The throwaway folder's own npm config (live-check.cjs writes it), so the rebuild reads the same registry and no
+  // other configuration of the machine, as the install did.
+  const extraArgs = [];
+  if (from) {
+    for (const [flag, file] of [
+      ['--userconfig', 'user.npmrc'],
+      ['--globalconfig', 'global.npmrc'],
+    ]) {
+      const full = path.join(base, file);
+      if (fs.existsSync(full)) extraArgs.push(`${flag}=${full}`);
+    }
+  }
 
   const { ok } = verifyWithRetry({
-    verify: () => inspect({ nativeDir, version: pkg.version, known }),
+    verify: () =>
+      inspect({ nativeDir, version: pkg.version, known, packageDir: path.dirname(pkgJson) }),
     rebuild: makeRebuild({
       nativeDir,
       cwd: base,
       platform: process.platform,
       spawn: spawnSync,
       manager: from ? 'npm' : 'pnpm',
+      extraArgs,
     }),
     strict,
     retryDownload,
