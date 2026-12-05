@@ -9,9 +9,9 @@
  * did in {@link routing}, so a test can see what core's write path received and the setup can refuse a routed file
  * that converted nothing.
  */
-import roaring from 'roaring';
 import { inject } from 'vitest';
 import { splitId } from '@/core/bit-route';
+import { portableOf } from './portable-fixtures';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -19,8 +19,6 @@ declare module 'vitest' {
     loadInput: string;
   }
 }
-
-const { RoaringBitmap32 } = roaring;
 
 /** Whether this test file runs in the project that routes loads through `{ serialized }`. */
 export function routedProject(): boolean {
@@ -67,7 +65,7 @@ export async function toSerialized(input: unknown): Promise<unknown> {
     for (const id of input as Iterable<number>) ids.push(checked(id));
   }
   routing.conversions++;
-  return { serialized: new RoaringBitmap32(ids).serialize('portable') };
+  return { serialized: portableOf(ids) };
 }
 
 function checked(id: number): number {

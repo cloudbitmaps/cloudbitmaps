@@ -5,8 +5,7 @@
  * metric events, the audit events, what the call returns or throws, and the objects the destination holds after.
  */
 import { randomBytes } from 'node:crypto';
-import roaring from 'roaring';
-import { CloudRoaring, MemoryStorage, RecordingAuditSink } from '@/index';
+import { CloudRoaring, MemoryStorage, RecordingAuditSink, RoaringBitmap } from '@/index';
 import type { CloudRoaringOptions, CombineOptions, MaterializeResult } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, IStorageDriver, SegmentRef } from '@/core/ports';
@@ -17,8 +16,7 @@ import { incarnationOf } from '@/core/token';
 import type { MetricEvent } from '@/core/metrics';
 import { counterEntropy } from './entropy';
 
-const { RoaringBitmap32 } = roaring;
-export type Bitmap = InstanceType<typeof RoaringBitmap32>;
+export type Bitmap = RoaringBitmap;
 
 export type Verb = 'intersect' | 'union' | 'andNot';
 
@@ -34,14 +32,13 @@ export const DEST: SegmentRef = { segment: 'dest' };
 
 /** A range of ids, `[lo, hi)`, and every `step`-th id of one. */
 export function span(lo: number, hi: number, step = 1): Bitmap {
-  const b = new RoaringBitmap32();
-  if (step === 1) b.addRange(lo, hi);
-  else for (let i = lo; i < hi; i += step) b.add(i);
-  return b;
+  const ids: number[] = [];
+  for (let i = lo; i < hi; i += step) ids.push(i);
+  return new RoaringBitmap(ids);
 }
 
 export function merged(...parts: Bitmap[]): Bitmap {
-  const out = new RoaringBitmap32();
+  const out = new RoaringBitmap();
   for (const p of parts) out.orInPlace(p);
   return out;
 }
