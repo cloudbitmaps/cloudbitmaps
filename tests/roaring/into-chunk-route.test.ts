@@ -236,10 +236,10 @@ describe('a refusal and a failure write nothing, as on the id route', () => {
     // 300 chunks of about 10 KB each: several range reads per operand.
     const wide = (): Record<string, Bitmap> => {
       const spread = (offset: number): Bitmap => {
-        const out = merged();
+        const out: number[] = [];
         for (let k = 0; k < 300; k++)
-          for (let i = 0; i < 5_000; i++) out.add(k * 65_536 + ((i * 13 + offset) % 65_536));
-        return out;
+          for (let i = 0; i < 5_000; i++) out.push(k * 65_536 + ((i * 13 + offset) % 65_536));
+        return merged(out);
       };
       return { a: spread(0), b: spread(0), c: span(0, 3) };
     };
@@ -282,7 +282,7 @@ describe('the operands are what they were, and so is the cache', () => {
     const before = { a: await ids(w, 'a'), b: await ids(w, 'b'), c: await ids(w, 'c') }; // fills the chunk cache
     await observe(w, call, 'chunks');
     expect({ a: await ids(w, 'a'), b: await ids(w, 'b'), c: await ids(w, 'c') }).toEqual(before);
-    expect(before.a).toEqual([...operands().a!]);
+    expect(before.a).toEqual(operands().a);
   });
 
   it.each([
@@ -301,7 +301,7 @@ describe('the operands are what they were, and so is the cache', () => {
       let yielded = 0;
       for await (const chunk of open(engine, refs) as AsyncIterable<{
         chunkKey: number;
-        bitmap: Bitmap & { clear?: () => void };
+        bitmap: unknown;
       }>) {
         yielded++;
         const bitmap = chunk.bitmap as unknown as {
@@ -379,10 +379,7 @@ describe('property: every verb, over random operands and options, writes what th
     { maxLength: 6 },
   );
   const operand = fc.tuple(idSet, ranges).map(([ids, rs]) => {
-    const out = merged();
-    out.addMany(ids);
-    for (const [lo, n] of rs) out.addMany(Array.from({ length: n }, (_, i) => lo + i));
-    return out;
+    return merged(ids, ...rs.map(([lo, n]) => Array.from({ length: n }, (_, i) => lo + i)));
   });
   const bound = fc.option(fc.integer({ min: 0, max: 330_000 }), { nil: undefined });
 

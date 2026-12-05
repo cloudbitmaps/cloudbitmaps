@@ -6,6 +6,7 @@ import type { MaterializeResult } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver } from '@/core/ports';
 import { withoutWriteIdentity } from '../helpers/entropy';
+import { portableOf } from '../helpers/portable-fixtures';
 
 // Runs against MinIO from docker-compose: `docker compose up -d` then `pnpm test:integration`.
 const ENDPOINT = process.env.S3_ENDPOINT ?? 'http://127.0.0.1:9000';
@@ -136,7 +137,7 @@ describe('materializeMany against S3 (MinIO)', () => {
     });
     // the same ids loaded are the same object but for each write's identity: compared as digests, since a failed
     // equality of two multi-megabyte strings makes the runner diff them and starves it before it reports
-    await store.load({ segment: 'big-ref' }, { bitmap: new RoaringBitmap(union) });
+    await store.load({ segment: 'big-ref' }, { serialized: portableOf(union, 'optimized') });
     const driver = storage.storage;
     const digest = async (segment: string): Promise<string> =>
       createHash('sha256')
