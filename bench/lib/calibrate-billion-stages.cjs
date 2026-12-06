@@ -45,40 +45,48 @@ const BILLION_SUITE_KNOBS = Object.freeze([
 ]);
 
 /**
- * The memory a run needs before it starts: PROVISIONAL until the local one-billion-id run measures the peak at 65,536 chunks.
+ * The memory a run needs before it starts, in MiB: the measured process peak, plus what the S3 driver holds that a local
+ * run does not, plus the SDK's own overhead, times a 1.25 margin.
  *
- * The floor is 1.25 x (147 + 0.052 x chunks) MiB, which is 4,444 MiB at a billion ids' 65,536 chunks. The constants were set from earlier,
- * shorter local runs and are kept; the runs below do not support them as a measurement and the floor is neither raised nor
- * lowered from them. `bench/billion.cjs`, 10,000,000 ids, the wide shape, 20 rounds of the cold reads (the S3 default), the
- * process's high-water resident set, the cold intersect being the phase that peaks, two runs at each chunk count:
+ *   measured    575 MiB, the process's high-water resident set in the local one-billion-id run of 2026-12-06 (darwin-arm64,
+ *               Node v24.22.3, 11 CPUs, LocalFs on the local disk, 20 cold rounds of each read): 575 for the wide shape
+ *               (65,536 chunks), 538 for the dense shape (18,311) and 298 for the run shape. The cold `intersect` is the
+ *               phase that peaks.
+ *   upload      16 MiB: the driver buffers one 8 MiB part as the codec writes (`S3_PART_BYTES`, `S3MultipartSink`'s
+ *               `pending` list in packages/s3/src/storage.ts) and joins it into one body to send (`concatBytes`), a second copy.
+ *   reads       128 MiB: a cold `intersect` of two operands keeps a window of 32 ranges open on each
+ *               (`DEFAULT_INTERSECT_CONCURRENCY`, packages/core/src/core/engine.ts), a range spans at most 1 MiB
+ *               (`MAX_COALESCED_READ_BYTES`, packages/core/src/core/crbm/plan-reads.ts), and the driver holds a body twice
+ *               while it joins it (`readBounded`'s pieces and the joined array, packages/s3/src/bounded-body.ts):
+ *               2 x 32 x 1 x 2. The local run holds each range once, so this counts the in-flight bytes a second time: it
+ *               over-counts on purpose.
+ *   SDK         100 MiB, an ASSUMPTION: the AWS SDK's client, its HTTP handler with up to 128 sockets and its retry state
+ *               cannot be measured without a cloud account. It is a round figure that is large against a client's
+ *               resident size and small against the peak; the first run on S3 records the real peak.
  *
- *   1,024 chunks   216 and 234 MiB, median 225
- *   2,048 chunks   328 and 337 MiB, median 332.5
- *   load           a flat ~76 MiB at every size (the sorted load streams a chunk at a time)
+ * The floor is 1.25 x (575 + 16 + 128 + 100) = 1.25 x 819 = 1,023.75, so 1,024 MiB. It does not depend on the chunk count:
+ * the peaks do not follow it (538 MiB at 18,311 chunks and 575 at 65,536, and 337 at most at 2,048 chunks with 10,000,000
+ * ids), so the dense and run shapes are held to the wide shape's. A run of at most {@link REHEARSE_MAX_IDS} ids (the
+ * smoke size, where the peak was 337 MiB at most over 2,048 chunks, 20 rounds) has the same arithmetic, 1.25 x (337 + 244)
+ * = 726.25, so 727 MiB, under the large suite's floor, which then governs: the floor never falls below it.
  *
- * The line through the two medians is 0.105 MiB a chunk over a base of 117.5 MiB (332.5 - 0.105 x 2,048); at 65,536 chunks that
- * is about 7,000 MiB, and 8,750 MiB with the margin: 1.6 times the floor in force (2.0 times with the margin). Against that, the
- * live ArrayBuffer bytes grew only from 82 to 92 MiB between 1,024 and 2,048 chunks in earlier runs, which suggests a plateau.
- * The two readings of a 10,000,000-id run disagree, so the local one-billion-id run (the same engine at the same chunk count)
- * sets the floor next: its peak plus the S3 driver's bounded buffers (an 8 MiB part, about eight 1 MiB reads in flight, the
- * SDK), times the margin. What stops a run that outgrows its machine is the timer watch (`billion-watch.cjs`), under `--run`
- * and `--rehearse`, not this floor. The floor never falls below the large suite's.
+ * A Linux resident set can differ from this Mac's (the allocator returns freed memory on its own schedule), which is what
+ * the margin and the timer watch are for: `billion-watch.cjs`, under `--run` and `--rehearse`, stops a run that outgrows
+ * its machine with a clean teardown, so a floor that proves low costs a stop and not an out-of-memory kill.
  */
-const BILLION_MEMORY_BASE_MB = 147;
-const BILLION_MEMORY_PER_CHUNK_MB = 0.052;
+const BILLION_PROCESS_PEAK_MB = 575;
+const SMOKE_PROCESS_PEAK_MB = 337;
+const BILLION_UPLOAD_BUFFER_MB = 2 * 8;
+const BILLION_READ_BUFFER_MB = 2 * 32 * 1 * 2;
+const BILLION_SDK_ALLOWANCE_MB = 100;
 const BILLION_MEMORY_MARGIN = 1.25;
-
-/** The most chunks the settings put in a segment: the wide shape's (all 65,536 unless narrowed), the dense shape's, or a run's. */
-function billionChunks(knobs) {
-  const per = { wide: knobs.wideChunks ?? 65_536, dense: Math.ceil(knobs.ids / 54_613), run: 0 };
-  return Math.max(...knobs.shapes.map((k) => per[k]));
-}
 
 /** MiB of memory available a run of these settings (`resolveBillionKnobs`'s answer) needs before it starts. */
 function billionMemoryFloorMB(knobs) {
+  const peak = knobs.ids > REHEARSE_MAX_IDS ? BILLION_PROCESS_PEAK_MB : SMOKE_PROCESS_PEAK_MB;
   return Math.ceil(
     BILLION_MEMORY_MARGIN *
-      (BILLION_MEMORY_BASE_MB + BILLION_MEMORY_PER_CHUNK_MB * billionChunks(knobs)),
+      (peak + BILLION_UPLOAD_BUFFER_MB + BILLION_READ_BUFFER_MB + BILLION_SDK_ALLOWANCE_MB),
   );
 }
 

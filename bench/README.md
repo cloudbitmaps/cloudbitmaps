@@ -980,7 +980,7 @@ six runs of this section was 79 ms (the wide shape over 2,048 chunks, a cold `in
 The load streams a chunk at a time, so its peak is flat (76 MiB) at every size measured. The peak of a cold read grows with the number of
 chunks, not the ids in them (a chunk is one 8 KiB bitset a side however many ids it holds). At **20 rounds** the wide shape's highest
 resident set, over 10,000,000 ids, was 216 and 234 MiB over 1,024 chunks and 328 and 337 MiB over 2,048 (two runs each; a shape of 512
-chunks is no longer a size the run accepts). The memory floor of the S3 suite is provisional and does not use these figures (next section).
+chunks is no longer a size the run accepts). The memory floor of the S3 suite comes from the one-billion-id run, not from these figures (next section).
 
 ### Running it on S3
 
@@ -1024,21 +1024,27 @@ those three, or a value that is not a finite number, exits 2). A limit crossed s
 every incomplete multipart upload aborted), writes the results as partial and exits 3 with the reason on stderr (`calibrate: STOPPED`). This
 watch, not the memory floor below, is what stops a run that outgrows its machine.
 
-**Memory (the floor is provisional until the local one-billion-id run measures the peak at 65,536 chunks).** The suite refuses to start below a
-floor computed from the size it is asked for: 4,444 MiB at a billion ids, under the large suite's 768 MiB for a smoke size, where the 768
-governs. The formula is 1.25 x (147 + 0.052 x chunks) MiB, a base, a per-chunk cost and a chosen margin; at 65,536 chunks that is 4,444 MiB.
-It is a provisional value: it was set from earlier, shorter runs, and the 20-round runs above (the S3 default is 20 rounds) do not support it as
-a measurement. Their medians are 225 MiB at 1,024 chunks (216 and 234) and 332.5 at 2,048 (328 and 337), a line of 0.105 MiB a chunk over a
-base of 117.5 MiB; extrapolated to 65,536 chunks that gives about 7.0 GiB, 8.7 GiB with the margin, **1.6 times the floor in force (2.0 times with the margin)**, while in earlier runs the live
-ArrayBuffer bytes grew only from 82 to 92 MiB between 1,024 and 2,048 chunks, which suggests a plateau and a floor that is too high. Two
-extrapolations from 10,000,000 ids disagree by a factor of two, so the floor is neither raised nor lowered from either: the local
-one-billion-id run (`--ids 1000000000`, the same engine at the same 65,536 chunks) sets it next, as that peak plus the S3 driver's bounded
-buffers (an 8 MiB part, about eight 1 MiB reads in flight, the SDK), times the margin.
+**Memory.** The suite refuses to start below a floor, **1,024 MiB** for a billion ids (**derived**): 1.25 x (575 + 16 + 128 + 100) = 1,023.75 MiB. The
+575 is the process's high-water resident set in the local one-billion-id run of 2026-12-06, the wide shape over 65,536 chunks (**measured**; the
+dense shape's was 538 and the run shape's 298): darwin-arm64, Node v24.22.3, 11 CPUs, `LocalFs` on the local disk, 20 cold rounds of each read,
+the cold `intersect` the phase that peaks. The other three terms are what the S3 driver holds that a local run does not:
+
+| term | MiB | where it comes from |
+|---|---|---|
+| upload buffers | 16 | one 8 MiB part buffered while the codec writes (`S3_PART_BYTES` and `S3MultipartSink` in `packages/s3/src/storage.ts`), and the same bytes joined into one body to send |
+| reads in flight | 128 | a window of 32 ranges on each of two operands (`DEFAULT_INTERSECT_CONCURRENCY`, `packages/core/src/core/engine.ts`), each at most 1 MiB (`MAX_COALESCED_READ_BYTES`, `packages/core/src/core/crbm/plan-reads.ts`), held twice while the driver joins a body (`readBounded`, `packages/s3/src/bounded-body.ts`); the local run holds each range once, so this counts those bytes twice on purpose |
+| the SDK's own overhead | 100 | **an assumption**: the AWS SDK's client, its handler with up to 128 sockets and its retry state cannot be measured without a cloud account; the first S3 run records the real peak |
+
+The floor does not depend on the chunk count, because the peaks do not follow it: 538 MiB at 18,311 chunks and 575 at 65,536, so every shape
+is held to the wide shape's. A run of at most 10,000,000 ids has the same arithmetic over its own peak, 1.25 x (337 + 244) = 726.25, so 727 MiB,
+under the large suite's 768 MiB, which then governs; the floor never falls below the large suite's. A Linux resident set can differ from this
+Mac's, which is what the 1.25 margin and the timer watch below are for. `tests/bench/calibrate-billion.test.ts` holds the arithmetic and each
+buffer's constant to their sources.
 
 **The watch, not the floor, is what stops a run that outgrows its machine.** Under `--run` and under `--rehearse` the timer watch (above) ends the
-run with a clean teardown when the resident set, the free memory or the wall time crosses its limit, so a wrong floor costs a clean stop and
-not an out-of-memory kill that leaves the bucket. CloudShell reported about 2.5 GiB available in earlier runs (above), less than this floor, so the
-suite refuses to start in a CloudShell of that size: run it where 4.4 GiB is available. The settings `CR_CALIBRATE_LARGE_MIN_MEMORY_MB` and
+run with a clean teardown when the resident set, the free memory or the wall time crosses its limit, so a floor that proves low costs a clean stop and
+not an out-of-memory kill that leaves the bucket. The large suite's two CloudShell runs recorded about 2.5 GiB available (2,536 and 2,563 MiB, above), which clears the 1,024 MiB floor with room; a CloudShell
+with less than 1,024 MiB available is refused before anything is created. The settings `CR_CALIBRATE_LARGE_MIN_MEMORY_MB` and
 `CR_CALIBRATE_LARGE_MIN_DISK_MB` raise a floor and never lower one. The per-stage `peakRssMB` in the evidence is the process's high-water mark so far, which
 includes every earlier stage.
 

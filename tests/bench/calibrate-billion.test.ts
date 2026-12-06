@@ -476,31 +476,61 @@ describe('the rehearsal guard and the memory floor', () => {
     expect(SMOKE_IDS).toBe(10_000_000);
   });
 
-  it('keeps the provisional memory floor at 4,444 MiB for a billion ids, and far under the large suite’s for a smoke size', () => {
-    expect(stages.billionMemoryFloorMB(knobs({}))).toBe(4_444);
-    // The formula's arithmetic: 1.25 * (147 + 0.052 * 65,536) = 4,443.2. Provisional: the local one-billion-id run sets it next.
-    expect(Math.ceil(1.25 * (147 + 0.052 * 65_536))).toBe(4_444);
-    // A smoke size's floor is far under the large suite's 768 MiB, which then governs.
+  it('sets the memory floor from the measured peak, the driver’s bounded buffers and the SDK allowance, at 1,024 MiB for a billion ids', () => {
+    // 1.25 x (575 measured + 16 upload + 128 reads + 100 SDK) = 1,023.75.
+    expect(Math.ceil(1.25 * (575 + 2 * 8 + 2 * 32 * 1 * 2 + 100))).toBe(1_024);
+    expect(stages.billionMemoryFloorMB(knobs({}))).toBe(1_024);
+    // It does not follow the chunk count or the shapes: every shape, and a narrowed wide shape, is held to the same floor.
+    for (const shapes of ['wide', 'dense', 'run', 'dense,run']) {
+      expect(
+        stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_SHAPES: shapes })),
+        shapes,
+      ).toBe(1_024);
+    }
+    expect(stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048' }))).toBe(
+      1_024,
+    );
+    // A smoke size is the same arithmetic over its own peak (337): 1.25 x (337 + 244) = 726.25, under the large suite's
+    // 768 MiB, which then governs.
     const smoke = knobs({
       CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
       CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
     });
+    expect(stages.billionMemoryFloorMB(smoke)).toBe(727);
     expect(stages.billionMemoryFloorMB(smoke)).toBeLessThan(768);
-    // The dense shape alone has far fewer chunks than the wide one.
+    // One id more than the smoke size is a billion-size run's floor.
     expect(
-      stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_SHAPES: 'dense' })),
-    ).toBeLessThan(stages.billionMemoryFloorMB(knobs({})));
+      stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS + 1) })),
+    ).toBe(1_024);
+  });
+});
+
+describe('the buffers the memory floor counts', () => {
+  const source = (file: string) => readFileSync(join(ROOT, file), 'utf8');
+
+  it('are the constants the driver and the engine have', () => {
+    expect(source('packages/s3/src/storage.ts')).toMatch(
+      /const S3_PART_BYTES = 8 \* 1024 \* 1024;/,
+    );
+    expect(source('packages/core/src/core/engine.ts')).toMatch(
+      /export const DEFAULT_INTERSECT_CONCURRENCY = 32;/,
+    );
+    expect(source('packages/core/src/core/crbm/format.ts')).toMatch(
+      /export const DEFAULT_MAX_BITMAP_BYTES = 1 << 20;/,
+    );
+    expect(source('packages/core/src/core/crbm/plan-reads.ts')).toMatch(
+      /export const MAX_COALESCED_READ_BYTES: number = DEFAULT_MAX_BITMAP_BYTES;/,
+    );
   });
 });
 
 describe('the smoke size the README names', () => {
-  it('states the smoke size and chunk count the code takes them from, and the floor as provisional', () => {
+  it('states the smoke size and chunk count the code takes them from, and the floor as measured', () => {
     const readme = readFileSync(join(ROOT, 'bench/README.md'), 'utf8');
     expect(readme).toContain(SMOKE_IDS.toLocaleString('en-US'));
     expect(readme).toContain(`${SMOKE_CHUNKS.toLocaleString('en-US')} chunks`);
-    expect(readme).toMatch(
-      /provisional until the local one-billion-id run measures the peak at 65,536 chunks/,
-    );
+    expect(readme).toContain('1,024 MiB');
+    expect(readme).not.toMatch(/provisional/i);
   });
 });
 
