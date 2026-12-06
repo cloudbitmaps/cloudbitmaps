@@ -63,6 +63,20 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
     expect(leftover()).toEqual(before);
   });
 
+  it('writes a record with no run of twelve or more digits, large integers grouped', () => {
+    const out = join(work, 'digits.json');
+    const r = run(['--smoke', '--rounds', '1', '--shape', 'run', '--out', out]);
+    expect(r.status, r.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    expect(text).not.toMatch(/\d{12,}/);
+    const big: string[] = [];
+    JSON.parse(text, (k, v) => {
+      if (typeof v === 'number' && v >= 1e11) big.push(k);
+      return v;
+    });
+    expect(big).toEqual([]);
+  });
+
   it('records the wall-time budget the run was given, and the default when it was given none', () => {
     const budgetOf = (extra: string[]) => {
       const out = join(work, `budget-${extra.join('-') || 'default'}.json`);

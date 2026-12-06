@@ -17,6 +17,10 @@ bench/calibration/multi/*.json
 tests/bench/fixtures/calibration-rehearsal*.json
 tests/bench/fixtures/calibration-large-rehearsal.json
 
+# A committed billion-id record is the run's own output, byte for byte: the harness writes it with large integers as grouped
+# strings, and a formatter rewriting one would leave a file the run did not write.
+bench/billion-local-*.json
+
 # The codec comparison's evidence is the bench's own output, one round per line, and a test recomputes it from itself.
 bench/ts-codec-comparison-results.json
 

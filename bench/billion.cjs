@@ -43,6 +43,7 @@ const {
   createStopRule,
   readSystem,
 } = require('./lib/billion-stop-rule.cjs');
+const { stringifyRecord } = require('./lib/billion-record.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const BILLION = 1_000_000_000;
@@ -626,7 +627,7 @@ async function main() {
   record.machineAtEnd = readSystem(os.tmpdir());
   record.wallMs = Date.now() - opts.startedAt;
   const out = path.resolve(ROOT, opts.out ?? 'bench/billion-local-run.json');
-  fs.writeFileSync(out, `${JSON.stringify(record, null, 2)}\n`);
+  fs.writeFileSync(out, stringifyRecord(record));
   console.log(`billion: record written to ${path.relative(ROOT, out)}`);
   if (record.stopped !== undefined) {
     console.error(`billion: STOPPED — ${record.stopped}`);
