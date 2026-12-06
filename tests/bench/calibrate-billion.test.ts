@@ -322,6 +322,38 @@ describe(
 );
 
 const BUILT = existsSync(join(ROOT, 'packages/roaring/dist/index.js'));
+describe('the rehearsal guard and the memory floor', () => {
+  const knobs = (env: Env) => stages.resolveBillionKnobs(env);
+
+  it('accepts a stated smoke size and refuses an unstated or large one', () => {
+    const ok = { CR_CALIBRATE_BILLION_IDS: '10000000' };
+    expect(() => stages.checkRehearseSize(ok, knobs(ok))).not.toThrow();
+    expect(() => stages.checkRehearseSize({}, knobs({}))).toThrow(/set CR_CALIBRATE_BILLION_IDS/);
+    expect(() => stages.checkRehearseSize({ CR_CALIBRATE_BILLION_IDS: '  ' }, knobs({}))).toThrow(
+      /set CR_CALIBRATE_BILLION_IDS/,
+    );
+    const over = { CR_CALIBRATE_BILLION_IDS: '10000001' };
+    expect(() => stages.checkRehearseSize(over, knobs(over))).toThrow(/at most 10000000/);
+    expect(stages.REHEARSE_MAX_IDS).toBe(10_000_000);
+  });
+
+  it('sets the memory floor from the measured chunk count, 4,444 MiB at a billion ids', () => {
+    expect(stages.billionMemoryFloorMB(knobs({}))).toBe(4_444);
+    // The same arithmetic: 1.25 * (147 + 0.052 * 65,536) = 4,443.2.
+    expect(Math.ceil(1.25 * (147 + 0.052 * 65_536))).toBe(4_444);
+    // A smoke size's floor is far under the large suite's 768 MiB, which then governs.
+    const smoke = knobs({
+      CR_CALIBRATE_BILLION_IDS: '10000000',
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+    });
+    expect(stages.billionMemoryFloorMB(smoke)).toBeLessThan(768);
+    // The dense shape alone has far fewer chunks than the wide one.
+    expect(
+      stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_SHAPES: 'dense' })),
+    ).toBeLessThan(stages.billionMemoryFloorMB(knobs({})));
+  });
+});
+
 describe('the harness, run', () => {
   const home = mkdtempSync(join(tmpdir(), 'calib-billion-no-aws-'));
   afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -361,12 +393,52 @@ describe('the harness, run', () => {
 
   it('says which suite runs first, and refuses a rehearsal below the floor before it creates anything', () => {
     const out = harness(['--rehearse', '--suite', 'billion'], {
+      CR_CALIBRATE_BILLION_IDS: '10000000',
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
       CR_CALIBRATE_LARGE_MIN_MEMORY_MB: '999999999',
     });
     expect(out.status).toBe(2);
     expect(out.stdout).toMatch(/calibrate: suite: billion \(named by --suite\)/);
     expect(out.stderr).toMatch(/the billion suite needs 999999999 MiB/);
     expect(out.stderr).toMatch(/Nothing was created/);
+  });
+
+  it('refuses a rehearsal that does not state its size, or states a billion, before it creates anything', () => {
+    // The default size is a billion ids, and a rehearsal runs on this machine with no money guards.
+    const unset = harness(['--rehearse', '--suite', 'billion']);
+    expect(unset.status).toBe(2);
+    expect(unset.stderr).toMatch(
+      /runs on this machine.*set CR_CALIBRATE_BILLION_IDS.*at most 10000000/,
+    );
+    for (const ids of ['1000000000', '10000001']) {
+      const out = harness(['--rehearse', '--suite', 'billion'], { CR_CALIBRATE_BILLION_IDS: ids });
+      expect(out.status, ids).toBe(2);
+      expect(out.stderr, ids).toMatch(/loads at most 10000000 ids/);
+      expect(out.stderr, ids).not.toMatch(/resources:/);
+    }
+    // The size limit is for a rehearsal: the projection of a billion ids is still printed, and a smoke size is accepted.
+    const projected = harness(['--suite', 'billion'], { CR_CALIBRATE_BILLION_IDS: '1000000000' });
+    expect(projected.stderr).not.toMatch(/loads at most/);
+  });
+
+  it('keeps the stop-rule setting to a rehearsal, and to the rule’s own thresholds', () => {
+    const smoke = {
+      CR_CALIBRATE_BILLION_IDS: '10000000',
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+    };
+    for (const args of [['--suite', 'billion'], ['--suite', 'large'], []]) {
+      const out = harness(args, { ...smoke, CR_CALIBRATE_BILLION_STOP_RULE: '{"loadMax":1}' });
+      expect(out.status, args.join(' ')).toBe(2);
+      expect(out.stderr, args.join(' ')).toMatch(/CR_CALIBRATE_BILLION_STOP_RULE/);
+    }
+    for (const bad of ['{"nope":1}', '[1]', 'not json', '{"loadMax":"six"}']) {
+      const out = harness(['--rehearse', '--suite', 'billion'], {
+        ...smoke,
+        CR_CALIBRATE_BILLION_STOP_RULE: bad,
+      });
+      expect(out.status, bad).toBe(2);
+      expect(out.stderr, bad).toMatch(/CR_CALIBRATE_BILLION_STOP_RULE/);
+    }
   });
 
   it.skipIf(!BUILT)('prints the projection at a billion ids and touches nothing', () => {

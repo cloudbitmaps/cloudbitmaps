@@ -6,6 +6,7 @@
  *   node bench/billion.cjs                           the three shapes at 1,000,000,000 ids a segment
  *   node bench/billion.cjs --shape wide,dense,run    which shapes (default: all three)
  *   node bench/billion.cjs --ids 50000000            ids a segment
+ *   node bench/billion.cjs --wide-chunks 1024        the wide shape's chunk count (default: all 65,536, or 2,048 with --smoke)
  *   node bench/billion.cjs --rounds 5                rounds of the cold reads (default 5)
  *   node bench/billion.cjs --budget-min 60           the wall-time budget, in minutes (default 60)
  *   node bench/billion.cjs --unsorted-peak           also one unsorted load of the wide shape, to record its peak memory
@@ -32,6 +33,7 @@ const {
   segmentName,
 } = require('./lib/billion-shapes.cjs');
 const { calibrateObject, describeShape, projectionLines } = require('./lib/billion-plan.cjs');
+const { createWatch } = require('./lib/billion-watch.cjs');
 const {
   DEFAULT_THRESHOLDS,
   StopRuleError,
@@ -58,6 +60,7 @@ function parseArgs(argv) {
     smoke: false,
     shapes: [...SHAPE_NAMES],
     ids: undefined,
+    wideChunks: undefined,
     rounds: 5,
     budgetMin: 60,
     unsortedPeak: false,
@@ -90,6 +93,7 @@ function parseArgs(argv) {
           throw new Error(`--shape: "${s}" is not one of ${SHAPE_NAMES.join(', ')}`);
       }
     } else if (a === '--ids') opts.ids = whole(a, argv[(i += 1)], 1000);
+    else if (a === '--wide-chunks') opts.wideChunks = whole(a, argv[(i += 1)], 1);
     else if (a === '--rounds') opts.rounds = whole(a, argv[(i += 1)], 0);
     else if (a === '--budget-min') opts.budgetMin = whole(a, argv[(i += 1)], 1);
     else if (a === '--out') {
@@ -115,8 +119,11 @@ function parseArgs(argv) {
 }
 
 /** The wide shape's chunk option for a run: every chunk, or the smoke count. */
-const shapeOptions = (kind, opts) =>
-  kind === 'wide' && opts.smoke ? { chunks: SMOKE_WIDE_CHUNKS } : {};
+const shapeOptions = (kind, opts) => {
+  if (kind !== 'wide') return {};
+  const chunks = opts.wideChunks ?? (opts.smoke ? SMOKE_WIDE_CHUNKS : undefined);
+  return chunks === undefined ? {} : { chunks };
+};
 
 const percentile = (sorted, p) =>
   sorted.length === 0
@@ -133,7 +140,6 @@ const latency = (samples) => {
     maxMs: sorted[sorted.length - 1] ?? null,
   };
 };
-const mib = (bytes) => Math.round((bytes / 1024 / 1024) * 10) / 10;
 const peakRssMiB = () => Math.ceil(process.resourceUsage().maxRSS / 1024);
 
 /**
@@ -207,30 +213,27 @@ async function measureShape(kind, opts) {
     },
   });
   const log = (m) => console.error(`billion[${kind}]: ${m}`);
-  let heapPeak = 0;
-  let lastCheck = Date.now();
-  const sample = () => {
-    heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
-  };
-  /** The stop rule, as often as a generator reaches a chunk and the check is due. */
-  const onChunk = () => {
-    sample();
-    if (Date.now() - lastCheck >= opts.checkEveryMs) {
-      lastCheck = Date.now();
-      rule.check(`${kind} load`);
-    }
-  };
+  if (plan.bitsets === false) {
+    log(
+      'the chunks hold too few ids to be bitsets: this is a smaller case of the shape, not its worst case',
+    );
+  }
+  // A timer samples the process and runs the stop rule while a phase is awaited; `watch.phase` also checks between phases.
+  const watch = createWatch({ rule, checkEveryMs: opts.checkEveryMs, label: `${kind}, ` });
+  const phase = (name, where) => watch.phase(name, `${kind}, ${where ?? name}`);
   const record = {
     shape: kind,
     letter: plan.letter,
     ids: plan.ids,
     chunks: plan.chunks,
     sharedChunks: plan.sharedChunks,
+    // Whether every wide chunk is a bitset (the worst case for an intersect); null for a shape that has no such claim.
+    allBitsets: plan.bitsets ?? null,
     expected: plan.expected,
     phases: {},
   };
-  try {
-    rule.check(`${kind}, before the loads`);
+  async function run() {
+    phase('setup', 'before the loads');
     // The projection for this shape, from the engine on a few chunks, so the record can be read against it.
     const engine = { CloudRoaring, MemoryStorage };
     const described = describeShape(plan, [
@@ -247,26 +250,22 @@ async function measureShape(kind, opts) {
     // ---- the loads: `sorted: true` from a generator ---------------------------------------------------------------
     const loads = [];
     for (const side of [0, 1]) {
-      rule.check(`${kind}, before the load of side ${side}`);
+      phase('load', `before the load of side ${side}`);
       zero();
       const t0 = process.hrtime.bigint();
-      const written = await loader.load(
-        { segment: segmentName(kind, side) },
-        plan.idsOf(side, onChunk),
-        { sorted: true },
-      );
+      const written = await loader.load({ segment: segmentName(kind, side) }, plan.idsOf(side), {
+        sorted: true,
+      });
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       if (!written.published)
         throw new Error(`the load of side ${side} was refused: ${written.reason}`);
-      sample();
       loads.push({
         side,
         ms,
         idsPerSec: plan.ids / (ms / 1000),
         objectBytes: written.size,
-        puts: calls.put,
-        peakRssMiB: peakRssMiB(),
-        peakHeapMiB: mib(heapPeak),
+        localPuts: calls.put,
+        processPeakSoFarMiB: peakRssMiB(),
       });
       log(
         `loaded side ${side}: ${plan.ids} ids in ${(ms / 1000).toFixed(1)} s, ${written.size} bytes`,
@@ -279,7 +278,7 @@ async function measureShape(kind, opts) {
     };
 
     // ---- the point reads ------------------------------------------------------------------------------------------
-    rule.check(`${kind}, before the point reads`);
+    phase('pointReads', 'before the point reads');
     const counts = [];
     for (const side of [0, 1]) {
       const store = cold();
@@ -289,7 +288,7 @@ async function measureShape(kind, opts) {
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       if (n !== plan.ids)
         throw new Error(`count() of side ${side} returned ${n}; expected exactly ${plan.ids}`);
-      counts.push({ side, ms, count: n, gets: gets(calls) });
+      counts.push({ side, ms, count: n, localGets: gets(calls) });
     }
     const has = [];
     for (const side of [0, 1]) {
@@ -309,8 +308,8 @@ async function measureShape(kind, opts) {
           id: probe.id,
           present: probe.present,
           ms,
-          gets: gets(calls),
-          rangeBytes: calls.rangeBytes,
+          localGets: gets(calls),
+          localRangeBytes: calls.rangeBytes,
         });
       }
     }
@@ -326,17 +325,22 @@ async function measureShape(kind, opts) {
     const intersectRuns = [];
     const countRuns = [];
     for (let round = 0; round < opts.rounds; round += 1) {
-      rule.check(`${kind}, round ${round} intersect`);
+      phase('intersect', `round ${round} intersect`);
       let store = cold();
       zero();
       let t0 = process.hrtime.bigint();
       const got = await checksumOf(store.segment(names[0]).intersect([store.segment(names[1])]));
       let ms = Number(process.hrtime.bigint() - t0) / 1e6;
-      sample();
       checkChecksum(`${kind}: intersect (round ${round})`, got, plan.expected);
-      intersectRuns.push({ round, ms, result: got, ...readOf(calls), peakRssMiB: peakRssMiB() });
+      intersectRuns.push({
+        round,
+        ms,
+        result: got,
+        ...readOf(calls),
+        processPeakSoFarMiB: peakRssMiB(),
+      });
 
-      rule.check(`${kind}, round ${round} intersectCount`);
+      phase('intersectCount', `round ${round} intersectCount`);
       store = cold();
       zero();
       t0 = process.hrtime.bigint();
@@ -347,7 +351,13 @@ async function measureShape(kind, opts) {
           `${kind}: intersectCount returned ${n}; expected exactly ${plan.expected.count}`,
         );
       }
-      countRuns.push({ round, ms, result: n, ...readOf(calls), peakRssMiB: peakRssMiB() });
+      countRuns.push({
+        round,
+        ms,
+        result: n,
+        ...readOf(calls),
+        processPeakSoFarMiB: peakRssMiB(),
+      });
       log(
         `round ${round}: intersect ${intersectRuns.at(-1).ms.toFixed(0)} ms, intersectCount ${ms.toFixed(0)} ms`,
       );
@@ -366,66 +376,63 @@ async function measureShape(kind, opts) {
       latency: latency(countRuns.map((r) => r.ms)),
       runs: countRuns,
     };
-    sample();
-    record.peak = { rssMiB: peakRssMiB(), heapMiB: mib(heapPeak) };
-    record.wallMs = Date.now() - started;
+  }
+  try {
+    await watch.guard(run());
     record.stopped = null;
-    return record;
   } catch (err) {
     const stop =
       err instanceof StopRuleError ? err : err?.cause instanceof StopRuleError ? err.cause : null;
     if (stop === null) throw err;
     record.stopped = stop.reason;
-    record.peak = { rssMiB: peakRssMiB(), heapMiB: mib(heapPeak) };
-    record.wallMs = Date.now() - started;
-    return record;
   } finally {
+    record.measured = watch.end();
+    watch.stop();
+    record.peak = { processPeakMiB: peakRssMiB() };
+    record.wallMs = Date.now() - started;
     try {
       fs.rmSync(folder, { recursive: true, force: true });
     } catch {
       /* the work folder's sentinel removes it if this could not */
     }
   }
+  return record;
 }
 
+/**
+ * What a read asked of the local storage wrapper. Every name starts with `local`: these are calls into the wrapper, one per
+ * `getTail`, `getRange` or registry read, and not requests to S3 (the S3 suite counts those, and the projection's `gets`
+ * are those); on a shape whose ranges the driver splits, one local range call is more than one S3 request.
+ */
 const readOf = (c) => ({
-  pointerReads: c.pointer,
-  tailReads: c.tail,
-  tailBytes: c.tailBytes,
-  rangeReads: c.range,
-  rangeBytes: c.rangeBytes,
-  gets: gets(c),
+  localPointerReads: c.pointer,
+  localTailReads: c.tail,
+  localTailBytes: c.tailBytes,
+  localRangeReads: c.range,
+  localRangeBytes: c.rangeBytes,
+  localGets: gets(c),
 });
 
-/** The unsorted load of the wide shape, in this process: its peak memory is what it records. */
+/** The unsorted load of the wide shape, in a process of its own: its peak memory is what it records. */
 async function measureUnsorted(opts) {
   const { CloudRoaring, LocalFsStorage } = library();
   const plan = planShape('wide', opts.ids, shapeOptions('wide', opts));
   const folder = workFolder.make(os.tmpdir(), 'crbm-billion-unsorted-');
+  const rule = createStopRule({
+    read: () => readSystem(folder),
+    now: Date.now,
+    thresholds: { budgetMs: opts.budgetMs, ...opts.thresholds },
+  });
+  const watch = createWatch({ rule, checkEveryMs: opts.checkEveryMs, label: 'unsorted, ' });
   try {
-    const rule = createStopRule({
-      read: () => readSystem(folder),
-      now: Date.now,
-      thresholds: { budgetMs: opts.budgetMs, ...opts.thresholds },
-    });
-    rule.check('unsorted load, before it starts');
+    watch.phase('unsorted load', 'unsorted load, before it starts');
     const before = peakRssMiB();
     const backend = new LocalFsStorage(folder, { now: () => Date.now() });
     const store = new CloudRoaring({ storage: backend, cache: { genTtlMs: 0 } });
-    let heapPeak = 0;
-    let lastCheck = Date.now();
     const t0 = process.hrtime.bigint();
-    const written = await store.load(
-      { segment: 'unsorted' },
-      plan.idsOf(0, () => {
-        heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
-        if (Date.now() - lastCheck >= opts.checkEveryMs) {
-          lastCheck = Date.now();
-          rule.check('unsorted load');
-        }
-      }),
-    );
+    const written = await watch.guard(store.load({ segment: 'unsorted' }, plan.idsOf(0)));
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const [measured] = watch.end();
     return {
       shape: 'wide',
       ids: plan.ids,
@@ -433,7 +440,7 @@ async function measureUnsorted(opts) {
       objectBytes: written.size,
       peakRssMiB: peakRssMiB(),
       rssBeforeMiB: before,
-      peakHeapMiB: mib(heapPeak),
+      measured,
       stopped: null,
     };
   } catch (err) {
@@ -442,6 +449,7 @@ async function measureUnsorted(opts) {
     if (stop === null) throw err;
     return { shape: 'wide', ids: plan.ids, stopped: stop.reason, peakRssMiB: peakRssMiB() };
   } finally {
+    watch.stop();
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }
@@ -459,6 +467,7 @@ function runChild(task, opts, extra = []) {
     String(opts.checkEveryMs),
     '--ids',
     String(opts.ids),
+    ...(opts.wideChunks === undefined ? [] : ['--wide-chunks', String(opts.wideChunks)]),
     '--rounds',
     String(opts.rounds),
     '--budget-min',
@@ -512,11 +521,12 @@ async function main() {
   if (opts.child === 'shape') {
     const record = await measureShape(opts.shapes[0], opts);
     process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(record)}\n`);
-    return;
+    // A stopped run leaves its phase's work in flight: ending the process ends it.
+    process.exit(0);
   }
   if (opts.child === 'unsorted') {
     process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(await measureUnsorted(opts))}\n`);
-    return;
+    process.exit(0);
   }
   if (opts.child !== undefined) throw new Error(`unknown child task ${opts.child}`);
 

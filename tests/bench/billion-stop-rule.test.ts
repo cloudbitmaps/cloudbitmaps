@@ -124,4 +124,39 @@ describe('the stop rule', () => {
     expect(now.memoryFreePct).toBeGreaterThanOrEqual(0);
     expect(now.memoryFreePct).toBeLessThanOrEqual(100);
   });
+
+  // Both branches of the free-memory reading, from the text each platform prints. The macOS text is the tail of a real
+  // `memory_pressure` run; the Linux text is the head of a real `/proc/meminfo`.
+  it('reads the free percentage from the last line of memory_pressure (macOS)', () => {
+    const text = [
+      'The system has 19327352832 (1179648 pages with a page size of 16384).',
+      '',
+      'Stats: ',
+      'Pages free: 40021 ',
+      'Pageouts: 440586 ',
+      '',
+      'System-wide memory free percentage: 39%',
+      '',
+    ].join('\n');
+    expect(rule.parseMemoryPressure(text)).toBe(39);
+    expect(rule.parseMemoryPressure('System-wide memory free percentage: 100%')).toBe(100);
+    // A percentage on an earlier line is not the answer; a last line without one is none.
+    expect(rule.parseMemoryPressure('free 5%\nno number here')).toBeNull();
+    expect(rule.parseMemoryPressure('')).toBeNull();
+  });
+
+  it('reads available over total from /proc/meminfo text (Linux)', () => {
+    const text = [
+      'MemTotal:       16384000 kB',
+      'MemFree:         1024000 kB',
+      'MemAvailable:    4096000 kB',
+      'Buffers:          102400 kB',
+    ].join('\n');
+    expect(rule.parseMeminfo(text)).toBe(25);
+    // Either field missing, or a zero total, is no reading (and a stopped run).
+    expect(rule.parseMeminfo('MemTotal: 100 kB')).toBeNull();
+    expect(rule.parseMeminfo('MemAvailable: 100 kB')).toBeNull();
+    expect(rule.parseMeminfo('MemTotal: 0 kB\nMemAvailable: 0 kB')).toBeNull();
+    expect(rule.parseMeminfo('')).toBeNull();
+  });
 });

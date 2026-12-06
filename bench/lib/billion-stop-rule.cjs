@@ -37,22 +37,30 @@ class StopRuleError extends Error {
   }
 }
 
+/** The free percentage on the last line of `memory_pressure`'s output (macOS); `null` if that line has none. */
+function parseMemoryPressure(text) {
+  const last = text.trim().split('\n').pop() ?? '';
+  const found = /(\d+)%/.exec(last);
+  return found === null ? null : Number(found[1]);
+}
+
+/** Available memory as a percentage of the total, from the text of `/proc/meminfo` (Linux); `null` if either is missing. */
+function parseMeminfo(text) {
+  const field = (name) => Number(new RegExp(`^${name}:\\s+(\\d+)`, 'm').exec(text)?.[1]);
+  const total = field('MemTotal');
+  const available = field('MemAvailable');
+  return Number.isFinite(total) && Number.isFinite(available) && total > 0
+    ? (100 * available) / total
+    : null;
+}
+
 /** The machine's free memory as a percentage, from `memory_pressure` (macOS) or `/proc/meminfo`; `null` if neither answers. */
 function memoryFreePct() {
   try {
     if (process.platform === 'darwin') {
-      const text = execFileSync('memory_pressure', [], { encoding: 'utf8' });
-      const last = text.trim().split('\n').pop() ?? '';
-      const found = /(\d+)%/.exec(last);
-      return found === null ? null : Number(found[1]);
+      return parseMemoryPressure(execFileSync('memory_pressure', [], { encoding: 'utf8' }));
     }
-    const meminfo = fs.readFileSync('/proc/meminfo', 'utf8');
-    const field = (name) => Number(new RegExp(`^${name}:\\s+(\\d+)`, 'm').exec(meminfo)?.[1]);
-    const total = field('MemTotal');
-    const available = field('MemAvailable');
-    return Number.isFinite(total) && Number.isFinite(available) && total > 0
-      ? (100 * available) / total
-      : null;
+    return parseMeminfo(fs.readFileSync('/proc/meminfo', 'utf8'));
   } catch {
     return null;
   }
@@ -125,4 +133,12 @@ function createStopRule({ read, now, thresholds = {} }) {
   };
 }
 
-module.exports = { DEFAULT_THRESHOLDS, StopRuleError, createStopRule, readSystem, memoryFreePct };
+module.exports = {
+  DEFAULT_THRESHOLDS,
+  StopRuleError,
+  createStopRule,
+  readSystem,
+  memoryFreePct,
+  parseMemoryPressure,
+  parseMeminfo,
+};

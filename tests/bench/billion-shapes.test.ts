@@ -175,8 +175,8 @@ describe('the checksum', () => {
   it('sums chunk keys and offsets of a stream of batches, exactly', async () => {
     const stream = {
       async *batches() {
-        yield new Uint32Array([0, 65_535, 65_536, 4_294_967_295]);
-        yield new Uint32Array([7]);
+        yield new Uint32Array([0, 7, 65_535]);
+        yield new Uint32Array([65_536, 4_294_967_295]);
       },
     };
     expect(await shapes.checksumOf(stream)).toEqual({
@@ -184,6 +184,29 @@ describe('the checksum', () => {
       hi: 0 + 0 + 1 + 65_535 + 0,
       lo: 0 + 65_535 + 0 + 65_535 + 7,
     });
+  });
+
+  it('refuses a stream that is not strictly ascending, which its sums cannot see', async () => {
+    const batches = (...parts: number[][]) => ({
+      async *batches() {
+        for (const p of parts) yield new Uint32Array(p);
+      },
+    });
+    // The same ids in another order, or one of them twice in place of another that adds up the same, have the right sums.
+    await expect(shapes.checksumOf(batches([2, 1]))).rejects.toThrow(
+      /id 1 came after 2, at id number 1/,
+    );
+    await expect(shapes.checksumOf(batches([1, 1]))).rejects.toThrow(/id 1 came after 1/);
+    await expect(shapes.checksumOf(batches([1, 5], [5, 9]))).rejects.toThrow(
+      /id 5 came after 5, at id number 2/,
+    );
+    await expect(shapes.checksumOf(batches([4], [3]))).rejects.toThrow(/not strictly ascending/);
+    // Ascending, empty batches and an empty stream are fine; an id of 0 first is not "after" -1.
+    expect(await shapes.checksumOf(batches([0, 1], [], [2]))).toMatchObject({ count: 3 });
+    expect(await shapes.checksumOf(batches())).toEqual({ count: 0, hi: 0, lo: 0 });
+    // Equal sums, different ids: 1 + 4 and 2 + 3 both sum to 5, so the sums alone cannot tell the two streams apart.
+    expect(await shapes.checksumOf(batches([1, 4]))).toEqual({ count: 2, hi: 0, lo: 5 });
+    expect(await shapes.checksumOf(batches([2, 3]))).toEqual({ count: 2, hi: 0, lo: 5 });
   });
 
   it('refuses a read that is not exact, in each field', () => {
@@ -208,5 +231,48 @@ describe('what a shape refuses', () => {
     expect(() => plan('wide', 100, { chunks: 20 })).toThrow(/too few/);
     expect(() => plan('dense', 4_000_000_000)).toThrow(/dense chunks/);
     expect(() => plan('run', 4_000_000_000)).toThrow(/32-bit/);
+  });
+
+  it('refuses a wide shape whose side 0 would leave its chunk', () => {
+    // 17,000 ids a chunk: side 0 steps by 4, so offset 4 * 16,999 is past the chunk's 65,536.
+    expect(() => plan('wide', 1_700_000, { chunks: 100 })).toThrow(/at most 16,384/);
+    expect(() => shapes.planWide(1_700_000, 100)).toThrow(/at most 16,384/);
+    // 16,385 is the first count side 0 cannot hold; 16,384 is the last it can.
+    expect(() => shapes.planWide(16_385 * 100, 100)).toThrow(/at most 16,384/);
+    expect(() => shapes.planWide(16_384 * 100, 100)).not.toThrow();
+  });
+
+  it('says whether every chunk of a wide shape is a bitset', () => {
+    // A side's chunk of 4,096 ids or fewer is an array container, not a bitset: side 1 holds n - n/10 of its chunk's n.
+    expect(shapes.planWide(4_600 * 100, 100).bitsets).toBe(true);
+    expect(shapes.planWide(4_552 * 100, 100).bitsets).toBe(true);
+    expect(shapes.planWide(4_551 * 100, 100).bitsets).toBe(false);
+    expect(shapes.planWide(1_000_000, 65_536).bitsets).toBe(false);
+    expect(plan('wide', 10_000_000, { chunks: 2_048 })).toMatchObject({ bitsets: true });
+    expect(plan('wide', 1_000_000_000)).toMatchObject({ bitsets: true });
+  });
+
+  it('keeps every id of an accepted wide shape inside its chunk and ascending, at the widest chunk', () => {
+    for (const [ids, chunks] of [
+      [16_384 * 4, 4],
+      [16_384 * 4 - 1, 4],
+    ] as const) {
+      const p = shapes.planWide(ids, chunks) as Plan;
+      for (const side of [0, 1]) {
+        let last = -1;
+        let ascending = true;
+        let inChunk = true;
+        let chunk = 0;
+        for (const id of p.idsOf(side, (key: number) => {
+          chunk = key;
+        })) {
+          if (id <= last) ascending = false;
+          if (id >>> 16 !== chunk) inChunk = false;
+          last = id;
+        }
+        expect({ side, ascending, inChunk }).toEqual({ side, ascending: true, inChunk: true });
+        expect(last >>> 16).toBe(chunks - 1);
+      }
+    }
   });
 });

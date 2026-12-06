@@ -10,7 +10,10 @@
  * Each shape is two segments loaded `sorted: true` from a generator. Every read is a cold call on a store that has read
  * nothing, and its result is held to the shape's exact intersection (the count and the sums of its chunk keys and offsets),
  * so a read that is not exact makes no figure. Each stage records the process's peak resident set, since a read of a
- * billion-id segment is where memory could grow.
+ * billion-id segment is where memory could grow. That figure, `peakRssMB`, is the process's high-water mark so far: it
+ * includes every earlier stage, so a later stage's figure is never lower than an earlier one's and is not the stage's own.
+ * A rehearsal passes `ctx.watch` (`billion-watch.cjs`), which samples the process on a timer while a stage runs and applies the
+ * local stop rule; a run on S3 passes none.
  */
 const { firstLoadRequests } = require('./calibrate-stages.cjs');
 const { readHelpers } = require('./calibrate-reads.cjs');
@@ -24,11 +27,12 @@ const peakRssMB = () => Math.ceil(process.resourceUsage().maxRSS / 1024);
  * `shapes` (described), `sources` (each shape's generators, by the same order).
  */
 async function runBillionSuite(ctx) {
-  const { stage, load, perLoad, summarise, checkCeiling, median, log, plan } = ctx;
+  const { stage, load, perLoad, summarise, checkCeiling, median, log, plan, watch } = ctx;
   const { coldRead, describe } = readHelpers(ctx);
 
   await stage('billionLoad', {
     run: async () => {
+      watch?.phase('billionLoad');
       const loads = [];
       for (const [i, shape] of plan.shapes.entries()) {
         const source = plan.sources[i];
@@ -87,6 +91,7 @@ async function runBillionSuite(ctx) {
     const verb = verbs[stageName];
     await stage(stageName, {
       run: async () => {
+        watch?.phase(stageName);
         const perShape = [];
         for (const shape of plan.shapes) {
           const reads = [];
@@ -146,6 +151,7 @@ async function runBillionSuite(ctx) {
 
   await stage('billionPoint', {
     run: async () => {
+      watch?.phase('billionPoint');
       const perShape = [];
       for (const [i, shape] of plan.shapes.entries()) {
         const source = plan.sources[i];

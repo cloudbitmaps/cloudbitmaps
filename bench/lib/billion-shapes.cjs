@@ -20,6 +20,8 @@
  */
 
 const SPAN = 65_536;
+/** A chunk holding more ids than this is stored as a bitset (an array container holds at most this many). */
+const BITSET_MIN = 4_096;
 const MAX_CHUNKS = 65_536;
 
 /** The ids a dense chunk holds when full: the offsets whose remainder mod 6 is not the side's excluded residue. */
@@ -74,10 +76,13 @@ function planWide(ids, chunks = MAX_CHUNKS) {
   }
   if (ids < chunks * 10)
     throw new Error(`${ids} ids are too few to fill ${chunks} chunks of the wide shape`);
+  // Side 0 steps by 4 from the chunk's base, so its widest chunk's last offset 4 * (n - 1) must stay inside the chunk; side 1's
+  // offsets 4j + 1 for the first n - n/10 steps are then inside it too.
   const widest = wideCount(ids, chunks, 0);
-  if (widest - Math.floor(widest / 10) > SPAN / 4) {
+  const narrowest = Math.floor(ids / chunks);
+  if (widest * 4 > SPAN) {
     throw new Error(
-      `${ids} ids over ${chunks} chunks puts ${widest} in a chunk; the wide shape holds at most ${Math.floor((SPAN / 4) * (10 / 9))}`,
+      `${ids} ids over ${chunks} chunks puts ${widest} in a chunk; the wide shape holds at most ${(SPAN / 4).toLocaleString('en-US')}`,
     );
   }
   function* idsOf(side, onChunk) {
@@ -126,6 +131,9 @@ function planWide(ids, chunks = MAX_CHUNKS) {
     sideChunks: [chunks, chunks],
     sharedChunks: chunks,
     idsPerChunk: Math.ceil(ids / chunks),
+    // Whether every chunk of both sides is a bitset (more than BITSET_MIN ids): below that the chunks are arrays, and the
+    // shape is a smaller case of the wide one, not its worst case.
+    bitsets: narrowest - Math.floor(narrowest / 10) > BITSET_MIN,
     idsOf,
     probes,
     expected: { count, hi, lo },
@@ -297,16 +305,25 @@ const segmentName = (kind, side) => `billion-${kind}-${side}`;
 
 /**
  * Drain a stream of `Uint32Array` batches (`stream.batches()`), and return its exact checksum `{ count, hi, lo }`: the
- * count of ids, the sum of `id >>> 16` and the sum of `id & 0xffff`.
+ * count of ids, the sum of `id >>> 16` and the sum of `id & 0xffff`. The sums do not depend on order or on an id appearing
+ * twice (two wrong ids can add up to the right ones), so the stream is also held to strictly ascending as it is drained, one
+ * comparison an id, which makes it unique and ordered: an id that is not above the one before it throws.
  */
 async function checksumOf(stream) {
   let count = 0;
   let hi = 0;
   let lo = 0;
+  let last = -1;
   for await (const ids of stream.batches()) {
     count += ids.length;
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i];
+      if (id <= last) {
+        throw new Error(
+          `the stream is not strictly ascending: id ${id} came after ${last}, at id number ${count - ids.length + i}`,
+        );
+      }
+      last = id;
       hi += id >>> 16;
       lo += id & 0xffff;
     }

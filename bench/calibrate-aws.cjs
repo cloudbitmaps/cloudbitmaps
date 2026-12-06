@@ -44,6 +44,7 @@
  * first time on a real account, which is why the probe refuses anything but a clean 404.
  */
 const { existsSync } = require('node:fs');
+const { homedir } = require('node:os');
 const { resolve } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -146,6 +147,9 @@ const {
 const {
   BILLION_STAGES,
   resolveBillionKnobs,
+  checkRehearseSize,
+  resolveStopRuleKnob,
+  billionMemoryFloorMB,
   refuseBillionKnobs,
   refuseOtherKnobsUnderBillion,
   checkSortedLoad,
@@ -153,6 +157,12 @@ const {
   expectedBillion,
 } = require('./lib/calibrate-billion-stages.cjs');
 const { runBillionSuite } = require('./lib/calibrate-billion.cjs');
+const { createWatch } = require('./lib/billion-watch.cjs');
+const {
+  DEFAULT_THRESHOLDS: DEFAULT_STOP_THRESHOLDS,
+  createStopRule,
+  readSystem,
+} = require('./lib/billion-stop-rule.cjs');
 const { planShape } = require('./lib/billion-shapes.cjs');
 const {
   calibrateObject: calibrateBillionObject,
@@ -534,6 +544,7 @@ async function main() {
   let batchKnobs = null;
   let multiKnobs = null;
   let billionKnobs = null;
+  let billionStopRule = {};
   try {
     // A cleanup loads nothing, so no workload setting can refuse it.
     if (MODE !== 'cleanup' && SUITE !== 'batch') refuseBatchKnobs(process.env, SUITE);
@@ -550,6 +561,13 @@ async function main() {
         ...MULTI_SUITE_KNOBS,
       ]);
       billionKnobs = resolveBillionKnobs(process.env);
+      billionStopRule = resolveStopRuleKnob(
+        process.env,
+        Object.keys(DEFAULT_STOP_THRESHOLDS),
+        MODE === 'rehearse',
+      );
+      // A rehearsal runs on this machine with no money guards: it must state a smoke size, never default to a billion.
+      if (MODE === 'rehearse') checkRehearseSize(process.env, billionKnobs);
     } else if (MODE !== 'cleanup' && SUITE === 'multi') {
       refuseOtherKnobsUnderMulti(process.env, [...DEFAULT_SUITE_KNOBS, ...LARGE_SUITE_KNOBS]);
       multiKnobs = resolveMultiKnobs(process.env);
@@ -682,7 +700,7 @@ async function main() {
           : SUITE === 'multi'
             ? { suite: 'multi' }
             : SUITE === 'billion'
-              ? { suite: 'billion' }
+              ? { suite: 'billion', memoryMB: billionMemoryFloorMB(billionKnobs) }
               : undefined,
       );
     } catch (err) {
@@ -1828,23 +1846,43 @@ async function main() {
     }
 
     if (SUITE === 'billion') {
-      await runBillionSuite({
-        stage,
-        sample,
-        load,
-        perLoad,
-        summarise,
-        snap,
-        startDepth,
-        depthOf,
-        checkCeiling,
-        msSince,
-        median,
-        spreadOf,
-        timedStore,
-        log,
-        plan,
-      });
+      // A rehearsal runs on this machine: the local stop rule (load, free memory, the process's resident set, disk, wall
+      // time) is sampled on a timer while a stage is awaited, and a limit crossed fails the run into teardown.
+      const watch =
+        MODE === 'rehearse'
+          ? createWatch({
+              rule: createStopRule({
+                read: () => readSystem(homedir()),
+                now: Date.now,
+                thresholds: billionStopRule,
+              }),
+              checkEveryMs: 5_000,
+              label: 'billion rehearsal, ',
+            })
+          : undefined;
+      try {
+        const suite = runBillionSuite({
+          watch,
+          stage,
+          sample,
+          load,
+          perLoad,
+          summarise,
+          snap,
+          startDepth,
+          depthOf,
+          checkCeiling,
+          msSince,
+          median,
+          spreadOf,
+          timedStore,
+          log,
+          plan,
+        });
+        await (watch === undefined ? suite : watch.guard(suite));
+      } finally {
+        watch?.stop();
+      }
     }
 
     if (SUITE === 'multi') {

@@ -43,8 +43,19 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
       expect(s.phases.intersect.runs).toHaveLength(2);
       expect(s.phases.intersect.runs[0].result).toEqual(s.expected);
       expect(s.phases.intersectCount.runs[0].result).toBe(s.expected.count);
-      expect(s.phases.intersect.runs[0].gets).toBe(s.projected.intersect.gets);
-      expect(s.peak.rssMiB).toBeGreaterThan(0);
+      expect(s.phases.intersect.runs[0].localGets).toBe(s.projected.intersect.gets);
+      expect(s.peak.processPeakMiB).toBeGreaterThan(0);
+      expect(s.measured.map((m: { name: string }) => m.name)).toEqual([
+        'setup',
+        'load',
+        'pointReads',
+        'intersect',
+        'intersectCount',
+      ]);
+      for (const m of s.measured) {
+        expect(m.rssPeakMiB).toBeGreaterThan(0);
+        expect(m.loopBlockMaxMs).toBeGreaterThanOrEqual(0);
+      }
       expect(s.phases.load.loads).toHaveLength(2);
     }
     expect(rec.unsortedLoad.peakRssMiB).toBeGreaterThan(0);
@@ -75,7 +86,7 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
   it('stops in the middle of a load when the rule is crossed there', () => {
     const before = leftover();
     const out = join(work, 'mid.json');
-    // The load must have stayed at or above 0 for 50 ms: the first check sets the count, a later one in the load crosses it.
+    // The load must have stayed at or above 0 for 50 ms: the check before the load sets the count, a timer tick in it crosses it.
     const r = run([
       '--smoke',
       '--rounds',
@@ -83,7 +94,7 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
       '--shape',
       'wide',
       '--check-every-ms',
-      '0',
+      '100',
       '--thresholds',
       '{"loadMax":0,"loadSeconds":0.05}',
       '--out',
@@ -91,7 +102,7 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
     ]);
     expect(r.status, r.stderr).toBe(3);
     const rec = JSON.parse(readFileSync(out, 'utf8'));
-    expect(rec.stopped).toMatch(/wide: the 1-minute load .* \(wide load\)/);
+    expect(rec.stopped).toMatch(/wide: the 1-minute load .* \(wide, load, on the timer\)/);
     expect(leftover()).toEqual(before);
   });
 
