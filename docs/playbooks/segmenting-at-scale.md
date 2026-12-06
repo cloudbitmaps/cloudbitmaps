@@ -36,9 +36,10 @@ These are the largest figures with published evidence. Nothing larger has been m
 | A segment of 65,536 chunks, loaded locally | 12,058,624 ids, a 25,821,296-byte object, the sparse shape of the load-input bench | measured on a laptop with in-memory storage |
 
 The first two rows are the ones the roadmap's [validated envelope](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)
-calls "the largest with published evidence". The 10,000,000-id operands hold 1,374 chunks, and the widest object ever
-read on S3 holds 1,999, far from the 65,536 a segment can have. A 65,536-chunk object has only been loaded locally. A segment of ten million ids is well inside what is measured. Past it, the rest of this page is
-arithmetic, not measurement.
+calls "the largest with published evidence". The 10,000,000-id operands hold 1,374 chunks, and the widest object read on S3
+in the calibration runs holds 3,899 (the in-region run's cold intersect over 2,000 shared chunks), far from the 65,536 a
+segment can have. A 65,536-chunk object has only been loaded locally. A segment of ten million ids is well inside what is
+measured. Past it, the rest of this page is arithmetic, not measurement.
 
 ## One billion ids per segment: what the format gives you
 
@@ -76,7 +77,7 @@ payload per chunk, so the object is a few hundred kilobytes. It is a control, no
 
 **What a load holds.** An unsorted load keeps one bitmap per chunk until it writes the object, so the load holds the whole
 generation: 65,536 x 8,192 bytes is 512 MiB of bitset words, plus the buffer of at most 1,048,576 ids (about 28 MB, measured)
-and up to 16 MiB of upload buffering, about **0.55 to 0.6 GiB** (derived, not measured at this size). With `sorted: true`
+and up to 16 MiB of upload buffering, about **0.54 GiB** (derived, not measured at this size). With `sorted: true`
 the load holds one chunk and the writer's index, up to about **7 MiB** of its own heap (about 8 MiB encrypted), and the
 backend's upload buffer comes on top, up to 16 MiB on S3 at the default part size ([memory, and where a load
 runs](../guide/loading.md#memory-and-where-a-load-runs)). The 7 MiB comes from one hand run at 65,536 chunks with
@@ -84,7 +85,7 @@ runs](../guide/loading.md#memory-and-where-a-load-runs)). The 7 MiB comes from o
 cursor either way, never an array: one billion numbers in an array is the one way to make a load expensive before it starts.
 `sorted: true` needs ids in ascending order, as an `ORDER BY` returns them.
 
-**A cold intersect of two wide billion-id segments, by design (cleartext, with a usable row summary).** Chunk-skipping saves nothing here, because every chunk
+**A cold intersect of two wide billion-id segments, derived (cleartext, with a usable row summary).** Chunk-skipping saves nothing here, because every chunk
 key is in both operands, so all 65,536 chunks of each are read. The read planner joins chunks whose gap is at most 256 KiB
 into one range of at most 1 MiB. Adjacent 8,208-byte payloads fit 127 to a range (1,042,416 bytes; 128 would be 1,050,624).
 
@@ -99,8 +100,9 @@ An encrypted segment reads its index with one more range read for each operand, 
 the row, so the same intersect makes 1,040 GETs. Its chunks are 8,236 bytes, still 127 to a range and 517 ranges, and the
 chunk bytes read are 1,079,508,992.
 
-All of it is **derived** from the planner's rule and the object's layout, not measured. The largest bytes a call has been
-measured to read are 22,555,584, so a call at this size is about 48 times past anything measured. The parsed index each
+All of it is **derived** from the planner's rule and the object's layout, not measured. The most a single combine has been
+measured to read is 22,555,584 bytes (a union of two 10,000,000-id operands), so an intersect at this size reads about 48
+times that. A `materializeMany` call over 100 operands has read up to 156,515,808 bytes of ranges at the defaults. The parsed index each
 reader holds is 20 bytes a chunk, 1.25 MiB at 65,536 chunks.
 
 **Latency, load time and peak memory at this size have not been measured.** No page gives an expected figure for them, and
@@ -233,27 +235,41 @@ Output:
 ```
 
 The cost of this is the router's. **Requests multiply by the number of ranges**, since each range is a combine of its own
-with its own pointer reads. Ranges are separate segments, so **no single instant covers them** unless you pin every one
-of them first, and read them all through the pins. And the code is yours to test and keep.
+with its own pointer reads. Ranges are separate segments, so **no single instant covers them on its own**. Pin every segment and read through the pins,
+and each range answers for the generation it had when it was pinned. The pins are taken one after another, though, so a
+load that lands between two of them is seen by the later range and not by the earlier one: stop loads while you pin if you
+need one instant across all the ranges. Pass `leaseUntil` so the pinned generations outlive a load's collection for the
+job ([leases](../guide/reading.md#hold-a-generation-for-a-job-a-lease)); a pin without a lease holds only while `keep` leaves
+the generation in place. And the code is yours to test and keep.
 
 <!-- typecheck -->
 ```ts
-// One pin for each segment, taken together, then read: every range is read at the generation it had when pinned.
-async function pinnedIntersectCount(a: RangedAudience, b: RangedAudience, over: number[]): Promise<number> {
-  const pins = await Promise.all(
-    over.map(async (range) => [await a.segment(range).pin(), await b.segment(range).pin()] as const),
-  );
-  try {
-    let total = 0;
-    for (const [left, right] of pins) total += await left.intersectCount([right]);
-    return total;
-  } finally {
-    await Promise.all(pins.flatMap((pair) => pair.map((pin) => pin.release())));
+// One pin for each segment, taken one after another, each held by a lease for an hour.
+async function pinAll(a: RangedAudience, b: RangedAudience, over: number[]) {
+  const until = Date.now() + 60 * 60 * 1000;
+  const pins = [];
+  for (const range of over) {
+    pins.push([
+      await a.segment(range).pin({ leaseUntil: until }),
+      await b.segment(range).pin({ leaseUntil: until }),
+    ] as const);
   }
+  return pins;
 }
 
-await buyers.load(2, [8_589_934_600, 8_589_934_700]); // a refresh lands after the audience was counted
-console.log(await pinnedIntersectCount(buyers, newsletter, ranges));
+const pins = await pinAll(buyers, newsletter, ranges);
+try {
+  // A refresh lands after the pins were taken: both audiences gain id 8,589,934,700.
+  await buyers.load(2, [8_589_934_600, 8_589_934_700]);
+  await newsletter.load(2, [8_589_934_600, 8_589_934_700]);
+
+  let pinned = 0;
+  for (const [left, right] of pins) pinned += await left.intersectCount([right]);
+  console.log(pinned); // the pinned count has not moved
+  console.log(await intersectCount(buyers, newsletter, ranges)); // the live count has
+} finally {
+  await Promise.all(pins.flatMap((pair) => pair.map((pin) => pin.release())));
+}
 ```
 
 Output:
@@ -261,6 +277,7 @@ Output:
 <!-- output -->
 ```text
 3
+4
 ```
 
 **3. 64-bit ids.** The format reserves the field: a generation records an element width, 32 today, and a reader refuses
@@ -270,11 +287,12 @@ is on [the roadmap](../ROADMAP.md) without a date. Until then, use the first two
 ## What is not measured yet
 
 - Any segment above 12,582,912 ids on S3 for a load, or above 10,000,000 ids for a read or a combine.
-- Any segment above 1,999 chunks on S3, and any combine over more than ten operands.
+- Any segment above 3,899 chunks on S3, and any combine over more than ten operands.
 - A load, a read or an intersect at one billion ids: time, latency, peak memory and the requests of the real call. The
   figures above are derived.
 - `iterate` over a wide segment on S3, and the sorted load's throughput.
-- A count above 2^31 ids. No test or measurement covers it.
+- A `count()` over a segment above 2^31 ids. The summary tests round-trip a count of 2^32 through a row summary and the
+  registry, but no run counts such a segment in a store.
 - A range-split audience, its router and its cost.
 - A store of millions of segments.
 
