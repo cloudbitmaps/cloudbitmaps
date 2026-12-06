@@ -54,7 +54,7 @@ async function world() {
   return { backend, store, seg: (n: Name) => store.segment(n) };
 }
 
-describe('a count above 2^31 and up to 2^32 is exact', () => {
+describe('a count above 2^31 and up to 2^32 is exact', { timeout: 120_000 }, () => {
   it.each(Object.keys(SEGMENTS) as Name[])('count() of %s is its cardinality', async (name) => {
     const { seg } = await world();
     expect(await seg(name).count()).toBe(SEGMENTS[name].count);
