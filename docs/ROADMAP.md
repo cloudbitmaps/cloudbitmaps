@@ -374,7 +374,7 @@ scale on a real bucket than the one the envelope's scale row names, the GCS and 
    does not heal forward, it fails, which is the honest failure for a caller that asked for one instant.
 5. **A curated public surface — ✅ Shipped.** `@cloudbitmaps/core`'s main entry exports what the library
    supports and not what it merely happens to reach: the due-index scheduler, `.crbm` construction internals,
-   object-key layout and defaults stated in prose are not importable. `1.0` freezes the format; a small surface is
+   object-key layout and defaults stated in prose are not importable. From `1.0` the format moves only by [its versioning policy](format.md#11-versioning-and-compatibility): a minor adds and never redefines. A small surface is
    the other half of that promise, and a name is far cheaper to *add* later than to take away. A symbol stays when
    a public type or field needs it to be produced, parsed or consumed, which is why `readRetentionPolicy` is
    exported (a registry row's `retention` field is public, and this is its supported parse), and that is the test
@@ -389,7 +389,7 @@ scale on a real bucket than the one the envelope's scale row names, the GCS and 
    code, and another refuses a count of third-party dependencies that does not name the package it counts.
 7. **`.crbm` format freeze — ✅ Shipped with 1.0.** [The format reference](format.md) documents the layout, the registry row and the
    decisions behind the compatibility promise; the format reserves space for 64-bit IDs and stamps a schema version on
-   the registry row; the freeze is what makes cross-language ports and long-lived data safe. The row is at schema
+   the registry row; the versioning policy, under which a minor adds and never redefines, is what makes cross-language ports and long-lived data safe. The row is at schema
    5: an optional cached summary of the current generation (its id count,
    its object's fingerprint, its tail size and its metadata, sealed on an encrypted segment), a ledger of the
    generations it made current, each with its object's footer checksum, and its
