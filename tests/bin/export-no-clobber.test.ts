@@ -1,3 +1,4 @@
+import type { BigIntStats } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,44 @@ import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { LocalFsStorageDriver } from '@/drivers/localfs/storage';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 
+// Switches the filesystem calls the sink makes to report what some platforms report: no usable inode, or a fault.
+const stubs = vi.hoisted(() => ({ zeroIno: false, statThrows: false, openHandles: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const noIno = (st: BigIntStats): BigIntStats =>
+    Object.create(st, { ino: { value: 0n } }) as BigIntStats;
+  return {
+    ...actual,
+    lstat: async (path: string, opts?: { bigint?: boolean }) => {
+      const st = await actual.lstat(path, opts as never);
+      return stubs.zeroIno && opts?.bigint ? noIno(st as unknown as BigIntStats) : st;
+    },
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      stubs.openHandles++;
+      return new Proxy(handle, {
+        get(target, prop) {
+          if (prop === 'stat') {
+            return async (opts?: { bigint?: boolean }) => {
+              if (stubs.statThrows) throw new Error('stat failed');
+              const st = await target.stat(opts as never);
+              return stubs.zeroIno && opts?.bigint ? noIno(st as unknown as BigIntStats) : st;
+            };
+          }
+          if (prop === 'close') {
+            return async () => {
+              await target.close();
+              stubs.openHandles--;
+            };
+          }
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    },
+  };
+});
+
 /**
  * Within one run the export tool never writes over a file: a second segment that lands on a file the run wrote
  * (a name the filesystem folds onto it) is recorded as failed and the first file stays as it was. A re-run still
@@ -15,6 +54,9 @@ import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 describe('export-segments: a file is never written over', () => {
   let out: string;
   beforeEach(async () => {
+    stubs.zeroIno = false;
+    stubs.statThrows = false;
+    stubs.openHandles = 0;
     out = await mkdtemp(join(tmpdir(), 'crbm-noclobber-'));
   });
   afterEach(async () => {
@@ -71,8 +113,13 @@ describe('export-segments: a file is never written over', () => {
     await first.write(text('A\n'));
     await second.write(text('B\n'));
     const settled = await Promise.allSettled([first.close(), second.close()]);
-    expect(settled.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
-    expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe('A\n');
+    // Which close reaches the commit queue first is a race: exactly one wins, and the file holds the winner's data.
+    const statuses = settled.map((r) => r.status);
+    expect(statuses.filter((s) => s === 'fulfilled')).toHaveLength(1);
+    expect(statuses.filter((s) => s === 'rejected')).toHaveLength(1);
+    const winner = statuses[0] === 'fulfilled' ? 'A\n' : 'B\n';
+    expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe(winner);
+    expect(await readdir(join(out, '_default'))).toEqual(['seg.ndjson']);
     await noTemps(join(out, '_default'));
   });
 
@@ -81,6 +128,53 @@ describe('export-segments: a file is never written over', () => {
     await write({ segment: 'seg' }, 'new\n'); // a new sink is a new run
     expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe('new\n');
     await noTemps(join(out, '_default'));
+  });
+
+  describe('where the platform gives no inode', () => {
+    beforeEach(() => {
+      stubs.zeroIno = true;
+    });
+
+    it('still overwrites a file an earlier run left', async () => {
+      await write({ segment: 'seg' }, 'old\n');
+      await write({ segment: 'seg' }, 'new\n');
+      expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe('new\n');
+      await noTemps(join(out, '_default'));
+    });
+
+    it('refuses a second segment of the run at one name, comparing names', async () => {
+      const sink = fsSink(out);
+      await write({ segment: 'seg' }, 'A\n', sink);
+      await expect(write({ segment: 'seg' }, 'B\n', sink)).rejects.toBeInstanceOf(ValidationError);
+      expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe('A\n');
+      await noTemps(join(out, '_default'));
+    });
+
+    it('refuses names that differ only by letter case, even on a filesystem that keeps case', async () => {
+      const sink = fsSink(out);
+      await write({ segment: 'TenantA' }, 'A\n', sink);
+      await expect(write({ segment: 'tenanta' }, 'B\n', sink)).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      await write({ segment: 'other' }, 'C\n', sink); // a distinct name is not refused
+      expect(await readFile(join(out, '_default', 'TenantA.ndjson'), 'utf8')).toBe('A\n');
+      await noTemps(join(out, '_default'));
+    });
+
+    it('does not hold a refused segment against a later one', async () => {
+      const sink = fsSink(out);
+      await write({ segment: 'seg' }, 'A\n', sink);
+      await expect(write({ segment: 'SEG' }, 'B\n', sink)).rejects.toBeInstanceOf(ValidationError);
+      await expect(write({ segment: 'seg' }, 'C\n', sink)).rejects.toBeInstanceOf(ValidationError);
+      expect(await readFile(join(out, '_default', 'seg.ndjson'), 'utf8')).toBe('A\n');
+    });
+  });
+
+  it('leaves no temp file and no open handle when the stat of a new segment fails', async () => {
+    stubs.statThrows = true;
+    await expect(fsSink(out).open({ segment: 'seg' }, '.ndjson')).rejects.toThrow('stat failed');
+    expect(await readdir(join(out, '_default'))).toEqual([]);
+    expect(stubs.openHandles).toBe(0);
   });
 
   it('commits a new file and leaves no temp', async () => {

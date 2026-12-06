@@ -11,18 +11,20 @@
  *
  * Output layout: `<out>/<namespace|_default>/<segment>.<ext>` + a self-describing `<out>/manifest.json`. A
  * `:` in a name is percent-encoded as `%3A` in the path (a colon cannot go into a Windows filename), so the
- * manifest's names are authoritative and the directory is portable. Files
- * are written to a unique `.part` temp and atomically renamed on completion; the manifest is written last (also
- * atomically), so a directory with a `manifest.json` means the run **finished** (a crash leaves no manifest →
- * re-run). A segment that couldn't be read or written is isolated into the manifest's `failed[]` and the CLI exits
- * non-zero — always check it, because "manifest present" is *the run finished*, not "every segment succeeded".
- * Re-running overwrites the segments it re-exports but does **not** prune files for segments that have since
- * disappeared — **export to a fresh directory** for a clean dump. Within one run a file is never written over: a second
- * segment whose name maps to a file this run already wrote (by letter case on a filesystem that ignores it, or by a
- * trailing dot or space Windows drops) lands in `failed[]` and the first file stays byte for byte. It writes segment files only into namespace directories it made (or
- * an earlier run's, owner-only): a symlink, a directory of another user, or one open to group or others in its place is
- * refused. The output directory itself is refused when it is a symlink or not a directory; its mode and owner are not
- * checked. Artifacts are owner-only (decrypted **cleartext** — protect it).
+ * manifest's names are authoritative and the directory is portable. Files are written to a unique `.part` temp and
+ * atomically renamed on completion; the manifest is written last (also atomically), so a directory with a
+ * `manifest.json` means the run **finished** (a crash leaves no manifest → re-run). A segment that couldn't be read
+ * or written is isolated into the manifest's `failed[]` and the CLI exits non-zero — always check it, because
+ * "manifest present" is *the run finished*, not "every segment succeeded". Re-running overwrites the segments it
+ * re-exports but does **not** prune files for segments that have since disappeared — **export to a fresh directory**
+ * for a clean dump. Within one run a file is never written over: a second segment whose name maps to a file this run
+ * already wrote (by letter case on a filesystem that ignores it, or by a trailing dot or space Windows drops) lands in
+ * `failed[]` and the first file stays byte for byte. The run tells the file apart by its device and inode, and where
+ * the platform gives none it compares the names instead, folded the way Windows and macOS fold them (letter case,
+ * Unicode normalization, trailing dots and spaces). It writes segment files only into namespace directories it made
+ * (or an earlier run's, owner-only): a symlink, a directory of another user, or one open to group or others in its
+ * place is refused. The output directory itself is refused when it is a symlink or not a directory; its mode and
+ * owner are not checked. Artifacts are owner-only (decrypted **cleartext** — protect it).
  *
  * It wires no keystore, so an encrypted segment lands in `failed[]`: export an encrypted store with
  * `store.exportSegments` from a store built with its keystore.
@@ -45,7 +47,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { encodeNameForPath, namespacePathPart } from '@cloudbitmaps/core/driver-kit';
 import { CloudRoaring, LocalFsStorage, ValidationError } from '../index';
@@ -200,8 +202,29 @@ async function checkOutDirectory(out: string): Promise<void> {
 /** The manifest's file name, at the top of the output directory. */
 const MANIFEST_NAME = 'manifest.json';
 
-/** A file's identity on its filesystem, `device:inode`: the same for every name the filesystem opens it by. */
-const identityOf = (stat: { dev: bigint; ino: bigint }): string => `${stat.dev}:${stat.ino}`;
+/**
+ * A file's identity on its filesystem, `device:inode`: the same for every name the filesystem opens it by. An inode
+ * of 0 (or any identity the platform cannot give) is `null`, unknown: it would name unrelated files alike.
+ */
+const identityOf = (stat: { dev?: bigint; ino?: bigint }): string | null =>
+  typeof stat.dev === 'bigint' && typeof stat.ino === 'bigint' && stat.ino !== 0n
+    ? `${stat.dev}:${stat.ino}`
+    : null;
+
+/**
+ * A path in the form Windows and macOS compare it by, per segment: Unicode NFC, letter case folded, and trailing dots
+ * and spaces dropped. Two paths with one folded form may be one file.
+ */
+const foldedPath = (path: string): string =>
+  path
+    .split(sep)
+    .map((part) =>
+      part
+        .normalize('NFC')
+        .toLowerCase()
+        .replace(/[. ]+$/, ''),
+    )
+    .join(sep);
 
 /**
  * A filesystem {@link ExportSink}. Writes each segment to a **unique** `<segment><ext>.<uuid>.part` temp
@@ -210,22 +233,27 @@ const identityOf = (stat: { dev: bigint; ino: bigint }): string => `${stat.dev}:
  * mid-write. The commit overwrites a file an earlier run left, as documented, but never one this run wrote: each temp's
  * device and inode are recorded when it is opened (a rename keeps the inode), and a commit whose target is one of them
  * is another segment of this run that the filesystem maps to the same file, so it is refused with a `ValidationError`
- * (the segment goes to `failed`, its temp is removed and the first file stays as written). Commits run one at a time,
- * so the look at the target and the rename of one never interleave with another's. What remains is another process
- * writing the same directory at the same moment, which this check cannot see. Uses a `FileHandle` (not `createWriteStream`) so an I/O fault **rejects the write** rather than
- * emitting an unhandled `'error'` event that would crash the process, and loops on short writes so a partial
- * `write()` never truncates the output. Artifacts are **owner-only** (dir `0o700`, files `0o600`) — cleartext.
+ * (the segment goes to `failed`, its temp is removed and the first file stays as written). Where the platform gives no
+ * identity (an inode of 0), the run compares names instead: it keeps the path of every file it committed in a folded
+ * form (see `foldedPath`) and refuses a target whose folded form it already took. Commits run one at a time, so the
+ * look at the target and the rename of one never interleave with another's. What remains is another process writing
+ * the same directory at the same moment, which this check cannot see. Uses a `FileHandle` (not `createWriteStream`) so
+ * an I/O fault **rejects the write** rather than emitting an unhandled `'error'` event that would crash the process,
+ * and loops on short writes so a partial `write()` never truncates the output. Artifacts are **owner-only** (dir
+ * `0o700`, files `0o600`) — cleartext.
  *
  * A namespace named `manifest.json`, in any letter case, is refused with a `ValidationError`, so each of its segments
  * lands in `failed`: its directory would take the manifest's path. A namespace whose folder is another namespace's on
- * this filesystem (a letter-case variant, a trailing dot or space) is refused the same way. Aborting a segment also removes its namespace
- * directory when that leaves it empty.
+ * this filesystem (a letter-case variant, a trailing dot or space) is refused the same way. Aborting a segment also
+ * removes its namespace directory when that leaves it empty.
  */
 export function fsSink(out: string): ExportSink {
   // The namespace folders this sink made or found, by exact name, so a later name that opens one of them is told apart.
   const madeHere = new Set<string>();
   // The identity of every file this run created, kept after its commit, and the tail of the commit queue.
   const owned = new Set<string>();
+  // The folded path of every file this run committed: the check where the platform gives no identity.
+  const committedNames = new Set<string>();
   let commits: Promise<unknown> = Promise.resolve();
   return {
     async open(ref: SegmentRef, ext: string) {
@@ -249,8 +277,18 @@ export function fsSink(out: string): ExportSink {
       const finalPath = join(dir, `${encodeNameForPath(ref.segment)}${ext}`);
       const tmpPath = `${finalPath}.${randomUUID()}.part`;
       const handle = await open(tmpPath, 'wx', 0o600); // wx = create-exclusive; unique name ⇒ no collision
-      const identity = identityOf(await handle.stat({ bigint: true }));
-      owned.add(identity);
+      let identity: string | null;
+      try {
+        identity = identityOf(await handle.stat({ bigint: true }));
+      } catch (err) {
+        await handle.close().catch(() => {});
+        await rm(tmpPath, { force: true });
+        throw err;
+      }
+      if (identity !== null) owned.add(identity);
+      const forget = (): void => {
+        if (identity !== null) owned.delete(identity);
+      };
       return {
         async write(bytes: Uint8Array): Promise<void> {
           // Loop until every byte lands — FileHandle.write may do a short write; it rejects on I/O error (no
@@ -265,10 +303,17 @@ export function fsSink(out: string): ExportSink {
         async close(): Promise<void> {
           await handle.close();
           const commit = async (): Promise<void> => {
+            let committed = false;
             try {
               const taken = await lstat(finalPath, { bigint: true }).catch(() => null);
-              if (taken !== null && owned.has(identityOf(taken))) {
-                owned.delete(identity); // its temp is removed below, and the inode may be reused
+              const takenIdentity = taken === null ? null : identityOf(taken);
+              // With an identity on both sides the inodes decide; otherwise the names do, even when nothing is at
+              // the target yet (the identity of the file on the other side cannot be told).
+              const byName = identity === null || (taken !== null && takenIdentity === null);
+              const sameFile = byName
+                ? committedNames.has(foldedPath(finalPath))
+                : takenIdentity !== null && owned.has(takenIdentity);
+              if (sameFile) {
                 throw new ValidationError(
                   'another segment of this run is already at the path of this segment (names that differ only by ' +
                     'letter case, or by a trailing dot or space, are one file on some filesystems): it is left as ' +
@@ -276,7 +321,10 @@ export function fsSink(out: string): ExportSink {
                 );
               }
               await rename(tmpPath, finalPath);
+              committed = true;
+              committedNames.add(foldedPath(finalPath));
             } finally {
+              if (!committed) forget(); // its temp is removed below, and the inode may be reused
               await rm(tmpPath, { force: true }); // the temp goes on every path: a refusal or a fault
             }
           };
@@ -288,7 +336,7 @@ export function fsSink(out: string): ExportSink {
           // Discard the partial; best-effort so a failing cleanup never masks the caller's original fault.
           await handle.close().catch(() => {});
           await rm(tmpPath, { force: true });
-          owned.delete(identity);
+          forget();
           // Only an empty directory goes; one holding files is left alone, and any other fault is the caller's to see.
           await rmdir(dir).catch((err: NodeJS.ErrnoException) => {
             if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST' && err.code !== 'ENOENT')
