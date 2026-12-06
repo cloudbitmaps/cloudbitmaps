@@ -3,9 +3,10 @@
  *
  *   node bench/billion.cjs --project                 print the projection (shapes, object sizes, requests, bytes) and stop
  *   node bench/billion.cjs --smoke                   the same suite at 10,000,000 ids a segment: seconds, for the tests and CI
- *   node bench/billion.cjs                           the three shapes at 1,000,000,000 ids a segment
+ *   node bench/billion.cjs --ids 1000000000         the three shapes at 1,000,000,000 ids a segment (--ids is required: no
+ *                                                   default size starts a billion-id job)
  *   node bench/billion.cjs --shape wide,dense,run    which shapes (default: all three)
- *   node bench/billion.cjs --ids 50000000            ids a segment
+ *   node bench/billion.cjs --ids 10000000            ids a segment
  *   node bench/billion.cjs --wide-chunks 1024        the wide shape's chunk count (default: all 65,536, or 2,048 with --smoke)
  *   node bench/billion.cjs --rounds 5                rounds of the cold reads (default 5)
  *   node bench/billion.cjs --budget-min 60           the wall-time budget, in minutes (default 60)
@@ -31,6 +32,8 @@ const {
   checksumOf,
   checkChecksum,
   segmentName,
+  SMOKE_IDS,
+  SMOKE_WIDE_CHUNKS,
 } = require('./lib/billion-shapes.cjs');
 const { calibrateObject, describeShape, projectionLines } = require('./lib/billion-plan.cjs');
 const { createWatch } = require('./lib/billion-watch.cjs');
@@ -43,9 +46,6 @@ const {
 
 const ROOT = path.resolve(__dirname, '..');
 const BILLION = 1_000_000_000;
-const SMOKE_IDS = 10_000_000;
-/** The wide shape's chunk count in a smoke run: few enough that a chunk holds more than 4,096 ids, so it is a bitset. */
-const SMOKE_WIDE_CHUNKS = 2_048;
 const RESULT_PREFIX = 'BILLION_RESULT:';
 /** How often a long load checks the stop rule, in milliseconds, unless `--check-every-ms` says otherwise. */
 const CHECK_EVERY_MS = 20_000;
@@ -66,6 +66,7 @@ function parseArgs(argv) {
     unsortedPeak: false,
     out: undefined,
     child: undefined,
+    parentPid: undefined,
     thresholds: {},
     checkEveryMs: CHECK_EVERY_MS,
   };
@@ -82,6 +83,7 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
+    if (a === '--') continue;
     if (a === '--project') opts.project = true;
     else if (a === '--smoke') opts.smoke = true;
     else if (a === '--unsorted-peak') opts.unsortedPeak = true;
@@ -102,19 +104,32 @@ function parseArgs(argv) {
     } else if (a === '--child') {
       opts.child = value(i);
       i += 1;
+    } else if (a === '--parent-pid') {
+      opts.parentPid = whole(a, value(i), 1);
+      i += 1;
     } else if (a === '--check-every-ms') {
       opts.checkEveryMs = whole(a, value(i), 0);
       i += 1;
     } else if (a === '--thresholds') {
       opts.thresholds = JSON.parse(value(i));
       i += 1;
-      for (const k of Object.keys(opts.thresholds)) {
+      for (const [k, v] of Object.entries(opts.thresholds)) {
         if (!(k in DEFAULT_THRESHOLDS))
           throw new Error(`--thresholds: "${k}" is not a threshold of the stop rule`);
+        if (typeof v !== 'number' || !Number.isFinite(v))
+          throw new Error(`--thresholds: "${k}" must be a finite number, got ${JSON.stringify(v)}`);
       }
     } else throw new Error(`unknown argument ${a}`);
   }
-  opts.ids ??= opts.smoke ? SMOKE_IDS : BILLION;
+  if (opts.ids === undefined) {
+    if (opts.smoke) opts.ids = SMOKE_IDS;
+    else if (opts.project) opts.ids = BILLION;
+    else
+      throw new Error(
+        `a run needs --ids: it has no default size, so that no command starts a ${BILLION}-id job by accident ` +
+          `(--ids ${BILLION} is that job; --smoke is ${SMOKE_IDS})`,
+      );
+  }
   return opts;
 }
 
@@ -124,6 +139,36 @@ const shapeOptions = (kind, opts) => {
   const chunks = opts.wideChunks ?? (opts.smoke ? SMOKE_WIDE_CHUNKS : undefined);
   return chunks === undefined ? {} : { chunks };
 };
+
+/** Delete a work folder; the folder's own sentinel removes it later if this could not. */
+function removeFolder(folder) {
+  try {
+    fs.rmSync(folder, { recursive: true, force: true });
+  } catch {
+    /* see above */
+  }
+}
+
+/** The exit code of a child whose parent went away. */
+const ORPHANED_EXIT = 4;
+
+/**
+ * What a child gives its watch so that it stops when its parent is gone. A signal sent to the parent alone (SIGINT, SIGKILL)
+ * does not reach the child, which would run on with its work folder. On each timer tick the child compares the parent pid it
+ * was started for (`--parent-pid`) with `process.ppid`, which is another process's once the parent has gone; it then deletes
+ * its work folder and exits, within one tick (25 ms) of the block it is in ending.
+ */
+function orphanGuard(opts, cleanup) {
+  if (opts.parentPid === undefined) return {};
+  return {
+    orphaned: () => process.ppid !== opts.parentPid,
+    onOrphaned: () => {
+      cleanup();
+      console.error('billion: the parent process is gone; stopping and removing the work folder');
+      process.exit(ORPHANED_EXIT);
+    },
+  };
+}
 
 const percentile = (sorted, p) =>
   sorted.length === 0
@@ -219,7 +264,12 @@ async function measureShape(kind, opts) {
     );
   }
   // A timer samples the process and runs the stop rule while a phase is awaited; `watch.phase` also checks between phases.
-  const watch = createWatch({ rule, checkEveryMs: opts.checkEveryMs, label: `${kind}, ` });
+  const watch = createWatch({
+    rule,
+    checkEveryMs: opts.checkEveryMs,
+    label: `${kind}, `,
+    ...orphanGuard(opts, () => removeFolder(folder)),
+  });
   const phase = (name, where) => watch.phase(name, `${kind}, ${where ?? name}`);
   const record = {
     shape: kind,
@@ -390,11 +440,7 @@ async function measureShape(kind, opts) {
     watch.stop();
     record.peak = { processPeakMiB: peakRssMiB() };
     record.wallMs = Date.now() - started;
-    try {
-      fs.rmSync(folder, { recursive: true, force: true });
-    } catch {
-      /* the work folder's sentinel removes it if this could not */
-    }
+    removeFolder(folder);
   }
   return record;
 }
@@ -423,7 +469,12 @@ async function measureUnsorted(opts) {
     now: Date.now,
     thresholds: { budgetMs: opts.budgetMs, ...opts.thresholds },
   });
-  const watch = createWatch({ rule, checkEveryMs: opts.checkEveryMs, label: 'unsorted, ' });
+  const watch = createWatch({
+    rule,
+    checkEveryMs: opts.checkEveryMs,
+    label: 'unsorted, ',
+    ...orphanGuard(opts, () => removeFolder(folder)),
+  });
   try {
     watch.phase('unsorted load', 'unsorted load, before it starts');
     const before = peakRssMiB();
@@ -450,7 +501,7 @@ async function measureUnsorted(opts) {
     return { shape: 'wide', ids: plan.ids, stopped: stop.reason, peakRssMiB: peakRssMiB() };
   } finally {
     watch.stop();
-    fs.rmSync(folder, { recursive: true, force: true });
+    removeFolder(folder);
   }
 }
 
@@ -460,6 +511,8 @@ function runChild(task, opts, extra = []) {
     __filename,
     '--child',
     task,
+    '--parent-pid',
+    String(process.pid),
     ...(opts.smoke ? ['--smoke'] : []),
     '--thresholds',
     JSON.stringify(opts.thresholds),
@@ -514,7 +567,13 @@ async function project(opts) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`billion: ${err.message}`);
+    process.exit(2);
+  }
   opts.budgetMs = opts.budgetMin * 60_000;
   opts.startedAt = Date.now();
 
@@ -560,6 +619,9 @@ async function main() {
   }
   if (opts.unsortedPeak && record.stopped === undefined && opts.shapes.includes('wide')) {
     record.unsortedLoad = runChild('unsorted', opts);
+    if (record.unsortedLoad.stopped !== null && record.unsortedLoad.stopped !== undefined) {
+      record.stopped = `unsorted load: ${record.unsortedLoad.stopped}`;
+    }
   }
   record.machineAtEnd = readSystem(os.tmpdir());
   record.wallMs = Date.now() - opts.startedAt;

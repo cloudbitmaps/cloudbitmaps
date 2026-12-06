@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -106,9 +107,133 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
     expect(leftover()).toEqual(before);
   });
 
-  it('refuses an argument it does not know, and a threshold that is not one', () => {
-    expect(run(['--nonsense']).status).not.toBe(0);
-    expect(run(['--thresholds', '{"nope":1}', '--project']).status).not.toBe(0);
-    expect(run(['--shape', 'tall', '--project']).status).not.toBe(0);
+  it('refuses an argument it does not know, and a threshold that is not one, with exit 2', () => {
+    for (const args of [
+      ['--nonsense'],
+      ['--thresholds', '{"nope":1}', '--project'],
+      ['--shape', 'tall', '--project'],
+    ]) {
+      expect(run(args).status, args.join(' ')).toBe(2);
+    }
   });
+
+  it('refuses a threshold that is not a finite number, naming it', () => {
+    for (const value of ['"6GiB"', 'null', 'true', '1e999']) {
+      const r = run(['--project', '--thresholds', `{"rssMaxBytes":${value}}`]);
+      expect(r.status, value).toBe(2);
+      expect(r.stderr, value).toMatch(/--thresholds: "rssMaxBytes" must be a finite number/);
+    }
+    expect(run(['--project', '--thresholds', '{"rssMaxBytes":6000000000}']).status).toBe(0);
+  });
+
+  it('does not start a billion-id job unless --ids is given', () => {
+    const before = leftover();
+    for (const args of [[], ['--rounds', '1'], ['--shape', 'wide'], ['--unsorted-peak']]) {
+      const r = run(args);
+      expect(r.status, args.join(' ')).toBe(2);
+      expect(r.stderr, args.join(' ')).toMatch(/a run needs --ids/);
+      expect(r.stdout, 'nothing was projected or run').toBe('');
+    }
+    expect(leftover()).toEqual(before);
+    // The projection is not a job, and --smoke names its own size.
+    expect(run(['--project']).status).toBe(0);
+    expect(run(['--project', '--ids', '1000000000']).stdout).toMatch(/at 1000000000 ids a segment/);
+  });
+
+  it('exits 3 with the STOPPED line when the unsorted load is what a threshold stops', () => {
+    const before = leftover();
+    const out = join(work, 'unsorted-stopped.json');
+    // The wide shape fits under the cap; its unsorted load, which holds every id, does not.
+    const r = run([
+      '--smoke',
+      '--rounds',
+      '0',
+      '--shape',
+      'wide',
+      '--unsorted-peak',
+      '--thresholds',
+      '{"rssMaxBytes":150000000}',
+      '--check-every-ms',
+      '20',
+      '--out',
+      out,
+    ]);
+    expect(r.stderr).toMatch(/billion: STOPPED — unsorted load: /);
+    expect(r.status).toBe(3);
+    const rec = JSON.parse(readFileSync(out, 'utf8'));
+    expect(rec.unsortedLoad.stopped).toMatch(/resident set/);
+    expect(rec.stopped).toBe(`unsorted load: ${rec.unsortedLoad.stopped}`);
+    expect(leftover()).toEqual(before);
+  });
+});
+
+// A signal sent to the run's own pid, and not to its process group, must not leave its child running. The child is found by
+// its parent pid, the folder by the temp directory this run's children are given.
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const childrenOf = (pid: number): number[] => {
+  try {
+    return execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+      .map(Number);
+  } catch {
+    return [];
+  }
+};
+
+describe.skipIf(!BUILT)('a run whose parent is killed', { timeout: 90_000 }, () => {
+  for (const signal of ['SIGINT', 'SIGKILL'] as const) {
+    it(`stops its child within a moment and leaves no work folder, after ${signal} to the parent alone`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'billion-orphan-test-'));
+      const parent = spawn(
+        process.execPath,
+        [
+          '--expose-gc',
+          join(ROOT, 'bench/billion.cjs'),
+          '--ids',
+          '3000000',
+          '--wide-chunks',
+          '512',
+          '--shape',
+          'wide',
+          '--rounds',
+          '2000',
+          '--out',
+          join(scratch, 'o.json'),
+        ],
+        { cwd: ROOT, env: { ...process.env, TMPDIR: scratch }, stdio: 'ignore' },
+      );
+      const parentPid = parent.pid as number;
+      let child: number | undefined;
+      try {
+        for (let i = 0; i < 400 && child === undefined; i += 1) {
+          await sleep(50);
+          child = childrenOf(parentPid)[0];
+        }
+        expect(child, 'the run started a child').toBeDefined();
+        const folders = () => readdirSync(scratch).filter((n) => n.startsWith('crbm-billion-'));
+        for (let i = 0; i < 200 && folders().length === 0; i += 1) await sleep(25);
+        expect(folders().length, 'the child made its work folder').toBe(1);
+
+        process.kill(parentPid, signal);
+        const killedAt = Date.now();
+        for (let i = 0; i < 200 && alive(child as number); i += 1) await sleep(25);
+        expect(alive(child as number), 'the child is gone').toBe(false);
+        expect(Date.now() - killedAt, 'within a moment of the parent going').toBeLessThan(3_000);
+        for (let i = 0; i < 100 && folders().length > 0; i += 1) await sleep(25);
+        expect(folders(), 'no work folder is left').toEqual([]);
+      } finally {
+        if (child !== undefined && alive(child)) process.kill(child, 'SIGKILL');
+        if (alive(parentPid)) process.kill(parentPid, 'SIGKILL');
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+  }
 });

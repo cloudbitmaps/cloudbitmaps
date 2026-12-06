@@ -98,6 +98,21 @@ describe('the watcher', () => {
     watch.stop();
   });
 
+  it('calls onOrphaned once, on the first tick that finds its parent gone', async () => {
+    let gone = false;
+    const calls: number[] = [];
+    const watch = watched(() => ({}), {
+      orphaned: () => gone,
+      onOrphaned: () => calls.push(Date.now()),
+    });
+    await sleep(40);
+    expect(calls).toEqual([]);
+    gone = true;
+    await sleep(60);
+    expect(calls).toHaveLength(1);
+    watch.stop();
+  });
+
   it('measures a real event-loop block', async () => {
     const rule = createStopRule({ read: () => healthy, now: Date.now });
     const watch = createWatch({ rule, checkEveryMs: 0, sampleMs: 5 });

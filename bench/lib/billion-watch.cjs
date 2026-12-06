@@ -16,6 +16,9 @@
  * could not fire, so a synchronous stretch longer than `checkEveryMs` delays a stop by that much, and a signal handler by
  * the same.
  *
+ * A caller whose process must not outlive another (a child of a run) passes `orphaned()` and `onOrphaned()`: each tick asks
+ * `orphaned()`, and the first time it is true calls `onOrphaned()` once, which is to clean up and end the process.
+ *
  * Phases that share a name are merged, each figure the highest seen, so every round of a read counts toward one entry.
  */
 const { monitorEventLoopDelay } = require('node:perf_hooks');
@@ -40,6 +43,8 @@ function createWatch({
   heap = () => process.memoryUsage().heapUsed,
   peakSoFarBytes = () => process.resourceUsage().maxRSS * 1024,
   loopBlockMs,
+  orphaned,
+  onOrphaned,
 }) {
   let delay = null;
   let readLoopBlock = loopBlockMs;
@@ -91,7 +96,12 @@ function createWatch({
     current = null;
   };
 
+  let orphanHandled = false;
   const tick = () => {
+    if (orphaned !== undefined && !orphanHandled && orphaned()) {
+      orphanHandled = true;
+      onOrphaned();
+    }
     if (current !== null) {
       current.rssPeak = Math.max(current.rssPeak, rss());
       current.heapPeak = Math.max(current.heapPeak, heap());
