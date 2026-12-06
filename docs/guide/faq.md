@@ -22,7 +22,7 @@ See [ids, on the limits page](limits.md#ids).
 
 ### What is the largest segment you have measured?
 
-On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic.
+On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic.
 
 See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured) and [the benchmarks](../benchmarks.md).
 
@@ -80,7 +80,7 @@ See [where it loses, in what it saves](why-cloudbitmaps.md#where-it-loses).
 
 ### What would it cost at my size?
 
-The sizing guide prices a small, a medium and a large deployment term by term, and `estimateCost()` in `@cloudbitmaps/tools` estimates your own. The saving is modelled, not measured: AWS on-demand prices against the cheapest on-demand Redis cluster that holds the data, for illustrative workloads and not anyone's measured system. Reserved nodes, fewer replicas or Valkey shrink it.
+The sizing guide prices a small, a medium and a large deployment term by term, and `estimateCost()` in `@cloudbitmaps/tools` estimates your own. The saving each shows against Redis is modelled, not measured: AWS on-demand prices against the cheapest cluster of one kind that holds the data (ElastiCache Redis OSS, a primary plus two replicas), not the least Redis could cost, for illustrative workloads and not anyone's measured system. Reserved nodes, fewer replicas or Valkey make that saving smaller.
 
 See [what it costs at your size](sizing.md) and [how to estimate your own](cost.md).
 
@@ -94,7 +94,7 @@ See [encryption at rest](encryption.md).
 
 ### How do I erase a person?
 
-`store.eraseSubject(id, scope)` finds the id in the segments in scope and rewrites each as a new generation without it and deletes the generations that held the id before the call returns, and `store.subjectReport(id, scope)` answers what you hold about it. Backups, replicas and noncurrent object versions keep the old object until their own lifecycle removes it. For an erasure that reaches those, encrypt and crypto-shred a whole segment or namespace: a per-id shred is infeasible, because one key covers the whole segment.
+`store.eraseSubject(id, scope)` finds the id in the segments in scope and rewrites each as a new generation without it and deletes the generations that held the id before the call returns, for each segment the call reports as `erased: true`; one that a racing writer overtook is reported as `erased: false` with a note. `store.subjectReport(id, scope)` answers what you hold about it. Backups, replicas and noncurrent object versions keep the old object until their own lifecycle removes it. For an erasure that reaches those, encrypt and crypto-shred a whole segment or namespace: a per-id shred is infeasible, because one key covers the whole segment.
 
 See [subject access and erasure](erasure.md) and [PRIVACY](../../PRIVACY.md).
 

@@ -18,7 +18,7 @@ import {
 } from '@/core/reader-defaults';
 import { MAX_NAME_LENGTH } from '@/core/validate';
 
-import { Ledger, scannedLines, tokensOf, type Line } from './limits-claims';
+import { Ledger, scannedLines, tokensOf, tokensWithAt, type Line } from './limits-claims';
 
 /**
  * The FAQ page (`docs/guide/faq.md`): every figure in it is claimed by the same detector as the limits page and the
@@ -78,14 +78,9 @@ const widestS3 = Math.max(...inRegion.phases.sweep.entries.map((e) => e.chunksPe
 const large = JSON.parse(readPath('bench/calibration/large/2026-11-03-fbbb8.json')) as {
   workload: { sizes: { idsPerSegment: number }[] };
 };
-const widestOperand = large.workload.sizes[large.workload.sizes.length - 1] as {
-  idsPerSegment: number;
+const widestOperand = {
+  idsPerSegment: Math.max(...large.workload.sizes.map((x) => x.idsPerSegment)),
 };
-/** The most ids one segment held in any committed run: no id count on the page may exceed it unless it is derived. */
-const MEASURED_CEILING = Math.max(
-  inRegion.workload.largeIdsPerSegment,
-  ...large.workload.sizes.map((x) => x.idsPerSegment),
-);
 
 // ---- PAGE ----------------------------------------------------------------------------------------------------------
 
@@ -103,6 +98,16 @@ function heldByPlaybook(anchor: string, figure: string): string {
   expect(printed, `the playbook line "${anchor}"`).toContain(bare(figure));
   return figure;
 }
+
+/** The most ids one segment held in any run the page or the playbook publishes: no id count may exceed it unless it is derived. */
+const IN_MEMORY_LOAD = Number(
+  /\| A load onto in-memory storage[^|]*\| ([\d,]+) ids/.exec(playbookMd)?.[1]?.replace(/,/g, ''),
+);
+const MEASURED_CEILING = Math.max(
+  inRegion.workload.largeIdsPerSegment,
+  widestOperand.idsPerSegment,
+  IN_MEMORY_LOAD,
+);
 
 const T = (...pieces: Array<number | string>): string[] =>
   pieces.flatMap((p) => (typeof p === 'number' ? [fmt(p)] : tokensOf(p)));
@@ -124,10 +129,12 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       T(
         u(widestOperand.idsPerSegment, 'ids'),
         u(inRegion.workload.largeIdsPerSegment, 'ids'),
+        heldByPlaybook('| A load onto in-memory storage', u(IN_MEMORY_LOAD, 'ids')),
         u(widestS3, 'chunks'),
       ),
     );
     expect(widestS3).toBeGreaterThan(0);
+    expect(IN_MEMORY_LOAD).toBeGreaterThan(inRegion.workload.largeIdsPerSegment);
   });
 
   it('scale: the billion-id model, derived and held to the playbook', () => {
@@ -193,6 +200,15 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
     expect(DEFAULT_BUDGET.maxRequests).toBeGreaterThan(2 * CHUNK_COUNT);
   });
 
+  it('cost: the cluster the saving is modelled against', () => {
+    // the sizing guide's Redis price is the cheapest cluster of one kind, every shard with two replicas, on Redis OSS
+    const sizing = read('docs', 'guide', 'sizing.md');
+    expect(sizing).toContain('the cheapest cluster of one kind, not the least Redis could cost');
+    expect(sizing).toContain('every shard has two replicas');
+    expect(sizing).toContain('the engine is Redis OSS');
+    faq.claim('The sizing guide prices', [WORD[2] as string]);
+  });
+
   it('operations: freshness, the cache and the combine window', () => {
     faq.claim('Within `cache.genTtlMs`', T(u(fmt(DEFAULT_CURRENT_GEN_TTL_MS), 'ms')));
     faq.claim(
@@ -237,15 +253,45 @@ function parse(md: string): Faq[] {
 }
 
 /** A sentence that says its figure is derived or not measured. */
-const MARKED = /\bderived\b|not (yet )?(been )?measured/i;
+const MARKED = /(?<!\bnot )\bderived\b|not (yet )?(been )?measured/i;
+/** "e.g." and "i.e." end no sentence: their stops are hidden from the split and put back after it. */
+const HIDDEN_STOP = '\u0001';
 const sentencesOf = (paragraph: string): string[] =>
   paragraph
     .replace(/\s+/g, ' ')
     .trim()
-    .split(/(?<=[.!?])\s+/);
+    .replace(/\b(e\.g|i\.e)\./gi, (m) => m.replace(/\.$/, HIDDEN_STOP))
+    .split(/(?<=[.!?])\s+/)
+    .map((x) => x.replaceAll(HIDDEN_STOP, '.'));
+const NUMBER_VALUES: Readonly<Record<string, number>> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+};
+const SCALES: Readonly<Record<string, number>> = { million: 1e6, billion: 1e9 };
+/**
+ * The count of ids a token states: "4,294,967,296 ids", "50 million", "one billion", or a bare count with no unit. A
+ * token in another unit (bytes, chunks, ms) counts something else and has none.
+ */
 const idCount = (token: string): number | undefined => {
-  const m = /^([\d,]+) ids?$/.exec(token);
-  return m === null ? undefined : Number((m[1] as string).replace(/,/g, ''));
+  const word = /^([a-z]+) (million|billion)$/.exec(token);
+  if (word !== null) {
+    const base = NUMBER_VALUES[word[1] as string];
+    return base === undefined ? undefined : base * (SCALES[word[2] as string] as number);
+  }
+  const m = /^(\d[\d,]*(?:\.\d+)?)(?: (million|billion|ids?))?$/.exec(token);
+  if (m === null) return undefined;
+  const scale = SCALES[m[2] ?? ''] ?? 1;
+  return Number((m[1] as string).replace(/,/g, '')) * scale;
 };
 const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
 
@@ -253,8 +299,9 @@ const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
  * What an answer says beyond what is measured, without saying so in the same sentence:
  *   - in an answer about a billion ids (the question or any paragraph says it), every sentence that holds a figure
  *     says "derived" or "not measured" itself, for every paragraph, so a neighbouring sentence cannot vouch for it;
- *   - in any answer, an id count above the most a committed run held, and not a limit of the format, stands only in a
- *     sentence that says "derived" or "not measured".
+ *   - in every answer, whether or not it mentions a billion, an id count above the most a committed run or the playbook's
+ *     table holds, and not a limit of the format, stands only in a sentence that says "derived" or "not measured". The
+ *     count may be written "N ids", "N million", "N billion", "one billion" or as a bare number with no unit.
  */
 function unmarked(answers: readonly Faq[]): string[] {
   const out: string[] = [];
@@ -263,12 +310,14 @@ function unmarked(answers: readonly Faq[]): string[] {
     for (const sentence of a.body.flatMap(sentencesOf)) {
       if (MARKED.test(sentence)) continue;
       const tokens = tokensOf(sentence);
-      const beyond = tokens.filter((t) => {
-        const n = idCount(t);
-        return (
-          /billion/.test(t) ||
-          (n !== undefined && n > MEASURED_CEILING && !FORMAT_LIMITS.includes(n))
-        );
+      const beyond = tokensWithAt(sentence).filter(({ text, at }) => {
+        // "50 million bytes": the scale word is the figure's unit, so the noun after it says what is counted
+        const counted =
+          /^\S*\s+(?:million|billion)?\s*([A-Za-z]+)/.exec(sentence.slice(at))?.[1] ?? '';
+        if (/^(?:bytes?|chunks?|requests?|GETs?|ms|ranges?|parts?|keys?|characters)$/.test(counted))
+          return false;
+        const n = idCount(text);
+        return n !== undefined && n > MEASURED_CEILING && !FORMAT_LIMITS.includes(n);
       });
       if (billion && tokens.length > 0)
         out.push(
@@ -356,6 +405,52 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(
       flaws(mutate('at most 4,294,967,296 distinct', 'at most 4,294,967,296 ids distinct')),
     ).toEqual([]);
+  });
+
+  it('holds every answer to the measured ceiling, whatever the unit and whether or not it mentions a billion', () => {
+    const flaws = (md: string): string[] => unmarked(parse(md));
+    // an answer that never says "billion", so only the id-count guard can catch these
+    const host = 'is not an option. Others have one';
+    const mutate = (sentence: string): string => {
+      expect(faqMd.split(host)).toHaveLength(2);
+      const hostAnswer = parse(faqMd).find((q) => q.body.join(' ').includes('Others have one'));
+      expect(`${hostAnswer?.question} ${hostAnswer?.body.join(' ')}`).not.toMatch(/billion/i);
+      return faqMd.replace(host, `is not an option. ${sentence} Others have one`);
+    };
+    // mutants: a count above the ceiling in a unit the old guard did not read
+    expect(flaws(mutate('Segments of 50 million ids have been read.'))).toHaveLength(1);
+    expect(flaws(mutate('Segments of 30,000,000 members have been read.'))).toHaveLength(1);
+    expect(flaws(mutate('Segments of 2 billion ids have been read.'))).toHaveLength(1);
+    expect(flaws(mutate('Segments of 20.5 million ids have been read.'))).toHaveLength(1);
+    // look-alikes: a figure marked in its own sentence, a count at or under the ceiling, a format limit, other units
+    expect(flaws(mutate('Segments of 50 million ids are derived, not measured.'))).toEqual([]);
+    expect(flaws(mutate('Segments of 50 million ids have not been measured.'))).toEqual([]);
+    expect(flaws(mutate(`Segments of ${fmt(MEASURED_CEILING)} ids have been read.`))).toEqual([]);
+    expect(flaws(mutate('Segments of 5 million ids have been read.'))).toEqual([]);
+    expect(flaws(mutate('Segments of 4,294,967,296 ids are allowed.'))).toEqual([]);
+    expect(flaws(mutate('An object of 50 million bytes is refused.'))).toEqual([]);
+    expect(flaws(mutate('A call of 50 million chunks is refused.'))).toEqual([]);
+  });
+
+  it('reads "derived" as a marker only when it is not negated, and keeps "e.g." and "i.e." inside a sentence', () => {
+    const flaws = (md: string): string[] => unmarked(parse(md));
+    const host = 'is not an option. Others have one';
+    const mutate = (sentence: string): string =>
+      faqMd.replace(host, `is not an option. ${sentence} Others have one`);
+    // "not derived" vouches for nothing
+    expect(
+      flaws(mutate('Segments of 50 million ids, which are not derived, were read.')),
+    ).toHaveLength(1);
+    expect(flaws(mutate('Segments of 50 million ids, which are derived, were read.'))).toEqual([]);
+    // the splitter keeps one sentence whole: the marker after "e.g." or "i.e." still belongs to the figure
+    expect(
+      flaws(mutate('A set of 50 million ids (e.g. a big tenant) is derived, not measured.')),
+    ).toEqual([]);
+    expect(
+      flaws(mutate('A set of 50 million ids, i.e. a big tenant, is derived, not measured.')),
+    ).toEqual([]);
+    expect(sentencesOf('Use a set, e.g. a tenant. Then stop, i.e. now.')).toHaveLength(2);
+    expect(sentencesOf('One. Two? Three!')).toHaveLength(3);
   });
 
   it('claims every figure: nothing is left unclaimed', () => {
