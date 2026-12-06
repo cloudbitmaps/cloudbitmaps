@@ -77,9 +77,10 @@ export interface CrbmWriterOptions {
    * Where the write's identity comes from: a cleartext generation draws 12 bytes from it, once, when the writer is
    * constructed (so a source that is missing or returns the wrong shape fails before the first byte is written),
    * and stores them in the footer's `indexNonce` slot, so two writes of the same ids at the same number are not the
-   * same object. An encrypted generation draws nothing here: the slot already holds the index's AEAD nonce, which
-   * `crypto` drew for that seal. Required, so a writer cannot be built that leaves the slot zero: a zero slot names
-   * no write, and the reader still accepts one.
+   * same object. An encrypted generation draws 16 bytes from it instead, exclusive-or'd with the AEAD's own
+   * `newWriteId`, into the write id its footer carries; its `indexNonce` slot holds the index's AEAD nonce, which
+   * `crypto` drew for that seal. Required, so a writer cannot be built that leaves its identity zero: a zero slot names
+   * no write, and the reader still accepts a cleartext one.
    */
   readonly entropy: Entropy;
   /**
