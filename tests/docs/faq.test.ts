@@ -81,6 +81,11 @@ const large = JSON.parse(readPath('bench/calibration/large/2026-11-03-fbbb8.json
 const widestOperand = large.workload.sizes[large.workload.sizes.length - 1] as {
   idsPerSegment: number;
 };
+/** The most ids one segment held in any committed run: no id count on the page may exceed it unless it is derived. */
+const MEASURED_CEILING = Math.max(
+  inRegion.workload.largeIdsPerSegment,
+  ...large.workload.sizes.map((x) => x.idsPerSegment),
+);
 
 // ---- PAGE ----------------------------------------------------------------------------------------------------------
 
@@ -144,8 +149,12 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
         heldByPlaybook('| Chunk bytes read |', u(1075838976, 'bytes')),
         heldByPlaybook('| GETs, each operand', u(1038, 'GETs')),
         WORD[2] as string,
+        // the encrypted pair: 1 more range read for each of two operands
+        WORD[2] as string,
+        bare(heldByPlaybook('so the same intersect makes 1,040 GETs', u(1040, 'GETs'))),
       ),
     );
+    expect(1040 - 1038).toBe(2);
     faq.claim('What would a cold intersect of', ['two']);
   });
 
@@ -190,12 +199,27 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       'By default it holds',
       T(cacheChunks, DEFAULT_MAX_OPEN_SEGMENTS, u(DEFAULT_MAX_OPEN_INDEX_BYTES, 'bytes')),
     );
-    faq.claim('A load never changes a stored object', T(u(MAX_RANGES_IN_FLIGHT, 'range')));
+    // "a merge of two" and "span two generations": the reading guide's "two instants" of one long call
+    expect(readPath('docs/guide/reading.md')).toContain('A long call can describe two instants.');
+    faq.claim(
+      'A load never changes a stored object',
+      T(WORD[2] as string, WORD[2] as string, u(MAX_RANGES_IN_FLIGHT, 'range')),
+    );
   });
 });
 
-describe('the FAQ page keeps its promises about itself', () => {
-  const questions = faqMd
+interface Faq {
+  readonly question: string;
+  /** The first paragraph: the answer. */
+  readonly answer: string;
+  /** The line that links the page holding it. */
+  readonly see: string;
+  /** Every paragraph of the answer, the link line excluded. */
+  readonly body: readonly string[];
+}
+
+function parse(md: string): Faq[] {
+  return md
     .split('\n## ')
     .slice(1)
     .filter((g) => !g.startsWith('Contents'))
@@ -203,8 +227,64 @@ describe('the FAQ page keeps its promises about itself', () => {
     .map((block) => {
       const [question = '', ...rest] = block.split('\n');
       const paragraphs = rest.join('\n').trim().split(/\n\n+/);
-      return { question, answer: paragraphs[0] ?? '', see: paragraphs[1] ?? '' };
+      return {
+        question,
+        answer: paragraphs[0] ?? '',
+        see: paragraphs[1] ?? '',
+        body: paragraphs.filter((p) => !p.startsWith('See ')),
+      };
     });
+}
+
+/** A sentence that says its figure is derived or not measured. */
+const MARKED = /\bderived\b|not (yet )?(been )?measured/i;
+const sentencesOf = (paragraph: string): string[] =>
+  paragraph
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[.!?])\s+/);
+const idCount = (token: string): number | undefined => {
+  const m = /^([\d,]+) ids?$/.exec(token);
+  return m === null ? undefined : Number((m[1] as string).replace(/,/g, ''));
+};
+const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
+
+/**
+ * What an answer says beyond what is measured, without saying so in the same sentence:
+ *   - in an answer about a billion ids (the question or any paragraph says it), every sentence that holds a figure
+ *     says "derived" or "not measured" itself, for every paragraph, so a neighbouring sentence cannot vouch for it;
+ *   - in any answer, an id count above the most a committed run held, and not a limit of the format, stands only in a
+ *     sentence that says "derived" or "not measured".
+ */
+function unmarked(answers: readonly Faq[]): string[] {
+  const out: string[] = [];
+  for (const a of answers) {
+    const billion = /billion/i.test(`${a.question} ${a.body.join(' ')}`);
+    for (const sentence of a.body.flatMap(sentencesOf)) {
+      if (MARKED.test(sentence)) continue;
+      const tokens = tokensOf(sentence);
+      const beyond = tokens.filter((t) => {
+        const n = idCount(t);
+        return (
+          /billion/.test(t) ||
+          (n !== undefined && n > MEASURED_CEILING && !FORMAT_LIMITS.includes(n))
+        );
+      });
+      if (billion && tokens.length > 0)
+        out.push(
+          `"${a.question}": "${sentence}" holds a figure and does not say it is derived or not measured`,
+        );
+      else if (beyond.length > 0)
+        out.push(
+          `"${a.question}": "${sentence}" counts ids above the largest measured and does not say so`,
+        );
+    }
+  }
+  return out;
+}
+
+describe('the FAQ page keeps its promises about itself', () => {
+  const questions = parse(faqMd);
 
   it('has 12 to 20 questions, each ending in a question mark and none twice', () => {
     expect(questions.length).toBeGreaterThanOrEqual(12);
@@ -225,17 +305,57 @@ describe('the FAQ page keeps its promises about itself', () => {
   });
 
   it('states no billion-id time, latency or cost as measured, and no run above the largest', () => {
-    for (const { question, answer } of questions) {
-      const text = `${question} ${answer}`;
+    for (const { question, body } of questions) {
+      const text = `${question} ${body.join(' ')}`;
       if (/billion/i.test(text) && /(latency|cost|peak memory|time)/i.test(text)) {
         expect(text, `"${question}" must say it is not measured`).toMatch(
           /not (yet )?(been )?measured/,
         );
       }
     }
-    for (const never of ['18,000,000', '50,000,000', '1.2 billion']) {
-      expect(faqMd, `the page must not state ${never}`).not.toContain(never);
-    }
+    // the evidence, not a list of figures, decides what is beyond the largest measured
+    expect(MEASURED_CEILING).toBeGreaterThanOrEqual(widestOperand.idsPerSegment);
+    expect(unmarked(questions)).toEqual([]);
+  });
+
+  it('binds "derived" and "not measured" to the sentence of each billion-id figure, in every paragraph', () => {
+    const flaws = (md: string): string[] => unmarked(parse(md));
+    expect(flaws(faqMd)).toEqual([]);
+    const mutate = (from: string, to: string): string => {
+      expect(faqMd.split(from)).toHaveLength(2);
+      return faqMd.replace(from, to);
+    };
+    // another sentence of the same answer still says "not been measured"; only the figure's own sentence changed
+    expect(
+      flaws(mutate('Derived, not measured: an unsorted load', 'An unsorted load')),
+    ).toHaveLength(1);
+    expect(
+      flaws(mutate('derived and not measured, and worked out', 'and worked out')),
+    ).toHaveLength(1);
+    expect(flaws(mutate('Also derived: a load with', 'A load with'))).toHaveLength(1);
+    expect(
+      flaws(mutate('Derived the same way, an encrypted pair', 'An encrypted pair')),
+    ).toHaveLength(1);
+    // a figure in a later paragraph of an answer is checked too
+    expect(
+      flaws(
+        mutate(
+          'Peak memory at this size has not been measured.\n',
+          'Peak memory at this size has not been measured.\n\nIt reads 12 MiB more.\n',
+        ),
+      ),
+    ).toHaveLength(1);
+    // an id count above the largest measured, in a sentence that does not say it is derived
+    expect(
+      flaws(mutate('a segment of 12,582,912 ids', `a segment of ${fmt(MEASURED_CEILING + 1)} ids`)),
+    ).toHaveLength(1);
+    // look-alikes pass: the figure's sentence says it, the limits of the format stand, a code span holds no sentence end
+    expect(
+      flaws(mutate('Derived, not measured: an unsorted load', 'Derived: an unsorted load')),
+    ).toEqual([]);
+    expect(
+      flaws(mutate('at most 4,294,967,296 distinct', 'at most 4,294,967,296 ids distinct')),
+    ).toEqual([]);
   });
 
   it('claims every figure: nothing is left unclaimed', () => {
