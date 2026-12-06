@@ -318,6 +318,8 @@ const HARNESS_FILES = [
   'bench/lib/batch-counts.cjs',
   'bench/lib/billion-plan.cjs',
   'bench/lib/billion-shapes.cjs',
+  'bench/lib/billion-stop-rule.cjs',
+  'bench/lib/billion-watch.cjs',
   'bench/lib/calibrate-batch-stages.cjs',
   'bench/lib/calibrate-batch.cjs',
   'bench/lib/calibrate-billion-stages.cjs',

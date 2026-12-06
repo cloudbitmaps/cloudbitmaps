@@ -148,7 +148,7 @@ harness_ref() {
     bench/lib/calibrate-guards.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs \
     bench/lib/calibrate-large.cjs bench/lib/batch-counts.cjs bench/lib/calibrate-batch-stages.cjs bench/lib/calibrate-batch.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs \
     bench/lib/calibrate-multi-stages.cjs bench/lib/calibrate-multi.cjs bench/lib/calibrate-reads.cjs bench/lib/multi-counts.cjs \
-    bench/lib/billion-plan.cjs bench/lib/billion-shapes.cjs bench/lib/calibrate-billion-stages.cjs bench/lib/calibrate-billion.cjs \
+    bench/lib/billion-plan.cjs bench/lib/billion-shapes.cjs bench/lib/billion-stop-rule.cjs bench/lib/billion-watch.cjs bench/lib/calibrate-billion-stages.cjs bench/lib/calibrate-billion.cjs \
     bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs \
     bench/lib/range-counts.cjs 2>/dev/null)" ]; then
     ref="${ref}-dirty"
@@ -306,7 +306,7 @@ run_harness() {
 
 mkdir -p "$WORK/bench/lib"
 cp bench/calibrate-aws.cjs "$WORK/bench/"
-cp bench/lib/aws-meter.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-guards.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs bench/lib/calibrate-large.cjs bench/lib/batch-counts.cjs bench/lib/calibrate-batch-stages.cjs bench/lib/calibrate-batch.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs bench/lib/range-counts.cjs bench/lib/calibrate-multi-stages.cjs bench/lib/calibrate-multi.cjs bench/lib/calibrate-reads.cjs bench/lib/multi-counts.cjs bench/lib/billion-plan.cjs bench/lib/billion-shapes.cjs bench/lib/calibrate-billion-stages.cjs bench/lib/calibrate-billion.cjs "$WORK/bench/lib/"
+cp bench/lib/aws-meter.cjs bench/lib/codec-engine.cjs bench/lib/calibrate-guards.cjs bench/lib/calibrate-large-resources.cjs bench/lib/calibrate-large-stages.cjs bench/lib/calibrate-large.cjs bench/lib/batch-counts.cjs bench/lib/calibrate-batch-stages.cjs bench/lib/calibrate-batch.cjs bench/lib/calibrate-process.cjs bench/lib/calibrate-samples.cjs bench/lib/calibrate-spread.cjs bench/lib/calibrate-stages.cjs bench/lib/large-counts.cjs bench/lib/range-counts.cjs bench/lib/calibrate-multi-stages.cjs bench/lib/calibrate-multi.cjs bench/lib/calibrate-reads.cjs bench/lib/multi-counts.cjs bench/lib/billion-plan.cjs bench/lib/billion-shapes.cjs bench/lib/billion-stop-rule.cjs bench/lib/billion-watch.cjs bench/lib/calibrate-billion-stages.cjs bench/lib/calibrate-billion.cjs "$WORK/bench/lib/"
 # With a codec named, the stores come from a bundle of this clone's sources (bench/lib/codec-engine.cjs): copy the
 # sources the bundle reads, and install the bundler beside them, at the version this clone's lockfile pins.
 if [ -n "${CR_CALIBRATE_CODEC:-}" ]; then
