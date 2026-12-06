@@ -197,7 +197,7 @@ days are also the oldest point you can restore to: set them at or above your res
 ```
 
 **Add, if versioning is on: remove expired delete markers on the registry prefix.** Where the registry removes a row
-(`conditionalDelete`; on Azure Blob only with `removeRows: true`), a delete in a versioned bucket leaves a delete marker, not an absence. Once the noncurrent
+(`conditionalDelete`; on Azure Blob only with `removeRows: true` and `conditionalDelete` on, its default), a delete in a versioned bucket leaves a delete marker, not an absence. Once the noncurrent
 versions beneath it expire, the marker is all that is left of the name: one per name ever purged, which every listing
 of the prefix steps over. A rule that removes expired delete markers is the last piece of the recipe, scoped to the
 registry prefix (`<prefix>registry/` on a backend built with a `prefix`), as a third rule in the same configuration:

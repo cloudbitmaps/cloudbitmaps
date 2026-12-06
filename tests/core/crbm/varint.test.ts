@@ -118,4 +118,37 @@ describe('varintLength and writeVarintAt', () => {
       expect(readVarint(out, 3)).toEqual({ value: v, next: out.length });
     }
   });
+
+  it.each([
+    ['zero as two bytes', [0x80, 0x00]],
+    ['one as two bytes', [0x81, 0x00]],
+    ['300 as three bytes', [0xac, 0x82, 0x00]],
+    ['2^28 - 1 as five bytes', [0xff, 0xff, 0xff, 0xff, 0x00]],
+    ['a five-byte value with a padding byte of zero', [0x80, 0x80, 0x80, 0x80, 0x00]],
+  ])('refuses %s, a value written with more bytes than its minimal form', (_what, bytes) => {
+    expect(() => readVarint(Uint8Array.from(bytes), 0)).toThrow(IntegrityError);
+  });
+
+  it('refuses a padded zero at any offset', () => {
+    expect(() => readVarint(Uint8Array.of(7, 0x80, 0x00), 1)).toThrow(/not minimal/);
+  });
+
+  it('writes only minimal varints: the length is the shortest and no multi-byte varint ends in a zero byte', () => {
+    let seed = 12345;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed;
+    };
+    const values = [
+      0, 1, 127, 128, 0x3fff, 0x4000, 0x1f_ffff, 0x20_0000, 0xfff_ffff, 0x1000_0000, 0xffff_ffff,
+    ];
+    for (let i = 0; i < 5000; i++) values.push(next() >>> (next() % 32));
+    for (const v of values) {
+      const out = new Uint8Array(5);
+      const end = writeVarintAt(out, 0, v);
+      expect(end).toBe(varintLength(v));
+      if (end > 1) expect(out[end - 1]).not.toBe(0);
+      expect(readVarint(out, 0)).toEqual({ value: v, next: end });
+    }
+  });
 });

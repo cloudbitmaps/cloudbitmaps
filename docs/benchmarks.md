@@ -920,6 +920,49 @@ On the half-dense block, the case a flat bitset is built for, the bitset wins by
 smaller than the best fixed form. A plain bitset over the whole 32-bit id space, 4,294,967,296 bits, is 512 MiB however
 few ids it holds.
 
+## What sealing costs on an open
+
+The encrypted object format (1.1) seals every object under a key derived for that one write, and puts the write id and the
+whole interpretation header in the associated data ([the format reference](format.md#8-encryption-at-rest)). That work is
+paid once per open of an object, so this section measures the cost of an open. **The write path was not measured.** The
+figures are one machine and one session of paired runs, read as that build on that machine, not as a bound.
+
+**Method.** A scratch script (not part of the repository) alternated a built copy of the base and a built copy of the head,
+nine rounds, and took each side's median. The base is commit `a02407ba` and the head is the head of
+[#539](https://github.com/cloudbitmaps/cloudbitmaps/pull/539), the pull request that added the sealing; the runs are from
+2026-12-03. Each round used the in-memory backend and a segment of 64 chunks. One timing is one cold open plus one `has` on
+a fresh store; the other is 20,000 `has` calls on one warm store. **Machine and load:** Apple M3 Pro (arm64, 11 cores),
+Node v24.22.1, with other builds running beside it, a one-minute load of about 6, so the noise is a few percent a figure.
+
+| Path | Base | Head | Change |
+|---|---:|---:|---:|
+| encrypted cold open and `has` | 56.0 µs | 73.3 µs | +17.3 µs (+31%) |
+
+**Where the +17.3 µs goes.** A CPU profile of 4,500 encrypted cold opens, five profiles a side, at a 100 µs interval, took
+69.6 µs an open on the base and 85.9 µs on the head, so its totals are higher than the table's. The table splits the
+profiler's 16.3 µs:
+
+| Part of an open | µs |
+|---|---:|
+| the two key derivations, the object key and the summary key | about 9.2 |
+| spelling and parsing the three-part fingerprint | about 3.3 |
+| building the associated data and the summary's fields | about 2.5 |
+| garbage collection | about 1.2 |
+
+A counting run showed both builds make one registry read, one tail read and four AEAD opens, and the head adds exactly two
+HMAC calls: no extra read and no repeated derivation. A derivation costs about 4.6 µs inside a real open, against 2 µs in
+a hot loop, because it also frames the names and builds the input bytes cold.
+
+**The warm `has`.** The first paired run read the encrypted warm `has` as +15% and put it down as noise. A warm-only pair
+(nine rounds, 200,000 `has` calls a side after a 20,000-call warm-up) measured it as real: the encrypted warm `has` went
+from 801.5 ns to 905.1 ns (+12.9%), with ranges that did not overlap, while the cleartext warm `has` stayed within noise.
+The cause was the write id: it lengthened the version in every chunk cache key, and a `has` spelled and hashed that key on
+every call. The fix, in [#545](https://github.com/cloudbitmaps/cloudbitmaps/pull/545), keeps each key per segment and
+version, so a warm `has` spells none. After it, warm reads measure 528.4 ns encrypted and 536.4 ns cleartext, against about
+780 ns before the format freeze.
+
+**Result.** This cost is intended: it buys the per-write key and the authenticated header.
+
 ## Caveats
 
 - **Default rates, one cluster** (`aws-us-east-1-ondemand` against `ONE_REDIS_HA_CLUSTER`, cache off). Your

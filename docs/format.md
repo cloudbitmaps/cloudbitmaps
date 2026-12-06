@@ -5,11 +5,10 @@ registry row that points at it, and the rules a reader follows to stay safe when
 understand. It is for someone writing a reader or a port in another language, and for anyone reasoning about what a
 version change means.
 
-> **The format is not frozen yet.** The object layout and the registry row can change in a minor release, and a store
-> moves to such a release by exporting its segments and loading them again. A freeze review, inside the planning of
-> the 1.0 release, decides what the project promises to keep; until it has, nothing on this page is a compatibility
-> promise. [Versioning and compatibility](#11-versioning-and-compatibility) says what readers do today and lists the
-> questions the review decides.
+> **The compatibility promise is decided and takes effect with the library's 1.0 release.** Until then this page
+> describes this release, and the object layout and the registry row can still change in a minor release; a store moves
+> to such a release by exporting its segments and loading them again. [Versioning and
+> compatibility](#11-versioning-and-compatibility) says what readers do and what the promise covers.
 
 ## Contents
 
@@ -44,8 +43,8 @@ rely on from what this release happens to do:
 Notation. `u8`, `u16`, `u32` and `u64` are unsigned integers, **little-endian** throughout. `a ‖ b` is the bytes of
 `a` followed by the bytes of `b`. A **varint** is an unsigned LEB128 integer of at most 5 bytes whose value fits in 32
 bits: seven bits per byte, low bits first, the high bit of a byte set when another byte follows. Offsets are from the
-start of the object, and the first byte is offset 0. A writer today writes the shortest varint (no padding byte with a
-zero payload); a reader today also accepts a longer encoding of the same value (`80 00` for 0), up to 5 bytes.
+start of the object, and the first byte is offset 0. A writer writes the shortest varint, and a reader refuses a
+longer encoding of the same value (a last byte of zero after a continuation byte, `80 00` for 0).
 
 ## 1. What a generation is
 
@@ -249,8 +248,8 @@ section type is a generation's metadata.
   block, so an object with no metadata is the same bytes as an object written without the mechanism, under the same write
   identity ([section 6](#6-the-footer)).
 - **Size cap.** `sectionsLength` is at most **4,096** bytes (4 KiB), the sections only. A reader refuses a larger block
-  from the trailer alone. The writer today stays within the cap; whether a later minor promises to is a freeze
-  question ([section 11](#11-versioning-and-compatibility)).
+  from the trailer alone. A 1.x writer stays within the cap
+  (question 12 of [section 11](#11-versioning-and-compatibility)).
 - **Sections.** The sections fill the region `[extStart, indexOffset − 12)` exactly. Types are in strictly ascending
   order: type 0, a repeated type and a type out of order are all refused. A section may not run past the region. **A
   reader skips the body of a section type it does not know** (after checking its header, its order and its length), so
@@ -319,7 +318,7 @@ not shrink as a varint; the cardinality is a varint because 65,536 does not fit 
   65,535 is refused. A generation has at most 65,536 entries.
 - **Writer today.** `gap` is always 0, so each payload starts where the previous one ended.
 - **Reader today.** Refuses an entry whose `gap` is not 0, and an index whose last payload does not end where the
-  payload region does ([section 3](#3-the-chunk-payload-region)). Accepts a varint written longer than it needs to be.
+  payload region does ([section 3](#3-the-chunk-payload-region)). Refuses a varint written longer than it needs to be.
   Refuses an entry whose `length` is 0 (cleartext) or under 28 (encrypted, the
   nonce and tag), or over the payload cap (1 MiB, plus 28 on an encrypted object); whose `cardinality` is outside 1 to
   65,536; or whose payload would end past the payload region. Payloads are adjacent, so they ascend and cannot overlap. A reader refuses an index region over 8 MiB, and sizes its tables from the region's length, never from a
@@ -525,8 +524,8 @@ so a wrapping cannot be relabelled to another KEK, moved to another segment's ro
 store id. `storeId` is the keystore's option of that name (the empty string by default, which separates nothing); it is in
 this associated data only, in no key derivation and in no object's associated data. A wrong store id, namespace, segment
 or key and a tampered wrapping are one authentication failure. Another keystore (a KMS adapter, say) writes its own bytes
-there and may ignore the context, and then its wrappings are not bound. Whether a later release fixes the inside of the
-blob or only the envelope is a freeze question ([section 11](#11-versioning-and-compatibility)). Discarding every copy of the list, the row's retained
+there and may ignore the context, and then its wrappings are not bound. Only the envelope is format; the inside of
+the blob belongs to the keystore that made it (question 14 of [section 11](#11-versioning-and-compatibility)). Discarding every copy of the list, the row's retained
 versions included, leaves the segment's bytes unreadable; a
 crypto-shred discards it from the current row.
 An object is sealed under its own key, never under the data key:
@@ -672,7 +671,7 @@ An envelope with another field is refused with an `IntegrityError`.
 |---|---|
 | S3 | an object `<prefix>registry/<namespace>/<segment>.reg`; create with `If-None-Match: *`, swap with `If-Match: <etag>`; the delete is conditional on `If-Match: <etag>` when the driver's conditional delete is on (by default, on an AWS S3 host) |
 | GCS | the same key; create with `ifGenerationMatch: 0`, swap with `ifGenerationMatch: <generation>`; the delete carries `ifGenerationMatch: <generation>` only when the driver's conditional delete is turned on, which is off by default |
-| Azure Blob | the same key; create with `If-None-Match: *`, swap with `If-Match: <etag>`; the delete carries `If-Match: <etag>` unless turned off, which is on by default; each write also tags the blob's metadata `cbwid` (outside the body) |
+| Azure Blob | the same key; create with `If-None-Match: *`, swap with `If-Match: <etag>`; a purge leaves a `deleted: true` envelope unless both `removeRows` and `conditionalDelete` are on (`removeRows` is off by default); only then is the row deleted, under `If-Match: <etag>`; each write also tags the blob's metadata `cbwid` (outside the body) |
 | local filesystem | a file `<root>/<namespace>/registry/<segment>.reg`, written to a temporary file, synced, atomically renamed, and the directory synced. Swaps are fenced by an in-process lock only: a root is for one process, and two processes on one root are not fenced. A delete unlinks the file and never leaves a tombstone |
 | in-memory | not persisted, and holds the same record in memory |
 
@@ -908,22 +907,22 @@ The texts a user sees for a newer object:
 release unreadable by the next is listed under **Breaking** in the [changelog](../CHANGELOG.md), and a store moves by
 **exporting its segments with the release that wrote them and loading them with the new one into a new prefix**: there
 is no upgrade in place and no downgrade, and the rows of one prefix are all of one release. The changelog's Breaking
-entries on registry schemas 4 and 5 give the steps and say what stays behind.
+entries on registry schemas 4 and 5 and on the encrypted format give the steps and say what stays behind.
 
-**What a 1.0 would promise is not decided.** The freeze is settled by a **freeze review**, inside the planning of the
-1.0 release, and not before. Until it has run, this page describes this release and promises nothing
-beyond it: a change that breaks a reader may land in any minor release. The policy above answers the questions about how
-a version is gated (a new codec, row schemas, what a major is, how an incompatible change is marked, extension points,
-reserved bytes and the minor); these are the questions the review still decides.
+**What the 1.0 promise covers.** The compatibility promise is decided and takes effect with the library's 1.0 release;
+until then this page describes this release and a change that breaks a reader may land in any minor release. The policy
+above gates how a version moves (a new codec, row schemas, what a major is, how an incompatible change is marked,
+extension points, reserved bytes and the minor), and the encrypted format of this release is the baseline. These are the
+decisions behind the promise, by the number the rest of this page cites.
 
-1. **Which number is "1.0".** The promise attaches to the library's 1.0 release. The object footer already reads
-   "format 1.0", which is a different number: does the first frozen object format keep that number, or move?
-2. **What is in scope.** The object layout of sections 2 to 6 and the codec ids already published are the obvious
-   members. Also candidates, because a port needs them and the code treats them as fixed: the object-key layout and name
-   codec of section 1, the CRC32C and its coverage of section 7, the cipher, framing, associated-data bytes and scope
-   numbers of section 8, and the plaintext of the sealed summary of section 10.
-3. **Identity.** Does the promise cover only the fingerprint's spelling and the meaning of `summary`, `knownGens` and
-   `pointerId`, leaving rollback, pin and cache behaviour to the API, or the identity rules of section 9 as a whole?
+1. **Which number is "1.0".** The cleartext object format keeps 1.0 and the encrypted object format is 1.1,
+   the same major with the first encrypted minor: the baseline this release writes and every later reader reads, called
+   format 1, encrypted revision 1. The promise attaches to the library's 1.0 release, a different number.
+2. **What is in scope.** Everything a reader needs: the object layout of sections 2 to 6, the codec ids, the object-key
+   layout and name codec of section 1, the CRC32C and its coverage of section 7, the cipher, framing, associated-data
+   bytes and scope numbers of section 8, and the plaintext of the sealed summary of section 10.
+3. **Identity.** The fingerprint's spelling and the meaning of `summary`, `knownGens` and `pointerId` are format.
+   Rollback, pin and cache behaviour are the API's, and change under its semantic versioning, not the format's.
 9. **The cleartext `indexNonce`.** Answered. Reserved bytes are answered above: the bytes a reader refuses when non-zero
    are preamble bytes 6 and 7, the footer's `reserved2`, a zero write id on an encrypted object and a non-zero one on a cleartext object, and the cleartext `indexTag`. The cleartext
    `indexNonce` holds a write identity and is accepted with any value: it stays a free field and a documented limit, and
@@ -931,15 +930,17 @@ reserved bytes and the minor); these are the questions the review still decides.
 11. **Reader leniencies.** Answered, refused today: an index `gap` above 0; bytes between the last payload and the
     payload region's end; bytes between the index and the footer; bytes after a payload's bitmap. Answered, accepted: the bytes of a cleartext
     object's `indexNonce` (an all-zero value included), a free field and a documented limit (question 9), and an unknown
-    extension section's body, which the policy above keeps free. Still accepted, and open to be refused, kept, or
-    required: overlong varints; a cardinality that is not compared with the payload.
-12. **Caps a writer promises to stay within.** Only the extension block's 4 KiB is written as a rule today. The
-    others are what a reader of this library accepts: an index of 8 MiB, a payload of 1 MiB, a row of 1 MiB, a ledger of
-    192 entries written and 384 read, leases 64 and 256, 8 wrapped keys, governance objects of 64 KiB, metadata of 1 KiB
-    and `tailBytes` of at most 8,392,820. Which of them does a 1.x writer promise to stay within?
+    extension section's body, which the policy above keeps free. Also refused: an overlong varint, one written with more
+    bytes than its minimal form. Accepted on purpose: a chunk's cardinality is not compared with its payload. The
+    index's count is what `count()` reads without decoding a payload; a mismatch can come only from a writer of the
+    object, the checksum catches corruption, and an encrypted index is authenticated.
+12. **Caps a writer promises to stay within.** A 1.x writer stays within every limit a 1.0 reader enforces: an extension
+    block of 4 KiB, an index of 8 MiB, a chunk payload of 1 MiB, a registry row of 1 MiB, a wrapped key of 4 KiB and at
+    most 8 wrapped keys, governance objects of 64 Ki characters of JSON, metadata of 1 KiB, and `tailBytes` of at most 8,392,820. It writes
+    a ledger of at most 192 entries and holds at most 64 live leases, below the 384 and 256 a reader accepts.
 13. **The associated data.** Answered. It binds the generation number, the footer's whole interpretation header and a per-write value, the write id ([section 8](#8-encryption-at-rest)).
-14. **The wrapped key.** Is the inside of `wrappedDeks.wrapped` part of the format, or only its envelope, given that a
-    keystore is pluggable?
+14. **The wrapped key.** Only the envelope of `wrappedDeks` (`keyId` and `wrapped`, their types and caps) is format. The
+    inside of `wrapped` belongs to the keystore that made it, because a keystore is pluggable.
 
 ## 12. Reserved fields and the questions they wait on
 
@@ -954,7 +955,7 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 | footer `writeId` (offset 68, 16 bytes) | an encrypted object's write id, never zero; zero on a cleartext object; authenticated (in the associated data and the key's derivation) | refuses a zero write id on an encrypted object and a non-zero one on a cleartext object | 9 |
 | footer `indexNonce` on a cleartext object | the write's identity, 12 bytes drawn once per object; all zero in an object written by an earlier release, and when the writer was given zero entropy | does not interpret it: accepts any value, all-zero included | 9, 11 |
 | footer `indexTag` on a cleartext object | written zero | refuses a non-zero byte | 9 |
-| footer `versionMinor` | written as the minimum minor its content needs, 0 for every object today | refuses a value above the highest minor it reads (`UnsupportedError`), and a value that is not the minimum its content implies (`IntegrityError`) | none: answered in section 11 |
+| footer `versionMinor` | written as the minimum minor its content needs: 0 on a cleartext object, 1 on an encrypted one | refuses a value above the highest minor it reads (`UnsupportedError`), and a value that is not the minimum its content implies (`IntegrityError`) | none: answered in section 11 |
 | `elementWidth` other than 32 | not written | refuses it | none: answered in section 11 |
 | `payloadCodecId` other than 1 | not written | refuses it, naming the id | none: answered in section 11 |
 | `containerCodec` other than 0 | not written | refuses it | none: answered in section 11 |
@@ -964,9 +965,9 @@ What each reserved or open field holds, and how a reader treats it today. The nu
 | index `gap` above 0 | written 0 | refuses it | 11 |
 | bytes between the last payload and the payload region's end | none written | refuses them | 11 |
 | bytes between the index and the footer | none written | refuses them | 11 |
-| a varint longer than the shortest | not written | accepts it, up to 5 bytes and 32 bits | 11 |
+| a varint longer than the shortest | not written | refuses it | 11 |
 | bytes after a payload's bitmap | none written | refuses them | 11 |
-| an entry's cardinality against its payload | written equal | does not compare them | 11 |
+| an entry's cardinality against its payload | written equal | does not compare them, on purpose | 11 |
 
 A reader must not refuse a value in the fields it still ignores today: the cleartext `indexNonce` and the body of an
 unknown extension section. Question 9 records that the cleartext `indexNonce` stays so.

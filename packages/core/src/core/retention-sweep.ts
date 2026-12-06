@@ -47,7 +47,12 @@
  */
 import { requireFiniteNumber, requireInteger, requirePositiveInteger } from './check';
 import { type IAuditSink, checkedAuditSink } from './audit';
-import { BudgetExceededError, ValidationError, isWriteConflictError } from './errors';
+import {
+  BudgetExceededError,
+  IntegrityError,
+  ValidationError,
+  isWriteConflictError,
+} from './errors';
 import { gcOrphanGenerations } from './generation-gc';
 import { drainRegistry } from './registry-scan';
 import { dropSegmentFor } from './erasure';
@@ -787,6 +792,12 @@ async function purgeTombstone(rec: RegistryRecord, ctx: SweepContext): Promise<R
     // resent create can still arrive. The local judgement above only ever delays the purge from here.
     if (deps.registry.rowAgeMs !== undefined) {
       const served = await deps.registry.rowAgeMs(ref);
+      // An age is a finite number of milliseconds, never negative: anything else is a fault, never read as old enough.
+      if (served !== null && !(Number.isFinite(served) && served >= 0)) {
+        throw new IntegrityError(
+          `registry row age is not a number of milliseconds: ${String(served)}`,
+        );
+      }
       if (served === null || served < grace) {
         tally.attempted -= 1;
         return null;

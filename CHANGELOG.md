@@ -13,97 +13,112 @@ so, and so do the module headers in the code.
 
 ### Breaking
 
-- **An encrypted object now carries a write id, is sealed under a key of its own, and has its whole header authenticated; encrypted objects are format 1.1.** Every encrypted segment an earlier release wrote
-  has to be moved by the steps of the wrapped-key entry below: encrypted objects written before are refused (`UnsupportedError` on a direct open, "encrypted format 1.0; this build reads 1.1: export with the
-  release that wrote it and load into a new prefix"), cleartext objects are unchanged byte for byte and stay format 1.0, and nothing is upgraded in place. What changes in an encrypted object:
-  - The footer's former key-id slot (16 bytes at offset 68, always zero) is the **write id**: 16 bytes, never zero on an encrypted object and zero on a cleartext one, drawn from the `Aead`'s own CSPRNG
-    (`Aead.newWriteId`) exclusive-or'd with 16 bytes of the injected entropy. `versionMinor` is the minimum reader version: 1 for an encrypted object, 0 for a cleartext one, in the preamble and the footer.
-  - Each object is sealed under **its own key**, `HKDF-Expand(dataKey, "cb-object-key\x02" | namespace and segment, framed | generation | write id)`, one HMAC-SHA-256 call with no extract step and no salt, and
-    the row's summary under `HKDF-Expand(dataKey, "cb-summary\x02" | namespace and segment)`. The data key seals nothing, so a key seals at most one object's chunks, index and metadata, and the "about 65,500
-    loads" limit and the 2^32 seal guidance for the in-process keystore no longer apply. A custom `Aead` keeps the 2^32 guidance, must use the `info` its `derive` is given, and must return a fresh id from
-    `newWriteId`.
-  - The associated data is version 2: the footer's whole interpretation header (bytes 20 to 32, as stored) and the write id are in it, so removing the metadata block, flipping the extension flag or changing a
-    codec id (each with the footer checksum repaired) fails the index open instead of passing as a legitimate object.
-  - A new header flag, bit 4 (`FLAG_SEALED_METADATA`), says an encrypted object has its sealed metadata section. The writer sets it exactly when it writes the section, a reader refuses it on a cleartext object, and an encrypted object must have the section if and only if the bit is set, else `IntegrityError`. Because the bit is in the authenticated header, a bucket writer can no longer hide a generation's metadata by emptying the block, or by changing the section's type byte and repairing the block's checksum (which leaves the object's size and fingerprint unchanged). Every other section type stays skippable.
-  - An encrypted object's **fingerprint** is `<size>:<footer checksum>:<write id, 32 lower-case hex digits>`, in a pin, a version string and the sealed summary (whose plaintext now carries the write id), and a
-    row's `knownGens` entry for an encrypted object records `writeId` beside `footerCrc`. Every comparison of an object's identity (a live open, a pin's replaced check, a rollback, an erasure's receipt,
-    `checkConsistency`) holds an encrypted object to its write id as well as its checksum, so an old object put back under a reused generation number is refused where the row records its write; on an encrypted row the ledger seed records what each footer shows, since a ledger's first window is read from the bucket. A live open of a row with no usable summary
-    (a keyless rollback writes none) is held to what its ledger records for the current generation: the footer checksum and, for an encrypted object, the write id (a cleartext row with a ledger and no usable summary is held to the checksum too). A registry of your own must store the optional `writeId` of a ledger entry: 32 lower-case hex digits,
-    not all zero.
-  - `readFooter` (and the checks built on it) now refuses a footer whose `generation` is not the one asked for, for cleartext objects too.
-  Limits that stay: someone who can write the registry can put back an old row with its old object; a keyless rollback the pointer alone decides (a number below the pointer that the ledger does not name) records whatever write id the
-  footer shows; an open with neither a summary nor a ledger entry is not held to a write.
+- **The format freeze: encrypted segments move to a new revision, a reader asks for an upgrade instead of guessing, a delete holds to the version its listing reported, and Azure Blob keeps purged registry rows.** This is the planned last format change before 1.0; the release candidate's security review can still change it. The `.crbm` format and the registry row ship once, in this release, and every later change is gated by a version check that refuses before any decryption. The changes are one entry because they reach the same people, and the changes to encrypted segments share one set of steps.
 
-- **On Azure Blob, a purged registry row now stays as a tombstone by default, and `removeRows` is a new option apart from `conditionalDelete`.** The Azure client retries a create it got no answer to. When the retention sweep had removed a
-  retired segment's row for good, a first load's create replayed after the purge found the name absent and wrote the row again under its old token, with the wrapped key a crypto-shred had removed, which undoes the shred
-  for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the key-encryption key is held for other segments; the likely trigger was clock skew between the process that retired the segment and
-  the one that purged it. `conditionalDelete` (default `true`) now means the storage half alone: a delete decided from a read of that object stays a Delete Blob under `ifMatch`, so an erasure's holder, a refused load's reclaim of an
-  object it proved its own and a refused rewrite's discard above the winner's pointer remove only the blob that was read ([how a load stays correct](docs/guide/correctness.md#how-a-load-stays-correct)). `removeRows` (default `false`) decides whether a purge removes a row for good; the registry reports `conditionalDelete: true` only when both options are on, so
-  `AzureBlobStorage().registry.capabilities().conditionalDelete` is now `false` by default, a purge leaves a `deleted: true` row, and a create-only write over it conflicts and creates nothing. The registry also refuses a first create whose own retry meets the tombstone of its own row, so a load whose create landed and was purged before its retry arrived reports not published and leaves the tombstone. **Who is affected:** an
-  Azure Blob deployment that runs the retention sweep. What it costs: every later full sweep reads about two requests per purged segment that had a retention policy (its row and its due-index pointer, one more for each day its expiry moved), or one on a sweep of its namespace, for ever; the due index files no purge pointers
-  (nothing is removed for good; pointers an earlier release filed stay after the upgrade, and a full sweep reads each); and `removeRows: true` is the way back to removal. The purge now judges the tombstone's grace by the service's clock in both modes (the tombstone blob's `Last-Modified` against the `Date` of
-  the response that reports it, one properties request per purged segment) and not the sweeper's, so a skewed sweeper cannot shorten it. With `removeRows: true`, a create replayed more than the grace (at least one hour) late can still restore a purged row and a shredded wrapped key.
-  What a caller does: nothing to keep the new protection; set `removeRows: true` to remove rows as before, after reading
-  [what it risks](docs/guide/correctness.md#azure-remove-rows), and price a sweep with `workload.conditionalDelete: false` while it is off.
+  **Who is affected.**
 
-- **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
-  earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
-  `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and
-  neither does a segment copied, objects and row, into a store with another store id and the same key-encryption key. A wrong store id, namespace or segment, a different key and a tampered wrapping are one
-  `IntegrityError` that lists these causes and names none. The blob layout is unchanged and no object byte changes. The default store id gives no separation between stores, so a deployment that shares a
-  key-encryption key across stores must set one; it is a name for the store, never a bucket name, and it is kept with the key-encryption keys, because losing it leaves every segment unreadable. A custom
-  keystore may still ignore the context (it is advice to it), and gives up the binding. The registry row gains `sealVersion`, the integer `1`, set only by the write that mints a segment's data key and carried
-  unchanged by every later write (a registry refuses a patch that adds it to a row that lacks it, one that changes it, and one that replaces the wrapped keys of a row); a row that carries it is stamped
-  `schemaVersion` 6 and any other stays 5, and an older build, which reads schema 5 only, refuses a row that carries it as a newer schema (`UnsupportedError`). A row with wrapped keys and no `sealVersion` is an encrypted row an earlier release wrote: this build refuses it with
-  `UnsupportedError`, naming the segment and these steps, wherever a key is unwrapped or an encrypted object is opened (a read, a load, a bulk load, a rollback, a consistency check of summaries and an erasure of one
-  id), before the keystore is asked. It still crypto-shreds (`destroySegment`), drops, sweeps by retention and purges a tombstone, none of which unwraps a key.
-  What an operator with encrypted segments does:
+  - Every **encrypted segment** an earlier release wrote: it is refused until it is moved (the steps below). Nothing is upgraded in place and there is no downgrade. Cleartext segments need nothing, and cleartext objects are unchanged byte for byte (format 1.0).
+  - An author of a **custom keystore** (`createDek` and `openDek` now take a `KeyContext`) or a **custom `Aead`** (it implements `derive` and `newWriteId`), and a **registry of your own** (it must store `sealVersion`, and a `knownGens` entry's `writeId`).
+  - **Tooling that calls `aadFor` or builds `CrbmCrypto`**: `aadFor` is removed and `CrbmCrypto` is plain data.
+  - An author of a **storage driver that reports `conditionalDelete: true`**: its `list` must report each object's `version`; and a wrapper that rebuilds listing entries without it.
+  - An **Azure Blob deployment that runs the retention sweep**: a purged registry row now stays as a tombstone by default.
+
+  **What a user sees.** On the first read or write of an old encrypted segment, `UnsupportedError` naming the segment and the steps below (a direct open of an old encrypted object says `.crbm encrypted format 1.0; this build reads encrypted 1.1: export with the release that wrote it and load into a new prefix`). A reader that meets a newer object is asked to upgrade (`.crbm format 1.<m> needs a newer reader; this build reads 1.1: upgrade @cloudbitmaps/core`). An index that does not open is a `SealMismatchError`, an `IntegrityError` to every check. The other texts are with their changes below.
+
+  **How to move an encrypted segment.**
+
   1. With the release that wrote the data, export each encrypted segment (`store.exportSegments`) with the same keystore and key-encryption keys, and keep each row's retention and residency and each
      generation's metadata. **The export writes encrypted segments in the clear**: put the files on an encrypted volume, keep them short-lived and delete them afterwards.
   2. With this release, on a new prefix, load each file with the same keystore: new data keys are minted, bound to the namespace, segment and store id.
   3. Restore retention and residency, move traffic, then retire the old prefix by crypto-shred (`destroySegment`, which works on an old row in this build) and not only by deleting its objects.
-  The key-encryption keys carry over unchanged. Cleartext segments need nothing. **Until a segment is moved, an erasure of one id from it (`eraseId`, `eraseSubject`) is refused**: the options are the release that
-  wrote it, or a shred of the whole segment. A custom keystore adds nothing for the wrap, and one that caches unwrapped keys by wrapped blob keys its cache on the context. **A registry of your own must store `sealVersion`**: return it from `get` and `list` as written, keep it across every
-  patch that does not name it (a crypto-shred's included), and refuse with `ValidationError`, changing nothing, a create
-  that carries it without `wrappedDeks` or with any value but `1`, and a patch that names it as `undefined`, adds it to a
-  row without it other than with the new `wrappedDeks` it marks, changes it, sets new `wrappedDeks` without it, or
-  replaces the `wrappedDeks` a row holds (clearing them is the crypto-shred and is unchanged). A registry that drops the
-  field makes every encrypted segment this release writes read as one an earlier release wrote, which is refused. The
-  registry conformance suite holds the shipped registries to each of these; it is not exported, so a registry of your
-  own reproduces the cases ([what a driver must do](docs/guide/api-reference.md#driver-kit--what-you-need-to-implement-a-driver)).
 
-- **A keystore now receives the segment a key is for, an encrypted object's associated data is built in one place, and an index that does not open raises a typed error.** This change alone moves no stored byte: a write produces the same object bytes it did, and every golden file still reads. The entry above changes the wrapped keys a row stores and refuses an encrypted row an earlier release wrote.
-  `IKeystore.createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`, which the in-process keystore binds into each wrapped key (the entry above); a custom keystore adds the parameter and, if it caches unwrapped keys by wrapped blob, keys the cache on the context too.
-  `Aead` has two more members: `derive(info)`, which returns an `Aead` under `HMAC-SHA-256(key, info ‖ 0x01)` (HKDF-Expand with SHA-256, one 32-byte block, no extract step and no salt) and throws on an `Aead` it returned, and `newWriteId()`, which returns 16 bytes from a cryptographically secure source; `NodeAead` implements both. A custom `Aead` implements them.
-  `CrbmCrypto` is now plain data, `{ aead, ref, generation }`, and the `aadFor` export of `@cloudbitmaps/core` is removed: a caller that reads an encrypted archive passes the key's `Aead`, the segment and the generation, and never builds associated data.
-  `SealMismatchError`, exported with the `.crbm` reader from `@cloudbitmaps/core`'s main entry, is a subclass of `IntegrityError` with `reason: 'index-tag'`, raised when an encrypted object's index does not open under the key and the segment and generation it is read as, or `reason: 'old-format'`, raised when a store, under a row that carries `sealVersion`, finds an encrypted object of the earlier format (format 1.0: no release wrote one under such a row, so it is not the row's; an erasure deletes it unsearched, and a read never tells the operator to export for it; a direct `CrbmReader.open` of the same object stays an `UnsupportedError` with the export steps). It is an `IntegrityError` to every check: `instanceof IntegrityError` holds, its `name` is `'IntegrityError'` and `errorKind` returns `'IntegrityError'`, so code that classifies errors sees no change; its message now begins `.crbm generation <n> index: `. A chunk or the metadata that fails after the index opened stays a plain `IntegrityError`. An erasure deletes an object it cannot search only on `SealMismatchError`, as it did on an index that failed to open before; a damaged index checksum or a torn object still makes it throw.
+  The key-encryption keys carry over unchanged. Cleartext segments need nothing. **Until a segment is moved, an erasure of one id from it (`eraseId`, `eraseSubject`) is refused**: the options are the release that wrote it, or a shred of the whole segment.
 
-- **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** This change alone moves no stored byte, and its gate refuses no object a release wrote: every object and golden file
-  written before passes it, and the writer stamps what it stamped (minor 0). What changes is what a reader does with bytes it did not write.
-  A `versionMinor` above the highest this build reads (1.0) is an `UnsupportedError`:
-  `.crbm format 1.<m> needs a newer reader; this build reads 1.0: upgrade @cloudbitmaps/core`. A major above 1 keeps its
-  text, `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`, and an
-  unknown flag bit now ends with the same request (`.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`).
-  A `versionMinor` that is not the minimum its content implies, the one function `minimumMinor` that the writer
-  stamps, is an `IntegrityError` (for this build, any minor above 0 is the first refusal). The version and flag gate now runs
-  before the reserved-byte and geometry checks and before any decryption, so a newer object that also sets a reserved byte
-  reports "upgrade", where it used to report a damaged footer. The footer-only reads (a pin's, a rollback's and an
-  erasure's check of an object's footer) run the same gate. A registry row stamped with a schema newer than the build reads is still an
-  `UnsupportedError`, now with the upgrade request in its text; the row reader is a table of schemas (schemas 5 and 6
-  with the entry above). `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
-  `v1.0-unknown-section.crbm`, an object whose extension block holds a section type no reader knows, which is skipped.
-  An object that a tool or test stamped with a minor above 0 no longer opens.
-  What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0
-  in the preamble and the footer.
+  What each part of the change does:
 
-- **A storage driver that reports `conditionalDelete: true` must now report each object's `version` in `list`, and the collection passes delete what they listed under it.** `IStorageDriver.list` yields
-  `GenKey & { version?: string }`: the string a `getTail` of the same object reports, read from the listing itself (an S3 `ETag`, a GCS object generation, an Azure Blob ETag, a counter in memory), so it costs no
-  request. The generation collection a load runs, the collection under a tombstone (the retention sweep's) and the one an erasure runs on an active row each take the versions from their one listing, before they
-  re-prove the row, and pass each to its delete as `ifVersion`; `dropSegment`'s sweep passes each pass's listed versions the same way (it re-proves the row only before each pass after the first, and stops when the row's token changed, leaving what remains in `generationsRemaining`). That is one registry read more per drop whose first pass deleted something, so a sweep's retirement is 8 reads (7 where the registry only tombstones) and `estimateCost` prices it so. On a driver that applies the condition (in-memory, Azure Blob, S3 on an AWS host, GCS when set) an object put under a number after the listing, by
-  a name purged and loaded again inside the pass, makes that delete throw `WriteConflictError` and stays where it is, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load; a drop's sweep leaves that object and reports it in `generationsRemaining`). Before, such a
-  delete removed the new object. A driver that ignores the condition (the local-filesystem driver, an S3-compatible store, GCS by default) keeps that window, as the guides say. Who is affected: an author of a
-  storage driver that reports `conditionalDelete: true` (the `conditional delete` case of `storageDriverConformance` now fails one whose `list` omits `version`), and a wrapper that rebuilds listing entries
-  without it, which leaves those deletes unconditional. Nothing changes for a driver that reports `false` or omits it.
+
+  - **An encrypted object now carries a write id, is sealed under a key of its own, and has its whole header authenticated; encrypted objects are format 1.1.** Every encrypted segment an earlier release wrote
+    has to be moved by the steps above: encrypted objects written before are refused (`UnsupportedError` on a direct open, `.crbm encrypted format 1.0; this build reads encrypted 1.1: export with the release that wrote it and load into a new prefix`), cleartext objects are unchanged byte for byte and stay format 1.0, and nothing is upgraded in place. What changes in an encrypted object:
+    - The footer's former key-id slot (16 bytes at offset 68, always zero) is the **write id**: 16 bytes, never zero on an encrypted object and zero on a cleartext one, drawn from the `Aead`'s own CSPRNG
+      (`Aead.newWriteId`) exclusive-or'd with 16 bytes of the injected entropy. `versionMinor` is the minimum reader version: 1 for an encrypted object, 0 for a cleartext one, in the preamble and the footer.
+    - Each object is sealed under **its own key**, `HKDF-Expand(dataKey, "cb-object-key\x02" | namespace and segment, framed | generation | write id)`, one HMAC-SHA-256 call with no extract step and no salt, and
+      the row's summary under `HKDF-Expand(dataKey, "cb-summary\x02" | namespace and segment)`. The data key seals nothing, so a key seals at most one object's chunks, index and metadata, and the "about 65,500
+      loads" limit and the 2^32 seal guidance for the in-process keystore no longer apply. A custom `Aead` keeps the 2^32 guidance, must use the `info` its `derive` is given, and must return a fresh id from
+      `newWriteId`.
+    - The associated data is version 2: the footer's whole interpretation header (bytes 20 to 32, as stored) and the write id are in it, so removing the metadata block, flipping the extension flag or changing a
+      codec id (each with the footer checksum repaired) fails the index open instead of passing as a legitimate object.
+    - A new header flag, bit 4 (`FLAG_SEALED_METADATA`), says an encrypted object has its sealed metadata section. The writer sets it exactly when it writes the section, a reader refuses it on a cleartext object, and an encrypted object must have the section if and only if the bit is set, else `IntegrityError`. Because the bit is in the authenticated header, a bucket writer can no longer hide a generation's metadata by emptying the block, or by changing the section's type byte and repairing the block's checksum (which leaves the object's size and fingerprint unchanged). Every other section type stays skippable.
+    - An encrypted object's **fingerprint** is `<size>:<footer checksum>:<write id, 32 lower-case hex digits>`, in a pin, a version string and the sealed summary (whose plaintext now carries the write id), and a
+      row's `knownGens` entry for an encrypted object records `writeId` beside `footerCrc`. Every comparison of an object's identity (a live open, a pin's replaced check, a rollback, an erasure's receipt,
+      `checkConsistency`) holds an encrypted object to its write id as well as its checksum, so an old object put back under a reused generation number is refused where the row records its write; on an encrypted row the ledger seed records what each footer shows, since a ledger's first window is read from the bucket. A live open of a row with no usable summary
+      (a keyless rollback writes none) is held to what its ledger records for the current generation: the footer checksum and, for an encrypted object, the write id (a cleartext row with a ledger and no usable summary is held to the checksum too). A registry of your own must store the optional `writeId` of a ledger entry: 32 lower-case hex digits,
+      not all zero.
+    - `readFooter` (and the checks built on it) now refuses a footer whose `generation` is not the one asked for, for cleartext objects too.
+    Limits that stay: someone who can write the registry can put back an old row with its old object; a keyless rollback the pointer alone decides (a number below the pointer that the ledger does not name) records whatever write id the
+    footer shows; an open with neither a summary nor a ledger entry is not held to a write.
+
+  - **A wrapped data key is now bound to its store, namespace and segment, an encrypted row is marked, and a row an earlier release wrote is refused where a key is opened.** Every encrypted row an
+    earlier release wrote has to be moved: nothing is upgraded in place, and there is no downgrade. The in-process keystore now seals each data key under the key-encryption key with associated data that names the key's id, a new
+    `storeId` option (a logical store name, default `''`), the namespace and the segment, so a wrapping opens only for the segment it was made for: one moved to another segment's row does not open there, and
+    neither does a segment copied, objects and row, into a store with another store id and the same key-encryption key. A wrong store id, namespace or segment, a different key and a tampered wrapping are one
+    `IntegrityError` that lists these causes and names none. The blob layout is unchanged and no object byte changes. The default store id gives no separation between stores, so a deployment that shares a
+    key-encryption key across stores must set one; it is a name for the store, never a bucket name, and it is kept with the key-encryption keys, because losing it leaves every segment unreadable. A custom
+    keystore may still ignore the context (it is advice to it), and gives up the binding. The registry row gains `sealVersion`, the integer `1`, set only by the write that mints a segment's data key and carried
+    unchanged by every later write (a registry refuses a patch that adds it to a row that lacks it, one that changes it, and one that replaces the wrapped keys of a row); a row that carries it is stamped
+    `schemaVersion` 6 and any other stays 5, and an older build, which reads schema 5 only, refuses a row that carries it as a newer schema (`UnsupportedError`). A row with wrapped keys and no `sealVersion` is an encrypted row an earlier release wrote: this build refuses it with
+    `UnsupportedError`, naming the segment and the steps above, wherever a key is unwrapped or an encrypted object is opened (a read, a load, a bulk load, a rollback, a consistency check of summaries and an erasure of one
+    id), before the keystore is asked. It still crypto-shreds (`destroySegment`), drops, sweeps by retention and purges a tombstone, none of which unwraps a key.
+    A custom keystore adds nothing for the wrap, and one that caches unwrapped keys by wrapped blob keys its cache on the context. **A registry of your own must store `sealVersion`**: return it from `get` and `list` as written, keep it across every
+    patch that does not name it (a crypto-shred's included), and refuse with `ValidationError`, changing nothing, a create
+    that carries it without `wrappedDeks` or with any value but `1`, and a patch that names it as `undefined`, adds it to a
+    row without it other than with the new `wrappedDeks` it marks, changes it, sets new `wrappedDeks` without it, or
+    replaces the `wrappedDeks` a row holds (clearing them is the crypto-shred and is unchanged). A registry that drops the
+    field makes every encrypted segment this release writes read as one an earlier release wrote, which is refused. The
+    registry conformance suite holds the shipped registries to each of these; it is not exported, so a registry of your
+    own reproduces the cases ([what a driver must do](docs/guide/api-reference.md#driver-kit--what-you-need-to-implement-a-driver)).
+
+  - **A keystore now receives the segment a key is for, an encrypted object's associated data is built in one place, and an index that does not open raises a typed error.** 
+    `IKeystore.createDek(ctx)` and `openDek(wrapped, ctx)` take a `KeyContext`, `{ namespace?, segment }`, which the in-process keystore binds into each wrapped key (the entry above); a custom keystore adds the parameter and, if it caches unwrapped keys by wrapped blob, keys the cache on the context too.
+    `Aead` has two more members: `derive(info)`, which returns an `Aead` under `HMAC-SHA-256(key, info ‖ 0x01)` (HKDF-Expand with SHA-256, one 32-byte block, no extract step and no salt) and throws on an `Aead` it returned, and `newWriteId()`, which returns 16 bytes from a cryptographically secure source; `NodeAead` implements both. A custom `Aead` implements them.
+    `CrbmCrypto` is now plain data, `{ aead, ref, generation }`, and the `aadFor` export of `@cloudbitmaps/core` is removed: a caller that reads an encrypted archive passes the key's `Aead`, the segment and the generation, and never builds associated data.
+    `SealMismatchError`, exported with the `.crbm` reader from `@cloudbitmaps/core`'s main entry, is a subclass of `IntegrityError` with `reason: 'index-tag'`, raised when an encrypted object's index does not open under the key and the segment and generation it is read as, or `reason: 'old-format'`, raised when a store, under a row that carries `sealVersion`, finds an encrypted object of the earlier format (format 1.0: no release wrote one under such a row, so it is not the row's; an erasure deletes it unsearched, and a read never tells the operator to export for it; a direct `CrbmReader.open` of the same object stays an `UnsupportedError` with the export steps). It is an `IntegrityError` to every check: `instanceof IntegrityError` holds, its `name` is `'IntegrityError'` and `errorKind` returns `'IntegrityError'`, so code that classifies errors sees no change; its message now begins `.crbm generation <n> index: `. A chunk or the metadata that fails after the index opened stays a plain `IntegrityError`. An erasure deletes an object it cannot search only on `SealMismatchError`, as it did on an index that failed to open before; a damaged index checksum or a torn object still makes it throw.
+
+  - **A reader now refuses an object of a newer format with a request to upgrade, and refuses a `versionMinor` that is not the one its content needs.** The gate refuses no cleartext object a release wrote: every cleartext object and every cleartext golden file written before passes it, and the writer stamps minor 0 on a cleartext object and 1 on an encrypted one (the earlier encrypted format is refused as above). What changes is what a reader does with bytes it did not write.
+    A `versionMinor` above the highest this build reads (1.1) is an `UnsupportedError`: `.crbm format 1.<m> needs a newer reader; this build reads 1.1: upgrade @cloudbitmaps/core`. A major above 1 keeps its
+    text, `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`, and an
+    unknown flag bit now ends with the same request (`.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`).
+    A `versionMinor` that is not the minimum its content implies, the one function `minimumMinor` that the writer
+    stamps, is an `IntegrityError` (a cleartext object stamped 1.1 is the first case). The version and flag gate now runs
+    before the reserved-byte and geometry checks and before any decryption, so a newer object that also sets a reserved byte
+    reports "upgrade", where it used to report a damaged footer. The footer-only reads (a pin's, a rollback's and an
+    erasure's check of an object's footer) run the same gate. A registry row stamped with a schema newer than the build reads is still an
+    `UnsupportedError`, now with the upgrade request in its text; the row reader is a table of schemas (schemas 5 and 6). `docs/format.md` section 11 states the policy and the feature-to-minor table, and the golden corpus gains
+    `v1.0-unknown-section.crbm`, an object whose extension block holds a section type no reader knows, which is skipped.
+    A cleartext object that a tool or test stamped with a minor above 0 no longer opens.
+    What a caller does: nothing for an object a release wrote; a tool that writes `.crbm` bytes itself stamps `versionMinor` 0 on a cleartext object and 1 on an encrypted one, in the preamble and the footer.
+
+  - **A reader now refuses an index varint written with more bytes than its minimal form, and a load refuses wrapped keys a registry row cannot hold.** A `.crbm` index decoded such a value (a padded `0x80 0x00` for zero, say) and now raises an `IntegrityError`, `varint is not minimal`. No release's writer writes one, so no object a release wrote is refused. A keystore whose `createDek` returns more than 8 wrapped keys, or one longer than 4,096 characters, now fails the load with a `ValidationError` before any object is written; the registry row always refused them, after the object was written.
+
+  - **A storage driver that reports `conditionalDelete: true` must now report each object's `version` in `list`, and the collection passes delete what they listed under it.** `IStorageDriver.list` yields
+    `GenKey & { version?: string }`: the string a `getTail` of the same object reports, read from the listing itself (an S3 `ETag`, a GCS object generation, an Azure Blob ETag, a counter in memory), so it costs no
+    request. The generation collection a load runs, the collection under a tombstone (the retention sweep's) and the one an erasure runs on an active row each take the versions from their one listing, before they
+    re-prove the row, and pass each to its delete as `ifVersion`; `dropSegment`'s sweep passes each pass's listed versions the same way (it re-proves the row only before each pass after the first, and stops when the row's token changed, leaving what remains in `generationsRemaining`). That is one registry read more per drop whose first pass deleted something, so a sweep's retirement is 8 reads (7 where the registry only tombstones) and `estimateCost` prices it so. On a driver that applies the condition (in-memory, Azure Blob, S3 on an AWS host, GCS when set) an object put under a number after the listing, by
+    a name purged and loaded again inside the pass, makes that delete throw `WriteConflictError` and stays where it is, and the pass stops there (a load's own collection, run after its publish landed, stops without failing the load; a drop's sweep leaves that object and reports it in `generationsRemaining`). Before, such a
+    delete removed the new object. A driver that ignores the condition (the local-filesystem driver, an S3-compatible store, GCS by default) keeps that window, as the guides say. Who is affected: an author of a
+    storage driver that reports `conditionalDelete: true` (the `conditional delete` case of `storageDriverConformance` now fails one whose `list` omits `version`), and a wrapper that rebuilds listing entries
+    without it, which leaves those deletes unconditional. Nothing changes for a driver that reports `false` or omits it.
+
+  - **On Azure Blob, a purged registry row now stays as a tombstone by default, and `removeRows` is a new option apart from `conditionalDelete`.** The Azure client retries a create it got no answer to. When the retention sweep had removed a
+    retired segment's row for good, a first load's create replayed after the purge found the name absent and wrote the row again under its old token, with the wrapped key a crypto-shred had removed, which undoes the shred
+    for every ciphertext copy held elsewhere (a backup, soft delete, blob versioning) while the key-encryption key is held for other segments; the likely trigger was clock skew between the process that retired the segment and
+    the one that purged it. `conditionalDelete` (default `true`) now means the storage half alone: a delete decided from a read of that object stays a Delete Blob under `ifMatch`, so an erasure's holder, a refused load's reclaim of an
+    object it proved its own and a refused rewrite's discard above the winner's pointer remove only the blob that was read ([how a load stays correct](docs/guide/correctness.md#how-a-load-stays-correct)). `removeRows` (default `false`) decides whether a purge removes a row for good, and only with `conditionalDelete` on; the registry reports `conditionalDelete: true` only when both options are on, so
+    `AzureBlobStorage().registry.capabilities().conditionalDelete` is now `false` by default, a purge leaves a `deleted: true` row, and a create-only write over it conflicts and creates nothing. The registry also refuses a first create whose own retry meets the tombstone of its own row, so a load whose create landed and was purged before its retry arrived reports not published and leaves the tombstone. **Who is affected:** an
+    Azure Blob deployment that runs the retention sweep. What it costs: every later full sweep reads about two requests per purged segment that had a retention policy (its row and its due-index pointer, one more for each day its expiry moved), or one on a sweep of its namespace, for ever; the due index files no purge pointers
+    (nothing is removed for good; pointers an earlier release filed stay after the upgrade, and a full sweep reads each); and `removeRows: true` is the way back to removal. The purge now judges the tombstone's grace by the service's clock in both modes (the tombstone blob's `Last-Modified` against the `Date` of
+    the response that reports it, one properties request per purged segment) and not the sweeper's, so a skewed sweeper cannot shorten it. With `removeRows: true`, a create replayed more than the grace (at least one hour) late can still restore a purged row and a shredded wrapped key.
+    What a caller does: nothing to keep the new protection; set `removeRows: true` to remove rows as before, after reading
+    [what it risks](docs/guide/correctness.md#azure-remove-rows), and price a sweep with `workload.conditionalDelete: false` while it is off.
 
 ### Added
 
@@ -118,7 +133,7 @@ so, and so do the module headers in the code.
 - **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
   is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
 
-- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`).
+- **`IRegistryDriver.rowAgeMs(ref)`, optional: how long ago a row was last written by the backend's own clock.** The Azure Blob registry answers it from a properties request (`Last-Modified` against the response's `Date`), the S3 registry from a `HeadObject` (`Last-Modified` against the response's `Date`) and the GCS registry from an object-metadata request (`updated` against the response's `Date`).
   The retention sweep asks it before a purge, whether the purge removes the row for good or leaves a tombstone, and leaves a tombstone the backend says is inside its grace; a registry without it is judged by the sweeper's clock, as before. A registry wrapper forwards `rowAgeMs`, or the sweep judges the grace by its own clock.
 
 - **`pnpm bench:scale` waits for the build's load to settle before it measures.** The command builds the packages and then
@@ -221,6 +236,7 @@ so, and so do the module headers in the code.
   (it was 6, 589 and 3,732; the 1,768 PUT-class requests are unchanged), and the target-sized call takes 82 groups and
   19,234 range reads at the default budget (it was 78 and 18,870) and 6 groups and 3,570 at 2 GiB. Counted in memory, not
   measured; the guide's tables follow.
+- **On S3 and GCS, a retention purge waits for the storage service's clock.** A first create that got no answer is sent again by the publish, and a sweeper whose clock ran ahead of the clock of the process that retired the segment by more than `tombstoneGraceMs` could purge the row in between, so the resend wrote it back (the wrapped key a crypto-shred removed included, or a row pointing at a deleted generation). The purge now asks the registry how old the row is by the service's clock (one request per purged segment once its local grace has passed) and leaves a row inside its grace; a response with a missing or unparsable time leaves the row and is counted in `purgeFaults`. Nothing changes for loads or reads. AWS S3 and GCS are expected to serve both times from one clock (`scripts/probe-service-clock.mjs` checks it against a real bucket; it has not been run yet), and a host that omits `Date` or `Last-Modified` leaves every purge as a counted fault, with no option to turn the check off; purging stops for the call after three in a row. An empty segment's row, which holds nothing a resend could restore, is still removed at once. What is left is a single publish call whose resends outlive the grace ([the window](docs/guide/correctness.md#service-clock-s3-gcs)).
 - **`store.materializeMany` is measured on S3, by the batch suite at the defaults and at `publishConcurrency` 64, in one CloudShell session.**
   Two runs from AWS CloudShell in `us-east-1` on 2026-11-19 (UTC), the defaults first and the other value straight after,
   against the published `0.27.0` packages (`2026-11-19-cb5aa` and `2026-11-19-86991`), of one cold call of the refresh
@@ -361,6 +377,13 @@ so, and so do the module headers in the code.
   No library code changes.
 
 ### Fixed
+
+- **A warm `has()` no longer spells and hashes its chunk cache key on every call.** The engine now keeps each key it
+  spells and answers the same key again, on any segment: paired warm measurements show cleartext 777.3 to 536.4 ns and
+  encrypted 781.6 to 528.4 ns. An encrypted object's version carries its write id, which made its key about 80
+  characters, so the saving is largest there. An intersect or an iterate over a warm cache keeps its keys too. The key
+  is byte for byte the one spelled before, a segment's next version replaces its kept keys, and at 4096 keys the set
+  empties and fills again, so memory stays bounded.
 
 - **A calibration results file writes each id-range checksum grouped, so it never holds a standalone 12-digit run.** The
   multi suite's results recorded the checksum of the ids a layout holds as a JSON number, and one of exactly twelve digits
