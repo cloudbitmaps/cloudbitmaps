@@ -73,7 +73,8 @@ function parseArgs(argv) {
   };
   const whole = (flag, v, min) => {
     const n = Number(v);
-    if (!Number.isInteger(n) || n < min) throw new Error(`${flag} must be an integer of at least ${min}, got "${v}"`);
+    if (!Number.isInteger(n) || n < min)
+      throw new Error(`${flag} must be an integer of at least ${min}, got "${v}"`);
     return n;
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -85,7 +86,8 @@ function parseArgs(argv) {
       opts.shapes = value(i).split(',');
       i += 1;
       for (const s of opts.shapes) {
-        if (!SHAPE_NAMES.includes(s)) throw new Error(`--shape: "${s}" is not one of ${SHAPE_NAMES.join(', ')}`);
+        if (!SHAPE_NAMES.includes(s))
+          throw new Error(`--shape: "${s}" is not one of ${SHAPE_NAMES.join(', ')}`);
       }
     } else if (a === '--ids') opts.ids = whole(a, argv[(i += 1)], 1000);
     else if (a === '--rounds') opts.rounds = whole(a, argv[(i += 1)], 0);
@@ -103,10 +105,10 @@ function parseArgs(argv) {
       opts.thresholds = JSON.parse(value(i));
       i += 1;
       for (const k of Object.keys(opts.thresholds)) {
-        if (!(k in DEFAULT_THRESHOLDS)) throw new Error(`--thresholds: "${k}" is not a threshold of the stop rule`);
+        if (!(k in DEFAULT_THRESHOLDS))
+          throw new Error(`--thresholds: "${k}" is not a threshold of the stop rule`);
       }
-    }
-    else throw new Error(`unknown argument ${a}`);
+    } else throw new Error(`unknown argument ${a}`);
   }
   opts.ids ??= opts.smoke ? SMOKE_IDS : BILLION;
   return opts;
@@ -117,7 +119,9 @@ const shapeOptions = (kind, opts) =>
   kind === 'wide' && opts.smoke ? { chunks: SMOKE_WIDE_CHUNKS } : {};
 
 const percentile = (sorted, p) =>
-  sorted.length === 0 ? null : sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+  sorted.length === 0
+    ? null
+    : sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 const latency = (samples) => {
   const sorted = [...samples].sort((a, b) => a - b);
   return {
@@ -252,7 +256,8 @@ async function measureShape(kind, opts) {
         { sorted: true },
       );
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-      if (!written.published) throw new Error(`the load of side ${side} was refused: ${written.reason}`);
+      if (!written.published)
+        throw new Error(`the load of side ${side} was refused: ${written.reason}`);
       sample();
       loads.push({
         side,
@@ -263,7 +268,9 @@ async function measureShape(kind, opts) {
         peakRssMiB: peakRssMiB(),
         peakHeapMiB: mib(heapPeak),
       });
-      log(`loaded side ${side}: ${plan.ids} ids in ${(ms / 1000).toFixed(1)} s, ${written.size} bytes`);
+      log(
+        `loaded side ${side}: ${plan.ids} ids in ${(ms / 1000).toFixed(1)} s, ${written.size} bytes`,
+      );
     }
     record.phases.load = {
       via: 'store.load({ sorted: true }) from a generator',
@@ -280,7 +287,8 @@ async function measureShape(kind, opts) {
       const t0 = process.hrtime.bigint();
       const n = await store.segment(segmentName(kind, side)).count();
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-      if (n !== plan.ids) throw new Error(`count() of side ${side} returned ${n}; expected exactly ${plan.ids}`);
+      if (n !== plan.ids)
+        throw new Error(`count() of side ${side} returned ${n}; expected exactly ${plan.ids}`);
       counts.push({ side, ms, count: n, gets: gets(calls) });
     }
     const has = [];
@@ -292,9 +300,18 @@ async function measureShape(kind, opts) {
         const got = await store.segment(segmentName(kind, side)).has(probe.id);
         const ms = Number(process.hrtime.bigint() - t0) / 1e6;
         if (got !== probe.present) {
-          throw new Error(`has(${probe.id}) on side ${side} returned ${got}; expected exactly ${probe.present}`);
+          throw new Error(
+            `has(${probe.id}) on side ${side} returned ${got}; expected exactly ${probe.present}`,
+          );
         }
-        has.push({ side, id: probe.id, present: probe.present, ms, gets: gets(calls), rangeBytes: calls.rangeBytes });
+        has.push({
+          side,
+          id: probe.id,
+          present: probe.present,
+          ms,
+          gets: gets(calls),
+          rangeBytes: calls.rangeBytes,
+        });
       }
     }
     record.phases.pointReads = {
@@ -326,10 +343,14 @@ async function measureShape(kind, opts) {
       const n = await store.segment(names[0]).intersectCount([store.segment(names[1])]);
       ms = Number(process.hrtime.bigint() - t0) / 1e6;
       if (n !== plan.expected.count) {
-        throw new Error(`${kind}: intersectCount returned ${n}; expected exactly ${plan.expected.count}`);
+        throw new Error(
+          `${kind}: intersectCount returned ${n}; expected exactly ${plan.expected.count}`,
+        );
       }
       countRuns.push({ round, ms, result: n, ...readOf(calls), peakRssMiB: peakRssMiB() });
-      log(`round ${round}: intersect ${intersectRuns.at(-1).ms.toFixed(0)} ms, intersectCount ${ms.toFixed(0)} ms`);
+      log(
+        `round ${round}: intersect ${intersectRuns.at(-1).ms.toFixed(0)} ms, intersectCount ${ms.toFixed(0)} ms`,
+      );
     }
     record.phases.intersect = {
       rounds: opts.rounds,
@@ -351,7 +372,8 @@ async function measureShape(kind, opts) {
     record.stopped = null;
     return record;
   } catch (err) {
-    const stop = err instanceof StopRuleError ? err : err?.cause instanceof StopRuleError ? err.cause : null;
+    const stop =
+      err instanceof StopRuleError ? err : err?.cause instanceof StopRuleError ? err.cause : null;
     if (stop === null) throw err;
     record.stopped = stop.reason;
     record.peak = { rssMiB: peakRssMiB(), heapMiB: mib(heapPeak) };
@@ -393,13 +415,16 @@ async function measureUnsorted(opts) {
     let heapPeak = 0;
     let lastCheck = Date.now();
     const t0 = process.hrtime.bigint();
-    const written = await store.load({ segment: 'unsorted' }, plan.idsOf(0, () => {
-      heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
-      if (Date.now() - lastCheck >= opts.checkEveryMs) {
-        lastCheck = Date.now();
-        rule.check('unsorted load');
-      }
-    }));
+    const written = await store.load(
+      { segment: 'unsorted' },
+      plan.idsOf(0, () => {
+        heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
+        if (Date.now() - lastCheck >= opts.checkEveryMs) {
+          lastCheck = Date.now();
+          rule.check('unsorted load');
+        }
+      }),
+    );
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     return {
       shape: 'wide',
@@ -412,7 +437,8 @@ async function measureUnsorted(opts) {
       stopped: null,
     };
   } catch (err) {
-    const stop = err instanceof StopRuleError ? err : err?.cause instanceof StopRuleError ? err.cause : null;
+    const stop =
+      err instanceof StopRuleError ? err : err?.cause instanceof StopRuleError ? err.cause : null;
     if (stop === null) throw err;
     return { shape: 'wide', ids: plan.ids, stopped: stop.reason, peakRssMiB: peakRssMiB() };
   } finally {
@@ -467,7 +493,9 @@ async function project(opts) {
     rounds: opts.rounds,
     prices: AWS_US_EAST_1_ONDEMAND.storage,
   });
-  console.log(`billion: projection (nothing runs): ${opts.shapes.join(', ')} at ${opts.ids} ids a segment`);
+  console.log(
+    `billion: projection (nothing runs): ${opts.shapes.join(', ')} at ${opts.ids} ids a segment`,
+  );
   for (const line of lines) console.log(line);
   console.log(
     `  stop rule    load >= ${DEFAULT_THRESHOLDS.loadMax} for ${DEFAULT_THRESHOLDS.loadSeconds} s, memory free < ${DEFAULT_THRESHOLDS.memoryFreeMinPct} %, ` +

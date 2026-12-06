@@ -54,7 +54,8 @@ function rangeSums(a, b) {
 }
 
 function checkIds(ids) {
-  if (!Number.isSafeInteger(ids) || ids < 1) throw new Error(`ids must be a positive integer, got ${ids}`);
+  if (!Number.isSafeInteger(ids) || ids < 1)
+    throw new Error(`ids must be a positive integer, got ${ids}`);
 }
 
 /** Ids of chunk `c` of the wide shape: `floor(ids / chunks)`, one more in the first `ids % chunks` chunks. */
@@ -71,7 +72,8 @@ function planWide(ids, chunks = MAX_CHUNKS) {
   if (!Number.isInteger(chunks) || chunks < 1 || chunks > MAX_CHUNKS) {
     throw new Error(`chunks must be an integer from 1 to ${MAX_CHUNKS}, got ${chunks}`);
   }
-  if (ids < chunks * 10) throw new Error(`${ids} ids are too few to fill ${chunks} chunks of the wide shape`);
+  if (ids < chunks * 10)
+    throw new Error(`${ids} ids are too few to fill ${chunks} chunks of the wide shape`);
   const widest = wideCount(ids, chunks, 0);
   if (widest - Math.floor(widest / 10) > SPAN / 4) {
     throw new Error(
@@ -138,7 +140,8 @@ function planWide(ids, chunks = MAX_CHUNKS) {
 function planDense(ids) {
   const chunks = Math.ceil(ids / DENSE_PER_CHUNK);
   const lastCount = ids - (chunks - 1) * DENSE_PER_CHUNK;
-  if (chunks > MAX_CHUNKS) throw new Error(`${ids} ids need ${chunks} dense chunks; the id space holds ${MAX_CHUNKS}`);
+  if (chunks > MAX_CHUNKS)
+    throw new Error(`${ids} ids need ${chunks} dense chunks; the id space holds ${MAX_CHUNKS}`);
   function* idsOf(side, onChunk) {
     const skip = DENSE_EXCLUDED[side];
     for (let c = 0; c < chunks; c += 1) {
@@ -170,7 +173,10 @@ function planDense(ids) {
   let hi = 0;
   let lo = 0;
   const shared = [1, 2, 4, 5].map((r) => residueSeries(r, SPAN));
-  const fullShared = shared.reduce((a, s) => ({ n: a.n + s.n, sum: a.sum + s.sum }), { n: 0, sum: 0 });
+  const fullShared = shared.reduce((a, s) => ({ n: a.n + s.n, sum: a.sum + s.sum }), {
+    n: 0,
+    sum: 0,
+  });
   for (let c = 0; c < chunks - 1; c += 1) {
     count += fullShared.n;
     hi += c * fullShared.n;
@@ -223,7 +229,8 @@ function planRun(ids) {
     ];
   };
   const chunks = Math.ceil((shift + ids) / SPAN);
-  if (chunks > MAX_CHUNKS) throw new Error(`${ids} contiguous ids from ${shift} pass the 32-bit id space`);
+  if (chunks > MAX_CHUNKS)
+    throw new Error(`${ids} contiguous ids from ${shift} pass the 32-bit id space`);
   return {
     kind: 'run',
     ids,
@@ -274,7 +281,9 @@ function planShape(kind, ids, options = {}) {
   checkIds(ids);
   const plan = SHAPES[kind];
   if (plan === undefined) {
-    throw new Error(`"${String(kind)}" is not a shape of the billion-id suite (${SHAPE_NAMES.join(', ')})`);
+    throw new Error(
+      `"${String(kind)}" is not a shape of the billion-id suite (${SHAPE_NAMES.join(', ')})`,
+    );
   }
   if (options.chunks !== undefined && kind !== 'wide') {
     throw new Error(`only the wide shape takes a chunk count, not ${kind}`);

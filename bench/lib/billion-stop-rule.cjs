@@ -60,18 +60,19 @@ function memoryFreePct() {
 
 /** The real reading: `{ load1, memoryFreePct, rssBytes, diskFreeBytes }`, a field `null` when it could not be taken. */
 function readSystem(folder) {
-  let diskFreeBytes = null;
-  try {
-    const stat = fs.statfsSync(folder);
-    diskFreeBytes = stat.bavail * stat.bsize;
-  } catch {
-    diskFreeBytes = null;
-  }
+  const diskFree = () => {
+    try {
+      const stat = fs.statfsSync(folder);
+      return stat.bavail * stat.bsize;
+    } catch {
+      return null;
+    }
+  };
   return {
     load1: os.loadavg()[0],
     memoryFreePct: memoryFreePct(),
     rssBytes: process.memoryUsage().rss,
-    diskFreeBytes,
+    diskFreeBytes: diskFree(),
   };
 }
 

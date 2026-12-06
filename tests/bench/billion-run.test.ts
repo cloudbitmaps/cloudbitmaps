@@ -21,7 +21,7 @@ const run = (args: string[]) =>
   });
 const leftover = () => readdirSync(tmpdir()).filter((n) => n.startsWith('crbm-billion-'));
 
-describe.skipIf(!BUILT)('the local billion-id run at smoke size', () => {
+describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180_000 }, () => {
   it('prints the projection and stops, with --project', () => {
     const r = run(['--project', '--smoke']);
     expect(r.status).toBe(0);

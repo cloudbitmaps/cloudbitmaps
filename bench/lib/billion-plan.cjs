@@ -80,6 +80,8 @@ function describeShape(plan, calibrations) {
     sharedChunks: plan.sharedChunks,
     sides,
     objectBytes: sides[0].objectBytes + sides[1].objectBytes,
+    // The probes of a point read, over both sides: each is one cold `has()`.
+    probeCount: plan.probes(0).length + plan.probes(1).length,
     loadPuts: loads.reduce((n, r) => n + r.put, 0),
     loadGets: loads.reduce((n, r) => n + r.get, 0),
     // A cold `count()` is one request (the row's pointer); a cold `has()` a pointer, a tail and the range of its chunk.

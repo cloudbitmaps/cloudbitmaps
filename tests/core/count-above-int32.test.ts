@@ -80,7 +80,9 @@ describe('a count above 2^31 and up to 2^32 is exact', () => {
     const { backend, store } = await world();
     for (const [name, s] of Object.entries(SEGMENTS)) {
       const row = await backend.registry.get({ segment: name });
-      expect(row?.summary?.cardinality).toBe(s.count);
+      expect(row?.summary && 'cardinality' in row.summary ? row.summary.cardinality : null).toBe(
+        s.count,
+      );
     }
     expect(await store.segment('all').count()).toBe(TWO_32);
   });
