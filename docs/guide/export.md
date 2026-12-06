@@ -90,6 +90,12 @@ says what the variable is, names the other one and points at `--help`. A leading
 ignored.
 
 Each file is written to a unique `.part` temp file and then renamed atomically, and artifacts are owner-only (`0o600`).
+A re-run overwrites the files it re-exports, but within one run the command never writes over a file it wrote: when two
+segments map to one file on your filesystem (names that differ only by letter case on the macOS and Windows defaults, a
+trailing dot or space on Windows), the second is recorded in the manifest's `failed[]`, the first file is left byte for
+byte, its temp is removed and the command exits 1. A namespace whose folder is another namespace's on your filesystem is
+refused the same way, for each of its segments. The check compares the identity of the files this run created, so it
+does not see another process writing the same directory at the same moment.
 The command writes a self-describing `manifest.json` last, also atomically, so a directory with a `manifest.json`
 means the run finished. A re-run removes the last run's `manifest.json` before it writes anything, so a crash leaves
 none, and you re-run. The command exits non-zero if any segment could not be read, and before it writes anything if

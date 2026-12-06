@@ -14,10 +14,12 @@
  * manifest's names are authoritative and the directory is portable. Files
  * are written to a unique `.part` temp and atomically renamed on completion; the manifest is written last (also
  * atomically), so a directory with a `manifest.json` means the run **finished** (a crash leaves no manifest →
- * re-run). A segment that couldn't be read is isolated into the manifest's `failed[]` and the CLI exits non-zero
- * — always check it, because "manifest present" is *the run finished*, not "every segment succeeded". Re-running
- * overwrites the segments it re-exports but does **not** prune files for segments that have since disappeared —
- * **export to a fresh directory** for a clean dump. It writes segment files only into namespace directories it made (or
+ * re-run). A segment that couldn't be read or written is isolated into the manifest's `failed[]` and the CLI exits
+ * non-zero — always check it, because "manifest present" is *the run finished*, not "every segment succeeded".
+ * Re-running overwrites the segments it re-exports but does **not** prune files for segments that have since
+ * disappeared — **export to a fresh directory** for a clean dump. Within one run a file is never written over: a second
+ * segment whose name maps to a file this run already wrote (by letter case on a filesystem that ignores it, or by a
+ * trailing dot or space Windows drops) lands in `failed[]` and the first file stays byte for byte. It writes segment files only into namespace directories it made (or
  * an earlier run's, owner-only): a symlink, a directory of another user, or one open to group or others in its place is
  * refused. The output directory itself is refused when it is a symlink or not a directory; its mode and owner are not
  * checked. Artifacts are owner-only (decrypted **cleartext** — protect it).
@@ -141,15 +143,27 @@ export function parseConfig(env: Record<string, string | undefined>): ExportConf
  * can reach (the exporter makes `0o700`). A directory an earlier run of it left passes. Without this a directory
  * planted in a shared output location would receive the dump, or a symlink in it would send the dump elsewhere.
  */
-async function ensureOwnDirectory(out: string, dir: string): Promise<void> {
+async function ensureOwnDirectory(out: string, part: string, madeHere: Set<string>): Promise<void> {
+  const dir = join(out, part);
   await checkOutDirectory(out);
   await mkdir(out, { recursive: true, mode: 0o700 });
   try {
     await mkdir(dir, { mode: 0o700 });
+    madeHere.add(part);
     return;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   }
+  // The path exists. A directory of exactly this name is this run's or an earlier run's. When none is, the filesystem
+  // opened another namespace's folder for this name (letter case, a trailing dot or space), and the two would share it.
+  if (!madeHere.has(part) && !(await readdir(out)).includes(part)) {
+    throw new ValidationError(
+      `the namespace folder for ${JSON.stringify(part)} is another namespace's folder on this filesystem ` +
+        '(names that differ only by letter case, or by a trailing dot or space, are one folder here): ' +
+        'its segments are refused rather than written into it',
+    );
+  }
+  madeHere.add(part);
   const found = await lstat(dir);
   const refuse = (why: string): never => {
     throw new ValidationError(`the export directory is not one this tool made: ${why}`);
@@ -186,19 +200,33 @@ async function checkOutDirectory(out: string): Promise<void> {
 /** The manifest's file name, at the top of the output directory. */
 const MANIFEST_NAME = 'manifest.json';
 
+/** A file's identity on its filesystem, `device:inode`: the same for every name the filesystem opens it by. */
+const identityOf = (stat: { dev: bigint; ino: bigint }): string => `${stat.dev}:${stat.ino}`;
+
 /**
  * A filesystem {@link ExportSink}. Writes each segment to a **unique** `<segment><ext>.<uuid>.part` temp
- * (`O_EXCL` create, mode `0o600`) and atomically renames it into `<out>/<namespace>/<segment><ext>` on `close()`,
- * so a half-written file never masquerades as complete and concurrent exports to the same dir can't clobber one
- * another. Uses a `FileHandle` (not `createWriteStream`) so an I/O fault **rejects the write** rather than
+ * (`O_EXCL` create, mode `0o600`) and atomically renames it into `<out>/<namespace>/<segment><ext>` on `close()`, so a
+ * half-written file never masquerades as complete and concurrent exports to the same dir can't clobber one another
+ * mid-write. The commit overwrites a file an earlier run left, as documented, but never one this run wrote: each temp's
+ * device and inode are recorded when it is opened (a rename keeps the inode), and a commit whose target is one of them
+ * is another segment of this run that the filesystem maps to the same file, so it is refused with a `ValidationError`
+ * (the segment goes to `failed`, its temp is removed and the first file stays as written). Commits run one at a time,
+ * so the look at the target and the rename of one never interleave with another's. What remains is another process
+ * writing the same directory at the same moment, which this check cannot see. Uses a `FileHandle` (not `createWriteStream`) so an I/O fault **rejects the write** rather than
  * emitting an unhandled `'error'` event that would crash the process, and loops on short writes so a partial
  * `write()` never truncates the output. Artifacts are **owner-only** (dir `0o700`, files `0o600`) — cleartext.
  *
  * A namespace named `manifest.json`, in any letter case, is refused with a `ValidationError`, so each of its segments
- * lands in `failed`: its directory would take the manifest's path. Aborting a segment also removes its namespace
+ * lands in `failed`: its directory would take the manifest's path. A namespace whose folder is another namespace's on
+ * this filesystem (a letter-case variant, a trailing dot or space) is refused the same way. Aborting a segment also removes its namespace
  * directory when that leaves it empty.
  */
 export function fsSink(out: string): ExportSink {
+  // The namespace folders this sink made or found, by exact name, so a later name that opens one of them is told apart.
+  const madeHere = new Set<string>();
+  // The identity of every file this run created, kept after its commit, and the tail of the commit queue.
+  const owned = new Set<string>();
+  let commits: Promise<unknown> = Promise.resolve();
   return {
     async open(ref: SegmentRef, ext: string) {
       // Names may contain `:`; a path may not. On Windows `dedup:2026-08-01.roaring` names an NTFS alternate
@@ -217,10 +245,12 @@ export function fsSink(out: string): ExportSink {
         );
       }
       const dir = join(out, part);
-      await ensureOwnDirectory(out, dir);
+      await ensureOwnDirectory(out, part, madeHere);
       const finalPath = join(dir, `${encodeNameForPath(ref.segment)}${ext}`);
       const tmpPath = `${finalPath}.${randomUUID()}.part`;
       const handle = await open(tmpPath, 'wx', 0o600); // wx = create-exclusive; unique name ⇒ no collision
+      const identity = identityOf(await handle.stat({ bigint: true }));
+      owned.add(identity);
       return {
         async write(bytes: Uint8Array): Promise<void> {
           // Loop until every byte lands — FileHandle.write may do a short write; it rejects on I/O error (no
@@ -234,17 +264,31 @@ export function fsSink(out: string): ExportSink {
         },
         async close(): Promise<void> {
           await handle.close();
-          try {
-            await rename(tmpPath, finalPath);
-          } catch (err) {
-            await rm(tmpPath, { force: true }); // don't strand the temp if the rename fails
-            throw err;
-          }
+          const commit = async (): Promise<void> => {
+            try {
+              const taken = await lstat(finalPath, { bigint: true }).catch(() => null);
+              if (taken !== null && owned.has(identityOf(taken))) {
+                owned.delete(identity); // its temp is removed below, and the inode may be reused
+                throw new ValidationError(
+                  'another segment of this run is already at the path of this segment (names that differ only by ' +
+                    'letter case, or by a trailing dot or space, are one file on some filesystems): it is left as ' +
+                    'written, and this segment is refused rather than written over it',
+                );
+              }
+              await rename(tmpPath, finalPath);
+            } finally {
+              await rm(tmpPath, { force: true }); // the temp goes on every path: a refusal or a fault
+            }
+          };
+          const turn = commits.then(commit, commit);
+          commits = turn.catch(() => undefined);
+          await turn;
         },
         async abort(): Promise<void> {
           // Discard the partial; best-effort so a failing cleanup never masks the caller's original fault.
           await handle.close().catch(() => {});
           await rm(tmpPath, { force: true });
+          owned.delete(identity);
           // Only an empty directory goes; one holding files is left alone, and any other fault is the caller's to see.
           await rmdir(dir).catch((err: NodeJS.ErrnoException) => {
             if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST' && err.code !== 'ENOENT')
