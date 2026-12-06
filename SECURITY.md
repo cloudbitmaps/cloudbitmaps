@@ -433,7 +433,7 @@ attestation, by design; with `dryRun: false` it publishes only when dispatched o
 manual run creates no GitHub Release.
 
 **One limit, stated as it is.** The release workflow's `verify` job runs `pnpm install --frozen-lockfile` and the gate,
-so a malicious locked dependency could run there: not only one whose build script is on the allowlist, but any development dependency that the install, lint, type check, test, build or pack steps import. It holds no `id-token` and no
+so a malicious locked dependency could run there: not only one whose build script is on the allowlist, but any locked dependency, development or runtime, that a step of the gate imports. It holds no `id-token` and no
 write scope, so it cannot ask for the publish token or publish, but it can change the tarballs it packs and uploads.
 Three things stand against that: the frozen lockfile and the allowlist, the leak scan of the very files that are
 published, and the reviewer's approval, which comes after `verify` and before anything is published. The `publish`
