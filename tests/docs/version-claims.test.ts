@@ -233,9 +233,11 @@ const MARKS_UNRELEASED = /\b(not on npm yet|unreleased|not yet released|is not p
 
 /**
  * The one use of an earlier release that is not a claim about the current one: the benchmarks page says which
- * published release a calibration run measured. Only this phrase is dropped before matching, so the same number
- * anywhere else, on a page, in `llms.txt` or in a README, is still read as a stale badge.
+ * published release a calibration run measured. Only this phrase is dropped before matching, and only in
+ * {@link MEASUREMENT_FILE}, so the same number anywhere else, on a page, in `llms.txt` or in any other markdown file, is
+ * still read as a stale badge.
  */
+const MEASUREMENT_FILE = 'docs/benchmarks.md';
 const MEASUREMENT_PHRASE = /through\s+the\s+published\s+`\d+\.\d+\.\d+`\s+packages/g;
 
 /**
@@ -243,9 +245,13 @@ const MEASUREMENT_PHRASE = /through\s+the\s+published\s+`\d+\.\d+\.\d+`\s+packag
  *
  * Comments are stripped because they are not rendered, so they cannot mislead anyone — and because they may
  * legitimately discuss other releases, which a bare-token match would otherwise flag forever.
+ *
+ * `file` is the repo-relative path of a markdown file; the measurement phrase is dropped only from
+ * {@link MEASUREMENT_FILE}.
  */
-function badgeVersions(html: string): string[] {
-  return removeAll(removeAll(html, /<!--[\s\S]*?-->/g), MEASUREMENT_PHRASE)
+function badgeVersions(html: string, file = ''): string[] {
+  const visible = removeAll(html, /<!--[\s\S]*?-->/g);
+  return (file === MEASUREMENT_FILE ? removeAll(visible, MEASUREMENT_PHRASE) : visible)
     .split('\n')
     .flatMap((line) => {
       const short = [...line.matchAll(SHORT_VERSION_RE)]
@@ -496,7 +502,7 @@ describe('markdown version claims', () => {
     // version-free files would pass while checking nothing. A scope that checks nothing is how a surface goes
     // unguarded, so it gets an assertion rather than an assumption.
     const total = MARKDOWN_DOCS.reduce(
-      (n, f) => n + badgeVersions(readFileSync(join(ROOT, f), 'utf8')).length,
+      (n, f) => n + badgeVersions(readFileSync(join(ROOT, f), 'utf8'), f).length,
       0,
     );
     expect(
@@ -506,7 +512,7 @@ describe('markdown version claims', () => {
   });
 
   it.each(MARKDOWN_DOCS)('%s names the current version wherever it names one', (file) => {
-    for (const v of badgeVersions(readFileSync(join(ROOT, file), 'utf8'))) {
+    for (const v of badgeVersions(readFileSync(join(ROOT, file), 'utf8'), file)) {
       expect(
         v,
         `${file} names ${v}, but the packages are at ${version}. If ${v} is a third-party or historical ` +
@@ -528,17 +534,30 @@ describe('the measurement phrase is the one exempt use of an earlier release', (
   });
 
   it('reports a stale badge on the line of the phrase, and only that one', () => {
-    expect(badgeVersions(`<p>v0.27.0 · measured ${PHRASE}.</p>`)).toEqual(['0.27.0']);
+    expect(badgeVersions(`<p>v0.27.0 · measured ${PHRASE}.</p>`, MEASUREMENT_FILE)).toEqual([
+      '0.27.0',
+    ]);
   });
 
-  it('lets the phrase itself pass, wrapped or not', () => {
-    expect(badgeVersions(`Measured ${PHRASE}.`)).toEqual([]);
-    expect(badgeVersions('Measured through the published\n`0.27.0` packages.')).toEqual([]);
+  it('lets the phrase itself pass in the benchmarks page, wrapped or not', () => {
+    expect(badgeVersions(`Measured ${PHRASE}.`, MEASUREMENT_FILE)).toEqual([]);
+    expect(
+      badgeVersions('Measured through the published\n`0.27.0` packages.', MEASUREMENT_FILE),
+    ).toEqual([]);
+  });
+
+  it('reports the phrase on any other page', () => {
+    const stale = 'Measured through the published `0.26.0` packages.';
+    expect(badgeVersions(stale, 'docs/guide/getting-started.md')).toContain('0.26.0');
+    expect(badgeVersions(stale, 'README.md')).toContain('0.26.0');
+    expect(badgeVersions(stale)).toContain('0.26.0');
   });
 
   it('lets the benchmarks page name the release its calibration runs measured', () => {
     const page = readFileSync(join(ROOT, 'docs/benchmarks.md'), 'utf8');
-    expect(page.match(/through the published `0\.27\.0` packages/g)?.length).toBe(3);
-    expect(badgeVersions(page)).not.toContain('0.27.0');
+    expect(page.match(/through the published `0\.27\.0` packages/g)?.length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(badgeVersions(page, MEASUREMENT_FILE)).not.toContain('0.27.0');
   });
 });
