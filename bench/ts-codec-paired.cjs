@@ -628,7 +628,7 @@ function nativeCodec() {
     root: ROOT,
     entry: CHECK
       ? `export { tsRoaringCodec as roaringCodec } from './src/ts-roaring/bitmap';`
-      : `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
+      : `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'scripts/oracle/native-codec'))};`,
     sourcefile: 'native-entry.ts',
   });
   return evaluate(text, ROOT).roaringCodec;

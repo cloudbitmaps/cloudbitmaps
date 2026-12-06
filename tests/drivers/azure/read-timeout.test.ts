@@ -11,7 +11,7 @@ import { writeCrbmGeneration } from '../../helpers/crbm-write';
 import { IntegrityError, NotFoundError, TransientError, ValidationError } from '@/core/errors';
 import type { GenKey } from '@/core/ports';
 import { CloudRoaring } from '@/index';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { resolveReadTimeoutMs } from '@/azure-blob/read-timeout';
 import { StubBlobService, watchProcess, type Plan } from '../../helpers/azure-blob-stub';
 
@@ -44,7 +44,7 @@ beforeEach(async () => {
   const seeding = new AzureBlobStorage({ containerClient: stub.client() });
   size = (
     await writeCrbmGeneration(seeding.storage, GEN, [
-      { chunkKey: 0, bitmap: SafeBitmap.fromValues([1, 2, 3]) },
+      { chunkKey: 0, bitmap: TsBitmap.fromValues([1, 2, 3]) },
     ])
   ).size;
   await seeding.registry.create(REF, { currentGen: GEN.generation });
@@ -250,7 +250,7 @@ describe('Azure Blob: what the read timeout leaves alone', () => {
     const gone = { segment: 'gone' };
     const created = { segment: 'created' };
     // What the deletes and the swap act on, in place before anything is slow.
-    await writeCrbmGeneration(s, doomed, [{ chunkKey: 0, bitmap: SafeBitmap.fromValues([9]) }]);
+    await writeCrbmGeneration(s, doomed, [{ chunkKey: 0, bitmap: TsBitmap.fromValues([9]) }]);
     const { token } = await r.create(swapped, { currentGen: 0 });
     await r.create(gone, { currentGen: 0 });
     stub.requests.length = 0;
@@ -263,7 +263,7 @@ describe('Azure Blob: what the read timeout leaves alone', () => {
       return out;
     };
     const [, generations, , swap, , rows] = await Promise.all([
-      writeCrbmGeneration(s, written, [{ chunkKey: 0, bitmap: SafeBitmap.fromValues([7]) }]),
+      writeCrbmGeneration(s, written, [{ chunkKey: 0, bitmap: TsBitmap.fromValues([7]) }]),
       listing(s.list(REF)),
       s.delete(doomed),
       r.compareAndSwap(swapped, token, { currentGen: 1 }),

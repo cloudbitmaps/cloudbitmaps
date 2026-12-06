@@ -128,7 +128,7 @@ so, and so do the module headers in the code.
   the Roaring format specification's two Java-written sample files and a manifest of versions, recipes and SHA-256
   digests; `scripts/oracle/generate-goldens.cjs` writes it, deterministically. Five new test files hold the written format
   rule (now covering whole bitmaps with run containers), the TypeScript codec and a naive reader to the files. No package
-  changes, and nothing is removed: `roaring` stays a dev dependency and every existing oracle test stays.
+  changes.
 
 - **`preflight()`'s `list` check compares the listed version with a read's.** On a storage driver that reports `conditionalDelete`, a listing that reports no version for the probe object, or another spelling of it than a read does,
   is now a `problem`: a collection holds each delete to the version its listing reported, so such a listing would have every collection delete refused and nothing collected. A driver that applies no delete condition is not checked.
@@ -221,6 +221,15 @@ so, and so do the module headers in the code.
   before the stage is still valid. No library code, package or version changes.
 
 ### Changed
+
+- **No test, bench or lockfile installs the native `roaring` package; the codec is held to CRoaring by golden files and a live check.** `roaring` leaves the repository's devDependencies, its
+  build-script allowance, the `undici` override that existed only for its installer, and the root lockfile (with `@mapbox/node-pre-gyp`, `node-gyp` and `tar` 7, which came with it); the `cross-os` and release
+  steps that verified its prebuilt binary go with it. The tests judge the TypeScript codec by the golden files in `tests/golden/roaring/`, the written format rule, a naive reader and a `Set` model, and a
+  bitmap from another library that a load takes as `{ bitmap }` is covered by a stand-in that implements the surface the loader reads (`serialize('portable')` and, optionally,
+  `getSerializationSizeInBytes('portable')`), including the 12-million-id load that runs no JavaScript per id. The live comparison with CRoaring runs off to the side, weekly and at a release tag
+  (`node scripts/oracle/live-check.cjs`), in a throwaway install; the benches that measure the native library load it only through that install. A new test,
+  `tests/arch/no-roaring-import.test.ts`, fails when a file under `tests/`, `bench/` or `scripts/` (outside `scripts/oracle/`) imports `roaring` or a `package.json` or lockfile names it. No published package
+  changes.
 
 - **The guide's counted `materializeMany` figures are re-counted.** The committed counts (`bench/materialize-many-counts.json`)
   had fallen behind the library: the refresh-shaped call now counts 8 groups, 722 range reads and 3,913 GET-class requests

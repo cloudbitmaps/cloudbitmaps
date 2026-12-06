@@ -1,6 +1,9 @@
 /**
- * The native codec: the `roaring` package's CRoaring binding behind the codec seam. Tests, benches and the oracle use
- * it as the reference the TypeScript codec is held to; no published package imports it.
+ * The native codec: the `roaring` package's CRoaring binding behind the codec seam. The benches bundle it for their
+ * native legs (`bench/lib/codec-engine.cjs` and the harnesses that take native figures), and only the live check runs
+ * those, against its throwaway install of `roaring`; the repository installs no `roaring`, no test imports this file,
+ * and no published package does. It sits in this folder, the only one `tests/arch/no-roaring-import.test.ts` lets name
+ * `roaring`.
  *
  * All (de)serialization uses the portable format, and every deserialize is preceded by a size cap and the same
  * structural check the TypeScript codec makes (`portable/layout.ts`), because the native portable deserializer bounds

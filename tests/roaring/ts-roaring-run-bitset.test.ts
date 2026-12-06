@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { roaringCodec as NA } from '@/native-codec';
 import { tsRoaringCodec as TS } from '@/ts-roaring/bitmap';
+import { portableBytes } from '../helpers/format-rule';
 
 /**
  * A bitset container intersected with a run container: the cases either side of each branch of that kernel, each
- * compared with a plain set and with the native codec's bytes. The branches: a run container of at most 4,096 values
+ * compared with a plain set and with the bytes the written rule gives for the intersection. The branches: a run container of at most 4,096 values
  * writes an array directly, a larger one builds words and counts them once; a result of at most 4,096 values is an
  * array whichever way it was built, a larger one a bitset; runs at the chunk's ends, runs that share a word, and a run
  * that covers the whole chunk.
@@ -32,9 +32,7 @@ function check(bitsetIds: number[], runIds: number[], label: string) {
   const R = sorted(runIds);
   const inR = new Set(R);
   const want = A.filter((v) => inR.has(v));
-  const n = NA.fromValues(A);
-  n.andInPlace(NA.fromValues(R));
-  n.optimize?.();
+  const wantBytes = portableBytes(want, 'optimized');
   for (const bitsetFirst of [true, false]) {
     const x = bitsetFirst ? asBitset(A) : asRuns(R);
     const y = bitsetFirst ? asRuns(R) : asBitset(A);
@@ -42,7 +40,7 @@ function check(bitsetIds: number[], runIds: number[], label: string) {
     expect([...x], `${label} bitsetFirst=${bitsetFirst}`).toEqual(want);
     expect(x.size, `${label} size`).toBe(want.length);
     x.optimize?.();
-    expect(hex(x.serialize()), `${label} bytes`).toBe(hex(n.serialize()));
+    expect(hex(x.serialize()), `${label} bytes`).toBe(hex(wantBytes));
   }
 }
 

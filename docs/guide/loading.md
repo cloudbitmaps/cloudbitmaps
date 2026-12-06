@@ -129,8 +129,9 @@ export (`exportSegments`' `'roaring'` format writes it, so an export loads strai
 
 The sample builds its bitmaps with `RoaringBitmap` from `@cloudbitmaps/roaring`, which needs nothing else installed. A
 bitmap from the `roaring` package on npm (a native library of your own) loads the same way, with no change to the load.
-Where a sample imports `roaring`, `pnpm add roaring@2.7.0` is the version the samples are tested against, and any version
-whose bitmaps have `serialize('portable')` works, since a load recognises a bitmap by that method. `roaring` has an
+Where a sample imports `roaring`, any version whose bitmaps have `serialize('portable')` works, since a load recognises a
+bitmap by that method and reads nothing else of it (the repository's tests hold that with a stand-in that has that method,
+and install no `roaring` of their own). `roaring` has an
 install script of its own, so allow it as that package documents. Under pnpm a package your own `package.json` does not
 list cannot be imported.
 

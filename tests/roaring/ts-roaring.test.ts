@@ -2,14 +2,14 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { IntegrityError, ValidationError } from '@cloudbitmaps/core';
 import type { CodecBitmap } from '@cloudbitmaps/core';
-import { roaringCodec } from '@/native-codec';
+import { checkPortableLayout } from '@/portable/layout';
 import { tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { prng } from '../helpers/corpus';
-import { portableBytes } from '../helpers/format-rule';
+import { NaiveDecodeError, naiveDecode, portableBytes } from '../helpers/format-rule';
 
 /**
  * What the codec oracle cannot see from outside: the TypeScript codec's own bookkeeping. The oracle holds its answers
- * and its stored bytes to CRoaring's; these hold the cardinality it keeps (never recounted per call), the ids it
+ * and its stored bytes to the written rule (the rule is held to CRoaring's recorded bytes by the golden files); these hold the cardinality it keeps (never recounted per call), the ids it
  * refuses, and the operands it will not mix.
  */
 const CAP = 1 << 24;
@@ -97,13 +97,13 @@ describe('the TypeScript codec keeps its own books', () => {
 
   it('owns its own bitmaps and nothing else, and combines with its own only', () => {
     const mine = tsRoaringCodec.fromValues([1]);
-    const native = roaringCodec.fromValues([1]);
+    // A bitmap of another codec: it answers the read surface, and is not this codec's class.
+    const other = { size: 1, has: () => true, toArray: () => [1] } as unknown as CodecBitmap;
     expect(tsRoaringCodec.owns?.(mine)).toBe(true);
-    expect(tsRoaringCodec.owns?.(native)).toBe(false);
+    expect(tsRoaringCodec.owns?.(other)).toBe(false);
     expect(tsRoaringCodec.owns?.({})).toBe(false);
-    expect(roaringCodec.owns?.(mine)).toBe(false);
     for (const op of ['orInPlace', 'andInPlace', 'andNotInPlace'] as const) {
-      expect(() => mine[op](native)).toThrow(ValidationError);
+      expect(() => mine[op](other)).toThrow(ValidationError);
     }
     expect(mine.toArray()).toEqual([1]);
   });
@@ -228,7 +228,7 @@ describe('the TypeScript codec keeps its own books', () => {
   );
 });
 
-describe('the TypeScript codec reads hostile bytes as native does', () => {
+describe('the TypeScript codec reads hostile bytes as the rule and the naive reader do', () => {
   const CAP2 = 1 << 30;
   const u32 = (...v: number[]): Uint8Array => {
     const b = new Uint8Array(v.length * 4);
@@ -245,17 +245,38 @@ describe('the TypeScript codec reads hostile bytes as native does', () => {
     }
     return out;
   };
-  function verdict(codec: typeof roaringCodec, bytes: Uint8Array, whole: boolean): string {
+  function verdict(bytes: Uint8Array, whole: boolean): string {
     try {
-      const b = codec.safeDeserialize(bytes, CAP2, { whole });
+      const b = tsRoaringCodec.safeDeserialize(bytes, CAP2, { whole });
       return `ok:${b.size}:${b.maximum?.()}`;
     } catch (error) {
       return error instanceof IntegrityError ? 'IntegrityError' : `other:${String(error)}`;
     }
   }
+  // The verdict the definition gives: `layout.ts` says whether the bytes are a bitmap and where it ends (zero bytes are
+  // the empty bitmap there), the naive reader says what the bytes hold and, independently of `layout.ts`, that bytes the
+  // layout check refuses are refused, and `whole` refuses bytes after the end.
+  function expected(bytes: Uint8Array, whole: boolean): string {
+    let end: number;
+    try {
+      end = checkPortableLayout(bytes);
+    } catch (error) {
+      // The layout check is the codec's own function, so the refusal is judged by the naive reader as well: bytes the
+      // check refuses are bytes the naive reader refuses.
+      expect(
+        () => naiveDecode(bytes),
+        'the naive reader accepts what the layout check refuses',
+      ).toThrow(NaiveDecodeError);
+      return error instanceof IntegrityError ? 'IntegrityError' : `other:${String(error)}`;
+    }
+    if (whole && end !== bytes.byteLength) return 'IntegrityError';
+    if (end === 0) return 'ok:0:undefined';
+    const ids = naiveDecode(bytes.subarray(0, end));
+    return `ok:${ids.length}:${ids.at(-1)}`;
+  }
   const same = (bytes: Uint8Array, whole = false): void => {
-    const ts = verdict(tsRoaringCodec, bytes, whole);
-    expect(ts).toBe(verdict(roaringCodec, bytes, whole));
+    const ts = verdict(bytes, whole);
+    expect(ts).toBe(expected(bytes, whole));
     expect(ts.startsWith('other')).toBe(false);
   };
 
@@ -299,11 +320,11 @@ describe('the TypeScript codec reads hostile bytes as native does', () => {
     ['three bytes', Uint8Array.of(1, 2, 3), false],
     ['an offset that points nowhere', badOffset, false],
   ];
-  it.each(crafted)('answers %s as native does', (_name, bytes, whole) => {
+  it.each(crafted)('answers %s as the definition does', (_name, bytes, whole) => {
     same(bytes, whole);
   });
 
-  it('answers a truncation at every offset of four samples as native does', () => {
+  it('answers a truncation at every offset of four samples as the definition does', () => {
     const runs = tsRoaringCodec.fromValues(Array.from({ length: 3_000 }, (_, i) => i + 10));
     runs.optimize?.();
     const five = tsRoaringCodec.fromValues(

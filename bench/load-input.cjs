@@ -147,7 +147,9 @@ function library() {
 // ── child mode: one load, in a fresh process ────────────────────────────────────────────────────────
 async function child() {
   const { CloudRoaring, MemoryStorage } = library();
-  const { RoaringBitmap32 } = require('roaring');
+  const { RoaringBitmap32 } = require('../scripts/oracle/native-roaring.cjs').loadNativeRoaring(
+    'load-input',
+  );
   const shape = process.env.LOAD_INPUT_SHAPE;
   const variant = process.env.LOAD_INPUT_VARIANT;
   const ids = shapeIds(shape);

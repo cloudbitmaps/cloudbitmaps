@@ -88,4 +88,22 @@ describe('calibrate-cloudshell.sh and the codec', () => {
       /CR_CALIBRATE_CODEC must be native or typescript, or unset, not "wasm"/,
     );
   });
+
+  it("takes the native comparison's roaring version from the live check, not from a package.json that no longer lists it", () => {
+    expect(sh).not.toMatch(/"roaring":/);
+    expect(sh).toContain("require('./scripts/oracle/live-check-lib.cjs').ROARING_VERSION");
+    expect(sh).toContain('cp -R scripts/oracle "$WORK/scripts/oracle"');
+    expect(sh).toContain('ORACLE_ROARING_FROM="$WORK"');
+    const root = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(JSON.stringify(root)).not.toContain('"roaring"');
+    const pin = spawnSync(
+      'node',
+      ['-p', "require('./scripts/oracle/live-check-lib.cjs').ROARING_VERSION"],
+      { cwd: ROOT, encoding: 'utf8', timeout: 30_000 },
+    );
+    expect(pin.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
 });

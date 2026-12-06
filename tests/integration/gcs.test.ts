@@ -21,7 +21,8 @@ import { GcsStorage } from '@cloudbitmaps/gcs';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { CloudRoaring } from '@/index';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
+import { naiveDecode } from '../helpers/format-rule';
 import { NotFoundError, ValidationError, WriteConflictError } from '@/core/errors';
 import { brandAsBackend, type GenKey } from '@/core/ports';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
@@ -166,7 +167,7 @@ storageChunkSourceConformance('GcsStorageDriver (fake-gcs-server)', async (chunk
 });
 
 describe('GcsStorageDriver specifics (fake-gcs-server)', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
 
   it('is write-once: a second put to the same key is a WriteConflictError', async () => {
@@ -178,7 +179,7 @@ describe('GcsStorageDriver specifics (fake-gcs-server)', () => {
     // The original is intact.
     const source = new CrbmStorageChunkSource(driver);
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   // The write-once test above stays under the 8 MiB threshold, so it exercises only the SIMPLE upload path.
@@ -207,8 +208,8 @@ describe('GcsStorageDriver specifics (fake-gcs-server)', () => {
     const source = new CrbmStorageChunkSource(driver);
     const c0 = await source.getChunk({ segment: 's', chunkKey: 0 });
     const c7 = await source.getChunk({ segment: 's', chunkKey: 7 });
-    expect(SafeBitmap.safeDeserialize(c0!, 1 << 20).toArray()).toEqual([1, 2, 3]);
-    expect(SafeBitmap.safeDeserialize(c7!, 1 << 20).toArray()).toEqual([500, 70_000]);
+    expect(naiveDecode(c0!)).toEqual([1, 2, 3]);
+    expect(naiveDecode(c7!)).toEqual([500, 70_000]);
   });
 
   it('reports NotFoundError for a missing generation', async () => {
@@ -317,7 +318,7 @@ function resumableAnswering412(mode: 'replay' | 'refuse'): Storage {
 }
 
 describe('GCS resumable conflict against the write own id (fake-gcs-server)', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
   const resumable = (client: Storage, prefix: string): GcsStorageDriver =>
     new GcsStorageDriver({
@@ -345,7 +346,7 @@ describe('GCS resumable conflict against the write own id (fake-gcs-server)', ()
     ]);
     const source = new CrbmStorageChunkSource(resumable(storage, prefix));
     const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   it('stays a conflict when another writer holds the key', async () => {
@@ -477,7 +478,7 @@ describe('GcsStorage (fake-gcs-server) — the backend builds its own client', (
 });
 
 describe('GCS (fake-gcs-server): a single-request upload the client is told was throttled', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
 
   /** A client whose first upload of a generation object is applied by the emulator and then answered `status`. */
@@ -560,7 +561,7 @@ describe('GCS (fake-gcs-server): a single-request upload the client is told was 
         new GcsStorageDriver({ storage, bucket: BUCKET, prefix }),
       );
       const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-      expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([4, 5]);
+      expect(naiveDecode(bytes!)).toEqual([4, 5]);
     },
   );
 });
