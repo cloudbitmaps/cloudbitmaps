@@ -15,9 +15,12 @@
  * A rehearsal passes `ctx.watch` (`billion-watch.cjs`), which samples the process on a timer while a stage runs and applies the
  * local stop rule; a run on S3 passes none.
  */
+const os = require('node:os');
 const { firstLoadRequests } = require('./calibrate-stages.cjs');
 const { readHelpers } = require('./calibrate-reads.cjs');
 const { checksumOf, checkChecksum, segmentName } = require('./billion-shapes.cjs');
+const { createWatch } = require('./billion-watch.cjs');
+const { createStopRule, readSystem, StopRuleError } = require('./billion-stop-rule.cjs');
 
 const peakRssMB = () => Math.ceil(process.resourceUsage().maxRSS / 1024);
 
@@ -217,4 +220,38 @@ async function runBillionSuite(ctx) {
   });
 }
 
-module.exports = { runBillionSuite };
+/** How often the timer runs the stop rule while a stage is awaited. */
+const CHECK_EVERY_MS = 5_000;
+
+/**
+ * Run the suite under the stop rule on a timer, in a rehearsal (`mode` 'rehearse') or a real run ('run'): a limit crossed
+ * while any stage is awaited rejects with a {@link StopRuleError}, and the caller's teardown then removes what the run made.
+ * `thresholds` are the stop rule's (see `stopThresholdsFor`); `read`, `now` and `checkEveryMs` can be injected for a test.
+ */
+async function runGuardedBillionSuite(
+  ctx,
+  {
+    mode,
+    thresholds,
+    read = () => readSystem(os.homedir()),
+    now = Date.now,
+    checkEveryMs = CHECK_EVERY_MS,
+  },
+) {
+  const watch = createWatch({
+    rule: createStopRule({ read, now, thresholds }),
+    checkEveryMs,
+    now,
+    label: `billion ${mode === 'run' ? 'run' : 'rehearsal'}, `,
+  });
+  try {
+    await watch.guard(runBillionSuite({ ...ctx, watch }));
+  } finally {
+    watch.stop();
+  }
+}
+
+/** The exit code of a run a stop rule ended (3), else `null`. */
+const stopExitCode = (err) => (err instanceof StopRuleError ? 3 : null);
+
+module.exports = { runBillionSuite, runGuardedBillionSuite, stopExitCode };

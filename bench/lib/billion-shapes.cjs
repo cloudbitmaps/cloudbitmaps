@@ -341,7 +341,14 @@ function checkChecksum(what, got, want) {
   }
 }
 
+/** The ids a segment holds in a smoke run: the most a rehearsal or a smoke run loads on this machine. */
+const SMOKE_IDS = 10_000_000;
+/** The wide shape's chunks in a smoke run: few enough that a chunk holds more than 4,096 ids, so it is a bitset. */
+const SMOKE_WIDE_CHUNKS = 2_048;
+
 module.exports = {
+  SMOKE_IDS,
+  SMOKE_WIDE_CHUNKS,
   SPAN,
   SHAPES,
   SHAPE_NAMES,

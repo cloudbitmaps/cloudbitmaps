@@ -44,7 +44,6 @@
  * first time on a real account, which is why the probe refuses anything but a clean 404.
  */
 const { existsSync } = require('node:fs');
-const { homedir } = require('node:os');
 const { resolve } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -149,6 +148,7 @@ const {
   resolveBillionKnobs,
   checkRehearseSize,
   resolveStopRuleKnob,
+  stopThresholdsFor,
   billionMemoryFloorMB,
   refuseBillionKnobs,
   refuseOtherKnobsUnderBillion,
@@ -156,13 +156,8 @@ const {
   projectBillion,
   expectedBillion,
 } = require('./lib/calibrate-billion-stages.cjs');
-const { runBillionSuite } = require('./lib/calibrate-billion.cjs');
-const { createWatch } = require('./lib/billion-watch.cjs');
-const {
-  DEFAULT_THRESHOLDS: DEFAULT_STOP_THRESHOLDS,
-  createStopRule,
-  readSystem,
-} = require('./lib/billion-stop-rule.cjs');
+const { runGuardedBillionSuite, stopExitCode } = require('./lib/calibrate-billion.cjs');
+const { DEFAULT_THRESHOLDS: DEFAULT_STOP_THRESHOLDS } = require('./lib/billion-stop-rule.cjs');
 const { planShape } = require('./lib/billion-shapes.cjs');
 const {
   calibrateObject: calibrateBillionObject,
@@ -564,7 +559,7 @@ async function main() {
       billionStopRule = resolveStopRuleKnob(
         process.env,
         Object.keys(DEFAULT_STOP_THRESHOLDS),
-        MODE === 'rehearse',
+        MODE,
       );
       // A rehearsal runs on this machine with no money guards: it must state a smoke size, never default to a billion.
       if (MODE === 'rehearse') checkRehearseSize(process.env, billionKnobs);
@@ -1145,6 +1140,9 @@ async function main() {
    * top-level catch — because they otherwise race, and a racing exit can kill an in-flight delete.
    */
   let teardownPromise;
+  // What teardown found and did with incomplete multipart uploads, recorded in the results as `teardown`: the bucket being
+  // gone afterwards does not show that its uploads were aborted (a store may delete a bucket that still holds them).
+  const teardownRecord = { uploadsListed: null, uploadsAborted: 0 };
   const teardown = ({ unanswered = false } = {}) => {
     teardownPromise ??= (async () => {
       const leftovers = [];
@@ -1206,7 +1204,9 @@ async function main() {
         ]);
         // Abort in-flight multipart uploads first: their parts are billed, and a real `DeleteBucket` fails while
         // they exist. MinIO cannot rehearse this on a real account's terms. An upload already gone — completed by
-        // the workload meanwhile, or aborted by an attempt whose answer was lost — is done, not an error.
+        // the workload meanwhile, or aborted by an attempt whose answer was lost — is done, not an error. The ones
+        // listed, and the ones this loop aborted, are counted into the results.
+        teardownRecord.uploadsListed = uploads.length;
         for (const u of uploads) {
           try {
             await admin.send(
@@ -1216,9 +1216,15 @@ async function main() {
                 UploadId: u.UploadId,
               }),
             );
+            teardownRecord.uploadsAborted += 1;
           } catch (err) {
             if (!uploadIsGone(err)) throw err;
           }
+        }
+        if (uploads.length > 0) {
+          log(
+            `teardown: aborted ${teardownRecord.uploadsAborted} of ${uploads.length} incomplete multipart uploads`,
+          );
         }
         // Versions, not just objects: `ListObjectsV2` + `DeleteObjects` cannot empty a versioned bucket. The first
         // pass deletes what the first listing showed, and each later pass lists what is left, until nothing is.
@@ -1434,6 +1440,7 @@ async function main() {
   };
   const writeResults = () => {
     results.elapsedMs = Date.now() - started;
+    results.teardown = { ...teardownRecord };
     // What the agents hold now, not what was asked for: null when they cannot be read.
     Object.assign(results.measured, sockets.evidence());
     // Only a run that finished is evidence. One that did not goes to the partial file, which the figures gates skip.
@@ -1846,23 +1853,11 @@ async function main() {
     }
 
     if (SUITE === 'billion') {
-      // A rehearsal runs on this machine: the local stop rule (load, free memory, the process's resident set, disk, wall
-      // time) is sampled on a timer while a stage is awaited, and a limit crossed fails the run into teardown.
-      const watch =
-        MODE === 'rehearse'
-          ? createWatch({
-              rule: createStopRule({
-                read: () => readSystem(homedir()),
-                now: Date.now,
-                thresholds: billionStopRule,
-              }),
-              checkEveryMs: 5_000,
-              label: 'billion rehearsal, ',
-            })
-          : undefined;
-      try {
-        const suite = runBillionSuite({
-          watch,
+      // The local stop rule is sampled on a timer while a stage is awaited, in a rehearsal (every limit: load, free
+      // memory, the resident set, disk, wall time) and in a real run (the resident set, free memory and wall time); a
+      // limit crossed fails the run into teardown, which deletes every object and aborts every incomplete upload.
+      await runGuardedBillionSuite(
+        {
           stage,
           sample,
           load,
@@ -1878,11 +1873,9 @@ async function main() {
           timedStore,
           log,
           plan,
-        });
-        await (watch === undefined ? suite : watch.guard(suite));
-      } finally {
-        watch?.stop();
-      }
+        },
+        { mode: MODE, thresholds: stopThresholdsFor(MODE, billionStopRule) },
+      );
     }
 
     if (SUITE === 'multi') {
@@ -2618,8 +2611,13 @@ async function main() {
     if (failure !== null) {
       // Its name, the transport code beneath it and the SDK's attempts, not the message alone (`faultOf`).
       results.error = failure;
-      console.error(`calibrate: FAILED — ${describeFault(failure)}`);
-      process.exitCode = 1;
+      const stopped = stopExitCode(err);
+      console.error(
+        stopped === null
+          ? `calibrate: FAILED — ${describeFault(failure)}`
+          : `calibrate: STOPPED — ${redact(err.message)}; tearing down`,
+      );
+      process.exitCode = stopped ?? 1;
     }
   } finally {
     // The same order as an interrupt's: the work stops, and what it sent answers, before teardown lists anything.

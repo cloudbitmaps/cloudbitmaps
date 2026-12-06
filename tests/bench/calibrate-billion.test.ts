@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,7 +20,11 @@ const { countedBackend } = require_(join(ROOT, 'bench/lib/large-counts.cjs'));
 const largeStages = require_(join(ROOT, 'bench/lib/calibrate-large-stages.cjs'));
 const guards = require_(join(ROOT, 'bench/lib/calibrate-guards.cjs'));
 const processLib = require_(join(ROOT, 'bench/lib/calibrate-process.cjs'));
+const stopRule = require_(join(ROOT, 'bench/lib/billion-stop-rule.cjs'));
 const engine = { CloudRoaring, MemoryStorage };
+// The smoke size and the wide shape's smoke chunk count, from the one place the harness takes them.
+const SMOKE_IDS: number = shapes.SMOKE_IDS;
+const SMOKE_CHUNKS: number = shapes.SMOKE_WIDE_CHUNKS;
 
 type Env = Record<string, string | undefined>;
 type Bound = { put: number; get: number };
@@ -91,12 +95,12 @@ describe('the suite’s settings', () => {
   it('takes each setting and refuses what it cannot read', () => {
     expect(
       stages.resolveBillionKnobs({
-        CR_CALIBRATE_BILLION_IDS: '10000000',
+        CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
         CR_CALIBRATE_BILLION_READS: '0',
         CR_CALIBRATE_BILLION_SHAPES: 'dense, run',
-        CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+        CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
       }),
-    ).toEqual({ ids: 10_000_000, reads: 0, shapes: ['dense', 'run'], wideChunks: 2048 });
+    ).toEqual({ ids: SMOKE_IDS, reads: 0, shapes: ['dense', 'run'], wideChunks: SMOKE_CHUNKS });
     for (const [knob, value, message] of [
       ['CR_CALIBRATE_BILLION_IDS', 'lots', /expected an integer of at least 1000/],
       ['CR_CALIBRATE_BILLION_IDS', '10', /expected an integer of at least 1000/],
@@ -321,36 +325,182 @@ describe(
   },
 );
 
+describe('the run path is guarded like a rehearsal', { timeout: 15_000 }, () => {
+  // A faked harness context whose load never finishes on its own: it waits, as a long phase does, so the timer is what ends it.
+  const waitingContext = (torn: string[]) => {
+    const ctx = {
+      stage: async (name: string, { run }: { run: () => Promise<unknown> }) => {
+        torn.push(`stage ${name}`);
+        await run();
+      },
+      sample: async (_o: string, _i: number, fn: () => Promise<unknown>) => fn(),
+      load: async () => {
+        await new Promise((done) => setTimeout(done, 5_000));
+      },
+      perLoad: (xs: unknown[]) => xs,
+      summarise: (xs: unknown[]) => ({ runs: xs.length }),
+      log: () => undefined,
+      checkCeiling: () => undefined,
+      plan: {
+        reads: 0,
+        shapes: [{ kind: 'wide', ids: 1, chunks: 1, objectBytes: 1 }],
+        sources: [{ idsOf: () => [] }],
+      },
+    };
+    return ctx;
+  };
+  // A machine that is healthy at the check before a phase and has a resident set over the cap by the first tick.
+  const growing = (capBytes: number) => {
+    let reads = 0;
+    return () => {
+      reads += 1;
+      return {
+        load1: 0,
+        memoryFreePct: 90,
+        rssBytes: reads === 1 ? 1 : capBytes + 1,
+        diskFreeBytes: 1e12,
+      };
+    };
+  };
+
+  for (const mode of ['run', 'rehearse'] as const) {
+    it(`stops a ${mode} in the middle of a phase when the resident set crosses its cap, and exits 3`, async () => {
+      const seen: string[] = [];
+      const started = Date.now();
+      const failure = await runner
+        .runGuardedBillionSuite(waitingContext(seen), {
+          mode,
+          thresholds: stages.stopThresholdsFor(mode, { rssMaxBytes: 1_000_000 }),
+          read: growing(1_000_000),
+          checkEveryMs: 10,
+        })
+        .then(
+          () => null,
+          (err: Error) => err,
+        );
+      expect(failure?.name).toBe('StopRuleError');
+      expect(failure?.message).toMatch(/resident set.*on the timer/);
+      expect(Date.now() - started, 'the timer, not the 5 s load, ended it').toBeLessThan(3_000);
+      expect(seen).toEqual(['stage billionLoad']);
+      expect(runner.stopExitCode(failure)).toBe(3);
+      expect(runner.stopExitCode(new Error('a read failed'))).toBeNull();
+    });
+  }
+
+  it('stops a run on the memory floor and on the wall budget, and has no load or disk limit', async () => {
+    const stopped = (thresholds: object, read: () => object) =>
+      runner
+        .runGuardedBillionSuite(waitingContext([]), {
+          mode: 'run',
+          thresholds: stages.stopThresholdsFor('run', thresholds),
+          read,
+          checkEveryMs: 10,
+        })
+        .then(
+          () => null,
+          (err: Error) => err,
+        );
+    let n = 0;
+    const lowMemory = () => ({
+      load1: 0,
+      memoryFreePct: n++ === 0 ? 90 : 3,
+      rssBytes: 1,
+      diskFreeBytes: 1e12,
+    });
+    expect((await stopped({}, lowMemory))?.message).toMatch(/memory free is 3%/);
+    let clock = 0;
+    const base = { load1: 0, memoryFreePct: 90, rssBytes: 1, diskFreeBytes: 1e12 };
+    const late = await runner
+      .runGuardedBillionSuite(waitingContext([]), {
+        mode: 'run',
+        thresholds: stages.stopThresholdsFor('run', { budgetMs: 100 }),
+        read: () => base,
+        now: () => (clock += 60),
+        checkEveryMs: 10,
+      })
+      .then(
+        () => null,
+        (err: Error) => err,
+      );
+    expect(late?.message).toMatch(/wall time passed its budget/);
+    // A run applies neither the load limit nor the disk one.
+    const busy = stopRule.createStopRule({
+      read: () => ({ load1: 99, memoryFreePct: 90, rssBytes: 1, diskFreeBytes: 0 }),
+      now: () => 0,
+      thresholds: stages.stopThresholdsFor('run', {}),
+    });
+    expect(() => busy.check('x')).not.toThrow();
+  });
+
+  it('takes the stop-rule setting under --run for its three limits only, each a finite number', () => {
+    const known = Object.keys(stopRule.DEFAULT_THRESHOLDS);
+    const env = (v: string) => ({ CR_CALIBRATE_BILLION_STOP_RULE: v });
+    expect(stages.RUN_STOP_KEYS).toEqual(['rssMaxBytes', 'memoryFreeMinPct', 'budgetMs']);
+    expect(
+      stages.resolveStopRuleKnob(env('{"rssMaxBytes":5e9,"memoryFreeMinPct":10}'), known, 'run'),
+    ).toEqual({ rssMaxBytes: 5e9, memoryFreeMinPct: 10 });
+    expect(stages.resolveStopRuleKnob(env('{"loadMax":9}'), known, 'rehearse')).toEqual({
+      loadMax: 9,
+    });
+    for (const bad of ['{"loadMax":9}', '{"diskFreeMinBytes":1}', '{"rssMaxBytes":1e999}']) {
+      expect(() => stages.resolveStopRuleKnob(env(bad), known, 'run'), bad).toThrow(
+        /finite numeric threshold.*under --run/,
+      );
+    }
+    expect(() =>
+      stages.resolveStopRuleKnob(env('{"rssMaxBytes":1e999}'), known, 'rehearse'),
+    ).toThrow(/finite numeric threshold/);
+    expect(() => stages.resolveStopRuleKnob(env('{"rssMaxBytes":1}'), known, 'project')).toThrow(
+      /only a rehearsal \(--rehearse\) or a run \(--run\) applies/,
+    );
+    expect(stages.resolveStopRuleKnob({}, known, 'run')).toEqual({});
+  });
+});
+
 const BUILT = existsSync(join(ROOT, 'packages/roaring/dist/index.js'));
 describe('the rehearsal guard and the memory floor', () => {
   const knobs = (env: Env) => stages.resolveBillionKnobs(env);
 
   it('accepts a stated smoke size and refuses an unstated or large one', () => {
-    const ok = { CR_CALIBRATE_BILLION_IDS: '10000000' };
+    const ok = { CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS) };
     expect(() => stages.checkRehearseSize(ok, knobs(ok))).not.toThrow();
     expect(() => stages.checkRehearseSize({}, knobs({}))).toThrow(/set CR_CALIBRATE_BILLION_IDS/);
     expect(() => stages.checkRehearseSize({ CR_CALIBRATE_BILLION_IDS: '  ' }, knobs({}))).toThrow(
       /set CR_CALIBRATE_BILLION_IDS/,
     );
-    const over = { CR_CALIBRATE_BILLION_IDS: '10000001' };
-    expect(() => stages.checkRehearseSize(over, knobs(over))).toThrow(/at most 10000000/);
-    expect(stages.REHEARSE_MAX_IDS).toBe(10_000_000);
+    const over = { CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS + 1) };
+    expect(() => stages.checkRehearseSize(over, knobs(over))).toThrow(
+      new RegExp(`at most ${SMOKE_IDS}`),
+    );
+    expect(stages.REHEARSE_MAX_IDS).toBe(SMOKE_IDS);
+    expect(SMOKE_IDS).toBe(10_000_000);
   });
 
-  it('sets the memory floor from the measured chunk count, 4,444 MiB at a billion ids', () => {
+  it('keeps the provisional memory floor at 4,444 MiB for a billion ids, and far under the large suite’s for a smoke size', () => {
     expect(stages.billionMemoryFloorMB(knobs({}))).toBe(4_444);
-    // The same arithmetic: 1.25 * (147 + 0.052 * 65,536) = 4,443.2.
+    // The formula's arithmetic: 1.25 * (147 + 0.052 * 65,536) = 4,443.2. Provisional: the local one-billion-id run sets it next.
     expect(Math.ceil(1.25 * (147 + 0.052 * 65_536))).toBe(4_444);
     // A smoke size's floor is far under the large suite's 768 MiB, which then governs.
     const smoke = knobs({
-      CR_CALIBRATE_BILLION_IDS: '10000000',
-      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+      CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
     });
     expect(stages.billionMemoryFloorMB(smoke)).toBeLessThan(768);
     // The dense shape alone has far fewer chunks than the wide one.
     expect(
       stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_SHAPES: 'dense' })),
     ).toBeLessThan(stages.billionMemoryFloorMB(knobs({})));
+  });
+});
+
+describe('the smoke size the README names', () => {
+  it('states the smoke size and chunk count the code takes them from, and the floor as provisional', () => {
+    const readme = readFileSync(join(ROOT, 'bench/README.md'), 'utf8');
+    expect(readme).toContain(SMOKE_IDS.toLocaleString('en-US'));
+    expect(readme).toContain(`${SMOKE_CHUNKS.toLocaleString('en-US')} chunks`);
+    expect(readme).toMatch(
+      /provisional until the local one-billion-id run measures the peak at 65,536 chunks/,
+    );
   });
 });
 
@@ -393,8 +543,8 @@ describe('the harness, run', () => {
 
   it('says which suite runs first, and refuses a rehearsal below the floor before it creates anything', () => {
     const out = harness(['--rehearse', '--suite', 'billion'], {
-      CR_CALIBRATE_BILLION_IDS: '10000000',
-      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+      CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
       CR_CALIBRATE_LARGE_MIN_MEMORY_MB: '999999999',
     });
     expect(out.status).toBe(2);
@@ -408,12 +558,12 @@ describe('the harness, run', () => {
     const unset = harness(['--rehearse', '--suite', 'billion']);
     expect(unset.status).toBe(2);
     expect(unset.stderr).toMatch(
-      /runs on this machine.*set CR_CALIBRATE_BILLION_IDS.*at most 10000000/,
+      new RegExp(`runs on this machine.*set CR_CALIBRATE_BILLION_IDS.*at most ${SMOKE_IDS}`),
     );
-    for (const ids of ['1000000000', '10000001']) {
+    for (const ids of ['1000000000', String(SMOKE_IDS + 1)]) {
       const out = harness(['--rehearse', '--suite', 'billion'], { CR_CALIBRATE_BILLION_IDS: ids });
       expect(out.status, ids).toBe(2);
-      expect(out.stderr, ids).toMatch(/loads at most 10000000 ids/);
+      expect(out.stderr, ids).toMatch(new RegExp(`loads at most ${SMOKE_IDS} ids`));
       expect(out.stderr, ids).not.toMatch(/resources:/);
     }
     // The size limit is for a rehearsal: the projection of a billion ids is still printed, and a smoke size is accepted.
@@ -423,8 +573,8 @@ describe('the harness, run', () => {
 
   it('keeps the stop-rule setting to a rehearsal, and to the rule’s own thresholds', () => {
     const smoke = {
-      CR_CALIBRATE_BILLION_IDS: '10000000',
-      CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+      CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
+      CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
     };
     for (const args of [['--suite', 'billion'], ['--suite', 'large'], []]) {
       const out = harness(args, { ...smoke, CR_CALIBRATE_BILLION_STOP_RULE: '{"loadMax":1}' });

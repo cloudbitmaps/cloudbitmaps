@@ -20,6 +20,15 @@ import {
 // and no incomplete multipart upload, after a clean run, after a signal in the middle of a multipart load, and after a kill
 // that gives it no chance to, which `--cleanup <runId>` then removes. A rehearsal touches no cloud account and is spawned
 // with `--rehearse`, never `--run`.
+//
+// What each check can and cannot show. The last check of each case is that the bucket is gone. That alone does not prove
+// that teardown aborted the incomplete multipart uploads: MinIO deletes a bucket that still holds uploads, so a teardown that
+// skipped the abort would leave the same empty answer. The abort is therefore shown by the harness's own record: teardown
+// lists the incomplete uploads right before its abort step and writes `teardown.uploadsListed` and `teardown.uploadsAborted`
+// into the results. The signal case waits until this test has itself seen an upload open, sends SIGINT, and requires exit
+// code 130 and at least one upload aborted, so a mutant that drops the abort fails on a count of 0. MinIO cannot show the
+// dropped abort from the bucket's final state, only through that count; a real S3 refuses to delete a bucket that holds
+// uploads, which no run here can show.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require_ = createRequire(import.meta.url);
 const HARNESS = join(ROOT, 'bench', 'calibrate-aws.cjs');
@@ -37,6 +46,7 @@ type Stage = {
 };
 type Results = {
   suite?: string;
+  teardown?: { uploadsListed: number | null; uploadsAborted: number };
   runId: string;
   target: string;
   partial: boolean;
@@ -47,6 +57,10 @@ type Results = {
 const billion = require_(join(ROOT, 'bench', 'lib', 'calibrate-billion-stages.cjs')) as {
   BILLION_STAGES: string[];
 };
+
+const { SMOKE_IDS, SMOKE_WIDE_CHUNKS: SMOKE_CHUNKS } = require_(
+  join(ROOT, 'bench', 'lib', 'billion-shapes.cjs'),
+) as { SMOKE_IDS: number; SMOKE_WIDE_CHUNKS: number };
 
 const OFFLINE_HOME = mkdtempSync(join(tmpdir(), 'calib-billion-rehearsal-'));
 afterAll(() => rmSync(OFFLINE_HOME, { recursive: true, force: true }));
@@ -61,8 +75,8 @@ const client = new S3Client({
 // The smoke size, and a stop rule loose enough for a shared runner: the rule is held by its own tests, and a busy runner's
 // load average is not what this test is about.
 const SMOKE_ENV = {
-  CR_CALIBRATE_BILLION_IDS: '10000000',
-  CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048',
+  CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
+  CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
   CR_CALIBRATE_BILLION_READS: '1',
   CR_CALIBRATE_BILLION_STOP_RULE: JSON.stringify({ loadMax: 1_000, memoryFreeMinPct: 1 }),
 };
@@ -134,20 +148,26 @@ async function holdings(bucket: string): Promise<{ objects: number; uploads: num
 /** Start a rehearsal and wait until a multipart upload of its is in flight; returns the child and what it left to find. */
 async function startUntilUploading(runId: string) {
   let stderr = '';
+  let stdout = '';
   const child = spawn(process.execPath, [HARNESS, '--rehearse', '--suite', 'billion'], {
     cwd: ROOT,
     env: harnessEnv({ ...SMOKE_ENV, CR_CALIBRATE_RUN_ID: runId }),
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr?.on('data', (d: Buffer) => {
     stderr += d.toString();
+  });
+  child.stdout?.on('data', (d: Buffer) => {
+    stdout += d.toString();
   });
   const exited = new Promise<number | null>((done) => child.on('exit', (code) => done(code)));
   const bucket = `cloudbitmaps-calib-${runId}`;
   const deadline = Date.now() + 120_000;
   for (;;) {
     const held = await holdings(bucket);
-    if (held !== null && held.uploads > 0) return { child, exited, bucket, held };
+    if (held !== null && held.uploads > 0) {
+      return { child, exited, bucket, held, output: () => ({ stdout, stderr }) };
+    }
     if (Date.now() > deadline) {
       child.kill('SIGKILL');
       throw new Error(`no multipart upload was seen in flight within 120 s:\n${stderr}`);
@@ -166,6 +186,8 @@ describe('the billion suite, rehearsed against MinIO at a smoke size', () => {
     expect(results.suite).toBe('billion');
     expect(results.target).toMatch(/minio/);
     expect(results.partial).toBe(false);
+    // A clean run leaves no upload open: teardown found none to abort.
+    expect(results.teardown).toEqual({ uploadsListed: 0, uploadsAborted: 0 });
     expect(results.expectedMissed).toBeUndefined();
     expect(results.projectionExceeded).toBeUndefined();
     expect(Object.keys(results.phases)).toEqual(billion.BILLION_STAGES);
@@ -201,11 +223,24 @@ describe('the billion suite, rehearsed against MinIO at a smoke size', () => {
 
   it('leaves no object and no incomplete multipart upload when a signal arrives in the middle of a multipart load', async () => {
     const runId = newRunId();
-    const { child, exited, bucket, held } = await startUntilUploading(runId);
+    const { child, exited, bucket, held, output } = await startUntilUploading(runId);
+    // The signal is sent only after this test listed the bucket and saw an upload open.
     expect(held.uploads, 'an upload was in flight when the signal was sent').toBeGreaterThan(0);
     child.kill('SIGINT');
     const code = await exited;
-    expect(code, 'a run interrupted by a signal does not exit 0').not.toBe(0);
+    expect(code, `an interrupted run exits 130:\n${output().stderr}`).toBe(130);
+    // The abort itself: teardown listed the open uploads right before its abort step and aborted each of them.
+    const results = JSON.parse(readFileSync(RESULTS, 'utf8')) as Results;
+    expect(results.runId).toBe(runId);
+    expect(
+      results.teardown?.uploadsListed,
+      'teardown listed an open upload',
+    ).toBeGreaterThanOrEqual(1);
+    expect(results.teardown?.uploadsAborted, 'and aborted every one it listed').toBe(
+      results.teardown?.uploadsListed,
+    );
+    expect(output().stdout).toMatch(/teardown: aborted \d+ of \d+ incomplete multipart uploads/);
+    // Only that the bucket is gone: see the header for why this alone does not show the abort.
     expect(await holdings(bucket), 'teardown left the bucket, or something in it').toBeNull();
     expect(await bucketsNow()).not.toContain(bucket);
   }, 300_000);
@@ -250,7 +285,7 @@ describe('the billion suite, projected', () => {
       timeout: 120_000,
     });
     expect(refused.status).toBe(2);
-    expect(refused.stderr).toMatch(/loads at most 10000000 ids/);
+    expect(refused.stderr).toMatch(new RegExp(`loads at most ${SMOKE_IDS} ids`));
     expect(refused.stdout).not.toMatch(/created bucket/);
   }, 130_000);
 });

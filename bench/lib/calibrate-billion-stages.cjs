@@ -16,7 +16,7 @@
  * id array, and each read held to the exact result of the intersection: its count and the sums of its chunk keys and of its
  * offsets. Rounds are cold: a store that has read nothing for each.
  */
-const { SHAPE_NAMES } = require('./billion-shapes.cjs');
+const { SHAPE_NAMES, SMOKE_IDS, SMOKE_WIDE_CHUNKS } = require('./billion-shapes.cjs');
 const { partsOf, loadBound } = require('./calibrate-large-stages.cjs');
 const { firstLoadRequests } = require('./calibrate-stages.cjs');
 
@@ -33,7 +33,7 @@ const SORTED_SINCE = '0.23.0';
 const DEFAULT_BILLION_IDS = 1_000_000_000;
 const DEFAULT_BILLION_READS = 20;
 /** The most ids a rehearsal may load: it runs on this machine, so a rehearsal is a smoke size and never a billion. */
-const REHEARSE_MAX_IDS = 10_000_000;
+const REHEARSE_MAX_IDS = SMOKE_IDS;
 
 /** The settings only this suite reads: a run of another suite that sets one is refused, since it would ignore it. */
 const BILLION_SUITE_KNOBS = Object.freeze([
@@ -45,21 +45,24 @@ const BILLION_SUITE_KNOBS = Object.freeze([
 ]);
 
 /**
- * The memory a run needs, from a measured local run (`bench/billion.cjs`, 10,000,000 ids, the wide shape at 512, 1,024,
- * 1,536 and 2,048 chunks, two repeats each, the process's high-water resident set, the cold intersect being the phase that
- * peaks):
+ * The memory a run needs before it starts: PROVISIONAL until the local one-billion-id run measures the peak at 65,536 chunks.
  *
- *   load             a flat ~76 MiB at every size (the sorted load streams a chunk at a time)
- *   cold intersect   median peak 200 MiB at 1,024 chunks and 253 MiB at 2,048; the highest of the runs 232 and 298
- *                    (the figures wobble by tens of MiB from run to run: freed buffers are returned late)
- *   what grows       the number of chunks, not the ids in them: a chunk is one 8 KiB bitset a side whatever it holds
+ * The floor is 1.25 x (147 + 0.052 x chunks) MiB, which is 4,444 MiB at a billion ids' 65,536 chunks. The constants were set from earlier,
+ * shorter local runs and are kept; the runs below do not support them as a measurement and the floor is neither raised nor
+ * lowered from them. `bench/billion.cjs`, 10,000,000 ids, the wide shape, 20 rounds of the cold reads (the S3 default), the
+ * process's high-water resident set, the cold intersect being the phase that peaks, two runs at each chunk count:
  *
- * Linear in the chunk count through the two medians: 0.052 MiB a chunk over a base of 147 MiB (253 - 0.052 * 2,048 = 147).
- * At the 65,536 chunks of a billion ids that is 147 + 0.052 * 65,536 = 3,555 MiB, and with a margin of 1.25 (a chosen
- * allowance for the wobble and the S3 driver's part buffers, which the local run does not have) 4,444 MiB. The live
- * ArrayBuffer bytes grew only from 82 to 92 MiB between 1,024 and 2,048 chunks, so the linear figure is an upper estimate
- * that a billion-id run could show to be far too high; no run under the 10,000,000-id limit can show it. The floor never
- * falls below the large suite's. For a rehearsal's smoke size the same arithmetic gives well under that floor.
+ *   1,024 chunks   216 and 234 MiB, median 225
+ *   2,048 chunks   328 and 337 MiB, median 332.5
+ *   load           a flat ~76 MiB at every size (the sorted load streams a chunk at a time)
+ *
+ * The line through the two medians is 0.105 MiB a chunk over a base of 117.5 MiB (332.5 - 0.105 x 2,048); at 65,536 chunks that
+ * is about 7,000 MiB, and 8,750 MiB with the margin: 1.6 times the floor in force (2.0 times with the margin). Against that, the
+ * live ArrayBuffer bytes grew only from 82 to 92 MiB between 1,024 and 2,048 chunks in earlier runs, which suggests a plateau.
+ * The two readings of a 10,000,000-id run disagree, so the local one-billion-id run (the same engine at the same chunk count)
+ * sets the floor next: its peak plus the S3 driver's bounded buffers (an 8 MiB part, about eight 1 MiB reads in flight, the
+ * SDK), times the margin. What stops a run that outgrows its machine is the timer watch (`billion-watch.cjs`), under `--run`
+ * and `--rehearse`, not this floor. The floor never falls below the large suite's.
  */
 const BILLION_MEMORY_BASE_MB = 147;
 const BILLION_MEMORY_PER_CHUNK_MB = 0.052;
@@ -138,7 +141,7 @@ function checkRehearseSize(env, knobs) {
     throw new Error(
       `a rehearsal of the billion suite runs on this machine, and the suite's default size is ${DEFAULT_BILLION_IDS} ids; ` +
         `set CR_CALIBRATE_BILLION_IDS to a smoke size of at most ${REHEARSE_MAX_IDS} (with CR_CALIBRATE_BILLION_WIDE_CHUNKS ` +
-        'to match, for example 2048)',
+        `to match, for example ${SMOKE_WIDE_CHUNKS})`,
     );
   }
   if (knobs.ids > REHEARSE_MAX_IDS) {
@@ -150,16 +153,25 @@ function checkRehearseSize(env, knobs) {
 }
 
 /**
- * Parse `CR_CALIBRATE_BILLION_STOP_RULE`, a JSON object of local stop-rule thresholds (a rehearsal's own: it runs here),
- * `{}` when unset. A name that is not a threshold of the rule is refused.
+ * The thresholds of the stop rule a real run (`--run`) applies: the resident set, the machine's free memory and the wall
+ * time. A run on S3 writes nothing locally and shares its machine with nobody it could starve, so the load average and
+ * the free disk are a rehearsal's alone.
  */
-function resolveStopRuleKnob(env, known, rehearsing) {
+const RUN_STOP_KEYS = Object.freeze(['rssMaxBytes', 'memoryFreeMinPct', 'budgetMs']);
+
+/**
+ * Parse `CR_CALIBRATE_BILLION_STOP_RULE`, a JSON object of local stop-rule thresholds, `{}` when unset. A rehearsal takes
+ * every threshold of the rule (`known`); `--run` takes {@link RUN_STOP_KEYS}; a projection runs no rule and refuses the
+ * setting. A name that is not a threshold of the mode, or a value that is not a finite number, is refused.
+ */
+function resolveStopRuleKnob(env, known, mode) {
   if (!isSet(env.CR_CALIBRATE_BILLION_STOP_RULE)) return {};
-  if (!rehearsing) {
+  if (mode !== 'rehearse' && mode !== 'run') {
     throw new Error(
-      'CR_CALIBRATE_BILLION_STOP_RULE tunes the local stop rule, which only a rehearsal (--rehearse) runs; unset it',
+      'CR_CALIBRATE_BILLION_STOP_RULE tunes the local stop rule, which only a rehearsal (--rehearse) or a run (--run) applies; unset it',
     );
   }
+  const allowed = mode === 'run' ? known.filter((k) => RUN_STOP_KEYS.includes(k)) : known;
   let parsed;
   try {
     parsed = JSON.parse(env.CR_CALIBRATE_BILLION_STOP_RULE);
@@ -170,13 +182,20 @@ function resolveStopRuleKnob(env, known, rehearsing) {
     throw new Error('CR_CALIBRATE_BILLION_STOP_RULE must be a JSON object of thresholds');
   }
   for (const [k, v] of Object.entries(parsed)) {
-    if (!known.includes(k) || typeof v !== 'number') {
+    if (!allowed.includes(k) || typeof v !== 'number' || !Number.isFinite(v)) {
       throw new Error(
-        `CR_CALIBRATE_BILLION_STOP_RULE: "${k}" is not a numeric threshold of the stop rule (${known.join(', ')})`,
+        `CR_CALIBRATE_BILLION_STOP_RULE: "${k}" is not a finite numeric threshold of the stop rule under --${mode} (${allowed.join(', ')})`,
       );
     }
   }
   return parsed;
+}
+
+/** The thresholds a mode's stop rule runs with: the defaults, the settings' overrides, and under `--run` no load or disk limit. */
+function stopThresholdsFor(mode, overrides) {
+  return mode === 'run'
+    ? { loadMax: Infinity, diskFreeMinBytes: 0, ...overrides }
+    : { ...overrides };
 }
 
 /** Refuse a billion-suite setting made for a run of another suite. */
@@ -285,6 +304,8 @@ module.exports = {
   billionMemoryFloorMB,
   checkRehearseSize,
   resolveStopRuleKnob,
+  stopThresholdsFor,
+  RUN_STOP_KEYS,
   refuseBillionKnobs,
   refuseOtherKnobsUnderBillion,
   checkSortedLoad,
