@@ -65,6 +65,9 @@ Every number above is turned into a **deterministic, build-breaking CI assertion
 [`tests/tools/cost.test.ts`](../tests/tools/cost.test.ts); `pnpm bench:check` holds the chart, the table and
 `bench/results.json` to the same estimator — a regression or an overclaim fails the build:
 
+- **The one-billion-id figures are the committed record's** — [`tests/docs/billion-figures.test.ts`](../tests/docs/billion-figures.test.ts) reads
+  `bench/billion-local-2026-12-06-eeaa7.json` and fails when a table cell of [that section](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), the
+  S3 suite's memory floor and its process peak, the roadmap's figure or the production guide's row differs from it.
 - **Counting is free** — `count()` on a loaded segment performs **0 payload reads**, and a cold one is **one pointer
   read** and no read of the object: the registry row records the generation's id count. The index sum answers only
   when the row has no summary it can use.
@@ -649,8 +652,7 @@ _Measured on Apple M3 Pro (arm64, node v24.22.1, commit df765485, 2026-11-18, lo
 
 ## One billion ids per segment, local run `2026-12-06-eeaa7`
 
-> **Measured** on 2026-12-06 (UTC) on one Mac (darwin-arm64, 11 CPUs, Node v24.22.3), with the TypeScript codec the store
-> uses, by `node --expose-gc bench/billion.cjs --ids 1000000000 --rounds 20 --budget-min 150`
+> **Measured** on 2026-12-06 (UTC) on one Mac (darwin-arm64, 11 CPUs, Node v24.22.3), by `node --expose-gc bench/billion.cjs --ids 1000000000 --rounds 20 --budget-min 150`
 > ([`bench/billion.cjs`](../bench/billion.cjs)). The evidence is
 > [`bench/billion-local-2026-12-06-eeaa7.json`](../bench/billion-local-2026-12-06-eeaa7.json), committed as the harness wrote it. It has
 > no report file; this section and the harness's tests (`tests/bench/`) are its record. The run took 9.5 minutes (derived: 572,327 ms) inside a
@@ -667,7 +669,7 @@ Each shape is two segments of a billion ids loaded `sorted: true` from a generat
 **cold** rounds of `intersect` and of `intersectCount`, a store that has read nothing for each. Every round returned exactly the count and both
 checksums the shape's arithmetic gives, and an `intersect` stream is also held to strictly ascending ([how the run stays exact](../bench/README.md#the-billion-id-run)).
 
-| Shape | Chunks | Ids in the intersection | Object bytes, each side | Load, each side | Ids a second, each side | Process peak |
+| Shape | Chunks | Ids in the intersection | Object bytes, each side | Load, each side | Load ids a second, each side | Process peak |
 | --- | --- | --- | --- | --- | --- | --- |
 | wide: every chunk a bitset | 65,536 | 99,942,400 | 538,574,960 | 40.8 s and 42.1 s | 24.54 and 23.75 million | 589 MiB |
 | dense: a billion customers in a 1.2 billion id space | 18,311 | 799,992,676 | 150,498,221 | 38.7 s and 40.0 s | 25.81 and 25.00 million | 586 MiB |
@@ -698,7 +700,7 @@ its time grows with the ids in the result; an `intersectCount` returns a number.
   [`intersectCount`](guide/reading.md#count-a-combine) returns how many ids a combine holds without streaming them, which is the call to
   make when only the count is needed: the dense shape's took 682 ms at the median here and its longest block was 0.13 s.
 - **Memory.** The wide shape's 589 MiB peak is the figure the S3 suite's [memory floor](../bench/README.md#running-it-on-s3) is built from. The load's peak
-  was 124.4, 99.2 and 98.1 MiB for the three shapes (the sorted load streams a chunk at a time, so it does not grow with the segment), and
+  was 124.4, 99.2 and 98.1 MiB for the three shapes (the sorted load streams a chunk at a time; this run measured it at one size only), and
   the cold `intersect` is the phase that peaks in each. The peaks are one run's, taken on a Mac; a Linux resident set can differ.
 - **Requests are the engine's, counted locally.** Each cold read made as many calls into the local storage wrapper as the projection's GETs for the shape (1,038 for the wide shape,
   294 for the dense, 6 for the run), the counts the engine's range rule gives on S3's shape; the local calls are not S3 requests.
