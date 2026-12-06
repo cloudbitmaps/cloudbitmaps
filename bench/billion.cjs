@@ -601,7 +601,7 @@ async function main() {
     idsPerSegment: opts.ids,
     smoke: opts.smoke,
     rounds: opts.rounds,
-    thresholds: { ...DEFAULT_THRESHOLDS, ...opts.thresholds },
+    thresholds: { ...DEFAULT_THRESHOLDS, ...opts.thresholds, budgetMs: opts.budgetMs },
     machineAtStart: readSystem(os.tmpdir()),
     shapes: [],
   };

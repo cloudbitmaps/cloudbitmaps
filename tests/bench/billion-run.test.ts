@@ -63,6 +63,17 @@ describe.skipIf(!BUILT)('the local billion-id run at smoke size', { timeout: 180
     expect(leftover()).toEqual(before);
   });
 
+  it('records the wall-time budget the run was given, and the default when it was given none', () => {
+    const budgetOf = (extra: string[]) => {
+      const out = join(work, `budget-${extra.join('-') || 'default'}.json`);
+      const r = run(['--smoke', '--rounds', '0', '--shape', 'run', '--out', out, ...extra]);
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(readFileSync(out, 'utf8')).thresholds.budgetMs;
+    };
+    expect(budgetOf(['--budget-min', '150'])).toBe(150 * 60_000);
+    expect(budgetOf([])).toBe(60 * 60_000);
+  });
+
   it('stops cleanly when a threshold is crossed, writes the record and deletes what it wrote', () => {
     const before = leftover();
     const out = join(work, 'stopped.json');
