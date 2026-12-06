@@ -45,8 +45,21 @@ function lcg(seed) {
   return () => (x = (Math.imul(x, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32;
 }
 
-function makeOperand(RoaringBitmap32, rnd, kind, ids, chunks) {
-  const b = new RoaringBitmap32();
+/**
+ * The ids from `from` up to `to`, added in slices so a long range holds no array of its own length. The caller then
+ * calls `runOptimize()`, so a range is stored as run containers, as it was when the library's `addRange` made them.
+ */
+function addRange(bitmap, from, to) {
+  for (let at = from; at < to; at += 1 << 20) {
+    const end = Math.min(to, at + (1 << 20));
+    const slice = new Uint32Array(end - at);
+    for (let i = 0; i < slice.length; i++) slice[i] = at + i;
+    bitmap.addMany(slice);
+  }
+}
+
+function makeOperand(RoaringBitmap, rnd, kind, ids, chunks) {
+  const b = new RoaringBitmap();
   if (chunks !== undefined) {
     for (let i = 0; i < ids; i++) b.add(Math.floor(rnd() * chunks * 65_536));
     b.runOptimize();
@@ -54,12 +67,14 @@ function makeOperand(RoaringBitmap32, rnd, kind, ids, chunks) {
     for (let i = 0; i < ids; i++) b.add(Math.floor(rnd() * 2 ** 27));
   } else if (kind === 2) {
     const lo = Math.floor(rnd() * 2 ** 26);
-    b.addRange(lo, lo + ids);
+    addRange(b, lo, lo + ids);
+    b.runOptimize();
   } else {
     for (let r = 0; r < 200; r++) {
       const lo = Math.floor(rnd() * 2 ** 27);
-      b.addRange(lo, lo + ids / 200);
+      addRange(b, lo, lo + ids / 200);
     }
+    b.runOptimize();
   }
   return b;
 }
@@ -76,9 +91,8 @@ function makeTree(rnd, operands, depth) {
 }
 
 async function world(shape) {
-  const { CloudRoaring, MemoryStorage } = await import('@cloudbitmaps/roaring');
+  const { CloudRoaring, MemoryStorage, RoaringBitmap } = await import('@cloudbitmaps/roaring');
   const { brandAsBackend } = await import('@cloudbitmaps/core/driver-kit');
-  const roaring = require('roaring');
   const backend = new MemoryStorage();
   const calls = { range: 0, tail: 0, rowRead: 0, put: 0, rowWrite: 0, list: 0, delete: 0 };
   const wrap = (target, count) =>
@@ -134,7 +148,7 @@ async function world(shape) {
       { segment: `op${i}` },
       {
         bitmap: makeOperand(
-          roaring.RoaringBitmap32,
+          RoaringBitmap,
           rnd,
           i % 4,
           i === 0 && shape.chunksPerOperand !== undefined
@@ -148,7 +162,7 @@ async function world(shape) {
   const destSets = shape.batchOnly ? ['d', 'dd'] : ['d'];
   for (const prefix of destSets) {
     for (let i = 0; i < shape.outputs; i++) {
-      await store.load({ segment: `${prefix}${i}` }, { bitmap: new roaring.RoaringBitmap32([1]) });
+      await store.load({ segment: `${prefix}${i}` }, { bitmap: new RoaringBitmap([1]) });
     }
   }
   const reset = () => {

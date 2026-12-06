@@ -62,13 +62,9 @@ The generator reads the `roaring` it finds, refuses any version but 2.7.0, compu
 generated parts of the folder, and is seeded and free of dates, so a second run writes byte-identical files. A refusal
 midway (CRoaring decoding a case to something other than its recipe, say) leaves the folder as it was.
 
-```
-node scripts/oracle/generate-goldens.cjs
-```
-
-While `roaring` is a dev dependency of this repository that command is all there is. Once it is not, run it from a
-throwaway folder outside the repository, with `roaring` pinned by version and checked against the integrity in
-`manifest.json`, and no lockfile committed:
+This repository installs no `roaring`, so regenerating means running the generator from a throwaway folder outside the
+repository, with `roaring` pinned by version and checked against the integrity in `manifest.json`, and no lockfile
+committed:
 
 ```
 mkdir /tmp/regen && cd /tmp/regen
@@ -80,12 +76,18 @@ node -e "console.log(require('./package-lock.json').packages['node_modules/roari
 Compare the printed integrity with `roaring.integrity` in `manifest.json` (they must be equal; with `--roaring-from` the
 generator reads that folder's `package-lock.json` and refuses a mismatch). The install script downloads a prebuilt
 binary, which the tarball's integrity does not cover: check the binary against the checksum list the repository keeps
-(`scripts/verify-roaring-prebuilt.cjs` and `scripts/roaring-prebuilt-checksums.json`) before running the generator. Then,
-from the repository, point the generator at that folder:
+(`node scripts/oracle/verify-roaring-prebuilt.cjs --from /tmp/regen --strict`, with its table in
+`scripts/oracle/roaring-prebuilt-checksums.json`) before running the generator. Then, from the repository, point the
+generator at that folder:
 
 ```
 node scripts/oracle/generate-goldens.cjs --roaring-from /tmp/regen
 ```
+
+`node scripts/oracle/live-check.cjs` does all of this, and more, in one command: it installs the pinned `roaring` in a
+throwaway folder, verifies the binary, regenerates the goldens into that folder and requires them to equal this folder
+byte for byte, then cross-checks the codec on seeded random sets and takes the native speed figures. It runs weekly and at a
+release tag in `.github/workflows/oracle-live.yml`; `scripts/oracle/README.md` is its manual.
 
 To check a regeneration against the committed folder, write it elsewhere and compare, one command per line:
 

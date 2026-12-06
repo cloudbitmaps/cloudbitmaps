@@ -326,8 +326,8 @@ call that returns a number.
 (trees of one or two levels of `and`, `or` and `andNot`, each with the same opt-out operand excluded) over 100 stored
 operands of 200,000 ids, each sample onto destinations nothing had written. **It is a first materialization, not the
 guide's refresh call**, whose every destination already holds a generation: the [refresh figures](guide/loading.md#many-outputs-from-one-pass-materializemany)
-(3,732 GET-class, 1,768 PUT-class, 6 groups) are counted in memory and are **not measured**, and these runs neither
-measure nor confirm the 3,732, 1,768 and 6 the guide publishes. The call was `materializeMany({ operands, outputs, keep: 12, budget: false })`, so the request budget was lifted and `keep` set to 12; the rest, among it `maxBufferedBytes` (which, with `publishConcurrency`, sets the 8 groups), ran at its defaults,
+(3,913 GET-class, 1,768 PUT-class, 8 groups) are counted in memory and are **not measured**, and these runs neither
+measure nor confirm the 3,913, 1,768 and 8 the guide publishes. The call was `materializeMany({ operands, outputs, keep: 12, budget: false })`, so the request budget was lifted and `keep` set to 12; the rest, among it `maxBufferedBytes` (which, with `publishConcurrency`, sets the 8 groups), ran at its defaults,
 `publishConcurrency` 8 and `concurrency` 1. The evidence records the call's settings (`publishConcurrency`,
 `concurrency` and `maxBufferedBytes`, each null when not passed): all three are null, so this run is at the library's defaults.
 
@@ -769,6 +769,12 @@ backend's upload buffer comes on top of all of it:
 
 ## The TypeScript codec against native
 
+> **The native figures are a dated record.** The repository no longer installs the native `roaring` package, so a pull
+> request cannot re-take a figure of it: the native numbers on this page are what the native library did on the day and
+> machine each record states, and the checks that guard this page need no native library: they check that the TypeScript side runs and, for the codec bench and the materialize counts, that its cells or counts are the recorded ones. Agreement with CRoaring is the golden files' and the live check's. They are
+> re-taken with the live check (`node scripts/oracle/live-check.cjs`, which installs the pinned `roaring` in a throwaway
+> folder and runs the codec bench against it), which also runs weekly and at a release tag.
+
 > **Measured**, on one machine, on 2026-10-22, by `node --expose-gc bench/ts-codec-engine.cjs --all` (about an hour),
 > through the store (`CloudRoaring` over `MemoryStorage`, warm cache). The machine was an Apple M3 Pro with 11 cores
 > running macOS and Node v24.22.1, with the bench's load gate off, so every figure in the record carries the load beside
@@ -914,6 +920,49 @@ On the half-dense block, the case a flat bitset is built for, the bitset wins by
 smaller than the best fixed form. A plain bitset over the whole 32-bit id space, 4,294,967,296 bits, is 512 MiB however
 few ids it holds.
 
+## What sealing costs on an open
+
+The encrypted object format (1.1) seals every object under a key derived for that one write, and puts the write id and the
+whole interpretation header in the associated data ([the format reference](format.md#8-encryption-at-rest)). That work is
+paid once per open of an object, so this section measures the cost of an open. **The write path was not measured.** The
+figures are one machine and one session of paired runs, read as that build on that machine, not as a bound.
+
+**Method.** A scratch script (not part of the repository) alternated a built copy of the base and a built copy of the head,
+nine rounds, and took each side's median. The base is commit `a02407ba` and the head is the head of
+[#539](https://github.com/cloudbitmaps/cloudbitmaps/pull/539), the pull request that added the sealing; the runs are from
+2026-12-03. Each round used the in-memory backend and a segment of 64 chunks. One timing is one cold open plus one `has` on
+a fresh store; the other is 20,000 `has` calls on one warm store. **Machine and load:** Apple M3 Pro (arm64, 11 cores),
+Node v24.22.1, with other builds running beside it, a one-minute load of about 6, so the noise is a few percent a figure.
+
+| Path | Base | Head | Change |
+|---|---:|---:|---:|
+| encrypted cold open and `has` | 56.0 µs | 73.3 µs | +17.3 µs (+31%) |
+
+**Where the +17.3 µs goes.** A CPU profile of 4,500 encrypted cold opens, five profiles a side, at a 100 µs interval, took
+69.6 µs an open on the base and 85.9 µs on the head, so its totals are higher than the table's. The table splits the
+profiler's 16.3 µs:
+
+| Part of an open | µs |
+|---|---:|
+| the two key derivations, the object key and the summary key | about 9.2 |
+| spelling and parsing the three-part fingerprint | about 3.3 |
+| building the associated data and the summary's fields | about 2.5 |
+| garbage collection | about 1.2 |
+
+A counting run showed both builds make one registry read, one tail read and four AEAD opens, and the head adds exactly two
+HMAC calls: no extra read and no repeated derivation. A derivation costs about 4.6 µs inside a real open, against 2 µs in
+a hot loop, because it also frames the names and builds the input bytes cold.
+
+**The warm `has`.** The first paired run read the encrypted warm `has` as +15% and put it down as noise. A warm-only pair
+(nine rounds, 200,000 `has` calls a side after a 20,000-call warm-up) measured it as real: the encrypted warm `has` went
+from 801.5 ns to 905.1 ns (+12.9%), with ranges that did not overlap, while the cleartext warm `has` stayed within noise.
+The cause was the write id: it lengthened the version in every chunk cache key, and a `has` spelled and hashed that key on
+every call. The fix, in [#545](https://github.com/cloudbitmaps/cloudbitmaps/pull/545), keeps each key per segment and
+version, so a warm `has` spells none. After it, warm reads measure 528.4 ns encrypted and 536.4 ns cleartext, against about
+780 ns before the format freeze.
+
+**Result.** This cost is intended: it buys the per-write key and the authenticated header.
+
 ## Caveats
 
 - **Default rates, one cluster** (`aws-us-east-1-ondemand` against `ONE_REDIS_HA_CLUSTER`, cache off). Your
@@ -945,9 +994,9 @@ throughput on S3. These are not published yet:
   1 MiB; the latency of the larger chunks of a medium or large deployment, and the cost of the bytes a range reads
   outside the region, are not.
 - **A Lambda figure** — a function's cold start and initialisation against a real store, from inside one.
-- **The refresh call of `materializeMany` onto destinations that already hold a generation.** Its request counts (3,732
-  GET-class, 1,768 PUT-class, 6 groups) are counted in memory, not measured. The [batch suite's runs](#many-outputs-from-one-call--run-2026-11-19-cb5aa)
-  measured a first materialization onto new destinations. That call neither measures nor confirms the 3,732, 1,768 and 6. Also unmeasured: any
+- **The refresh call of `materializeMany` onto destinations that already hold a generation.** Its request counts (3,913
+  GET-class, 1,768 PUT-class, 8 groups) are counted in memory, not measured. The [batch suite's runs](#many-outputs-from-one-call--run-2026-11-19-cb5aa)
+  measured a first materialization onto new destinations. That call neither measures nor confirms the 3,913, 1,768 and 8. Also unmeasured: any
   `publishConcurrency` other than the default 8 and the 64 of one run ([`2026-11-19-86991`](#many-outputs-from-one-call--run-2026-11-19-86991-publishconcurrency-64)), the `target` shape (operands of 3,000,000 ids) and the `*Into` side. The `*Into` verbs and combines on
   operands of about a million, five million and ten million ids are [measured](#large-operands--run-2026-11-03-fbbb8), with
   operands of 1,374 to 1,497 chunks, 20 % shared; operands that are run-encoded, or with other overlaps, are not.

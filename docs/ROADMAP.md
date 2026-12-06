@@ -245,7 +245,7 @@ cost model, is an optional sixth package that needs neither a flavor nor a drive
   previewable (`dryRun`), shardable across replicas, reports a per-segment ledger instead of throwing, and
   purges the tombstone rows its own retirements leave. On a registry that can delete a row only while it is
   unchanged (S3 when its client sends to an AWS S3 host, GCS when you set `conditionalDelete: true`, by `If-Match` /
-  `ifGenerationMatch`, and Azure Blob when you set `removeRows: true`), the purge removes the row for good ([what the purge removes](guide/correctness.md#what-the-purge-removes)), so a full sweep reads what is live and inside its grace
+  `ifGenerationMatch`, and Azure Blob when you set `removeRows: true` and leave `conditionalDelete` on), the purge removes the row for good ([what the purge removes](guide/correctness.md#what-the-purge-removes)), so a full sweep reads what is live and inside its grace
   rather than every name a namespace ever held, and `scan: 'index'` purges as well as retires, by a pointer each
   retirement files under the day its tombstone's grace ends. A refused delete is counted (`purgeFaults`) and holds no
   retirement back. Setting a policy before the first load mints the registry row, so the policy is recorded ahead of the data.

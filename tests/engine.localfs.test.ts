@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CloudRoaring } from '@/index';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { splitId } from '@/core/bit-route';
 import { collect } from './helpers/loaded';
 import { bulkLoadCrbmGeneration } from './helpers/bulk-load';
@@ -30,12 +30,12 @@ afterEach(async () => {
 async function loadedFsStore(ids: number[]): Promise<CloudRoaring> {
   const storage = new LocalFsStorageDriver(root);
   // Group ids into per-chunk bitmaps and write one Storage generation.
-  const byChunk = new Map<number, SafeBitmap>();
+  const byChunk = new Map<number, TsBitmap>();
   for (const id of ids) {
     const { chunkKey, remainder } = splitId(id);
     let bitmap = byChunk.get(chunkKey);
     if (bitmap === undefined) {
-      bitmap = SafeBitmap.empty();
+      bitmap = TsBitmap.empty();
       byChunk.set(chunkKey, bitmap);
     }
     bitmap.add(remainder);
@@ -63,7 +63,7 @@ describe('engine over LocalFs storage (.crbm)', () => {
     // source MUST present an immutable view for as long as it keeps its snapshot.
     const storage = new LocalFsStorageDriver(root);
     await writeCrbmGeneration(storage, { segment: 'seg', generation: 1 }, [
-      { chunkKey: 0, bitmap: SafeBitmap.fromValues([1]) },
+      { chunkKey: 0, bitmap: TsBitmap.fromValues([1]) },
     ]);
     const store1 = new CloudRoaring({ storage: new CrbmStorageChunkSource(storage) });
     const seg1 = store1.segment('seg');
@@ -72,8 +72,8 @@ describe('engine over LocalFs storage (.crbm)', () => {
     // A newer generation adds id 70_000, which lives in a *different* chunk (chunkKey 1) that store1 has
     // never read — so the engine's cache cannot mask a pinning regression here.
     await writeCrbmGeneration(storage, { segment: 'seg', generation: 2 }, [
-      { chunkKey: 0, bitmap: SafeBitmap.fromValues([1]) },
-      { chunkKey: 1, bitmap: SafeBitmap.fromValues([70_000 & 0xffff]) },
+      { chunkKey: 0, bitmap: TsBitmap.fromValues([1]) },
+      { chunkKey: 1, bitmap: TsBitmap.fromValues([70_000 & 0xffff]) },
     ]);
     // store1 is pinned to gen 1: chunk 1 doesn't exist there, so the new id is absent. If the source
     // re-resolved to gen 2, this would wrongly be true → the assertion guards the pin.

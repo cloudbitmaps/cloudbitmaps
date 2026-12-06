@@ -9,7 +9,7 @@ import { YIELD_EVERY_IDS, yieldEvery } from './cooperative';
 import type { Clock, Entropy } from './determinism';
 import { incarnationField } from './token';
 import { MAX_REMAINDER, isBadIdError, splitId } from './bit-route';
-import { keyContextOf, refuseUnsealedRow, sameKeys } from './crypto';
+import { checkWrappedDeks, keyContextOf, refuseUnsealedRow, sameKeys } from './crypto';
 import type { Aead, CrbmCrypto, IKeystore, WrappedDek } from './crypto';
 import type {
   GenerationMetadata,
@@ -564,6 +564,7 @@ async function keyForWrite(
     return {};
   }
   const minted = await options.keystore.createDek(keyContextOf(key));
+  checkWrappedDeks(minted.wrapped);
   return {
     crypto: { aead: minted.aead, ref: key, generation: key.generation },
     newWrapped: minted.wrapped,

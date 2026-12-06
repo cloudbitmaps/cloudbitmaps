@@ -1,4 +1,4 @@
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { MemoryStorageChunkSource } from '../helpers/memory-chunk-source';
 import { randomBytes } from 'node:crypto';
 import { MemoryStorage, CloudRoaring } from '@/index';
@@ -8,6 +8,7 @@ import { InProcessKeystore } from '@/drivers/crypto';
 import { UnsupportedError, ValidationError } from '@/core/errors';
 import { counting } from '../helpers/counting';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
+import { naiveDecode } from '../helpers/format-rule';
 import { brandAsBackend } from '@/core/ports';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
 import type { IRegistryDriver, IStorageDriver } from '@/core/ports';
@@ -50,10 +51,7 @@ function captureSink(): {
   return { sink, files };
 }
 
-const roaringIds = (bytes: Uint8Array): number[] =>
-  SafeBitmap.safeDeserialize(bytes, 1 << 30)
-    .toArray()
-    .sort((a, b) => a - b);
+const roaringIds = (bytes: Uint8Array): number[] => naiveDecode(bytes);
 const ndjsonIds = (bytes: Uint8Array): number[] =>
   Buffer.from(bytes)
     .toString('utf8')
@@ -240,7 +238,7 @@ describe('store.exportSegments', () => {
     for (const key of Object.keys(calls)) delete calls[key];
     const { sink, files } = captureSink();
     let built = 0;
-    const codec = { empty: () => (built++, SafeBitmap.empty()) };
+    const codec = { empty: () => (built++, TsBitmap.empty()) };
     // An own key, one inherited from a prototype, and one behind a getter, as a class declares one: the last two are not
     // listed by `Object.keys`, and would otherwise be ignored without a word.
     class WithGetter {

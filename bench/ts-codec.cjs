@@ -55,15 +55,22 @@
  *     before-results were taken. `TS_CODEC_RESULTS=<file>` redirects the output file.
  *
  * `--only=<text>` runs the cells whose names contain the text (`--only=iterate`, `--only=and `). Run: `pnpm bench:ts-codec` (builds nothing: it bundles the codec sources itself). `TS_CODEC_INJECT=1` also writes
- * bench/ts-codec-results.json (or `TS_CODEC_RESULTS`). `pnpm bench:ts-codec:check` (`--check`) measures nothing: it runs every operation once
- * on both codecs and fails if their answers differ, or if a cell of the table is missing.
+ * bench/ts-codec-results.json (or `TS_CODEC_RESULTS`).
+ *
+ * THE NATIVE FIGURES ARE A DATED RECORD. The committed results file holds the native codec's figures as they were taken
+ * on its date; the repository no longer installs `roaring`, so a measuring run needs it from somewhere: `node
+ * scripts/oracle/live-check.cjs` installs the pinned version in a throwaway folder and runs this bench against it (see
+ * `scripts/oracle/README.md`). A measuring run with no `roaring` stops and says so.
+ *
+ * `pnpm bench:ts-codec:check` (`--check`) needs no native codec and measures nothing: it runs every operation once on
+ * the TypeScript codec, which must answer, and fails if a cell of the table is missing, an extra one is present, or the
+ * cells are not exactly the ones the committed results file records.
  */
 'use strict';
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Buffer } = require('node:buffer');
 const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
 
@@ -80,14 +87,19 @@ const WARM_MS = 300;
 const MAX_LOAD = 6;
 const CAP = 1 << 26;
 
-/** The two codecs, bundled from source (the TypeScript codec is not in any built entry). */
-function loadCodecs() {
+/**
+ * The codecs, bundled from source (the TypeScript codec is not in any built entry). With `withNative` false only the
+ * TypeScript codec is bundled and `native` is `undefined`: nothing then loads `roaring`.
+ */
+function loadCodecs(withNative) {
   const { buildSync } = require('esbuild');
   const rr = path.join(ROOT, 'packages/roaring');
   const out = buildSync({
     stdin: {
       contents:
-        `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};\n` +
+        (withNative
+          ? `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'scripts/oracle/native-codec'))};\n`
+          : '') +
         `export { tsRoaringCodec } from ${JSON.stringify(
           SRC_DIR ? path.join(SRC_DIR, 'src/ts-roaring/bitmap') : './src/ts-roaring/bitmap',
         )};\n`,
@@ -106,7 +118,19 @@ function loadCodecs() {
   });
   const mod = { exports: {} };
   const req = createRequire(path.join(rr, 'package.json'));
-  new Function('require', 'module', 'exports', out.outputFiles[0].text)(req, mod, mod.exports);
+  try {
+    new Function('require', 'module', 'exports', out.outputFiles[0].text)(req, mod, mod.exports);
+  } catch (err) {
+    if (withNative && err && err.code === 'MODULE_NOT_FOUND' && /roaring/.test(err.message)) {
+      console.error(
+        'ts-codec bench: the native codec needs the `roaring` package, which this repository does not install. ' +
+          'Take native figures with `node scripts/oracle/live-check.cjs` (see scripts/oracle/README.md); ' +
+          '`--check` needs no native codec.',
+      );
+      process.exit(3);
+    }
+    throw err;
+  }
   return { native: mod.exports.roaringCodec, ts: mod.exports.tsRoaringCodec };
 }
 
@@ -160,7 +184,10 @@ const PAIRS = [
 ];
 const SINGLES = ['dense', 'sparse', 'run'];
 
-/** The stored bytes of a chunk, as the native codec writes them. */
+/**
+ * The stored bytes of a chunk, as the native codec writes them. Where there is no native codec (`--check`), the
+ * TypeScript codec writes them: the same bytes, which the golden-file tests hold it to.
+ */
 function storedBytes(native, ids) {
   const b = native.fromValues(ids);
   b.optimize();
@@ -177,8 +204,8 @@ function cells(codecs) {
     data[name] = {
       ids: a,
       other: b,
-      bytes: storedBytes(codecs.native, a),
-      otherBytes: storedBytes(codecs.native, b),
+      bytes: storedBytes(codecs.native ?? codecs.ts, a),
+      otherBytes: storedBytes(codecs.native ?? codecs.ts, b),
     };
   }
   const more = randomLows(33, 1000);
@@ -405,43 +432,28 @@ function memory(codecs) {
   return rows;
 }
 
-function sameAnswer(a, b) {
-  if (a === undefined || b === undefined) return false;
-  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b))
-    return (
-      ArrayBuffer.isView(a) &&
-      ArrayBuffer.isView(b) &&
-      a.BYTES_PER_ELEMENT === b.BYTES_PER_ELEMENT &&
-      a.length === b.length &&
-      Buffer.compare(
-        Buffer.from(a.buffer, a.byteOffset, a.byteLength),
-        Buffer.from(b.buffer, b.byteOffset, b.byteLength),
-      ) === 0
-    );
-  // A bitmap: the same ids. Which container kind holds them is not an answer (a native combine can leave a run).
-  if (a !== null && typeof a === 'object' && typeof a.toArray === 'function')
-    return (
-      b !== null &&
-      typeof b === 'object' &&
-      typeof b.toArray === 'function' &&
-      a.size === b.size &&
-      Buffer.compare(
-        Buffer.from(Uint32Array.from(a).buffer),
-        Buffer.from(Uint32Array.from(b).buffer),
-      ) === 0
-    );
-  return a === b;
-}
-
-/** Every operation once on both codecs; their answers must agree. Measures nothing. */
-function check(codecs, list, complete) {
+/**
+ * Every operation once on the TypeScript codec, which must answer; the cells must be exactly those of the committed
+ * results file (`recorded`, a list of names, or `undefined` to skip that comparison). Needs no native codec. Measures
+ * nothing.
+ */
+function check(codecs, list, complete, recorded) {
   const bad = [];
   for (const cell of list) {
-    const x = cell.make(codecs.native)();
-    const y = cell.make(codecs.ts)();
-    if (!sameAnswer(x, y)) bad.push(cell.name);
+    try {
+      const answer = cell.make(codecs.ts)();
+      if (answer === undefined) bad.push(`${cell.name} (no answer)`);
+    } catch (err) {
+      bad.push(`${cell.name} (${err instanceof Error ? err.message : String(err)})`);
+    }
   }
   if (complete && list.length !== 48) bad.push(`${list.length} cells, not 48`);
+  if (complete && recorded !== undefined) {
+    const have = new Set(list.map((c) => c.name));
+    const want = new Set(recorded);
+    for (const name of want) if (!have.has(name)) bad.push(`${name} (recorded, not in the bench)`);
+    for (const name of have) if (!want.has(name)) bad.push(`${name} (in the bench, not recorded)`);
+  }
   return bad;
 }
 
@@ -454,7 +466,8 @@ function fmt(ns) {
 }
 
 function main() {
-  const codecs = loadCodecs();
+  const checking = process.argv.includes('--check');
+  const codecs = loadCodecs(!checking);
   const only = process.argv.find((a) => a.startsWith('--only='));
   const child = process.argv.find((a) => a.startsWith('--child='));
   const all = cells(codecs);
@@ -466,12 +479,17 @@ function main() {
   }
   const list = only ? all.filter((c) => c.name.includes(only.slice(7))) : all;
   if (process.argv.includes('--check')) {
-    const bad = check(codecs, list, !only);
+    const recorded = JSON.parse(fs.readFileSync(RESULTS, 'utf8')).rows.map((r) => r.cell);
+    const bad = check(codecs, list, !only, recorded);
     if (bad.length > 0) {
-      console.error(`ts-codec bench: the codecs disagree or a cell is missing: ${bad.join(', ')}`);
+      console.error(
+        `ts-codec bench: the codec does not answer, or the cells are not the recorded ones: ${bad.join(', ')}`,
+      );
       process.exit(1);
     }
-    console.log(`ts-codec bench: ${list.length} cells, both codecs agree`);
+    console.log(
+      `ts-codec bench: ${list.length} cells, the codec answers each and they are the recorded ones`,
+    );
     return;
   }
   const loadBefore = os.loadavg()[0];

@@ -140,10 +140,6 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # `pnpm test` loads the oracle's prebuilt `roaring` binary here: refuse one whose checksum is not recorded.
-      # A failed prebuilt download is retried once; the same table decides, so nothing unrecorded passes.
-      - run: node scripts/verify-roaring-prebuilt.cjs --strict --retry-download
-
       # Re-run the FULL gate against the exact commit being published (defense in depth vs a green-main assumption).
       - run: pnpm lint
       - run: pnpm lint:arch

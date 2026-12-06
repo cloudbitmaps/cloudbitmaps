@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { IntegrityError } from '@cloudbitmaps/core';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
 import { decodePortableRoaring } from '@/portable/decode';
 import { checkPortableLayout } from '@/portable/layout';
 import { naiveDecode, NaiveDecodeError, portableBytes } from '../helpers/format-rule';
@@ -8,26 +8,26 @@ import { bitsetOf, craftPortable, type CraftedContainer } from '../helpers/porta
 import { modelOf } from '../helpers/set-model';
 
 /**
- * The structural check on portable-roaring bytes, held at both of the places bytes are decoded: the native path
- * (`SafeBitmap.safeDeserialize`, which every chunk read goes through) and the pure-JS reader.
+ * The structural check on portable-roaring bytes, held at both of the places bytes are decoded: the codec's reader
+ * (`TsBitmap.safeDeserialize`, which every chunk read goes through) and the pure-JS reader of the public class
+ * (`decodePortableRoaring`).
  *
- * WHY THE NATIVE PATH NEEDS ONE. `roaring` calls CRoaring's `roaring_bitmap_portable_deserialize_safe`, which
- * bounds every read against the buffer and checks nothing else. CRoaring's own header says the result must then
- * pass `roaring_bitmap_internal_validate` before it is used, and `roaring` never calls it. So bytes that are the
- * right length but the wrong shape decode into a bitmap whose invariants are false: keys out of order, values
- * out of order, runs that overlap, cardinalities that disagree with the bits. The native library accepts every
- * shape below when nothing checks it first, and what it then does is the shape's `consequence`. None of them is
- * caught by a CRC, which proves only that the bytes are the bytes that were written; anyone who can write the
- * bucket writes those.
+ * WHY EVERY SHAPE BELOW MUST BE REFUSED. Bytes that are the right length but the wrong shape would decode, in a
+ * decoder that only bounds its reads, into a bitmap whose invariants are false: keys out of order, values out of
+ * order, runs that overlap, cardinalities that disagree with the bits (CRoaring's own `portable_deserialize_safe`
+ * bounds every read and checks nothing else, which is why the codec never leaned on it). Each shape's `consequence`
+ * is what such a decoder does with it when nothing checks it first. None of them is caught by a CRC, which proves only
+ * that the bytes are the bytes that were written; anyone who can write the bucket writes those.
  *
- * WHY THE READER IS HELD TO THE SAME. It exists to answer the same questions as the native library. A shape one
- * of them refuses and the other answers from is a disagreement, so both must refuse every shape here.
+ * WHY THE TWO READERS ARE HELD TO THE SAME. They exist to answer the same questions. A shape one of them refuses and
+ * the other answers from is a disagreement, so both must refuse every shape here, and the naive reader
+ * (`naiveDecode`) must agree with them on what is accepted.
  */
 const CAP = 1 << 20;
 
 interface Hostile {
   readonly name: string;
-  /** What the native library does with these bytes when nothing checks them first. */
+  /** What a decoder that only bounds its reads does with these bytes when nothing checks them first. */
   readonly consequence: string;
   readonly containers: readonly CraftedContainer[];
   readonly offsets?: readonly number[];
@@ -185,8 +185,8 @@ describe('the portable-roaring structural check', () => {
       h.offsets === undefined ? {} : { offsets: h.offsets },
     );
 
-    it(`on the native path, where unchecked ${h.consequence}`, () => {
-      expect(() => SafeBitmap.safeDeserialize(bytes, CAP)).toThrow(IntegrityError);
+    it(`in the codec's reader, where unchecked ${h.consequence}`, () => {
+      expect(() => TsBitmap.safeDeserialize(bytes, CAP)).toThrow(IntegrityError);
     });
 
     it('in the pure-JS reader too, so the two cannot disagree', () => {
@@ -213,8 +213,8 @@ describe('the portable-roaring structural check', () => {
       craftPortable([{ key: 0, kind: 'bitset', bits: allBits }]).slice(0, -1),
     ],
   ])('refuses %s with a typed error, never a RangeError', (_name, bytes) => {
-    it('on the native path', () => {
-      expect(() => SafeBitmap.safeDeserialize(bytes, CAP)).toThrow(IntegrityError);
+    it("in the codec's reader", () => {
+      expect(() => TsBitmap.safeDeserialize(bytes, CAP)).toThrow(IntegrityError);
     });
 
     it('in the pure-JS reader', () => {
@@ -326,9 +326,9 @@ describe('the portable-roaring structural check', () => {
 
     for (const t of twins) {
       const bytes = craftPortable(t.containers);
-      const native = SafeBitmap.safeDeserialize(bytes, CAP);
+      const decoded = TsBitmap.safeDeserialize(bytes, CAP);
       const reader = decodePortableRoaring(bytes);
-      expect(native.toArray()).toEqual(t.ids);
+      expect(decoded.toArray()).toEqual(t.ids);
       expect(naiveDecode(bytes), 'the naive reader reads the same ids').toEqual(t.ids);
       expect(reader.count()).toBe(t.ids.length);
       expect(t.ids.every((id) => reader.has(id))).toBe(true);
@@ -365,11 +365,11 @@ describe('the portable-roaring structural check', () => {
             bytes[at % (inHeader ? Math.min(48, bytes.length) : bytes.length)] = byte;
           }
 
-          let native: SafeBitmap | undefined;
+          let codec: TsBitmap | undefined;
           let reader: ReturnType<typeof decodePortableRoaring> | undefined;
           let naive: number[] | undefined;
           try {
-            native = SafeBitmap.safeDeserialize(bytes, CAP);
+            codec = TsBitmap.safeDeserialize(bytes, CAP);
           } catch (err) {
             expect(err).toBeInstanceOf(IntegrityError);
           }
@@ -391,31 +391,32 @@ describe('the portable-roaring structural check', () => {
           } catch (err) {
             expect(err).toBeInstanceOf(IntegrityError);
           }
-          expect(native === undefined, 'the native path and the reader disagree on accepting').toBe(
-            reader === undefined,
-          );
+          expect(
+            codec === undefined,
+            "the codec's reader and the pure-JS reader disagree on accepting",
+          ).toBe(reader === undefined);
           expect(naive === undefined, 'the naive reader and the reader disagree on accepting').toBe(
             reader === undefined,
           );
-          if (native === undefined || reader === undefined || naive === undefined) return;
+          if (codec === undefined || reader === undefined || naive === undefined) return;
 
           expect(reader.count()).toBe(naive.length);
-          expect([...native], 'the native path holds the ids the naive reader reads').toEqual(
+          expect([...codec], "the codec's reader holds the ids the naive reader reads").toEqual(
             naive,
           );
-          expect(native.size).toBe(naive.length);
+          expect(codec.size).toBe(naive.length);
           let previous = -1;
           let seen = 0;
-          for (const value of native) {
+          for (const value of codec) {
             expect(value).toBeGreaterThan(previous);
             if (seen < 1_000) {
-              expect(native.has(value)).toBe(true);
+              expect(codec.has(value)).toBe(true);
               expect(reader.has(value)).toBe(true);
             }
             previous = value;
             seen++;
           }
-          expect(seen).toBe(native.size);
+          expect(seen).toBe(codec.size);
         },
       ),
       { numRuns: 400 },

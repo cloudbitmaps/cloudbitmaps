@@ -20,7 +20,7 @@ import {
   type ChunkShape,
   type SetSpec,
 } from '../helpers/corpus';
-import { CODECS } from '../helpers/roaring-oracle';
+import { CODECS } from '../helpers/codecs-under-test';
 import {
   chunksOf,
   naiveDecode,
@@ -45,7 +45,7 @@ import { heavy } from '../helpers/strength';
  *   - results: `andInPlace`, `orInPlace`, `andNotInPlace`, `has`, `size`, `isEmpty`, `maximum`, iteration, `toArray`
  *     and `clone` agree in content. An operation result's container kind is not compared; only what is stored is.
  *
- * ADDING A CODEC is one line in `CODECS` (`helpers/roaring-oracle.ts`).
+ * ADDING A CODEC is one line in `CODECS` (`helpers/codecs-under-test.ts`).
  */
 const CAP = 1 << 24;
 const FOUR_GIB = 0xffffffff;

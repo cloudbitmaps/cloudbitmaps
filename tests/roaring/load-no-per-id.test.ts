@@ -1,4 +1,3 @@
-import roaring from 'roaring';
 import { CloudRoaring, MemoryStorage } from '@/index';
 import type { LoadInput } from '@/index';
 import { loadSegment } from '@/core/load';
@@ -6,20 +5,20 @@ import type { CodecBitmap, CodecInterface } from '@/core/codec';
 import { YIELD_EVERY } from '@/core/cooperative';
 import { CrbmWriter } from '@/core/crbm/writer';
 import { MemoryRegistryDriver, MemoryStorageDriver } from '@/drivers/memory';
-import { SafeBitmap, roaringCodec } from '@/native-codec';
 import { SystemClock } from '@/system-clock';
-import { tsRoaringCodec } from '@/ts-roaring/bitmap';
+import { TsBitmap, tsRoaringCodec } from '@/ts-roaring/bitmap';
 import { testEntropy } from '../helpers/entropy';
-import { withNativeCodec } from '../helpers/codec-leg';
+import { ForeignBitmap, portableOf, requirePortable } from '../helpers/portable-fixtures';
 
 /**
  * A load of a 12M-member bitmap runs no JavaScript per id: counted, not timed, so it holds on any machine.
  *
- * Every route by which an id could reach JavaScript is counted: each of `RoaringBitmap32`'s iterating and
- * array-producing methods, the codec building a bitmap from values, and core's `splitId`, which the id path calls
- * once per id. The routes of both the `roaring` package's class (the caller's own bitmap) and the TypeScript codec's
- * bitmap (the class the store now decodes into) are counted, so a per-id loop in the codec's decode or encode shows
- * up. What a bitmap load does instead (serialize, the structural check, the decode, the header walk, the CRC32C of
+ * Every route by which an id could reach JavaScript is counted: each iterating and array-producing method of the
+ * caller's own bitmap, the codec building a bitmap from values, and core's `splitId`, which the id path calls once per
+ * id. The caller's bitmap is a stand-in that implements the duck-typed surface the loader reads (`serialize('portable')`
+ * and, when it can say, `getSerializationSizeInBytes('portable')`), with every per-id method present and failing the
+ * test if it is called. The routes of the TypeScript codec's bitmap (the class the store decodes into) are counted
+ * too, so a per-id loop in the codec's decode or encode shows up. What a bitmap load does instead (serialize, the structural check, the decode, the header walk, the CRC32C of
  * the written bytes) is per container or per byte, and is not counted here.
  *
  * Limit: the control for the codec's bitmap moves its counters through direct calls, and the planted iterator walk
@@ -42,22 +41,86 @@ vi.mock('@/core/bit-route', async (importOriginal) => {
   };
 });
 
-const { RoaringBitmap32 } = roaring;
 const PER_CHUNK = 184;
 const SLOT = 356; // 184 slots of 356 values fit a chunk: 183 × 356 + 355 < 65,536
 const MEMBERS = 65_536 * PER_CHUNK;
 
-function sparse12M(): InstanceType<typeof RoaringBitmap32> {
-  const ids = new Uint32Array(MEMBERS);
+/**
+ * The portable bytes of the sparse 12M-member bitmap: 65,536 array containers of 184 ids, written field by field (the
+ * plain cookie, the keys and cardinalities, the offsets, the bodies), so no id is held beside them.
+ */
+function sparse12MBytes(): Uint8Array {
+  const containers = 65_536;
+  const header = 8 + 4 * containers + 4 * containers;
+  const out = new Uint8Array(header + containers * PER_CHUNK * 2);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 12_346, true);
+  view.setUint32(4, containers, true);
   let seed = 7;
-  let n = 0;
-  for (let chunk = 0; chunk < 65_536; chunk++) {
+  for (let chunk = 0; chunk < containers; chunk++) {
+    view.setUint16(8 + 4 * chunk, chunk, true);
+    view.setUint16(8 + 4 * chunk + 2, PER_CHUNK - 1, true);
+    const at = header + chunk * PER_CHUNK * 2;
+    view.setUint32(8 + 4 * containers + 4 * chunk, at, true);
     for (let slot = 0; slot < PER_CHUNK; slot++) {
       seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
-      ids[n++] = chunk * 65_536 + slot * SLOT + (seed % SLOT);
+      view.setUint16(at + 2 * slot, slot * SLOT + (seed % SLOT), true);
     }
   }
-  return new RoaringBitmap32(ids);
+  return out;
+}
+
+/** The surface a caller's bitmap needs for a load to take it as `{ bitmap }`, and the per-id routes it must never be asked for. */
+class StandIn {
+  readonly size = MEMBERS;
+  private readonly bytes = sparse12MBytes();
+  serialize(format?: unknown): Uint8Array {
+    requirePortable(format);
+    return this.bytes;
+  }
+  getSerializationSizeInBytes(format?: unknown): number {
+    requirePortable(format);
+    return this.bytes.byteLength;
+  }
+  [Symbol.iterator](): Iterator<number> {
+    throw new Error('a load iterated the bitmap');
+  }
+  iterator(): never {
+    throw new Error('a load iterated the bitmap');
+  }
+  keys(): never {
+    throw new Error('a load iterated the bitmap');
+  }
+  values(): never {
+    throw new Error('a load iterated the bitmap');
+  }
+  entries(): never {
+    throw new Error('a load iterated the bitmap');
+  }
+  forEach(): never {
+    throw new Error('a load iterated the bitmap');
+  }
+  toArray(): never {
+    throw new Error('a load listed the bitmap');
+  }
+  toUint32Array(): never {
+    throw new Error('a load listed the bitmap');
+  }
+  toSet(): never {
+    throw new Error('a load listed the bitmap');
+  }
+  rangeUint32Array(): never {
+    throw new Error('a load listed the bitmap');
+  }
+  toJSON(): never {
+    throw new Error('a load listed the bitmap');
+  }
+  add(): never {
+    throw new Error('a load changed the bitmap');
+  }
+  addMany(): never {
+    throw new Error('a load changed the bitmap');
+  }
 }
 
 const PER_ID = [
@@ -76,29 +139,26 @@ const PER_ID = [
   'addMany',
 ] as const;
 
-/** The TypeScript codec's bitmap class, which is not exported: reached through an instance. */
-const TsBitmap = tsRoaringCodec.empty().constructor as unknown as {
-  prototype: Record<PropertyKey, () => unknown>;
-  fromValues: (values: Iterable<number>) => unknown;
-};
 /** The routes by which a TypeScript-codec bitmap hands out or takes in ids one at a time or as an array. */
 const TS_PER_ID = [Symbol.iterator, 'toArray', 'add', 'addMany', 'remove', 'removeMany'] as const;
 
 /** Spy every per-id route; returns a function that reads the total calls made through them. */
 function countPerIdCalls(): () => Record<string, number> {
-  const proto = RoaringBitmap32.prototype as unknown as Record<PropertyKey, () => unknown>;
+  const proto = StandIn.prototype as unknown as Record<PropertyKey, () => unknown>;
   const spies = PER_ID.filter((m) => typeof proto[m] === 'function').map(
     (m) => [String(m), vi.spyOn(proto, m as never)] as const,
   );
   const tsSpies = TS_PER_ID.map(
-    (m) => [`ts.${String(m)}`, vi.spyOn(TsBitmap.prototype, m as never)] as const,
+    (m) =>
+      [
+        `ts.${String(m)}`,
+        vi.spyOn(TsBitmap.prototype as unknown as Record<PropertyKey, () => unknown>, m as never),
+      ] as const,
   );
-  const fromValues = vi.spyOn(SafeBitmap, 'fromValues');
   const tsFromValues = vi.spyOn(TsBitmap, 'fromValues');
   splitIdCalls.n = 0;
   return () => {
     const out: Record<string, number> = { splitId: splitIdCalls.n };
-    out.fromValues = fromValues.mock.calls.length;
     out['ts.fromValues'] = tsFromValues.mock.calls.length;
     for (const [name, spy] of [...spies, ...tsSpies]) out[name] = spy.mock.calls.length;
     return out;
@@ -113,12 +173,12 @@ afterEach(() => {
 });
 
 describe('a 12M-member bitmap load runs no per-id JavaScript', () => {
-  const bitmap = sparse12M();
+  const bitmap = new StandIn();
 
   it.each<[string, () => LoadInput]>([
     ['{ bitmap }', () => ({ bitmap })],
     ['{ serialized }', () => ({ serialized: bitmap.serialize('portable') })],
-    ['a bare RoaringBitmap32', () => bitmap],
+    ['a bare bitmap class', () => bitmap as unknown as LoadInput],
   ])('%s', async (_, input) => {
     expect(bitmap.size).toBe(MEMBERS);
     const made = input(); // the caller's own serialize is outside the count, as it is outside the load
@@ -170,40 +230,9 @@ describe('a 12M-member bitmap load runs no per-id JavaScript', () => {
       codec: without,
       entropy: testEntropy,
     };
-    await loadSegment({ segment: 'fallback' }, { bitmap: new RoaringBitmap32([1, 2, 3]) }, deps);
+    await loadSegment({ segment: 'fallback' }, { bitmap: new ForeignBitmap([1, 2, 3]) }, deps);
     expect(splitIdCalls.n - before).toBe(3);
   });
-
-  // Counts the native codec's `fromValues`, which the TypeScript codec does not call: the native codec goes behind the store.
-  it(
-    'control: the same counters see a load from ids, and a codec that cannot encode its own chunks',
-    withNativeCodec(async () => {
-      const counts = countPerIdCalls();
-      const store = new CloudRoaring({ storage: new MemoryStorage() });
-      await store.load({ segment: 'small' }, [1, 2, 3, 70_000]);
-      expect(counts()).toMatchObject({ splitId: 4, fromValues: 2 });
-
-      // A codec without `encodeChunks` loads a bitmap through its ids: the path a missing seam would fall back to.
-      const without: CodecInterface = {
-        ...roaringCodec,
-        safeDeserialize: (bytes, max) => {
-          const decoded = roaringCodec.safeDeserialize(bytes, max);
-          return new Proxy(decoded, {
-            get: (t, prop) => (prop === 'encodeChunks' ? undefined : Reflect.get(t, prop, t)),
-          }) as CodecBitmap;
-        },
-      };
-      const before = splitIdCalls.n;
-      const deps = {
-        storage: new MemoryStorageDriver(),
-        registry: new MemoryRegistryDriver(),
-        codec: without,
-        entropy: testEntropy,
-      };
-      await loadSegment({ segment: 'fallback' }, { bitmap: new RoaringBitmap32([1, 2, 3]) }, deps);
-      expect(splitIdCalls.n - before).toBe(3);
-    }),
-  );
 });
 
 describe('a bitmap load still hands the event loop back', () => {
@@ -216,19 +245,19 @@ describe('a bitmap load still hands the event loop back', () => {
       }
     }
     const chunks = 40_000;
-    const bitmap = new RoaringBitmap32(
+    const serialized = portableOf(
       Array.from({ length: chunks }, (_, i) => i * 65_536 + (i % 65_536)),
     );
     const clock = new SpyClock();
     const store = new CloudRoaring({ storage: new MemoryStorage(), seams: { clock } });
-    await store.load({ segment: 'coop' }, { serialized: bitmap.serialize('portable') });
+    await store.load({ segment: 'coop' }, { serialized });
     expect(clock.yields).toBeGreaterThanOrEqual(Math.floor(chunks / YIELD_EVERY));
   });
 
   it('between two yields there is one whole-bitmap step, or at most 1,024 containers cut and written', async () => {
     // Bounded in work rather than in milliseconds, so it holds on a busy machine: every event between two yields is
     // logged, and no slice may hold the decode and the re-encode together, either of them with the cut, or more
-    // than YIELD_EVERY containers. The decode (the structural check and the native decode) is one step that does not
+    // than YIELD_EVERY containers. The decode (the structural check and the decode) is one step that does not
     // yield, before the load's first request, by design.
     const log: string[] = [];
     class RecordingClock extends SystemClock {
@@ -244,16 +273,15 @@ describe('a bitmap load still hands the event loop back', () => {
         return original.apply(this, a);
       } as never);
     };
-    wrap(SafeBitmap, 'safeDeserialize', 'decode');
-    wrap(SafeBitmap.prototype, 'optimize', 'optimize');
-    wrap(SafeBitmap.prototype, 'serialize', 'serialize');
+    wrap(TsBitmap, 'safeDeserialize', 'decode');
+    wrap(TsBitmap.prototype, 'optimize', 'optimize');
+    wrap(TsBitmap.prototype, 'serialize', 'serialize');
     wrap(CrbmWriter.prototype, 'addChunk', 'chunk');
 
     const chunks = 40_000;
-    const bitmap = new RoaringBitmap32(
+    const serialized = portableOf(
       Array.from({ length: chunks }, (_, i) => i * 65_536 + (i % 65_536)),
     );
-    const serialized = bitmap.serialize('portable');
     const store = new CloudRoaring({
       storage: new MemoryStorage(),
       seams: { clock: new RecordingClock() },

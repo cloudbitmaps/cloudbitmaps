@@ -462,7 +462,8 @@ export type GovernanceMeta = Record<string, unknown>;
  * that is another object under that number.
  *
  * Two shapes. On a cleartext segment the values are in the clear. On an encrypted segment (a row with
- * `wrappedDeks`) they are sealed under the segment's data key, as the generation's index is, so the row reveals
+ * `wrappedDeks`) they are sealed under a key derived from the segment's data key (the summary key), as the generation's
+ * index is under its object's own key, so the row reveals
  * neither the count nor the metadata. A shipped registry refuses a write whose summary disagrees with the row's
  * keys. It still reads a stored row that disagrees, so that one such row cannot stop every listing: a reader must not
  * use that row's summary.

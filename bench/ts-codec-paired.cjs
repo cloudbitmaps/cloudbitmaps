@@ -618,11 +618,17 @@ function opsMeasure(subjects, onlyOps) {
   });
 }
 
-/** The native codec of this checkout, which writes the stored bytes every subject decodes. */
+/**
+ * The native codec of this checkout, which writes the stored bytes every subject decodes. A `--check` run holds no
+ * native package: the TypeScript codec of this checkout writes them (the same bytes, which the golden-file tests hold it
+ * to).
+ */
 function nativeCodec() {
   const text = bundleText({
     root: ROOT,
-    entry: `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'tests/helpers/native-codec'))};`,
+    entry: CHECK
+      ? `export { tsRoaringCodec as roaringCodec } from './src/ts-roaring/bitmap';`
+      : `export { roaringCodec } from ${JSON.stringify(path.join(ROOT, 'scripts/oracle/native-codec'))};`,
     sourcefile: 'native-entry.ts',
   });
   return evaluate(text, ROOT).roaringCodec;
