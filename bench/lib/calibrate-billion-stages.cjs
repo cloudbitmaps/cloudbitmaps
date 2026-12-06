@@ -48,9 +48,9 @@ const BILLION_SUITE_KNOBS = Object.freeze([
  * The memory a run needs before it starts, in MiB: the measured process peak, plus what the S3 driver holds that a local
  * run does not, plus the SDK's own overhead, times a 1.25 margin.
  *
- *   measured    575 MiB, the process's high-water resident set in the local one-billion-id run of 2026-12-06 (darwin-arm64,
- *               Node v24.22.3, 11 CPUs, LocalFs on the local disk, 20 cold rounds of each read): 575 for the wide shape
- *               (65,536 chunks), 538 for the dense shape (18,311) and 298 for the run shape. The cold `intersect` is the
+ *   measured    589 MiB, the process's high-water resident set in the local one-billion-id run 2026-12-06-eeaa7 (darwin-arm64,
+ *               Node v24.22.3, 11 CPUs, LocalFs on the local disk, 20 cold rounds of each read): 589 for the wide shape
+ *               (65,536 chunks), 586 for the dense shape (18,311) and 298 for the run shape. The cold `intersect` is the
  *               phase that peaks.
  *   upload      16 MiB: the driver buffers one 8 MiB part as the codec writes (`S3_PART_BYTES`, `S3MultipartSink`'s
  *               `pending` list in packages/s3/src/storage.ts) and joins it into one body to send (`concatBytes`), a second copy.
@@ -64,8 +64,8 @@ const BILLION_SUITE_KNOBS = Object.freeze([
  *               cannot be measured without a cloud account. It is a round figure that is large against a client's
  *               resident size and small against the peak; the first run on S3 records the real peak.
  *
- * The floor is 1.25 x (575 + 16 + 128 + 100) = 1.25 x 819 = 1,023.75, so 1,024 MiB. It does not depend on the chunk count:
- * the peaks do not follow it (538 MiB at 18,311 chunks and 575 at 65,536, and 337 at most at 2,048 chunks with 10,000,000
+ * The floor is 1.25 x (589 + 16 + 128 + 100) = 1.25 x 833 = 1,041.25, so 1,042 MiB. It does not depend on the chunk count:
+ * the peaks do not follow it (586 MiB at 18,311 chunks and 589 at 65,536, and 337 at most at 2,048 chunks with 10,000,000
  * ids), so the dense and run shapes are held to the wide shape's. A run of at most {@link REHEARSE_MAX_IDS} ids (the
  * smoke size, where the peak was 337 MiB at most over 2,048 chunks, 20 rounds) has the same arithmetic, 1.25 x (337 + 244)
  * = 726.25, so 727 MiB, under the large suite's floor, which then governs: the floor never falls below it.
@@ -74,7 +74,7 @@ const BILLION_SUITE_KNOBS = Object.freeze([
  * the margin and the timer watch are for: `billion-watch.cjs`, under `--run` and `--rehearse`, stops a run that outgrows
  * its machine with a clean teardown, so a floor that proves low costs a stop and not an out-of-memory kill.
  */
-const BILLION_PROCESS_PEAK_MB = 575;
+const BILLION_PROCESS_PEAK_MB = 589;
 const SMOKE_PROCESS_PEAK_MB = 337;
 const BILLION_UPLOAD_BUFFER_MB = 2 * 8;
 const BILLION_READ_BUFFER_MB = 2 * 32 * 1 * 2;

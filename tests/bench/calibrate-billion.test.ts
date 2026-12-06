@@ -476,19 +476,19 @@ describe('the rehearsal guard and the memory floor', () => {
     expect(SMOKE_IDS).toBe(10_000_000);
   });
 
-  it('sets the memory floor from the measured peak, the driver’s bounded buffers and the SDK allowance, at 1,024 MiB for a billion ids', () => {
-    // 1.25 x (575 measured + 16 upload + 128 reads + 100 SDK) = 1,023.75.
-    expect(Math.ceil(1.25 * (575 + 2 * 8 + 2 * 32 * 1 * 2 + 100))).toBe(1_024);
-    expect(stages.billionMemoryFloorMB(knobs({}))).toBe(1_024);
+  it('sets the memory floor from the measured peak, the driver’s bounded buffers and the SDK allowance, at 1,042 MiB for a billion ids', () => {
+    // 1.25 x (589 measured + 16 upload + 128 reads + 100 SDK) = 1,041.25.
+    expect(Math.ceil(1.25 * (589 + 2 * 8 + 2 * 32 * 1 * 2 + 100))).toBe(1_042);
+    expect(stages.billionMemoryFloorMB(knobs({}))).toBe(1_042);
     // It does not follow the chunk count or the shapes: every shape, and a narrowed wide shape, is held to the same floor.
     for (const shapes of ['wide', 'dense', 'run', 'dense,run']) {
       expect(
         stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_SHAPES: shapes })),
         shapes,
-      ).toBe(1_024);
+      ).toBe(1_042);
     }
     expect(stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048' }))).toBe(
-      1_024,
+      1_042,
     );
     // A smoke size is the same arithmetic over its own peak (337): 1.25 x (337 + 244) = 726.25, under the large suite's
     // 768 MiB, which then governs.
@@ -501,7 +501,7 @@ describe('the rehearsal guard and the memory floor', () => {
     // One id more than the smoke size is a billion-size run's floor.
     expect(
       stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS + 1) })),
-    ).toBe(1_024);
+    ).toBe(1_042);
   });
 });
 
@@ -529,7 +529,7 @@ describe('the smoke size the README names', () => {
     const readme = readFileSync(join(ROOT, 'bench/README.md'), 'utf8');
     expect(readme).toContain(SMOKE_IDS.toLocaleString('en-US'));
     expect(readme).toContain(`${SMOKE_CHUNKS.toLocaleString('en-US')} chunks`);
-    expect(readme).toContain('1,024 MiB');
+    expect(readme).toContain('1,042 MiB');
     expect(readme).not.toMatch(/provisional/i);
   });
 });
