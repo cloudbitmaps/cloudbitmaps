@@ -647,6 +647,62 @@ _Measured on Apple M3 Pro (arm64, node v24.22.1, commit df765485, 2026-11-18, lo
   load-bearing figure there is the chunk **count** — 100 fetched of 2,000 — because key alignment does not depend
   on how the ids inside a chunk are distributed. The run's counter of payload bytes read 403,200 of the 8,104,225 the two objects hold (derived: 5.0%), a floor: it counts the bytes of range requests sent and leaves out each reader's first read, the object's last 262,144 bytes, so with those two reads the run read about 927,488 bytes, about 11.4% (derived); and this fixture spreads 1,000 ids across each chunk's range, so a chunk is about 2 KB. How many bytes a chunk read takes depends on how the ids sit inside the chunk (ids in runs make a chunk far smaller), so for a bill, price the requests.
 
+## One billion ids per segment, local run `2026-12-06-eeaa7`
+
+> **Measured** on 2026-12-06 (UTC) on one Mac (darwin-arm64, 11 CPUs, Node v24.22.3), with the TypeScript codec the store
+> uses, by `node --expose-gc bench/billion.cjs --ids 1000000000 --rounds 20 --budget-min 150`
+> ([`bench/billion.cjs`](../bench/billion.cjs)). The evidence is
+> [`bench/billion-local-2026-12-06-eeaa7.json`](../bench/billion-local-2026-12-06-eeaa7.json), committed as the harness wrote it. It has
+> no report file; this section and the harness's tests (`tests/bench/`) are its record. The run took 9.5 minutes (derived: 572,327 ms) inside a
+> wall-time budget of 150 minutes (the record's `thresholds.budgetMs`, 9,000,000 ms), with no stop rule crossed and every round exact. The machine's
+> one-minute load was 1.3 at the start and 3.0 at the end, with 48 and 45 % of its memory free. The record writes every integer of 10^11 or more,
+> the result checksums among them, as a string grouped in threes.
+
+**What this is not.** It is the **local disk through `LocalFs`**, with no network and no object store: its times are this
+machine's disk and CPU, and say nothing about S3's latency, throughput or bill. The real-bucket run of one billion ids per segment, the
+calibration harness's `billion` suite on S3, has **not been made** and is still open
+([what is still owed](#what-is-still-owed)).
+
+Each shape is two segments of a billion ids loaded `sorted: true` from a generator (never an id array), a known intersection, and 20
+**cold** rounds of `intersect` and of `intersectCount`, a store that has read nothing for each. Every round returned exactly the count and both
+checksums the shape's arithmetic gives, and an `intersect` stream is also held to strictly ascending ([how the run stays exact](../bench/README.md#the-billion-id-run)).
+
+| Shape | Chunks | Ids in the intersection | Object bytes, each side | Load, each side | Ids a second, each side | Process peak |
+| --- | --- | --- | --- | --- | --- | --- |
+| wide: every chunk a bitset | 65,536 | 99,942,400 | 538,574,960 | 40.8 s and 42.1 s | 24.54 and 23.75 million | 589 MiB |
+| dense: a billion customers in a 1.2 billion id space | 18,311 | 799,992,676 | 150,498,221 | 38.7 s and 40.0 s | 25.81 and 25.00 million | 586 MiB |
+| run: contiguous ids | 22,889 | 500,000,000 | 381,587 and 381,612 | 32.0 s and 31.9 s | 31.24 and 31.35 million | 298 MiB |
+
+Object bytes, load time, ids a second, the intersection's count and the process peak (the process's high-water resident set,
+`process.resourceUsage().maxRSS`) are **measured**; each is one run's figure.
+
+| Shape | `intersect` p50 | `intersect` p95 | `intersectCount` p50 | `intersectCount` p95 |
+| --- | --- | --- | --- | --- |
+| wide | 3,833 ms | 3,911 ms | 2,990 ms | 3,055 ms |
+| dense | 6,304 ms | 6,909 ms | 682 ms | 709 ms |
+| run | 3,139 ms | 3,517 ms | 57 ms | 64 ms |
+
+Percentiles of 20 cold rounds each (**measured**). A cold `intersect` here streams the whole result, drained a chunk at a time with `.batches()` and checksummed, so
+its time grows with the ids in the result; an `intersectCount` returns a number.
+
+**The longest event-loop block in each phase** (**measured**: Node's `monitorEventLoopDelay`, 10 ms resolution, over the phase):
+
+| Shape | setup | load | point reads | `intersect` | `intersectCount` |
+| --- | --- | --- | --- | --- | --- |
+| wide | 0 ms | 16.4 ms | 12.7 ms | 201.3 ms | 167.5 ms |
+| dense | 10.6 ms | 14.7 ms | 11.0 ms | 1,226.8 ms | 133.4 ms |
+| run | 12.5 ms | 13.1 ms | 9.7 ms | 0 ms | 12.1 ms |
+
+- **A cold `intersect` of the dense shape held the event loop for 1.23 s at once** (1,226.8 ms), with a result of 799,992,676 ids; the wide shape's longest block was 0.20 s. The block is synchronous work between awaits on the calling thread; the run does not say how much of it is the engine's and how much the harness's own checksum of each batch it drains. The
+  [production guide](guide/production.md#what-blocks-the-event-loop-and-where-to-run-it) says where work that holds the loop belongs, and
+  [`intersectCount`](guide/reading.md#count-a-combine) returns how many ids a combine holds without streaming them, which is the call to
+  make when only the count is needed: the dense shape's took 682 ms at the median here and its longest block was 0.13 s.
+- **Memory.** The wide shape's 589 MiB peak is the figure the S3 suite's [memory floor](../bench/README.md#running-it-on-s3) is built from. The load's peak
+  was 124.4, 99.2 and 98.1 MiB for the three shapes (the sorted load streams a chunk at a time, so it does not grow with the segment), and
+  the cold `intersect` is the phase that peaks in each. The peaks are one run's, taken on a Mac; a Linux resident set can differ.
+- **Requests are the engine's, counted locally.** Each cold read made as many calls into the local storage wrapper as the projection's GETs for the shape (1,038 for the wide shape,
+  294 for the dense, 6 for the run), the counts the engine's range rule gives on S3's shape; the local calls are not S3 requests.
+
 ## What RSS is, and why it is the number we bound
 
 The memory figures above are **RSS**, not heap. The difference is the whole reason the bound is meaningful, so
@@ -1004,6 +1060,7 @@ throughput on S3. These are not published yet:
   in seven shapes. Not measured: a `union` over k operands, an `andNot` of other shapes than the in-region run's one against ten, run-encoded containers, operands of unequal sizes, other
   overlaps than those shapes' and the sweep's, and a comparison with a pairwise fold, against a real object store.
 - **A steady `store.load()` at another `keep`.** The run above measured `keep: 12`; the requests at a `keep` of 1, or of 64, are counted by the engine and not measured on S3.
+- **One billion ids per segment on S3.** The [local run](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) read and loaded segments of a billion ids from the local disk; the same shapes against a real bucket (the calibration harness's `billion` suite, run from inside the region) have not been run, so no S3 latency, throughput or bill is published for a segment of that size.
 - **GCS and Azure Blob in-region runs** — the run measured S3 only.
 
 **The harness is built, and has run for real from inside the region.** [`bench/calibrate-aws.cjs`](../bench/calibrate-aws.cjs)
