@@ -258,6 +258,23 @@ const widestOperands = (
 const OPERANDS = 2;
 const batchRead = maxOf(JSON.parse(readPath(BATCH)), 'rangeBytes');
 
+/** The operand counts the multi-operand suite's latest run intersected: the widest combine measured on S3. */
+const MULTI_DIR = 'bench/calibration/multi';
+const multiRun = readdirSync(join(ROOT, 'bench', 'calibration', 'multi'))
+  .filter((f) => /^\d{4}-\d{2}-\d{2}-[0-9a-f]+\.json$/.test(f))
+  .map(
+    (f) =>
+      JSON.parse(readPath(`${MULTI_DIR}/${f}`)) as {
+        startedAt: string;
+        phases: { multiIntersect: { shapes: { k: number }[] } };
+      },
+  )
+  .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+  .pop() as { phases: { multiIntersect: { shapes: { k: number }[] } } };
+const multiOperands = multiRun.phases.multiIntersect.shapes.map((s) => s.k);
+const widestMulti = Math.max(...multiOperands);
+const narrowestMulti = Math.min(...multiOperands);
+
 const benchmarks = read('docs', 'benchmarks.md');
 const loadingMd = read('docs', 'guide', 'loading.md');
 const sizingMd = read('docs', 'guide', 'sizing.md');
@@ -1535,7 +1552,15 @@ describe('the playbook derives and quotes its figures', () => {
       'for a load, or above',
       T(u(inRegion.workload.largeIdsPerSegment, 'ids'), u(widestOperand.idsPerSegment, 'ids')),
     );
-    playbook.claim('chunks on S3, and any combine', T(u(widestS3, 'chunks')));
+    // "more than ten operands": the widest combine measured is the multi suite's widest shape, and the benchmarks
+    // page states the range the suite measured ("three to ten operands"), so both ends are held to that evidence.
+    playbook.claim(
+      'chunks on S3, and any combine',
+      T(u(widestS3, 'chunks'), u(WORD[widestMulti] as string, 'operands')),
+    );
+    expect(read('docs', 'benchmarks.md').replace(/\s+/g, ' ')).toContain(
+      `over ${WORD[narrowestMulti]} to ${WORD[widestMulti]} operands are [measured]`,
+    );
     playbook.claim('an intersect at one billion ids', T('one billion'));
     playbook.claim('- A `count()` over a segment above', T(2, u(BITS - 1, 'ids'), 2, BITS));
   });
