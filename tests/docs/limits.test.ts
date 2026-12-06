@@ -84,6 +84,17 @@ const read = (...rel: string[]): string => readFileSync(join(ROOT, ...rel), 'utf
 const readPath = (file: string): string => read(...file.split('/'));
 const fmt = (n: number): string => n.toLocaleString('en-US');
 const flat = (s: string): string => s.replace(/\s+/g, ' ');
+/** A figure with its unit as a page writes it: `8 MiB`, `4-byte`, `83%`. The detector reads the unit as part of the figure. */
+const u = (n: number | string, unit: string): string =>
+  `${typeof n === 'number' ? fmt(n) : n}${unit === '%' || unit.startsWith('-') ? '' : ' '}${unit}`;
+const WORD: Readonly<Record<number, string>> = {
+  2: 'two',
+  3: 'three',
+  4: 'four',
+  5: 'five',
+  10: 'ten',
+};
+const ORD = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth'] as const;
 
 const KIB = 1024;
 const MIB = KIB * KIB;
@@ -239,12 +250,21 @@ function maxOf(root: unknown, key: string): number {
   return Math.max(...found);
 }
 const widestRead = maxOf(large, 'rangeBytes');
+/** Operands of the combines the large-operand run timed: the byte sizes it records for each operand. */
+const widestOperands = (
+  large.workload.sizes[large.workload.sizes.length - 1] as unknown as { operandBytes: number[] }
+).operandBytes.length;
+/** The model's intersect takes two operands, which is what an intersect of two segments is. */
+const OPERANDS = 2;
 const batchRead = maxOf(JSON.parse(readPath(BATCH)), 'rangeBytes');
 
 const benchmarks = read('docs', 'benchmarks.md');
 const loadingMd = read('docs', 'guide', 'loading.md');
 const sizingMd = read('docs', 'guide', 'sizing.md');
 const num = (s: string | undefined): number => Number((s ?? 'NaN').replace(/,/g, ''));
+// The next seven figures are read from the prose of other pages (loading.md, benchmarks.md, sizing.md), because no
+// committed bench file records them: the pages are held to each other here, not to code or to a run. `firstId` is the
+// exception, read from the error text the code throws.
 const bufferMB = num(/about (\d+) MB measured/.exec(loadingMd)?.[1]);
 const sortedMiB = num(/up to about (\d+) MiB at the 65,536 chunks/.exec(benchmarks)?.[1]);
 const sealedMiB = num(/\*\*about (\d+) MiB\*\*, about\s+125 bytes a chunk/.exec(benchmarks)?.[1]);
@@ -263,9 +283,18 @@ const width64 = num(
 
 // ---- the playbook's model of a billion ids -------------------------------------------------------------------------
 
+// The playbook's scenario inputs, chosen by the page and held to nothing: a billion ids spread over the whole id space,
+// and a billion ids in a dense space of 1.2 billion.
 const SPREAD = 1_000_000_000;
 const SPACE = 1_200_000_000;
 const PART = val(`${S3}/storage.ts`, 'S3_PART_BYTES');
+/**
+ * What the S3 writer holds while it uploads: it copies each write into `pending` until a part is full, then joins them
+ * into one body to send, so a flush holds a part twice (the copies and the joined body). The three source lines checked
+ * below are that behaviour; the factor is the number of those copies.
+ */
+const UPLOAD_COPIES = 2;
+const s3Writer = readPath(`${S3}/storage.ts`);
 const perChunk = Math.ceil(SPREAD / CHUNK_COUNT);
 
 function bitsetPayloadBytes(): number {
@@ -301,9 +330,30 @@ const entryOf = (count: number): number =>
 const wide = layout(CHUNK_COUNT, payload, entryOf(perChunk));
 const sealed = payload + AEAD_NONCE_BYTES + AEAD_TAG_BYTES;
 const enc = layout(CHUNK_COUNT, sealed, entryOf(perChunk));
+/** One chunk of 65,536 consecutive ids once run-optimised: the payload a contiguous range stores for each chunk. */
+const runPayload = ((): number => {
+  const ids: number[] = [];
+  for (let i = 0; i < CHUNK_COUNT; i += 1) ids.push(i);
+  const bitmap = new RoaringBitmap(ids);
+  bitmap.runOptimize();
+  return bitmap.serialize().length;
+})();
+const runChunks = Math.ceil(SPREAD / CHUNK_COUNT);
+const runObject =
+  PREAMBLE_BYTES +
+  runChunks * runPayload +
+  runChunks *
+    (varintLength(1) +
+      varintLength(0) +
+      varintLength(runPayload) +
+      varintLength(CHUNK_COUNT) +
+      CRC32C_BYTES) +
+  FOOTER_BYTES;
 const denseChunks = Math.ceil(SPACE / CHUNK_COUNT);
 const denseCount = Math.round(SPREAD / denseChunks / 100) * 100;
 const dense = layout(denseChunks, payload, entryOf(denseCount));
+/** The range read an encrypted object's index costs each operand, because its tail read is not sized from the row. */
+const EXTRA_READ = 1;
 const getsOf = (ranges: number, extra = 0): number => 2 * (1 + 1 + ranges + extra);
 const parts = Math.ceil(wide.object / PART);
 const puts = (n: number): number => 1 + n + 1 + 1;
@@ -431,6 +481,13 @@ const MSG = {
     val(`${C}/drivers/localfs/registry.ts`, 'DEFAULT_MAX_ROW_BYTES'),
     'B',
   ),
+  readRaced: msg(
+    `${C}/drivers/_shared/object-registry.ts`,
+    'registry read: <store> object "<key>" was overwritten on every one of ',
+    val(`${C}/drivers/_shared/object-registry.ts`, 'MAX_READ_ATTEMPTS'),
+    ' attempts — retry',
+  ),
+  shredContention: msg(`${C}/core/erasure.ts`, '<op>: contention shredding "NAME" — retry'),
   leases: msg(
     `${C}/core/leases.ts`,
     'segment "NAME" already has N live leases, the most one segment records',
@@ -575,7 +632,7 @@ const MS_DAY = 86_400_000;
 const s3PartFloor = 5 * MIB;
 
 const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
-  ['Largest id', T(U32_MAX, MSG.id, BITS, width64)],
+  ['Largest id', T(U32_MAX, MSG.id, u(BITS, '-bit'), u(width64, '-bit'))],
   ['Chunks per segment', T(CHUNK_COUNT, CHUNK_COUNT - 1)],
   ['Ids per chunk', T(MAX_CHUNK_CARDINALITY, MSG.cardinality)],
   ['Members in a segment', T(MAX_SUMMARY_CARDINALITY)],
@@ -584,14 +641,19 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
     T(
       DEFAULT_MAX_BITMAP_BYTES,
       MSG.payload,
-      DEFAULT_MAX_PAYLOAD_BYTES - DEFAULT_MAX_BITMAP_BYTES,
+      u(DEFAULT_MAX_PAYLOAD_BYTES - DEFAULT_MAX_BITMAP_BYTES, 'bytes'),
       DEFAULT_MAX_PAYLOAD_BYTES,
-      payload,
+      u(payload, 'bytes'),
     ),
   ],
   [
     'Bytes of one bitset chunk payload',
-    T(payload, CHUNK_COUNT, payload - CHUNK_COUNT / 8, CHUNK_COUNT / 8),
+    T(
+      payload,
+      u(CHUNK_COUNT, 'ids'),
+      u(payload - CHUNK_COUNT / 8, '-byte'),
+      u(CHUNK_COUNT / 8, 'bytes'),
+    ),
   ],
   ['Bytes of the index region', T(DEFAULT_MAX_INDEX_BYTES, MSG.index)],
   ['Bytes of the extension block', T(MAX_EXT_BYTES, MSG.ext)],
@@ -599,7 +661,10 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
   ['Bytes a cold open first reads at the end of an object', T(DEFAULT_TAIL_BYTES)],
   [
     'Bytes a reader keeps for each index entry',
-    T(RETAINED_BYTES_PER_INDEX_ENTRY, String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB)),
+    T(
+      RETAINED_BYTES_PER_INDEX_ENTRY,
+      u(String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB), 'MiB'),
+    ),
   ],
   ['Bytes between two chunks that one range request may span', T(MAX_COALESCE_GAP_BYTES)],
   ['Bytes of one range request that joins chunks', T(MAX_COALESCED_READ_BYTES)],
@@ -609,7 +674,7 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
   ],
   ['Concurrency of a combine', T(DEFAULT_INTERSECT_CONCURRENCY)],
   ['Bytes of a `{ serialized }` load', T(MAX_SERIALIZED_LOAD_BYTES, MSG.serialized)],
-  ['Ids an unsorted load buffers', T(bulkFlush, bufferMB)],
+  ['Ids an unsorted load buffers', T(bulkFlush, u(bufferMB, 'MB'))],
   ['Generations a load records as its window', T(KNOWN_SPAN)],
   ['Generations a load collects by name', T(MAX_KEPT_GENERATIONS)],
   [
@@ -660,7 +725,10 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
     'Longest `readTimeoutMs`, in milliseconds',
     T(val(`${S3}/read-timeout.ts`, 'MAX_TIMER_MS'), MSG.timeout),
   ],
-  ['Attempts a storage read makes in all, the first included', T(DEFAULT_RETRY_POLICY.maxAttempts)],
+  [
+    'Attempts a storage read makes in all, the first included',
+    T(DEFAULT_RETRY_POLICY.maxAttempts, ORD[DEFAULT_RETRY_POLICY.maxAttempts] as string),
+  ],
   [
     'Segments an admin scan works on at once',
     T(val(`${RO}/index.ts`, 'DEFAULT_ADMIN_CONCURRENCY')),
@@ -674,10 +742,10 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
     T(
       fleet.n,
       heaps[1] as number,
-      heaps[0] as number,
+      u(heaps[0] as number, 'MiB'),
       String(scale.fleets[0]?.rssPeakMiB),
-      String(fleet.rssPeakMiB),
-      fleet.discoveryMs.toLocaleString('en-US', { minimumFractionDigits: 1 }),
+      u(String(fleet.rssPeakMiB), 'MiB'),
+      u(fleet.discoveryMs.toLocaleString('en-US', { minimumFractionDigits: 1 }), 'ms'),
       fleet.n,
       scale.measuredOn,
     ),
@@ -687,6 +755,10 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
   [
     'Bytes of a registry row, on the local-filesystem registry',
     T(val(`${C}/drivers/localfs/registry.ts`, 'DEFAULT_MAX_ROW_BYTES'), MSG.rowLocal),
+  ],
+  [
+    'Attempts a registry read makes when the row is overwritten under it each time',
+    T(val(`${C}/drivers/_shared/object-registry.ts`, 'MAX_READ_ATTEMPTS'), MSG.readRaced),
   ],
   ["Entries a writer records in a row's generation ledger", T(MAX_KNOWN_GENERATIONS)],
   ['Entries a stored row may hold in its ledger', T(MAX_STORED_KNOWN_GENERATIONS)],
@@ -698,12 +770,16 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
     T(val(`${C}/core/retention.ts`, 'MAX_DATE_MS'), MSG.expiresLate),
   ],
   ['Entries a stored row may hold in its lease list', T(MAX_STORED_LEASES, MSG.storedLeases)],
+  [
+    'Attempts an erasure makes to shred a row that other writers keep changing',
+    T(val(`${C}/core/erasure.ts`, 'MAX_CAS_ATTEMPTS'), MSG.shredContention),
+  ],
   ['Segments one `retireExpired` call retires', T(DEFAULT_RETIRE_LIMIT)],
   ['Days of due buckets a sweep looks back', T(DEFAULT_LOOKBACK_BUCKETS, 0, lookbackMax)],
   ['Milliseconds a retired row waits before it is purged', T(graceDefault, MIN_TOMBSTONE_GRACE_MS)],
   [
     'Characters of a namespace or segment name, once encoded for a storage key',
-    T(MAX_NAME_LENGTH, MSG.nameRaw, MAX_NAME_LENGTH, MSG.nameEncoded),
+    T(MAX_NAME_LENGTH, MSG.nameRaw, u(MAX_NAME_LENGTH, 'characters'), MSG.nameEncoded),
   ],
   [
     'Bytes of a file name on the local-filesystem backend',
@@ -719,14 +795,14 @@ const ROWS: ReadonlyArray<readonly [label: string, tokens: string[]]> = [
   ['S3: bytes of one upload part, at least', T(s3PartFloor)],
   ['S3: bytes of one upload part, at most', T(s3PartMax, MSG.s3Part)],
   ['S3: parts in one upload', T(val(`${S3}/storage.ts`, 'S3_MAX_PARTS'), MSG.s3Parts)],
-  ['S3: bytes of one object, by default', T(s3Default, s3ObjectMax / TIB)],
+  ['S3: bytes of one object, by default', T(s3Default, u(s3ObjectMax / TIB, 'TiB'))],
   ['S3: bytes of one object, at most', T(s3ObjectMax, MSG.s3Object)],
   [
     'S3: sockets of a client the store builds, by default',
     T(val(`${S3}/backend.ts`, 'DEFAULT_MAX_SOCKETS')),
   ],
   ['S3: GET requests a second for each partitioned prefix', T(getRate)],
-  ['GCS: bytes of one object, by default', T(gcsObjectMax, gcsObjectMax / TIB)],
+  ['GCS: bytes of one object, by default', T(gcsObjectMax, u(gcsObjectMax / TIB, 'TiB'))],
   ['GCS: bytes of one object, at most', T(gcsObjectMax, MSG.gcsObject)],
   [
     'GCS: bytes below which an upload is one request',
@@ -776,8 +852,6 @@ const SKIPPED: Readonly<Record<string, string>> = {
     'the name of the default namespace, a name and not a limit',
   [`${C}/drivers/_shared/object-registry.ts::MAX_DELETE_ATTEMPTS`]:
     'an attempt bound inside one registry operation, with no option',
-  [`${C}/drivers/_shared/object-registry.ts::MAX_READ_ATTEMPTS`]:
-    'an attempt bound inside one registry operation, with no option',
   [`${C}/core/preflight.ts::MAX_MESSAGE_CHARS`]:
     'the length of a preflight diagnostic, which truncates text and refuses nothing',
   [`${C}/core/preflight.ts::MAX_LEFTOVERS_NAMED`]:
@@ -786,7 +860,6 @@ const SKIPPED: Readonly<Record<string, string>> = {
     'the length of a lifecycle detail in a preflight diagnostic',
   [`${C}/core/seal-context.ts::MAX_NAME_BYTES`]:
     'the field width of a name inside the sealing context, far above the 256-character name cap that refuses first',
-  [`${C}/core/erasure.ts::MAX_CAS_ATTEMPTS`]: 'an attempt bound inside one erasure, with no option',
   [`${C}/core/erasure.ts::MAX_STORAGE_SWEEPS`]:
     'an attempt bound inside one erasure, with no option',
   [`${C}/core/bit-route.ts::MAX_REMAINDER`]:
@@ -811,7 +884,7 @@ const SKIPPED: Readonly<Record<string, string>> = {
   [`${S3}/lifecycle.ts::MAX_FIELD`]: 'the length of a field in a lifecycle diagnostic',
   [`${S3}/lifecycle.ts::MAX_NAMED_RULES`]: 'how many rules a lifecycle diagnostic names',
   [`${RO}/portable/layout.ts::MAX_LOW`]:
-    'the largest low half of an id inside one chunk, the same figure as the largest chunk key less one',
+    'the same figure as the largest chunk key: the largest low half of an id inside one chunk',
   [`${RO}/testing/fuzz-bitmap-ops.ts::MAX_OPS`]:
     'the length of a generated test program, not a library limit',
 };
@@ -823,26 +896,26 @@ describe('the limits page holds every figure to the code', () => {
     limits.claim(
       'extension block of',
       T(
-        MAX_EXT_BYTES / KIB,
-        DEFAULT_MAX_INDEX_BYTES / MIB,
-        DEFAULT_MAX_BITMAP_BYTES / MIB,
-        MAX_ROW_BYTES / MIB,
-        MAX_WRAPPED_DEK_BYTES / KIB,
+        u(MAX_EXT_BYTES / KIB, 'KiB'),
+        u(DEFAULT_MAX_INDEX_BYTES / MIB, 'MiB'),
+        u(DEFAULT_MAX_BITMAP_BYTES / MIB, 'MiB'),
+        u(MAX_ROW_BYTES / MIB, 'MiB'),
+        u(MAX_WRAPPED_DEK_BYTES / KIB, 'KiB'),
       ),
     );
     limits.claim(
       'at most 8 wrapped keys',
       T(
         MAX_WRAPPED_DEKS,
-        val(`${C}/drivers/_shared/registry.ts`, 'MAX_GOVERNANCE_BYTES') / KIB,
-        MAX_METADATA_BYTES / KIB,
+        u(val(`${C}/drivers/_shared/registry.ts`, 'MAX_GOVERNANCE_BYTES') / KIB, 'Ki'),
+        u(MAX_METADATA_BYTES / KIB, 'KiB'),
       ),
     );
     limits.claim(
       'bytes), and writes a ledger',
       T(
-        MAX_TAIL_BYTES,
-        MAX_KNOWN_GENERATIONS,
+        u(MAX_TAIL_BYTES, 'bytes'),
+        u(MAX_KNOWN_GENERATIONS, 'entries'),
         MAX_LEASES_PER_SEGMENT,
         MAX_STORED_KNOWN_GENERATIONS,
         MAX_STORED_LEASES,
@@ -933,6 +1006,7 @@ describe('the limits page names only things that exist', () => {
       'BudgetExceededError',
       'TransientError',
       'LeaseLimitError',
+      'WriteConflictError',
     ].map((c): Name => [c, c]),
     ['cache.readerMaxBytes', 'CacheOptions.readerMaxBytes'],
     ['cache.readerMax', 'CacheOptions.readerMax'],
@@ -1053,62 +1127,56 @@ describe('every limit constant in the packages is on the page or skipped for a s
     for (const key of ['DEFAULT_RETRY_POLICY']) USED.add(`${C}/core/retry.ts::${key}`);
     const inCode = new Set(found());
     const reported = new Set([...USED, ...Object.keys(SKIPPED)]);
-    const sharedNames = (key: string): string => key.split('::')[1] as string;
-    const covered = (key: string): boolean =>
-      reported.has(key) ||
-      // An exported constant the rows import by name: any file's declaration of it is one row.
-      [...USED].some(
-        (u) => sharedNames(u) === sharedNames(key) && u.split('::')[0] === key.split('::')[0],
-      );
-    const imported = [
-      'DEFAULT_BUDGET',
-      'MAX_ROW_BYTES',
-      'MAX_WRAPPED_DEKS',
-      'MAX_WRAPPED_DEK_BYTES',
-      'MAX_SERIALIZED_LOAD_BYTES',
-      'MIN_EXPIRES_AT_MS',
-      'DEFAULT_INTERSECT_CONCURRENCY',
-      'MAX_SUMMARY_CARDINALITY',
-      'MAX_TAIL_BYTES',
-      'MAX_NAME_LENGTH',
-      'MAX_RANGES_IN_FLIGHT',
-      'DEFAULT_MAX_SCAN_SEGMENTS',
-      'DEFAULT_RETIRE_LIMIT',
-      'MIN_TOMBSTONE_GRACE_MS',
-      'DEFAULT_LOOKBACK_BUCKETS',
-      'MAX_LEASE_MS',
-      'MAX_LEASES_PER_SEGMENT',
-      'MAX_STORED_LEASES',
-      'MAX_METADATA_BYTES',
-      'MAX_METADATA_KEY_BYTES',
-      'MAX_KEPT_GENERATIONS',
-      'MAX_KNOWN_GENERATIONS',
-      'MAX_STORED_KNOWN_GENERATIONS',
-      'MAX_EXPR_DEPTH',
-      'MAX_EXPR_NODES',
-      'DEFAULT_CURRENT_GEN_TTL_MS',
-      'DEFAULT_MAX_OPEN_SEGMENTS',
-      'DEFAULT_MAX_OPEN_INDEX_BYTES',
-      'DEFAULT_TAIL_BYTES',
-      'DEFAULT_MAX_BITMAP_BYTES',
-      'DEFAULT_MAX_INDEX_BYTES',
-      'MAX_CHUNK_CARDINALITY',
-      'MAX_EXT_BYTES',
-      'DEFAULT_MAX_PAYLOAD_BYTES',
-      'MAX_COALESCE_GAP_BYTES',
-      'MAX_COALESCED_READ_BYTES',
-    ];
-    const unreported = [...inCode].filter((k) => !covered(k) && !imported.includes(sharedNames(k)));
+    // Constants the rows import by name, keyed by the file that declares them: a same-named constant elsewhere is not covered.
+    const imported = new Set([
+      `${C}/core/budget.ts::DEFAULT_BUDGET`,
+      `${C}/drivers/_shared/object-registry.ts::MAX_ROW_BYTES`,
+      `${C}/core/crypto.ts::MAX_WRAPPED_DEKS`,
+      `${C}/core/crypto.ts::MAX_WRAPPED_DEK_BYTES`,
+      `${C}/core/load-input.ts::MAX_SERIALIZED_LOAD_BYTES`,
+      `${C}/core/retention.ts::MIN_EXPIRES_AT_MS`,
+      `${C}/core/engine.ts::DEFAULT_INTERSECT_CONCURRENCY`,
+      `${C}/core/summary.ts::MAX_SUMMARY_CARDINALITY`,
+      `${C}/core/summary.ts::MAX_TAIL_BYTES`,
+      `${C}/core/validate.ts::MAX_NAME_LENGTH`,
+      `${C}/core/crbm/plan-reads.ts::MAX_RANGES_IN_FLIGHT`,
+      `${C}/core/registry-scan.ts::DEFAULT_MAX_SCAN_SEGMENTS`,
+      `${C}/core/retention-sweep.ts::DEFAULT_RETIRE_LIMIT`,
+      `${C}/core/retention-sweep.ts::MIN_TOMBSTONE_GRACE_MS`,
+      `${C}/core/retention-sweep.ts::DEFAULT_LOOKBACK_BUCKETS`,
+      `${C}/core/leases.ts::MAX_LEASE_MS`,
+      `${C}/core/leases.ts::MAX_LEASES_PER_SEGMENT`,
+      `${C}/core/leases.ts::MAX_STORED_LEASES`,
+      `${C}/core/metadata.ts::MAX_METADATA_BYTES`,
+      `${C}/core/metadata.ts::MAX_METADATA_KEY_BYTES`,
+      `${C}/core/known-generations.ts::MAX_KEPT_GENERATIONS`,
+      `${C}/core/known-generations.ts::MAX_KNOWN_GENERATIONS`,
+      `${C}/core/known-generations.ts::MAX_STORED_KNOWN_GENERATIONS`,
+      `${C}/core/combine-expr.ts::MAX_EXPR_DEPTH`,
+      `${C}/core/combine-expr.ts::MAX_EXPR_NODES`,
+      `${C}/core/reader-defaults.ts::DEFAULT_CURRENT_GEN_TTL_MS`,
+      `${C}/core/reader-defaults.ts::DEFAULT_MAX_OPEN_SEGMENTS`,
+      `${C}/core/reader-defaults.ts::DEFAULT_MAX_OPEN_INDEX_BYTES`,
+      `${C}/core/crbm/format.ts::DEFAULT_TAIL_BYTES`,
+      `${C}/core/crbm/format.ts::DEFAULT_MAX_BITMAP_BYTES`,
+      `${C}/core/crbm/format.ts::DEFAULT_MAX_INDEX_BYTES`,
+      `${C}/core/crbm/format.ts::MAX_CHUNK_CARDINALITY`,
+      `${C}/core/crbm/format.ts::MAX_EXT_BYTES`,
+      `${C}/core/crbm/format.ts::DEFAULT_MAX_PAYLOAD_BYTES`,
+      `${C}/core/crbm/plan-reads.ts::MAX_COALESCE_GAP_BYTES`,
+      `${C}/core/crbm/plan-reads.ts::MAX_COALESCED_READ_BYTES`,
+    ]);
+    const covered = (key: string): boolean => reported.has(key) || imported.has(key);
+    const unreported = [...inCode].filter((k) => !covered(k));
     expect(unreported, 'a limit constant that is neither on the limits page nor skipped').toEqual(
       [],
     );
     const stale = Object.keys(SKIPPED).filter((k) => !inCode.has(k));
     expect(stale, 'a skipped constant that no longer exists').toEqual([]);
-    for (const name of imported)
-      expect(
-        [...inCode].some((k) => sharedNames(k) === name),
-        `${name} is declared`,
-      ).toBe(true);
+    expect(
+      [...imported].filter((k) => !inCode.has(k)),
+      'an imported constant that no longer exists at that file',
+    ).toEqual([]);
   });
 
   it('every skip has a reason', () => {
@@ -1122,6 +1190,13 @@ describe('the playbook derives and quotes its figures', () => {
 
   it('the model agrees with the code before any claim relies on it', () => {
     expect(payload).toBe(8_208);
+    expect(SPREAD).toBe(1_000_000_000);
+    for (const line of [
+      'this.pending.push(new Uint8Array(bytes));',
+      'if (this.pendingLen >= this.partBytes) await this.flushPart();',
+      'const body = concatBytes(this.pending);',
+    ])
+      expect(s3Writer, `the S3 writer still reads "${line}"`).toContain(line);
     expect(perChunk).toBeGreaterThan(ARRAY_MAX_CARDINALITY);
     expect(wide.perRange).toBe(fits);
     expect(wide.ranges).toBe(Math.ceil(CHUNK_COUNT / fits));
@@ -1145,273 +1220,361 @@ describe('the playbook derives and quotes its figures', () => {
 
   it('the measured table and the paragraph under it', () => {
     const run = (path: string): string => path.split('/').pop()?.replace('.json', '') as string;
-    playbook.row('Operands read and combined on S3', T(widestOperand.idsPerSegment, run(LARGE)));
+    playbook.row(
+      'Operands read and combined on S3',
+      T(u(widestOperand.idsPerSegment, 'ids'), run(LARGE)),
+    );
     playbook.row(
       'A segment loaded with `store.load()` on S3',
-      T(inRegion.workload.largeIdsPerSegment, run(INREGION)),
+      T(u(inRegion.workload.largeIdsPerSegment, 'ids'), run(INREGION)),
     );
-    playbook.row('A load onto in-memory storage, from the load-input bench', T(largestLoad));
+    playbook.row(
+      'A load onto in-memory storage, from the load-input bench',
+      T(u(largestLoad, 'ids')),
+    );
     playbook.row(
       'Segments in one store',
       T(
         fleet.n,
-        scale.idsPerSegment,
+        u(scale.idsPerSegment, 'ids'),
         heaps[1] as number,
-        heaps[0] as number,
+        u(heaps[0] as number, 'MiB'),
         String(scale.fleets[0]?.rssPeakMiB),
-        String(fleet.rssPeakMiB),
+        u(String(fleet.rssPeakMiB), 'MiB'),
       ),
     );
     playbook.row(
       'A segment of 65,536 chunks, loaded locally',
-      T(sparse.chunkCount, sparse.members, sparse.crbmBytes),
+      T(u(sparse.chunkCount, 'chunks'), u(sparse.members, 'ids'), u(sparse.crbmBytes, '-byte')),
     );
     playbook.claim(
-      'calls "the largest with published evidence"',
-      T(widestOperand.idsPerSegment, widestOperand.chunksPerSegment),
+      'the largest with published evidence',
+      T(u(widestOperand.idsPerSegment, '-id'), u(widestOperand.chunksPerSegment, 'chunks')),
     );
     playbook.claim(
-      'in the calibration runs holds',
+      'in the calibration runs',
       T(widestS3, sharedAtWidest[sharedAtWidest.length - 1] as number, CHUNK_COUNT),
     );
-    playbook.claim('segment can have. A 65,536-chunk', T(CHUNK_COUNT));
+    playbook.claim('A 65,536-chunk object', T(u(CHUNK_COUNT, '-chunk')));
+    playbook.claim(
+      'A segment of ten million ids',
+      T(`${WORD[widestOperand.idsPerSegment / 1_000_000]} million`),
+    );
   });
 
   it('the headline and the id range', () => {
-    playbook.claim('Segment millions of users with what is measured', T(U32_MAX));
-    playbook.claim('before you build for it, or when you have more than', T(U32_MAX));
-    playbook.claim('## More than', T(U32_MAX));
+    playbook.claim(
+      'Segment millions of users with what is measured',
+      T('one billion', u(U32_MAX, 'people')),
+    );
+    playbook.claim('before you build for it', T(u(U32_MAX, 'people')));
+    playbook.claim('## One billion ids per segment', T('one billion'));
+    playbook.claim('## More than', T(u(U32_MAX, 'people')));
     playbook.claim('An id above', T(U32_MAX));
-    playbook.claim('An id is past', T(BITS, U32_MAX));
-    playbook.claim('The format holds up to', T(MAX_SUMMARY_CARDINALITY));
+    playbook.claim('An id is past', T(u(BITS, '-bit'), U32_MAX));
+    playbook.claim('The format holds up to', T(u(MAX_SUMMARY_CARDINALITY, 'ids')));
   });
 
   it('the object, its parts and its requests', () => {
     playbook.claim(
       'A segment is up to',
-      T(CHUNK_COUNT, MAX_CHUNK_CARDINALITY, Math.log2(CHUNK_COUNT)),
-    );
-    playbook.claim(
-      'over the whole 32-bit space put about',
-      T(BITS, perChunk, ARRAY_MAX_CARDINALITY),
+      T(
+        u(CHUNK_COUNT, 'chunks'),
+        u(MAX_CHUNK_CARDINALITY, 'ids'),
+        u(Math.log2(CHUNK_COUNT), 'bits'),
+        'one billion',
+        u(BITS, '-bit'),
+        u(perChunk, 'ids'),
+        ARRAY_MAX_CARDINALITY,
+      ),
     );
     playbook.claim(
       'ids 0 .. ',
-      T(0, U32_MAX, CHUNK_COUNT, 0, CHUNK_COUNT - 1, MAX_CHUNK_CARDINALITY),
+      T(0, U32_MAX, u(CHUNK_COUNT, 'chunks'), 0, CHUNK_COUNT - 1, u(MAX_CHUNK_CARDINALITY, 'ids')),
     );
-    playbook.claim('one .crbm object, ', T(SPREAD));
+    playbook.claim('one .crbm object, ', T(u(SPREAD, 'ids')));
     playbook.claim(
       '[8 B preamble]',
-      T(PREAMBLE_BYTES, CHUNK_COUNT, payload, entryOf(perChunk), FOOTER_BYTES),
+      T(
+        u(PREAMBLE_BYTES, 'B'),
+        u(CHUNK_COUNT, 'chunk'),
+        u(payload, 'B'),
+        u(entryOf(perChunk), 'B'),
+        u(FOOTER_BYTES, 'B'),
+      ),
     );
     playbook.claim(fmt(wide.payloads), T(PREAMBLE_BYTES, wide.payloads, wide.index, FOOTER_BYTES));
-    playbook.claim('(513.6 MiB)', T(wide.object, (wide.object / MIB).toFixed(1)));
+    playbook.claim('(513.6 MiB)', T(u(wide.object, 'B'), u((wide.object / MIB).toFixed(1), 'MiB')));
+    const object = '**The object (derived from the format, cleartext).**';
     playbook.claim(
-      'A bitset payload is a 16-byte header',
-      T(payload - CHUNK_COUNT / 8, CHUNK_COUNT / 8, payload),
-    );
-    playbook.claim('index entry is four varints', T(CRC32C_BYTES, wide.keyStep, wide.gap, payload));
-    playbook.claim(
-      'that is 1 + 1 + 2 + 2 + 4',
+      object,
       T(
+        u(payload - CHUNK_COUNT / 8, '-byte'),
+        u(CHUNK_COUNT / 8, 'bytes'),
+        u(payload, 'bytes'),
+        u(WORD[4] as string, 'varints'),
+        u(CRC32C_BYTES, '-byte'),
+        wide.keyStep,
+        wide.gap,
+        payload,
         perChunk,
         varintLength(1),
         varintLength(0),
         varintLength(payload),
         varintLength(perChunk),
         CRC32C_BYTES,
-        entryOf(perChunk),
+        u(entryOf(perChunk), 'bytes'),
         PREAMBLE_BYTES,
         CHUNK_COUNT,
         payload,
         CHUNK_COUNT,
         entryOf(perChunk),
         FOOTER_BYTES,
-      ),
-    );
-    playbook.claim(
-      'bytes**. At the S3 driver',
-      T(wide.object, PART / MIB, PART, (wide.object / PART).toFixed(1), parts),
-    );
-    playbook.claim('A multipart load of it makes', T(puts(parts), parts));
-    playbook.claim(
-      'following the measured pattern',
-      T(num(multipart?.[2]), puts(2), num(multipart?.[2])),
-    );
-    playbook.claim("under the S3 driver's default ceiling", T(s3Default / GIB, AEAD_NONCE_BYTES));
-    playbook.claim(
-      'and a 16-byte tag',
-      T(
-        AEAD_TAG_BYTES,
-        AEAD_NONCE_BYTES + AEAD_TAG_BYTES,
-        sealed,
-        enc.object,
-        Math.ceil(enc.object / PART),
+        u(wide.object, 'bytes'),
+        u(PART / MIB, 'MiB'),
+        u(PART, 'bytes'),
+        u((wide.object / PART).toFixed(1), 'parts'),
+        u(parts, 'parts'),
+        u(puts(parts), 'PUT-class'),
+        u(parts, 'parts'),
+        u(num(multipart?.[2]), 'GETs'),
+        u(puts(2), 'PUT-class'),
+        u(num(multipart?.[2]), 'GET'),
+        u(WORD[2] as string, 'parts'),
+        u(s3Default / GIB, 'GiB'),
+        u(AEAD_NONCE_BYTES, '-byte'),
+        u(AEAD_TAG_BYTES, '-byte'),
+        u(AEAD_NONCE_BYTES + AEAD_TAG_BYTES, 'bytes'),
+        u(sealed, 'bytes'),
+        u(enc.object, 'bytes'),
+        u(Math.ceil(enc.object / PART), 'parts'),
       ),
     );
   });
 
   it('the smaller id space, the load and the sorted load', () => {
+    const billions = u(String(SPACE / SPREAD), 'billion');
     playbook.claim(
-      'One billion ids in a dense space of',
-      T(String(SPACE / SPREAD), String(SPACE / SPREAD)),
+      '**The same count in a smaller id space (derived).**',
+      T(
+        'one billion',
+        billions,
+        billions,
+        0,
+        u(denseChunks, 'chunks'),
+        u(Math.round((SPREAD / SPACE) * 100), '%'),
+        u(denseCount, 'ids'),
+        u(dense.object, 'bytes'),
+        u((dense.object / MIB).toFixed(1), 'MiB'),
+        u(entryOf(denseCount), '-byte'),
+        twoByteMax,
+        u(WORD[varintLength(denseCount)] as string, 'bytes'),
+      ),
     );
     playbook.claim(
-      'customers numbered from 0)',
-      T(0, denseChunks, Math.round((SPREAD / SPACE) * 100), denseCount),
+      '**A contiguous range is the cheap case (derived).**',
+      T(0, SPREAD - 1, u((runObject / MIB).toFixed(2), 'MiB')),
     );
     playbook.claim(
-      'again. The object is',
-      T(dense.object, (dense.object / MIB).toFixed(1), entryOf(denseCount), twoByteMax),
+      '**What a load holds.**',
+      T(
+        CHUNK_COUNT,
+        u(CHUNK_COUNT / 8, 'bytes'),
+        u((CHUNK_COUNT * (CHUNK_COUNT / 8)) / MIB, 'MiB'),
+        u(bulkFlush, 'ids'),
+        u(bufferMB, 'MB'),
+        u((UPLOAD_COPIES * PART) / MIB, 'MiB'),
+        u(((512 * MIB + bufferMB * 1_000_000 + UPLOAD_COPIES * PART) / GIB).toFixed(2), 'GiB'),
+        u(sortedMiB, 'MiB'),
+        u(sealedMiB, 'MiB'),
+        u((UPLOAD_COPIES * PART) / MIB, 'MiB'),
+        u(sortedMiB, 'MiB'),
+        u(num(hand[1]), 'chunks'),
+        u(num(hand[2]), 'ids'),
+        u(hand[3] as string, 'MiB'),
+        'one billion',
+      ),
     );
-    playbook.claim('Ids 0 to', T(0, SPREAD - 1));
-    playbook.claim(
-      'generation: 65,536 x',
-      T(CHUNK_COUNT, CHUNK_COUNT / 8, (CHUNK_COUNT * (CHUNK_COUNT / 8)) / MIB, bulkFlush, bufferMB),
-    );
-    playbook.claim(
-      'of upload buffering, about',
-      T((2 * PART) / MIB, ((512 * MIB + bufferMB * 1_000_000 + 2 * PART) / GIB).toFixed(2)),
-    );
-    playbook.claim("the load holds one chunk and the writer's index", T(sortedMiB, sealedMiB));
-    playbook.claim("backend's upload buffer comes on top", T((2 * PART) / MIB));
-    playbook.claim('The 7 MiB comes from one hand run', T(sortedMiB, num(hand[1])));
-    playbook.claim('which read 6.76 MiB', T(num(hand[2]), hand[3] as string));
   });
 
   it('the cold intersect', () => {
-    playbook.claim('key is in both operands', T(CHUNK_COUNT, MAX_COALESCE_GAP_BYTES / KIB));
     playbook.claim(
-      'into one range of at most',
+      '**A cold intersect of two wide billion-id segments',
       T(
-        MAX_COALESCED_READ_BYTES / MIB,
-        payload,
+        WORD[OPERANDS] as string,
+        u(CHUNK_COUNT, 'chunks'),
+        u(MAX_COALESCE_GAP_BYTES / KIB, 'KiB'),
+        u(MAX_COALESCED_READ_BYTES / MIB, 'MiB'),
+        u(payload, '-byte'),
         fits,
-        fits * payload,
+        u(fits * payload, 'bytes'),
         fits + 1,
         (fits + 1) * payload,
       ),
     );
-    playbook.row('Per call', T(CHUNK_COUNT, String(SPACE / SPREAD), denseChunks));
+    playbook.row(
+      'Per call',
+      T(
+        WORD[OPERANDS] as string,
+        u(CHUNK_COUNT, 'chunks'),
+        WORD[OPERANDS] as string,
+        u(String(SPACE / SPREAD), 'billion'),
+        u(denseChunks, 'chunks'),
+      ),
+    );
     playbook.row('Ranges per operand', T(wide.ranges, dense.ranges));
     playbook.row(
       'GETs, each operand: pointer, tail and its ranges',
-      T(getsOf(wide.ranges), getsOf(dense.ranges)),
+      T(
+        getsOf(wide.ranges),
+        WORD[OPERANDS] as string,
+        getsOf(dense.ranges),
+        WORD[OPERANDS] as string,
+      ),
     );
-    playbook.row('Chunk bytes read', T(2 * wide.payloads, 2 * dense.payloads));
+    playbook.row('Chunk bytes read', T(OPERANDS * wide.payloads, OPERANDS * dense.payloads));
     playbook.row(
       'Memory held by the streams, at most',
       T(
-        MAX_RANGES_IN_FLIGHT,
-        MAX_COALESCED_READ_BYTES / MIB,
-        (2 * MAX_RANGES_IN_FLIGHT * MAX_COALESCED_READ_BYTES) / MIB,
+        u(MAX_RANGES_IN_FLIGHT, 'ranges'),
+        u(MAX_COALESCED_READ_BYTES / MIB, 'MiB'),
+        u((OPERANDS * MAX_RANGES_IN_FLIGHT * MAX_COALESCED_READ_BYTES) / MIB, 'MiB'),
+        WORD[OPERANDS] as string,
       ),
     );
     playbook.claim(
-      'the row, so the same intersect makes',
-      T(getsOf(enc.ranges, 1), sealed, enc.perRange, enc.ranges),
-    );
-    playbook.claim('chunk bytes read are', T(2 * enc.payloads));
-    playbook.claim(
-      'measured to read is',
-      T(widestRead, widestOperand.idsPerSegment, Math.round((2 * wide.payloads) / widestRead)),
-    );
-    playbook.claim(
-      'times that. A `materializeMany` call over',
-      T(batch.workload.operands, batchRead),
-    );
-    playbook.claim(
-      'reader holds is',
+      'An encrypted segment reads its index',
       T(
-        RETAINED_BYTES_PER_INDEX_ENTRY,
-        String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB),
-        CHUNK_COUNT,
+        EXTRA_READ,
+        u(getsOf(enc.ranges, EXTRA_READ), 'GETs'),
+        u(sealed, 'bytes'),
+        enc.perRange,
+        u(enc.ranges, 'ranges'),
+        OPERANDS * enc.payloads,
+      ),
+    );
+    playbook.claim(
+      'All of it is **derived**',
+      T(
+        u(widestRead, 'bytes'),
+        WORD[widestOperands] as string,
+        u(widestOperand.idsPerSegment, '-id'),
+        u(Math.round((OPERANDS * wide.payloads) / widestRead), 'times'),
+        u(batch.workload.operands, 'operands'),
+        u(batchRead, 'bytes'),
+        u(RETAINED_BYTES_PER_INDEX_ENTRY, 'bytes'),
+        u(String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB), 'MiB'),
+        u(CHUNK_COUNT, 'chunks'),
       ),
     );
   });
 
   it('the settings table and the request rate', () => {
-    playbook.row('Option', T(CHUNK_COUNT));
+    playbook.row('Option', T(u(CHUNK_COUNT, 'chunks')));
     playbook.row(
       '`cache.maxChunks`',
       T(
         cacheChunks,
-        ((cacheChunks / CHUNK_COUNT) * 100).toFixed(1),
+        u(((cacheChunks / CHUNK_COUNT) * 100).toFixed(1), '%'),
         CHUNK_COUNT,
-        (CHUNK_COUNT * (CHUNK_COUNT / 8)) / MIB,
+        u((CHUNK_COUNT * (CHUNK_COUNT / 8)) / MIB, 'MiB'),
       ),
     );
     playbook.row(
       '`cache.readerMaxBytes`',
       T(
-        DEFAULT_MAX_OPEN_INDEX_BYTES / MIB,
-        String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB),
+        u(DEFAULT_MAX_OPEN_INDEX_BYTES / MIB, 'MiB'),
+        u(String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB), 'MiB'),
       ),
     );
     playbook.row(
       '`readTimeoutMs`, on each storage driver',
       T(val(`${S3}/read-timeout.ts`, 'DEFAULT_READ_TIMEOUT_MS')),
     );
-    playbook.row('`sorted: true`, on `store.load`', T(sortedMiB));
+    playbook.row('`sorted: true`, on `store.load`', T(u(sortedMiB, 'MiB')));
     playbook.row(
       '`budget.maxRequests`',
-      T(DEFAULT_BUDGET.maxRequests, 2 * CHUNK_COUNT, CHUNK_COUNT, 2),
+      T(
+        DEFAULT_BUDGET.maxRequests,
+        u(WORD[OPERANDS] as string, 'operands'),
+        u(OPERANDS * CHUNK_COUNT, 'chunk'),
+        u(CHUNK_COUNT, 'keys'),
+        OPERANDS,
+      ),
     );
-    playbook.claim('[at least', T(getRate));
+    playbook.claim('[at least', T(u(getRate, 'GET')));
     playbook.claim(
-      'cites it. One such intersect makes',
-      T(getsOf(wide.ranges), (getRate / getsOf(wide.ranges)).toFixed(1)),
+      'One such intersect makes',
+      T(
+        u(getsOf(wide.ranges), 'GETs'),
+        (getRate / getsOf(wide.ranges)).toFixed(1),
+        getRate,
+        getsOf(wide.ranges),
+      ),
     );
-    playbook.claim('reach that rate on one prefix', T(getRate, getsOf(wide.ranges)));
   });
 
   it('past 2^32 people', () => {
+    playbook.claim(
+      'There are three ways past the limit',
+      T(u(WORD[(playbookMd.match(/^\*\*\d+\. /gm) ?? []).length] as string, 'ways')),
+    );
     playbook.claim('**1. Map to dense integers.**', T(2, BITS));
     playbook.claim('hand out from a counter from', T(firstId));
     playbook.claim('more distinct people than', T(2, BITS));
-    playbook.claim('**2. Split the id space by range.**', T(2, BITS, 2, BITS));
-    playbook.claim('**3. 64-bit ids.**', T(width64, ELEMENT_WIDTH_32));
-    playbook.claim('any other width with', T(width64));
+    playbook.claim('**2. Split the id space by range.**', T(2, u(BITS, 'ids'), 2, BITS));
+    playbook.claim(
+      '**3. 64-bit ids.**',
+      T(u(width64, '-bit'), ELEMENT_WIDTH_32, u(width64, '-bit')),
+    );
     expect(2 ** BITS).toBe(MAX_SUMMARY_CARDINALITY);
   });
 
   it('the list of what is not measured', () => {
     playbook.claim(
       'for a load, or above',
-      T(inRegion.workload.largeIdsPerSegment, widestOperand.idsPerSegment),
+      T(u(inRegion.workload.largeIdsPerSegment, 'ids'), u(widestOperand.idsPerSegment, 'ids')),
     );
-    playbook.claim('chunks on S3, and any combine', T(widestS3));
-    playbook.claim('- A `count()` over a segment above', T(2, BITS - 1, 2, BITS));
+    playbook.claim('chunks on S3, and any combine', T(u(widestS3, 'chunks')));
+    playbook.claim('an intersect at one billion ids', T('one billion'));
+    playbook.claim('- A `count()` over a segment above', T(2, u(BITS - 1, 'ids'), 2, BITS));
   });
 });
 
 describe('the detector', () => {
+  const claimOnce = (page: string, anchor: string, expected: string[]): void =>
+    new Ledger('mutant', scannedLines(page)).claim(anchor, expected);
+  const rowOnce = (page: string, label: string, expected: string[]): void =>
+    new Ledger('mutant', scannedLines(page)).row(label, expected);
+
   it('no number on either page is left unclaimed', () => {
     expect([...limits.unclaimed(), ...playbook.unclaimed()]).toEqual([]);
   });
 
   it('catches a changed digit in a row, a sentence and a figure, and a number nobody claimed', () => {
     const bump = (text: string, from: string, to: string): string => text.replace(from, to);
-    const row = new Ledger(
-      'mutant',
-      scannedLines(bump(limitsMd, '| Largest id | 4,294,967,295', '| Largest id | 4,294,967,296')),
-    );
-    expect(() => row.row('Largest id', T(U32_MAX, MSG.id, BITS, width64))).toThrow();
-    const prose = new Ledger(
-      'mutant',
-      scannedLines(bump(playbookMd, 'put about 15,259', 'put about 15,260')),
-    );
     expect(() =>
-      prose.claim(
-        'over the whole 32-bit space put about',
-        T(BITS, perChunk, ARRAY_MAX_CARDINALITY),
+      rowOnce(
+        bump(limitsMd, '4,294,967,295', '4,294,967,296'),
+        'Largest id',
+        T(U32_MAX, MSG.id, u(BITS, '-bit'), u(width64, '-bit')),
       ),
     ).toThrow();
-    const figure = new Ledger(
-      'mutant',
-      scannedLines(bump(playbookMd, '= 538,574,960 B', '= 538,574,961 B')),
-    );
-    expect(() => figure.claim('(513.6 MiB)', T(wide.object, '513.6'))).toThrow();
+    expect(() =>
+      claimOnce(
+        bump(playbookMd, '15,259', '15,260'),
+        'A segment is up to',
+        T(
+          u(CHUNK_COUNT, 'chunks'),
+          u(MAX_CHUNK_CARDINALITY, 'ids'),
+          u(Math.log2(CHUNK_COUNT), 'bits'),
+          'one billion',
+          u(BITS, '-bit'),
+          u(perChunk, 'ids'),
+          ARRAY_MAX_CARDINALITY,
+        ),
+      ),
+    ).toThrow();
     const extra = new Ledger(
       'mutant',
       scannedLines(`${limitsMd}\nA new sentence with 12,345 in it.\n`),
@@ -1419,11 +1582,75 @@ describe('the detector', () => {
     expect(extra.unclaimed().some((l) => l.includes('12,345'))).toBe(true);
   });
 
+  it('holds the unit of a figure, in a row and in a sentence', () => {
+    const row = ['| Bytes of generation x | 1,024 | an `N` of 1024B. |'];
+    expect(tokensOf(row[0] as string)).toEqual(['1,024', '1024 B']);
+    expect(tokensOf('a 1024B cap')).not.toEqual(tokensOf('a 1024KB cap'));
+    expect(tokensOf('holds 28 bytes over')).toEqual(['28 bytes']);
+    expect(tokensOf('holds 28 KiB over')).not.toEqual(tokensOf('holds 28 bytes over'));
+    expect(tokensOf('about 83% and 4-byte and 21,825.6 ms')).toEqual([
+      '83%',
+      '4-byte',
+      '21,825.6 ms',
+    ]);
+    expect(tokensOf('about 21,825.6 s of it')).toEqual(['21,825.6']);
+    expect(() =>
+      rowOnce(
+        limitsMd.replace('1.25 MiB', '1.25 GiB'),
+        'Bytes a reader keeps for each index entry',
+        T(
+          RETAINED_BYTES_PER_INDEX_ENTRY,
+          u(String((CHUNK_COUNT * RETAINED_BYTES_PER_INDEX_ENTRY) / MIB), 'MiB'),
+        ),
+      ),
+    ).toThrow();
+  });
+
+  it('reads figures written out in words', () => {
+    expect(
+      tokensOf('The fourth failure, ten operands, a few million, one billion ids, Two wide'),
+    ).toEqual(['fourth', 'ten operands', 'one billion', 'two']);
+    expect(tokensOf('three bytes and a second request')).toEqual(['three bytes', 'second']);
+    expect(tokensOf('only one and a few')).toEqual([]);
+    expect(tokensOf('takes three bytes')).not.toEqual(tokensOf('takes four bytes'));
+  });
+
+  it('binds a paragraph, so a reflow of its lines changes nothing', () => {
+    const page =
+      'Intro.\n\nA sentence of 65,536 chunks and a\nfigure of 8 MiB, also 3 parts\nover several lines.\n\n| Row | 1 |\n';
+    const reflowed =
+      'Intro.\n\nA sentence of 65,536\nchunks and a figure of 8 MiB, also 3\nparts over several lines.\n\n| Row | 1 |\n';
+    for (const text of [page, reflowed]) {
+      const ledger = new Ledger('p', scannedLines(text));
+      ledger.claim('A sentence of', ['65,536 chunks', '8 MiB', '3 parts']);
+      ledger.row('Row', ['1']);
+      expect(ledger.unclaimed()).toEqual([]);
+      expect(ledger.lines.find((l) => l.text.startsWith('A sentence'))?.no).toBe(3);
+    }
+    expect(() =>
+      claimOnce(page.replace('8 MiB', '8 GiB'), 'A sentence of', [
+        '65,536 chunks',
+        '8 MiB',
+        '3 parts',
+      ]),
+    ).toThrow();
+  });
+
+  it('says what to do when a claim cannot find its place', () => {
+    expect(() => claimOnce('A paragraph with 3 parts.\n', 'reworded away', ['3 parts'])).toThrow(
+      'no paragraph holds "reworded away": if you reworded it, update this claim\'s anchor in tests/docs/limits.test.ts',
+    );
+    expect(() => rowOnce('| Other | 1 |\n', 'Gone', ['1'])).toThrow(
+      'start with "Gone": if you renamed the row, update its label in tests/docs/limits.test.ts',
+    );
+    expect(() => claimOnce('A 1.\n\nA 2.\n', 'A ', ['1'])).toThrow('lengthen the anchor');
+  });
+
   it('does not trip on the look-alikes: product names, types, versions, list markers, code fences', () => {
     expect(
       tokensOf('Amazon S3 and the `S3Storage` class, a u16, 1.0, 1.x and a 503 Slow Down'),
     ).toEqual([]);
-    expect(tokensOf('**3. 64-bit ids.**')).toEqual(['64']);
+    expect(tokensOf('**3. 64-bit ids.**')).toEqual(['64-bit']);
     expect(
       tokensOf('a link [here](../format.md#5-the-index)  and [AWS](https://x.test/a1)'),
     ).toEqual([]);

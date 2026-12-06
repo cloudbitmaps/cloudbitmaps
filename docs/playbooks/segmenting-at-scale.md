@@ -73,7 +73,7 @@ again. The object is 150,498,221 bytes (143.5 MiB), with 11-byte index entries b
 bytes.
 
 **A contiguous range is the cheap case (derived).** Ids 0 to 999,999,999 with no gaps are stored as runs, one small
-payload per chunk, so the object is a few hundred kilobytes. It is a control, not a stress.
+payload per chunk, so the object is about 0.36 MiB. It is a control, not a stress.
 
 **What a load holds.** An unsorted load keeps one bitmap per chunk until it writes the object, so the load holds the whole
 generation: 65,536 x 8,192 bytes is 512 MiB of bitset words, plus the buffer of at most 1,048,576 ids (about 28 MB, measured)
@@ -96,7 +96,7 @@ into one range of at most 1 MiB. Adjacent 8,208-byte payloads fit 127 to a range
 | Chunk bytes read | 1,075,838,976 | 300,593,376 |
 | Memory held by the streams, at most | 32 ranges of 1 MiB per operand, 64 MiB for two | the same |
 
-An encrypted segment reads its index with one more range read for each operand, because its tail read is not sized from
+An encrypted segment reads its index with 1 more range read for each operand, because its tail read is not sized from
 the row, so the same intersect makes 1,040 GETs. Its chunks are 8,236 bytes, still 127 to a range and 517 ranges, and the
 chunk bytes read are 1,079,508,992.
 

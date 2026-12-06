@@ -106,6 +106,7 @@ accepts. The compatibility promise takes effect with the 1.0 release; until then
 | Segments a fleet-wide scan holds | 250,000 | `BudgetExceededError`: `<op> would enumerate more than N segments — the scan was abandoned there rather than completed. ...` | `maxScanSegments`, on `retireExpired`, `checkConsistency` and `eraseNamespace`. | code | [production](production.md#limits-the-per-op-budget-and-the-memory-ceilings) |
 | Bytes of a registry row, on the object-store registries | 1,048,576 | `ValidationError`: `registry object NB exceeds cap 1048576B`, on a write; `IntegrityError` on a read. | No. | code | [correctness](correctness.md) |
 | Bytes of a registry row, on the local-filesystem registry | 1,048,576 | `ValidationError`: `registry row NB exceeds cap 1048576B`, on a write; `IntegrityError` with the same text on a read. | No. | code | [correctness](correctness.md) |
+| Attempts a registry read makes when the row is overwritten under it each time | 8 | `TransientError`: `registry read: <store> object "<key>" was overwritten on every one of 8 attempts — retry`. | No. | code | [correctness](correctness.md) |
 
 ## Generations and retention
 
@@ -118,6 +119,7 @@ accepts. The compatibility promise takes effect with the 1.0 release; until then
 | Earliest `retention.expiresAt`, in epoch milliseconds | 1,000,000,000,000 | `ValidationError`: `retention.expiresAt (N) is before 1000000000000 — that is almost certainly epoch SECONDS rather than milliseconds, ...`. | No. | code | [retention](retention.md) |
 | Latest `retention.expiresAt`, in epoch milliseconds | 8,640,000,000,000,000 | `ValidationError`: `retention.expiresAt (N) is past the latest time a date can name (8640000000000000); to keep a segment, ...`. | No. | code | [retention](retention.md) |
 | Entries a stored row may hold in its lease list | 256 | `IntegrityError` when the row is read: `registry record leases: has N entries, cap 256`. | No. | code | [reading in depth](reading.md#hold-a-generation-for-a-job-a-lease) |
+| Attempts an erasure makes to shred a row that other writers keep changing | 8 | `WriteConflictError`: `<op>: contention shredding "NAME" — retry`. A race lost to a lease write does not use an attempt. | No. | code | [erasure](erasure.md) |
 | Segments one `retireExpired` call retires | 100 | Not an error: the result says `limited: true`, and the rest wait for the next call. | `limit`, on `retireExpired`. | code | [retention](retention.md) |
 | Days of due buckets a sweep looks back | 7 | Not an error: older buckets are not read. | `lookbackBuckets`, an integer from 0 to 3,660. | code | [retention](retention.md) |
 | Milliseconds a retired row waits before it is purged | 86,400,000 | Not an error. A value under 3,600,000 is refused with `ValidationError`. | `tombstoneGraceMs`. | code | [retention](retention.md) |
