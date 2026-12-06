@@ -6,7 +6,7 @@ A segment is a set of user ids, and a campaign is a combine of segments. This pa
 It keeps three things apart on every figure: what was **measured** (a run, with its id), what is **derived** (arithmetic
 from the format or the code, shown in full), and what is **by design** (a bound the code enforces). It also says what is
 **not measured yet**. The code blocks run on `MemoryStorage` with invented ids, so they show what the calls do and say
-nothing about time or cost. For every number a limit can hit, see [the limits page](../guide/limits.md).
+nothing about time or cost. For every number a limit can hit, see [the limits page](../guide/limits.md); the common questions are answered in [the FAQ](../guide/faq.md).
 
 Use it when your audiences pass a few million people, when you want to know what a billion ids per segment would mean
 before you build for it, or when you have more than 4,294,967,295 people.
