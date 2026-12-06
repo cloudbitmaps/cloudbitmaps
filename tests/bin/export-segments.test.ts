@@ -1,4 +1,3 @@
-import { SafeBitmap } from '@/native-codec';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,13 +5,11 @@ import { fsSink, main, parseConfig } from '@/bin/export-segments';
 import { CloudRoaring, ValidationError } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
+import { naiveDecode } from '../helpers/format-rule';
 import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
 import { LocalFsStorageDriver } from '@/drivers/localfs/storage';
 
-const roaringIds = (bytes: Uint8Array): number[] =>
-  SafeBitmap.safeDeserialize(bytes, 1 << 30)
-    .toArray()
-    .sort((a, b) => a - b);
+const roaringIds = (bytes: Uint8Array): number[] => naiveDecode(bytes);
 
 describe('export-segments CLI', () => {
   describe('parseConfig', () => {

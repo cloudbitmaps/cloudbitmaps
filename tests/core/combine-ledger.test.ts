@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,61 +55,7 @@ describe('the resident-bytes ledger', () => {
 });
 
 /**
- * Resident bytes of one bitmap per chunk, measured in a fresh process each, against the model: the model must stay at or
- * above what the process holds, since a ledger under it is not a bound.
- */
-describe('resident bytes of a native bitmap', () => {
-  const roaringPath = createRequire(import.meta.url).resolve('roaring');
-  const measure = (
-    cardinality: number,
-    count: number,
-  ): { residentPer: number; serializedPer: number } => {
-    const script = `
-      const { RoaringBitmap32 } = require(${JSON.stringify(roaringPath)});
-      const c = ${cardinality}, N = ${count};
-      global.gc(); const base = process.memoryUsage().rss;
-      const keep = []; let ser = 0;
-      for (let i = 0; i < N; i++) {
-        const b = new RoaringBitmap32();
-        const step = Math.max(1, Math.floor(60000 / Math.max(c, 1)));
-        for (let v = 0; v < c; v++) b.add(v * step + (i % 5));
-        b.runOptimize();
-        ser += b.getSerializationSizeInBytes('portable');
-        keep.push(b);
-      }
-      global.gc();
-      console.log(JSON.stringify({ residentPer: (process.memoryUsage().rss - base) / N, serializedPer: ser / N }));
-      process.exit(keep.length === N ? 0 : 1);
-    `;
-    return JSON.parse(
-      execFileSync(process.execPath, ['--expose-gc', '-e', script], { encoding: 'utf8' }),
-    ) as {
-      residentPer: number;
-      serializedPer: number;
-    };
-  };
-
-  it.each([1, 20, 200, 1_000, 3_000, 20_000])(
-    'is bounded by the model at %i ids a chunk',
-    (c) => {
-      const { residentPer, serializedPer } = measure(
-        c,
-        c < 3_000 ? 8_000 : heavy('combineLedgerSamples'),
-      );
-      // A 5% allowance for the allocator's rounding at 4,000 samples or more (the small cardinalities keep 8,000: their
-      // headroom is the thinnest, and they cost the least); the model carries far more than that.
-      expect(residentBytes(serializedPer)).toBeGreaterThanOrEqual(residentPer * 0.95);
-      expect(residentBound(c)).toBeGreaterThanOrEqual(residentBytes(serializedPer) * 0.9);
-      expect(RESIDENT_BITMAP_OVERHEAD).toBeGreaterThanOrEqual(400);
-      // The model's overhead is the TypeScript codec's, measured below: above the native codec's.
-      expect(RESIDENT_BITMAP_OVERHEAD).toBeGreaterThanOrEqual(800);
-    },
-    60_000,
-  );
-});
-
-/**
- * The same measurement on the store's own codec: one TypeScript bitmap per chunk, in a fresh process each, built by adds
+ * Resident bytes of one TypeScript bitmap per chunk, in a fresh process each, built by adds
  * and decoded from its serialized bytes, as the live JS heap plus external memory after a forced collection. The model
  * must stay at or above it. (The resident-set growth of such a process is larger, by the collector's retained pages;
  * that slack is not in the ledger.)
@@ -173,6 +118,8 @@ describe('resident bytes of a TypeScript bitmap', () => {
           );
           expect(residentBytes(serializedPer)).toBeGreaterThanOrEqual(residentPer * 0.95);
         }
+        // The model's per-bitmap overhead is the one measured here, the TypeScript codec's.
+        expect(RESIDENT_BITMAP_OVERHEAD).toBeGreaterThanOrEqual(800);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

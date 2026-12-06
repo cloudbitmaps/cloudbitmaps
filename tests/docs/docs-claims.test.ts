@@ -19,19 +19,13 @@ const read = (file: string): string => {
   return text.replace(seam, ' ').replace(/\s+/g, ' ');
 };
 
-const roaringPin = (
-  JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
-    devDependencies: Record<string, string>;
-  }
-).devDependencies['roaring'];
-
 describe('install, cache, RoaringBitmap and grace claims', () => {
-  it('tells a reader of the samples that import roaring the version the samples are tested against, and that any version works', () => {
-    expect(roaringPin).toMatch(/^\d+\.\d+\.\d+$/);
+  it('tells a reader of the samples that import roaring that any version works, and names no version the repository does not install', () => {
     const loading = read('docs/guide/loading.md');
     expect(loading).toContain(
-      `\`pnpm add roaring@${roaringPin}\` is the version the samples are tested against, and any version whose bitmaps have \`serialize('portable')\` works`,
+      "any version whose bitmaps have `serialize('portable')` works, since a load recognises a bitmap by that method",
     );
+    expect(loading).not.toMatch(/pnpm add roaring@/);
     // `@cloudbitmaps/roaring` has no `roaring` dependency: no shared copy, no fast path that depends on a version.
     expect(loading).not.toMatch(
       /share one copy|takes the fast path|version\s+`@cloudbitmaps\/roaring` uses/,

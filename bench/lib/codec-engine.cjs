@@ -7,8 +7,9 @@
  * (the roaring facade, and the S3 driver when asked) into one CommonJS module with esbuild, so the facade, the switch
  * and the codecs are one copy of each, and returns the exports with the switch in hand. Core is resolved to its source
  * through the roaring package's `tsconfig.json` `paths`, so it is inlined once and shared by every package in the
- * bundle. The native codec (a test helper) is bundled as the comparison; `roaring`, which it loads, and the cloud
- * SDK stay external and are loaded from the install that holds them.
+ * bundle. The native codec (`scripts/oracle/native-codec.ts`, used only against the live check's or the calibration's
+ * throwaway `roaring` install) is bundled as the comparison; `roaring`, which it loads, and the cloud SDK stay external
+ * and are loaded from the install that holds them.
  *
  * Bench only: nothing under `packages/*` reads an environment variable or exposes the switch for this.
  */
@@ -34,7 +35,7 @@ function bundleEngine({ root, withS3 = false, native = true }) {
     withS3 ? `export * as s3 from '../s3/src/index';` : '',
     `export { setFlagshipCodec } from './src/roaring-codec';`,
     native
-      ? `export { roaringCodec } from ${JSON.stringify(path.join(root, 'tests/helpers/native-codec'))};`
+      ? `export { roaringCodec } from ${JSON.stringify(path.join(root, 'scripts/oracle/native-codec'))};`
       : '',
     `export { tsRoaringCodec } from './src/ts-roaring/bitmap';`,
   ].join('\n');

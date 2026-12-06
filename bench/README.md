@@ -59,7 +59,7 @@ figures again, run the live check, which installs the pinned `roaring` in a thro
 `ts-codec.cjs` against it (`node scripts/oracle/live-check.cjs`; [`scripts/oracle/README.md`](../scripts/oracle/README.md)
 says what it downloads, how to run one bench against it, such as `bitmap-api.cjs --all` or `ts-codec-engine.cjs --all`,
 through `scripts/oracle/use-roaring-from.cjs`, and every error). `encoding.cjs`, `load-input.cjs` and the
-real-cloud calibration with `CR_CALIBRATE_CODEC=native` also load `roaring` when they measure, and are taken the same way.
+real-cloud calibration with `CR_CALIBRATE_CODEC=native` also load `roaring` when they measure, and are taken the same way: they reach it only through `scripts/oracle/native-roaring.cjs` (and the codec benches through `scripts/oracle/native-codec.ts`), which resolve it from the throwaway install and stop with this page's instructions where it is not there. No test, and no bench file but those, imports `roaring`; `tests/arch/no-roaring-import.test.ts` holds that.
 
 ## The results files, and what reads them
 
@@ -845,7 +845,7 @@ real run — which is why the probe refuses anything that is not a clean 404.
 
 ### The codec comparison, in region
 
-`CR_CALIBRATE_CODEC=native|typescript` makes `calibrate-aws.cjs` (and `lib/range-counts.cjs`, which counts what it expects) take `CloudRoaring` and `S3Storage` from one bundle of the checkout's sources with the store package's internal codec switch set, instead of the installed published packages; unset, nothing changes. `native` is the same bundle with the native codec, so a pair of runs differs by the codec and nothing else. The counts it expects (the large suite's too) and the large suite's engine-constant check come from that same bundle, so nothing is counted or checked against another engine than the one under test. Any other value is refused by `calibrate-cloudshell.sh` before it copies or installs anything. A run records the codec in `measured.codec` of its evidence file. From CloudShell, in a clone of the branch (the clone's own version is not on npm yet, so name a published release for the packages the cost model comes from):
+`CR_CALIBRATE_CODEC=native|typescript` makes `calibrate-aws.cjs` (and `lib/range-counts.cjs`, which counts what it expects) take `CloudRoaring` and `S3Storage` from one bundle of the checkout's sources with the store package's internal codec switch set, instead of the installed published packages; unset, nothing changes. `native` is the same bundle with the native codec, so a pair of runs differs by the codec and nothing else. The repository installs no `roaring`: for `native` the script installs the version the live check pins (`scripts/oracle/live-check-lib.cjs`) in its scratch folder, with a copy of `scripts/oracle`, and points the native loader at that folder. The counts it expects (the large suite's too) and the large suite's engine-constant check come from that same bundle, so nothing is counted or checked against another engine than the one under test. Any other value is refused by `calibrate-cloudshell.sh` before it copies or installs anything. A run records the codec in `measured.codec` of its evidence file. From CloudShell, in a clone of the branch (the clone's own version is not on npm yet, so name a published release for the packages the cost model comes from):
 
 ```
 export CR_CALIBRATE_CONFIRM=yes-spend-money CR_CALIBRATE_MAX_USD=0.05 CR_CALIBRATE_PACKAGE_VERSION=<latest published release>

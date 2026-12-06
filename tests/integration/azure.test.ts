@@ -20,7 +20,8 @@ import { storageObjectKey } from '@cloudbitmaps/core/driver-kit';
 import { CrbmStorageChunkSource } from '@/core/crbm-storage-source';
 import { writeCrbmGeneration } from '../helpers/crbm-write';
 import { CloudRoaring } from '@/index';
-import { SafeBitmap } from '@/native-codec';
+import { TsBitmap } from '@/ts-roaring/bitmap';
+import { naiveDecode } from '../helpers/format-rule';
 import { IntegrityError, NotFoundError, ValidationError, WriteConflictError } from '@/core/errors';
 import { MAX_ROW_BYTES } from '@/drivers/_shared/object-registry';
 import { brandAsBackend, type GenKey } from '@/core/ports';
@@ -152,7 +153,7 @@ storageChunkSourceConformance('AzureBlobStorageDriver (Azurite)', async (chunks)
 });
 
 describe('AzureBlobStorageDriver specifics (Azurite)', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
 
   it('is write-once: a second put to the same key is a WriteConflictError', async () => {
@@ -164,7 +165,7 @@ describe('AzureBlobStorageDriver specifics (Azurite)', () => {
     // The original is intact.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual([1, 2, 3]);
+    expect(naiveDecode(bytes!)).toEqual([1, 2, 3]);
   });
 
   it('is write-once on the STAGED path too (object forced past one block)', async () => {
@@ -184,7 +185,7 @@ describe('AzureBlobStorageDriver specifics (Azurite)', () => {
     ).rejects.toBeInstanceOf(WriteConflictError);
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toEqual(many);
+    expect(naiveDecode(bytes!)).toEqual(many);
   });
 
   it('two CONCURRENT staged writers to one key: exactly one wins, its bytes commit intact (block-id isolation)', async () => {
@@ -214,7 +215,7 @@ describe('AzureBlobStorageDriver specifics (Azurite)', () => {
     // The committed blob is ONE writer's payload intact — never an interleaved mix of both.
     const storage = new CrbmStorageChunkSource(driver);
     const bytes = await storage.getChunk({ segment: 's', chunkKey: 0 });
-    const got = JSON.stringify(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray());
+    const got = JSON.stringify(naiveDecode(bytes!));
     expect([JSON.stringify(aVals), JSON.stringify(bVals)]).toContain(got);
   });
 
@@ -390,7 +391,7 @@ function replayingContainer(): ContainerClient {
 }
 
 describe('Azure conflict against the write own id (Azurite)', () => {
-  const bm = (...v: number[]): SafeBitmap => SafeBitmap.fromValues(v);
+  const bm = (...v: number[]): TsBitmap => TsBitmap.fromValues(v);
   const gen = (generation: number): GenKey => ({ segment: 's', generation });
   const many = bm(...Array.from({ length: 400 }, (_, i) => i));
   const uniq = (label: string): string => `${RUN}/${label}/${n++}`;
@@ -414,7 +415,7 @@ describe('Azure conflict against the write own id (Azurite)', () => {
         new AzureBlobStorageDriver(opts(container, prefix)),
       );
       const bytes = await source.getChunk({ segment: 's', chunkKey: 0 });
-      expect(SafeBitmap.safeDeserialize(bytes!, 1 << 20).toArray()).toHaveLength(400);
+      expect(naiveDecode(bytes!)).toHaveLength(400);
     });
 
     it('stays a conflict when another writer holds the key', async () => {

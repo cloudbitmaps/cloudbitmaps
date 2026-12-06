@@ -81,6 +81,7 @@ const { idsOf } = require('./lib/codec-data.cjs');
 const { MIN_ROUNDS } = require('./lib/codec-verdict.cjs');
 const verdict = require('./lib/bitmap-api-verdict.cjs');
 const cellsLib = require('./lib/bitmap-api-cells.cjs');
+const { loadNativeRoaring, nativeRoaringVersion } = require('../scripts/oracle/native-roaring.cjs');
 const countRecord = require('./lib/bitmap-api-count.cjs');
 const paired = require('./lib/paired-verdict.cjs');
 const { treeState } = require('./lib/tree-state.cjs');
@@ -146,18 +147,7 @@ function waitForQuietMachine() {
  * resolvable from a throwaway install). The repository does not install it, so a measuring run without it stops here.
  */
 function nativeModule() {
-  try {
-    return createRequire(path.join(ROOT, 'package.json'))('roaring');
-  } catch (err) {
-    if (err && err.code === 'MODULE_NOT_FOUND') {
-      console.error(
-        'bitmap-api: the native subject needs the `roaring` package, which this repository does not install. ' +
-          'Take native figures through the live check (scripts/oracle/README.md); `--check` needs no native package.',
-      );
-      process.exit(2);
-    }
-    throw err;
-  }
+  return loadNativeRoaring('bitmap-api');
 }
 
 /**
@@ -543,12 +533,7 @@ function countRoute() {
 
 function environment() {
   const { tree, ...dirt } = treeState({ root: ROOT, record: RESULTS });
-  let roaring = 'unknown';
-  try {
-    roaring = createRequire(path.join(ROOT, 'package.json'))('roaring/package.json').version;
-  } catch {
-    /* recorded as unknown */
-  }
+  const roaring = nativeRoaringVersion() ?? 'unknown';
   return {
     node: process.version,
     platform: `${os.platform()} ${os.arch()}`,

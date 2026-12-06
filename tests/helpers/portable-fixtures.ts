@@ -6,7 +6,7 @@
  * bitmap library to make them, so every such test builds its input here, from the written rule.
  */
 import { modelOf } from './set-model';
-import { chunksOf, portableBytes } from './format-rule';
+import { chunksOf, naiveDecode, portableBytes } from './format-rule';
 import { bitsetOf, craftPortable } from './portable-bytes';
 import type { CraftedContainer } from './portable-bytes';
 
@@ -44,6 +44,13 @@ export function portableOf(values: Iterable<number>, form: PortableForm = 'plain
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+/** A stand-in's refusal of any format but the one a load asks for: the portable one, spelled `'portable'`. */
+export function requirePortable(format: unknown): void {
+  if (format !== 'portable') {
+    throw new Error(`a load asked a bitmap for the format ${String(format)}, not 'portable'`);
+  }
+}
+
 /**
  * A bitmap class that is not this package's: an iterable of ids with a `serialize` method that writes the portable
  * bytes of what it holds, as a caller's bitmap from another library does. A load takes it as `{ bitmap }`, and a
@@ -70,8 +77,19 @@ export class ForeignBitmap implements Iterable<number> {
     return this;
   }
 
-  /** The bytes `serialize` would write, counted without writing them, as a bitmap that can say its size does. */
-  getSerializationSizeInBytes(): number {
+  remove(id: number): boolean {
+    const at = this.ids.indexOf(id);
+    if (at === -1) return false;
+    this.ids.splice(at, 1);
+    return true;
+  }
+
+  /**
+   * The bytes `serialize` would write, counted without writing them, as a bitmap that can say its size does. Like the
+   * library bitmap it stands for, it answers a format, and only `'portable'` is one a load may ask for.
+   */
+  getSerializationSizeInBytes(format?: unknown): number {
+    requirePortable(format);
     return portableOf(this.ids, this.form).byteLength;
   }
 
@@ -87,7 +105,32 @@ export class ForeignBitmap implements Iterable<number> {
     return Uint32Array.from(this.ids);
   }
 
-  serialize(): Buffer {
+  serialize(format?: unknown): Buffer {
+    requirePortable(format);
     return portableOf(this.ids, this.form);
+  }
+}
+
+/**
+ * A {@link ForeignBitmap} that serializes to exactly the bytes it is given, whatever container forms they hold: for a
+ * test that needs a caller's bitmap whose containers are a particular mix (runs at the array ties, a bitset, an array)
+ * and not one of the rule's forms. The ids it iterates are what the naive reader reads from those bytes.
+ */
+export class ForeignBytesBitmap extends ForeignBitmap {
+  private readonly fixed: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    super(naiveDecode(bytes));
+    this.fixed = bytes;
+  }
+
+  override getSerializationSizeInBytes(format?: unknown): number {
+    requirePortable(format);
+    return this.fixed.byteLength;
+  }
+
+  override serialize(format?: unknown): Buffer {
+    requirePortable(format);
+    return Buffer.from(this.fixed);
   }
 }

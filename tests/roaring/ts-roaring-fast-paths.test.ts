@@ -1,18 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CodecBitmap } from '@cloudbitmaps/core';
-import { roaringCodec as NA } from '@/native-codec';
 import { tsRoaringCodec as TS } from '@/ts-roaring/bitmap';
 import { runExport } from '@/export';
 import { CloudRoaring, MemoryStorage } from '@/index';
 import type { ExportSink, ExportWriter } from '@/index';
+import { portableBytes } from '../helpers/format-rule';
+import { ModelBitmap } from '../helpers/set-model';
 
 /**
- * Differential regression tests for the TypeScript codec's fast paths, each compared with the native codec (and a
- * plain sorted set): the gallop around its skew of 16, the bitset popcount and word loops, run edges and word
+ * Regression tests for the TypeScript codec's fast paths, each compared with a plain sorted set and the stored bytes
+ * the written rule gives: the gallop around its skew of 16, the bitset popcount and word loops, run edges and word
  * boundaries, copy-on-write of shared containers against every mutator (before, in the middle of, and with a clone
  * during an encodeChunks), a bitmap combined with itself, and decoded bitmaps that must not alias their input
  * (a Uint8Array, a Buffer, a pooled Buffer, a SharedArrayBuffer, an offset subarray). Each case checks the fast
- * path's bytes and contents against the native codec and against a set built one id at a time.
+ * path's bytes against the rule's and its contents against a set built one id at a time.
  */
 // The differential cases combine many 64 Ki-value operands in both codecs; a shared CI runner needs more than 5 s.
 vi.setConfig({ testTimeout: 60_000 });
@@ -49,11 +50,8 @@ function pair(a: number[], b: number[]) {
           want,
         );
         expect([...y]).toEqual(B);
-        const n = NA.fromValues(A);
-        n[op](NA.fromValues(B));
         x.optimize?.();
-        n.optimize?.();
-        expect(hex(x.serialize()), `bytes ${op}`).toBe(hex(n.serialize()));
+        expect(hex(x.serialize()), `bytes ${op}`).toBe(hex(portableBytes(want, 'optimized')));
         const s = TS.fromValues(A);
         s[op](s);
         const wantSelf = op === 'andNotInPlace' ? [] : A;
@@ -484,7 +482,7 @@ describe('mutation results correct on shared', () => {
     for (const mn of Object.keys(MUT))
       it(`${bn} ${mn} content`, () => {
         const a = BUILDS[bn]!();
-        const nat = NA.fromValues(a.toArray());
+        const nat = new ModelBitmap(a.toArray());
         a.encodeChunks!();
         MUT[mn]!(a);
         {
@@ -492,7 +490,7 @@ describe('mutation results correct on shared', () => {
           const ids2 = (f: (v: number) => boolean) => ids().filter(f);
           if (m === 'or')
             nat.orInPlace(
-              NA.fromValues([
+              new ModelBitmap([
                 1,
                 65536 + 1,
                 2 * 65536 + 20000,
@@ -502,18 +500,17 @@ describe('mutation results correct on shared', () => {
                 7 * 65536,
               ]),
             );
-          else if (m === 'andNot') nat.andNotInPlace(NA.fromValues(ids2((v) => v % 3 === 0)));
-          else if (m === 'and') nat.andInPlace(NA.fromValues(ids2((v) => v % 2 === 0)));
+          else if (m === 'andNot') nat.andNotInPlace(new ModelBitmap(ids2((v) => v % 3 === 0)));
+          else if (m === 'and') nat.andInPlace(new ModelBitmap(ids2((v) => v % 2 === 0)));
           else if (m === 'orSelf') nat.orInPlace(nat);
           else if (m === 'andSelf') nat.andInPlace(nat);
           else if (m === 'andNotSelf') nat.andNotInPlace(nat);
-          else MUT[m]!(nat);
+          else MUT[m]!(nat as unknown as CodecBitmap);
         }
         expect(a.toArray()).toEqual(nat.toArray());
         expect(a.size).toBe(nat.size);
         a.optimize?.();
-        nat.optimize?.();
-        expect(hex(a.serialize())).toBe(hex(nat.serialize()));
+        expect(hex(a.serialize())).toBe(hex(portableBytes(nat.toArray(), 'optimized')));
       });
 });
 describe('input aliasing', () => {
@@ -586,9 +583,9 @@ describe('export batching vs per-id native', () => {
   for (const [n, s0] of Object.entries(sets))
     it(n, () => {
       const s = [...new Set(s0)].sort((a, b) => a - b);
-      const per = NA.empty();
+      const per = TS.empty();
       for (const v of s) per.add(v);
-      const bm = NA.empty();
+      const bm = TS.empty();
       const batch = new Uint32Array(1 << 16);
       let held = 0;
       for (const v of s) {
@@ -619,6 +616,7 @@ describe('export batching vs per-id native', () => {
       t.optimize?.();
       per.optimize?.();
       expect(hex(t.serialize())).toBe(hex(per.serialize()));
+      expect(hex(t.serialize())).toBe(hex(portableBytes(s, 'optimized')));
     });
 });
 
@@ -631,10 +629,7 @@ describe('runExport batching, end to end', () => {
     ...range(2 ** 31 + 70000, 2 ** 31 + 70500),
     ...range(2 ** 32 - 1000, 2 ** 32),
   ];
-  for (const [name, codec] of [
-    ['native', NA],
-    ['typescript', TS],
-  ] as const)
+  for (const [name, codec] of [['typescript', TS]] as const)
     it(`exports ${ids.length} ids in the bytes a per-id add writes (${name} codec)`, async () => {
       expect(ids.length).toBeGreaterThan(2 * 65536 - 1);
       const backend = new MemoryStorage();

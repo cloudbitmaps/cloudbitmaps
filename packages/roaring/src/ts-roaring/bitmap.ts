@@ -1,7 +1,7 @@
 /**
  * A Roaring bitmap of unsigned 32-bit ids in TypeScript, behind the codec seam: {@link tsRoaringCodec} is a
- * `CodecInterface` that stores the same portable Roaring bytes as CRoaring (through `roaring`, the reference the tests compare it
- * against), with no native addon.
+ * `CodecInterface` that stores the same portable Roaring bytes as CRoaring (the reference it is held to, through committed
+ * golden files of what CRoaring wrote), with no native addon.
  *
  * It implements the data structure of Chambi, Lemire, Kaser and Godin, "Better bitmap performance with Roaring bitmaps"
  * (2016), with the run containers of Lemire, Ssi-Yan-Kai and Kaser, "Consistently faster and smaller compressed bitmaps
@@ -15,7 +15,7 @@
  *     conts: [ ARRAY  RUN    BITSET ]    one container each, with its cardinality kept
  *     size:  total cardinality, kept as containers change
  *
- * What it keeps to, which the oracle suite holds it to against CRoaring and against the stored-byte rule:
+ * What it keeps to, which the oracle suite holds it to against the stored-byte rule (itself held to CRoaring's recorded bytes):
  *
  *   - `serialize()` writes the containers as they are: one made from ids is an array or a bitset by cardinality, one
  *     decoded from run bytes stays a run until it changes;
