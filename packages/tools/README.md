@@ -7,7 +7,7 @@ always-on Redis that would hold the same data, with a verdict that says where Re
 > **ESM-only, Node ≥ 22.12.** Use `import`; for `require()`, Jest and TypeScript, see
 > [CommonJS, Jest and TypeScript](https://github.com/cloudbitmaps/cloudbitmaps/blob/main/docs/guide/getting-started.md#commonjs-jest-and-typescript).
 
-> Pre-1.0: the API can still change. On npm these docs match the version they ship in; on GitHub they describe
+> On npm these docs match the version they ship in; on GitHub they describe
 > `main`, and the changelog says what each release changed.
 
 ## Install

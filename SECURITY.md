@@ -45,16 +45,14 @@ the issue, do not read or keep other people's data, and report privately. Do not
 
 ## Supported versions
 
-CloudBitmaps is pre-1.0 and has no long-term-support branch. **Only the latest 0.x minor release receives security
+CloudBitmaps has no long-term-support branch. **Only the latest 1.x minor release receives security
 fixes**, together with `main`; a fix lands on `main` and ships in the next release.
 
 | Version | Security fixes |
 | --- | --- |
 | The `main` branch | yes |
-| The latest 0.x minor release | yes |
-| Any earlier 0.x minor release | no: upgrade to the latest minor |
-
-The policy for releases after 1.0 is decided with the 1.0 compatibility policy and will be written here.
+| The latest 1.x minor release | yes |
+| Any earlier 1.x minor release, and any 0.x release | no: upgrade to the latest minor |
 
 ## The threat model in summary
 

@@ -134,7 +134,7 @@ Adding a changeset:
 pnpm changeset
 ```
 
-Pre-`1.0`, a breaking change is a **minor** bump. Choose the bump for the family, since they move together.
+From `1.0` the bump follows SemVer: a breaking change is a **major** bump, a feature a **minor** one and a fix a **patch**. Choose the bump for the family, since they move together.
 
 `@cloudbitmaps/core`'s main entry and `/node` are internal and outside the stability promise, so a change to either gets
 no CHANGELOG Breaking entry. All six packages publish at one version and pin each other exactly (`workspace:*` in the source, which

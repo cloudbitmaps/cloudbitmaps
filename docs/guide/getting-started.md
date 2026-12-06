@@ -1,6 +1,6 @@
 # Getting started
 
-> **These docs describe `main`.** The library is pre-1.0 and the API can still change. [The changelog](../../CHANGELOG.md#unreleased)
+> **These docs describe `main`.** [The changelog](../../CHANGELOG.md#unreleased)
 > lists what `main` has that the latest release does not, and the docs for each release are at its tag, on the
 > [releases page](https://github.com/cloudbitmaps/cloudbitmaps/releases).
 
@@ -367,5 +367,5 @@ one row per item, each linking to the detail.
 - [Playbooks](../playbooks/README.md): one runnable walkthrough per job (audience segments, feature flags, dedup, permissions, counting a combine, a Redis migration, Lambda and ten more).
 - [The guide index](README.md): retention, encryption, erasure, observability, export and disaster recovery.
 - [API reference](api-reference.md): every export, kept in sync with the code by CI.
-- [Roadmap](../ROADMAP.md): what is shipped, the **validated envelope** (what is proven and what is not), and the
-  path to `1.0`.
+- [Roadmap](../ROADMAP.md): what is shipped, the **validated envelope** (what is proven and what is not), and
+  [what 1.0 shipped and what is open](../ROADMAP.md#what-10-shipped-and-what-is-open).

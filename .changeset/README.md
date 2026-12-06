@@ -38,4 +38,4 @@ pattern matches nothing at all.
 pnpm changeset          # pick the bump type; every package moves together
 ```
 
-Choose the bump for the **family**, since they are fixed together. Pre-`1.0`, a breaking change is a minor.
+Choose the bump for the **family**, since they are fixed together. From `1.0` the bump follows SemVer for every entry except the main entry of `@cloudbitmaps/core` and its `/node` entry: a breaking change is a major, a feature a minor and a fix a patch. The `.crbm` format moves only by [its versioning policy](../docs/format.md#11-versioning-and-compatibility).
