@@ -16,27 +16,28 @@ It's a living document, not a promise — see [the note at the bottom](#a-note-o
 - [Shipped today](#shipped-today)
 - [Storage drivers](#storage-drivers)
 - [The validated envelope — what's proven, and what isn't](#the-validated-envelope--whats-proven-and-what-isnt)
-- [On the way to 1.0](#on-the-way-to-10)
+- [What 1.0 shipped, and what is open](#what-10-shipped-and-what-is-open)
 - [Planned / exploring](#planned--exploring)
 - [Deliberately not planned](#deliberately-not-planned)
 - [A note on priorities](#a-note-on-priorities)
 
 ## Where it stands
 
-**The line is pre-1.0 on purpose.** `1.0` is earned by real-cloud
-calibration (the AWS runs are in; Lambda and the other clouds are not), real adoption, and freezing the `.crbm` on-disk format (see
-[On the way to 1.0](#on-the-way-to-10)) — until then the public API and the on-disk format stay evolvable.
+**1.0 is released.** The `.crbm` on-disk format is frozen and the public API follows SemVer; [what the format promise
+covers](format.md#11-versioning-and-compatibility) is written down. What 1.0 shipped, and what stays open after it, is under
+[What 1.0 shipped, and what is open](#what-10-shipped-and-what-is-open): the calibration runs on AWS are in; Lambda and the
+other clouds are not.
 Everything described under [Shipped today](#shipped-today) is implemented and covered by tests — unit,
 property-vs-oracle, conformance suites run against real backends (or a faithful emulator), coverage-guided
 fuzzing of the untrusted-`.crbm` boundary, and mutation testing of the highest-risk core modules.
 
-**Where it is headed (October 2026).** `1.0` centres on the **loaded store**: sets are computed upstream and
+**Where it is headed.** The library centres on the **loaded store**: sets are computed upstream and
 loaded as immutable generations, then read and chunk-skipping-intersected from anywhere — one bucket, one
 registry row per segment, no background process. Every roaring-based engine that needs freshness micro-batches
 into immutable segments rather than mutating a stored bitmap per call; that is the shape this library builds.
 Per-call freshness, if there is demand, would be immutable delta generations on the same bucket.
 
-Where each piece sits today. A bare **shipped** is in `0.27.0` or earlier; anything on `main` after it is
+Where each piece sits today. A bare **shipped** is in `1.0.0` or earlier; anything on `main` after it is
 marked with the release it is to ship in, and sits under `[Unreleased]` in the [changelog](../CHANGELOG.md#unreleased):
 
 | | Status |
@@ -78,11 +79,11 @@ marked with the release it is to ship in, and sits under `[Unreleased]` in the [
 | The ids at ranks `n`, `2n`, `3n` … of a pin — `pin.everyNth(n, range?)` | **shipped** — places each boundary from the index's per-chunk counts and reads only the chunks that hold one, each once, through `iterate`'s stream, window and budget; a live handle is refused, and a chunk that is read must match its count ([reading guide](guide/reading.md#every-nth-id-of-a-pin-everynth)) |
 | Each driver's tests run every night at the lowest SDK version of each alternative of its range | **shipped** — S3 `3.700.0`, GCS `8.1.0` and Azure Blob `12.23.0`, each the lowest version its tests were measured to pass on (GCS: 8.0.1 fails an integration test, and 8.0.0 and every 7.x release tried fail the unit tests); a range written with `||` gets one run per alternative. A negative control runs the S3 driver one release below its floor and requires the registry's refusal of an unfenced write. The integration half runs against the emulators in the same job. [CONTRIBUTING](../CONTRIBUTING.md) |
 | The built S3 client allows 128 sockets, and `maxSockets` sets it | **shipped** — twice the SDK's 50, so one two-operand `intersect` at the default `concurrency` does not queue behind its own socket pool. A store with a `metrics` sink gets one `advisory` event when the client's pool is under 64 sockets, as a client you pass with the SDK's 50 is ([observability](guide/observability.md)). The in-region run's client had 128 sockets |
-| Deferred | **not built** — `generations({ describe: true })`, an `op` metric for `store.load`, an unscoped listing that skips the due index's pointers, one generation from parts built in several processes, the reconcile for `setRetention` and shred writes, and the resend of a `rollback` swap the row shows did not land: [On the way to 1.0](#on-the-way-to-10), item 9, says what each is |
+| Deferred | **not built** — `generations({ describe: true })`, an `op` metric for `store.load`, an unscoped listing that skips the due index's pointers, one generation from parts built in several processes, the reconcile for `setRetention` and shred writes, and the resend of a `rollback` swap the row shows did not land: [What 1.0 shipped, and what is open](#what-10-shipped-and-what-is-open), item 9, says what each is |
 | WASM CRoaring research | **not planned** — the store's codec is Roaring in TypeScript, so there is no native addon for a WebAssembly build to replace (a WebAssembly module for this codec's own dense word kernels is a separate item, under Planned / exploring) |
 | A large suite of the calibration harness, for combines on operands of a million to ten million ids and the `*Into` verbs; one module for the engine's checks on untrusted tier data; a CI gate that holds the public signatures | **shipped** — no library behaviour changes: the large suite has run against real S3, runs `2026-10-07-88cd3`, `2026-10-30-5a2f4` and `2026-11-03-fbbb8`, whose latest figures are on the [benchmarks page](benchmarks.md#large-operands--run-2026-11-03-fbbb8) |
 
-**What is next:** the table of the public bitmap API against the native binding is built and published ([the codec page](guide/roaring-codec.md#the-public-class-against-native-in-memory)); what stays is its re-measure on each release build. A method more than 10 times slower than native on some data set ships only on the maintainer's decision; the two there are the union of 64 dense bitmaps with `orMany` and the first `deserialize` in a fresh process, and both ship with their figures shown. Ranges, `rank` and `select` are not planned yet, because each needs container-level fast paths or a running count per container that taxes every write, and are built when a user asks; the refresh call of `materializeMany` onto destinations that already hold a generation (the batch suite measured a first materialization onto new destinations on S3, in two runs, and does not measure the guide's refresh call), another `publishConcurrency`, a Lambda run, other combine shapes (the count methods are measured on S3 now), and in-region GCS and Azure runs. [On the way to 1.0](#on-the-way-to-10) lists everything that stands before `1.0`.
+**What is next:** the table of the public bitmap API against the native binding is built and published ([the codec page](guide/roaring-codec.md#the-public-class-against-native-in-memory)); what stays is its re-measure on each release build. A method more than 10 times slower than native on some data set ships only on the maintainer's decision; the two there are the union of 64 dense bitmaps with `orMany` and the first `deserialize` in a fresh process, and both ship with their figures shown. Ranges, `rank` and `select` are not planned yet, because each needs container-level fast paths or a running count per container that taxes every write, and are built when a user asks; the refresh call of `materializeMany` onto destinations that already hold a generation (the batch suite measured a first materialization onto new destinations on S3, in two runs, and does not measure the guide's refresh call), another `publishConcurrency`, a Lambda run, other combine shapes (the count methods are measured on S3 now), and in-region GCS and Azure runs. [What 1.0 shipped, and what is open](#what-10-shipped-and-what-is-open) lists what 1.0 shipped and what stays open after it.
 
 Current install and publish status lives in the [README](../README.md) — this page deliberately doesn't
 restate it, so the two can't drift. You install **one codec flavor plus the one storage package you need**,
@@ -321,12 +322,17 @@ as a ceiling. There is no stress, tail-latency or chaos harness for the loaded s
 section by section, whether a figure is measured, derived, modelled or expected, and laptop and emulator numbers
 are labelled as such.
 
-## On the way to 1.0
+<a id="on-the-way-to-10"></a>
 
-`1.0` is a commitment to the on-disk format, so it waits for evidence rather than a date. What stands
-between here and there:
+## What 1.0 shipped, and what is open
 
-1. **Real-cloud calibration — measured on S3, in-region.**
+`1.0` is a commitment to the on-disk format, and it shipped with the format frozen. The list below is what led to it:
+each item says whether 1.0 shipped it or whether it stays open after it. What stays open after 1.0, in short: the
+calibration runs from a Lambda and on GCS and Azure, a real-GCS run of the conditional-delete probe, a run at a larger
+scale on a real bucket than the one the envelope's scale row names, the GCS and Azure Blob backends outside the
+[validated envelope](#the-validated-envelope--whats-proven-and-what-isnt), adoption feedback, and the deferrals of item 9.
+
+1. **Real-cloud calibration — measured on S3, in-region; the rest stays open.**
    The [in-region run](benchmarks.md#the-in-region-run--run-2026-11-03-56b81) of 2026-11-03 is published:
    40 of 40 cold intersects exact, with every request counted;
    single-part loads at 3.03 million ids a second, a segment's first single-part load in 2 PUT + 3 GET, and a steady load at `keep: 12`, each kind of it in the requests the benchmarks page lists. Its
@@ -340,7 +346,7 @@ between here and there:
    of five checks on an unversioned and a versioned bucket in us-east-1, so S3 defaults on for an AWS host. GCS has not
    been run, so GCS defaults off and needs the probe before its default turns on; the emulators the integration lane
    runs ignore the precondition, so CI cannot show it. [`bench/README.md`](../bench/README.md#real-cloud-calibration) describes the harness.
-2. **Loaded-store benchmarks — partly owed.** Load throughput and `intersect` latency are measured in-region (the
+2. **Loaded-store benchmarks — partly owed; what is not measured stays open.** Load throughput and `intersect` latency are measured in-region (the
    run above, with a sweep to 2,000 shared chunks). `*Into` latency and combines on operands of a million to ten million ids
    are measured on S3 by the harness's [large suite](../bench/README.md#the-large-suite) (`node bench/calibrate-aws.cjs --suite large`),
    run `2026-11-03-fbbb8`, which also measures the count verbs; the refresh call of `materializeMany` (the [batch suite](../bench/README.md#the-batch-suite) measured a first materialization onto new destinations in runs `2026-11-19-cb5aa` and `2026-11-19-86991`, not the guide's refresh call onto destinations that already hold a generation, and neither measures nor confirms its figures), a `publishConcurrency` other than 8 and 64,
@@ -380,9 +386,9 @@ between here and there:
    the API reference and the site lead with what this is: one bucket, immutable generations, cheap
    chunk-skipping reads from anywhere. A gate derives the site's driver counts from the driver classes in the
    code, and another refuses a count of third-party dependencies that does not name the package it counts.
-7. **`.crbm` format freeze** — [the format reference](format.md) documents the layout, the registry row and the questions
-   the freeze review decides; the format already reserves space for 64-bit IDs and stamps a schema version on
-   the registry row; freezing it is what makes cross-language ports and long-lived data safe. The row is at schema
+7. **`.crbm` format freeze — ✅ Shipped with 1.0.** [The format reference](format.md) documents the layout, the registry row and the
+   decisions behind the compatibility promise; the format reserves space for 64-bit IDs and stamps a schema version on
+   the registry row; the freeze is what makes cross-language ports and long-lived data safe. The row is at schema
    5: an optional cached summary of the current generation (its id count,
    its object's fingerprint, its tail size and its metadata, sealed on an encrypted segment), a ledger of the
    generations it made current, each with its object's footer checksum, and its
@@ -417,8 +423,8 @@ between here and there:
      is refused wherever the row records the write (its summary or its `knownGens`), and a key's seal count is bounded to one object, which ends the old "about 65,500 loads" limit. Encrypted
      objects are format 1.1; cleartext objects stay 1.0, byte for byte
      ([the format reference](format.md#8-encryption-at-rest)).
-8. **Adoption feedback** — real deployments finding the sharp edges that our own tests don't.
-9. **Closing the named deferrals.** None of these is built:
+8. **Adoption feedback — open.** Real deployments finding the sharp edges that our own tests don't.
+9. **Closing the named deferrals — open.** None of these is built:
    - self-healing disaster recovery;
    - an exclusion predicate on the retention sweep (legal hold);
    - an automated reconcile of unstamped tombstones;

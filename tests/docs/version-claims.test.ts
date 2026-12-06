@@ -197,6 +197,11 @@ const FOREIGN_VERSIONS = new Map<string, string>([
     'the Node version the TypeScript-codec comparison ran on, in the benchmarks page, the site benchmarks page and the codec ' +
       'page — a fact about the measurement, not a release',
   ],
+  [
+    '0.27.0',
+    'the release the published calibration runs in the benchmarks page measured (`through the published 0.27.0 packages`) ' +
+      '— a fact about those measurements, which a later release does not change, not a claim about the current release',
+  ],
 ]);
 
 /**

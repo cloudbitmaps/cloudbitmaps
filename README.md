@@ -11,7 +11,7 @@ upstream (a warehouse query, a nightly job), load it, and query it, from a scrip
 built on [Roaring Bitmaps](https://roaringbitmap.org/), the compressed-bitmap format behind Lucene, ClickHouse, Druid
 and Spark.
 
-> **These docs describe `main`.** The library is pre-1.0 and the API can still change. [The changelog](CHANGELOG.md#unreleased)
+> **These docs describe `main`.** [The changelog](CHANGELOG.md#unreleased)
 > lists what `main` has that the latest release does not, and the docs for each release are at its tag, on the
 > [releases page](https://github.com/cloudbitmaps/cloudbitmaps/releases).
 
@@ -324,12 +324,12 @@ More: [Loading in depth](docs/guide/loading.md), [Reading in depth](docs/guide/r
 
 ## Status
 
-The library is pre-1.0: the API and the `.crbm` on-disk format may still change before `1.0`, which is earned by
-real-cloud calibration, real adoption and a format freeze, not by a date. Everything described here is built behind
-tests and an adversarial review. The
+CloudBitmaps 1.0 is released. From 1.0 the `.crbm` on-disk format is frozen and SemVer applies; [what the format
+promise covers](docs/format.md#11-versioning-and-compatibility) is written down. Everything described here is built
+behind tests and an adversarial review. The
 [validated envelope](docs/ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt) says where it is ready;
-GCS and Azure Blob sit outside it. [The roadmap](docs/ROADMAP.md) lists what is shipped and what stands between here
-and `1.0`.
+GCS and Azure Blob sit outside it. [The roadmap](docs/ROADMAP.md) lists what is shipped and what is still open after
+`1.0`.
 
 ## Documentation
 

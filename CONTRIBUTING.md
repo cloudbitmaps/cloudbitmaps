@@ -5,7 +5,7 @@ How this project is built — the **canonical** record of our conventions and wo
 **principles** and the project's **hard correctness invariants**, and points here for the process below.
 `CLAUDE.md` is a symlink to `AGENTS.md`.)
 
-> CloudBitmaps is pre-`1.0`: the format and the API can still move in a minor release.
+> CloudBitmaps is at `1.0`: the `.crbm` format is frozen and the API follows SemVer.
 > [`docs/ROADMAP.md`](docs/ROADMAP.md) is what's shipped, what's proven, and what's next.
 
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). Issues and pull requests use the
@@ -410,7 +410,7 @@ root-level project files. What each one is, and when it must be updated:
 | `docs/README.md` | everyone | terse router into the docs | the doc structure changes |
 | `docs/guide/` | **users** | how to actually use it — accurate to what's shipped | a user-visible capability or public API ships |
 | `docs/guide/api-reference.md` | users | the complete callable surface — every export, every entry point | **CI-enforced**: `tests/docs/api-reference-sync.test.ts` fails the build if an export is undocumented |
-| `docs/ROADMAP.md` | **users** | what's shipped, the **validated envelope**, the path to `1.0`, and the explicit not-planned list | capabilities land, or the envelope changes |
+| `docs/ROADMAP.md` | **users** | what's shipped, the **validated envelope**, what 1.0 shipped and what stays open, and the explicit not-planned list | capabilities land, or the envelope changes |
 | `docs/benchmarks.md` | users | the published cost and memory figures, how each was measured or modelled, and what is still owed, a Lambda's cold start among them | a benchmark or calibration run lands |
 | `bench/` · `scripts/` · `site/` · `tests/` — each `README.md` | contributors | a row for every part of that directory — each file in `bench/` and `scripts/`; each page and top-level file in `site/`; each directory, top-level file and documentation gate in `tests/` — saying what it is and what runs it | a part there is added, removed or renamed — **CI-enforced**: `tests/docs/directory-readmes.test.ts` fails when a part has no row, or a row names a path that does not exist |
 | `CODE_OF_CONDUCT.md` · `.github/` | contributors | Contributor Covenant, PR template, issue forms | the gate or process changes |
@@ -429,7 +429,7 @@ root-level project files. What each one is, and when it must be updated:
    is hand-written: `.changeset/` does **not** generate it, deliberately
    ([why](.changeset/README.md)).
 5. **Changeset** — `pnpm changeset`, if the change should move the version. It records the **bump type**
-   only; all six packages move together, and pre-`1.0` a breaking change is a **minor**. A change that ships
+   only; all six packages move together, and a breaking change is a **major**, a feature a **minor** and a fix a **patch**. A change that ships
    no version move (docs, tests, tooling) needs none.
 6. **Roadmap** — update [`docs/ROADMAP.md`](docs/ROADMAP.md) after any meaningful change, not only at
    milestones. It must **never lag reality**.

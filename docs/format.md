@@ -5,10 +5,9 @@ registry row that points at it, and the rules a reader follows to stay safe when
 understand. It is for someone writing a reader or a port in another language, and for anyone reasoning about what a
 version change means.
 
-> **The compatibility promise is decided and takes effect with the library's 1.0 release.** Until then this page
-> describes this release, and the object layout and the registry row can still change in a minor release; a store moves
-> to such a release by exporting its segments and loading them again. [Versioning and
-> compatibility](#11-versioning-and-compatibility) says what readers do and what the promise covers.
+> **The compatibility promise is in force from the library's 1.0 release.** This page describes the layout 1.0 writes
+> and reads. [Versioning and compatibility](#11-versioning-and-compatibility) says what readers do and what the promise
+> covers.
 
 ## Contents
 
@@ -903,20 +902,19 @@ The texts a user sees for a newer object:
 - `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`
 - `.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`
 
-**Before 1.0.** The format and the row can change in a minor release. A change that makes the stored bytes of one
-release unreadable by the next is listed under **Breaking** in the [changelog](../CHANGELOG.md), and a store moves by
-**exporting its segments with the release that wrote them and loading them with the new one into a new prefix**: there
-is no upgrade in place and no downgrade, and the rows of one prefix are all of one release. The changelog's Breaking
-entries on registry schemas 4 and 5 and on the encrypted format give the steps and say what stays behind.
+**Stores written before 1.0.** The format and the row changed in minor releases before 1.0. A store written by one of
+them moves by **exporting its segments with the release that wrote them and loading them with 1.0 into a new prefix**,
+for each segment that 1.0 refuses: there is no upgrade in place and no downgrade, and the rows of one prefix are all of
+one release. The [changelog's 1.0.0 entry](../CHANGELOG.md#100--2026-12-06) says which segments those are and gives
+the steps and what stays behind.
 
-**What the 1.0 promise covers.** The compatibility promise is decided and takes effect with the library's 1.0 release;
-until then this page describes this release and a change that breaks a reader may land in any minor release. The policy
+**What the 1.0 promise covers.** The compatibility promise is in force from the library's 1.0 release. The policy
 above gates how a version moves (a new codec, row schemas, what a major is, how an incompatible change is marked,
-extension points, reserved bytes and the minor), and the encrypted format of this release is the baseline. These are the
+extension points, reserved bytes and the minor), and the encrypted format 1.0 writes is the baseline. These are the
 decisions behind the promise, by the number the rest of this page cites.
 
 1. **Which number is "1.0".** The cleartext object format keeps 1.0 and the encrypted object format is 1.1,
-   the same major with the first encrypted minor: the baseline this release writes and every later reader reads, called
+   the same major with the first encrypted minor: the baseline 1.0 writes and every later reader reads, called
    format 1, encrypted revision 1. The promise attaches to the library's 1.0 release, a different number.
 2. **What is in scope.** Everything a reader needs: the object layout of sections 2 to 6, the codec ids, the object-key
    layout and name codec of section 1, the CRC32C and its coverage of section 7, the cipher, framing, associated-data

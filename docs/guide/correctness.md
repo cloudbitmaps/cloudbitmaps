@@ -1236,7 +1236,7 @@ tokens (Azure Blob's does), the row's `pointerId` the token of a write it sent, 
 under the number. A publish overtaken by a write that moved the pointer reports `superseded`, and its refusal event
 carries `unanswered: true`: the Azure Blob registry throws every conflict of a row write as one that may follow the
 write's own landing (`unsettledConflict`), since its client's retry cannot be seen from the driver, so on Azure Blob a
-load that lost an ordinary race at the registry carries the flag too (a [roadmap](../ROADMAP.md#on-the-way-to-10) item
+load that lost an ordinary race at the registry carries the flag too (a [roadmap](../ROADMAP.md#what-10-shipped-and-what-is-open) item
 records the narrower refinement). A conflict from the S3 or GCS registry, each row write sent once, carries none. A
 rollback reads the row again on both too, and recognises its swap there: on a registry that reports write tokens, by the
 row's `pointerId` being the token of a write the call sent, after a conflict or after no answer; on one that does not,
