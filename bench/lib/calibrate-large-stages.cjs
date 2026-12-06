@@ -535,7 +535,7 @@ function checkResources(
   floors = {},
   { suite = 'large', memoryMB: base = LARGE_MIN_MEMORY_MB } = {},
 ) {
-  const memory = Math.max(floors.memoryMB ?? 0, base);
+  const memory = Math.max(floors.memoryMB ?? 0, base, LARGE_MIN_MEMORY_MB);
   const disk = Math.max(floors.diskMB ?? 0, LARGE_MIN_DISK_MB);
   const problems = [];
   if (typeof have.memoryMB !== 'number' || !(have.memoryMB >= memory)) {

@@ -490,18 +490,55 @@ describe('the rehearsal guard and the memory floor', () => {
     expect(stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_WIDE_CHUNKS: '2048' }))).toBe(
       1_042,
     );
-    // A smoke size is the same arithmetic over its own peak (337): 1.25 x (337 + 244) = 726.25, under the large suite's
-    // 768 MiB, which then governs.
+    // One floor for every size: a smoke size is held to it too, never below the large suite's 768 MiB.
     const smoke = knobs({
       CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS),
       CR_CALIBRATE_BILLION_WIDE_CHUNKS: String(SMOKE_CHUNKS),
     });
-    expect(stages.billionMemoryFloorMB(smoke)).toBe(727);
-    expect(stages.billionMemoryFloorMB(smoke)).toBeLessThan(768);
+    expect(stages.billionMemoryFloorMB(smoke)).toBe(1_042);
+    expect(stages.billionMemoryFloorMB(smoke)).toBeGreaterThanOrEqual(
+      largeStages.LARGE_MIN_MEMORY_MB,
+    );
     // One id more than the smoke size is a billion-size run's floor.
     expect(
       stages.billionMemoryFloorMB(knobs({ CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS + 1) })),
     ).toBe(1_042);
+  });
+});
+
+describe('the billion suite never starts below the large suite’s floor', () => {
+  const knobs = (env: Env) => stages.resolveBillionKnobs(env);
+  const have = (memoryMB: number) => ({ memoryMB, diskMB: 100_000 });
+  const sizes = [
+    ['a billion ids', knobs({})],
+    ['the smoke size', knobs({ CR_CALIBRATE_BILLION_IDS: String(SMOKE_IDS) })],
+    [
+      'a tiny size',
+      knobs({ CR_CALIBRATE_BILLION_IDS: '1000', CR_CALIBRATE_BILLION_WIDE_CHUNKS: '1' }),
+    ],
+  ] as const;
+
+  it('has a floor of at least 768 MiB at every size', () => {
+    for (const [name, k] of sizes) {
+      expect(stages.billionMemoryFloorMB(k), name).toBeGreaterThanOrEqual(768);
+    }
+  });
+
+  it('refuses 1,030 MiB for the billion suite at every size, and accepts the floor', () => {
+    for (const [name, k] of sizes) {
+      const floor = stages.billionMemoryFloorMB(k);
+      const suite = { suite: 'billion', memoryMB: floor };
+      expect(() => largeStages.checkResources(have(1_030), {}, suite), name).toThrow(
+        /the billion suite needs 1042 MiB/,
+      );
+      expect(() => largeStages.checkResources(have(floor), {}, suite), name).not.toThrow();
+    }
+  });
+
+  it('keeps the large suite’s floor under a suite that names a lower one', () => {
+    expect(() =>
+      largeStages.checkResources(have(700), {}, { suite: 'billion', memoryMB: 500 }),
+    ).toThrow(/needs 768 MiB/);
   });
 });
 

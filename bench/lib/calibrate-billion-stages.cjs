@@ -17,7 +17,7 @@
  * offsets. Rounds are cold: a store that has read nothing for each.
  */
 const { SHAPE_NAMES, SMOKE_IDS, SMOKE_WIDE_CHUNKS } = require('./billion-shapes.cjs');
-const { partsOf, loadBound } = require('./calibrate-large-stages.cjs');
+const { partsOf, loadBound, LARGE_MIN_MEMORY_MB } = require('./calibrate-large-stages.cjs');
 const { firstLoadRequests } = require('./calibrate-stages.cjs');
 
 /** Every stage of the billion suite, in the order the harness runs them. */
@@ -64,29 +64,33 @@ const BILLION_SUITE_KNOBS = Object.freeze([
  *               cannot be measured without a cloud account. It is a round figure that is large against a client's
  *               resident size and small against the peak; the first run on S3 records the real peak.
  *
- * The floor is 1.25 x (589 + 16 + 128 + 100) = 1.25 x 833 = 1,041.25, so 1,042 MiB. It does not depend on the chunk count:
- * the peaks do not follow it (586 MiB at 18,311 chunks and 589 at 65,536, and 337 at most at 2,048 chunks with 10,000,000
- * ids), so the dense and run shapes are held to the wide shape's. A run of at most {@link REHEARSE_MAX_IDS} ids (the
- * smoke size, where the peak was 337 MiB at most over 2,048 chunks, 20 rounds) has the same arithmetic, 1.25 x (337 + 244)
- * = 726.25, so 727 MiB, under the large suite's floor, which then governs: the floor never falls below it.
+ * The floor is max(768, 1.25 x (589 + 16 + 128 + 100)) = max(768, 1,041.25), so 1,042 MiB, for a run of any size: the
+ * large suite's floor (`LARGE_MIN_MEMORY_MB`) is the least it can be, and one number serves every size and shape. It does
+ * not depend on the chunk count: the peaks do not follow it (586 MiB at 18,311 chunks and 589 at 65,536). No committed
+ * record measures a smaller run's peak, so a rehearsal at a smoke size is held to the same floor; it needs less, and the
+ * floor is simply not tuned for it.
  *
  * A Linux resident set can differ from this Mac's (the allocator returns freed memory on its own schedule), which is what
  * the margin and the timer watch are for: `billion-watch.cjs`, under `--run` and `--rehearse`, stops a run that outgrows
  * its machine with a clean teardown, so a floor that proves low costs a stop and not an out-of-memory kill.
  */
 const BILLION_PROCESS_PEAK_MB = 589;
-const SMOKE_PROCESS_PEAK_MB = 337;
 const BILLION_UPLOAD_BUFFER_MB = 2 * 8;
 const BILLION_READ_BUFFER_MB = 2 * 32 * 1 * 2;
 const BILLION_SDK_ALLOWANCE_MB = 100;
 const BILLION_MEMORY_MARGIN = 1.25;
 
-/** MiB of memory available a run of these settings (`resolveBillionKnobs`'s answer) needs before it starts. */
-function billionMemoryFloorMB(knobs) {
-  const peak = knobs.ids > REHEARSE_MAX_IDS ? BILLION_PROCESS_PEAK_MB : SMOKE_PROCESS_PEAK_MB;
-  return Math.ceil(
-    BILLION_MEMORY_MARGIN *
-      (peak + BILLION_UPLOAD_BUFFER_MB + BILLION_READ_BUFFER_MB + BILLION_SDK_ALLOWANCE_MB),
+/** MiB of memory available a billion-suite run of any size needs before it starts. */
+function billionMemoryFloorMB() {
+  return Math.max(
+    LARGE_MIN_MEMORY_MB,
+    Math.ceil(
+      BILLION_MEMORY_MARGIN *
+        (BILLION_PROCESS_PEAK_MB +
+          BILLION_UPLOAD_BUFFER_MB +
+          BILLION_READ_BUFFER_MB +
+          BILLION_SDK_ALLOWANCE_MB),
+    ),
   );
 }
 
@@ -310,6 +314,7 @@ module.exports = {
   resolveBillionKnobs,
   REHEARSE_MAX_IDS,
   billionMemoryFloorMB,
+  BILLION_PROCESS_PEAK_MB,
   checkRehearseSize,
   resolveStopRuleKnob,
   stopThresholdsFor,
