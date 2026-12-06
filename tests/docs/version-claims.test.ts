@@ -197,11 +197,6 @@ const FOREIGN_VERSIONS = new Map<string, string>([
     'the Node version the TypeScript-codec comparison ran on, in the benchmarks page, the site benchmarks page and the codec ' +
       'page — a fact about the measurement, not a release',
   ],
-  [
-    '0.27.0',
-    'the release the published calibration runs in the benchmarks page measured (`through the published 0.27.0 packages`) ' +
-      '— a fact about those measurements, which a later release does not change, not a claim about the current release',
-  ],
 ]);
 
 /**
@@ -237,13 +232,20 @@ const NEXT_MINOR = ((): string => {
 const MARKS_UNRELEASED = /\b(not on npm yet|unreleased|not yet released|is not published)\b/i;
 
 /**
+ * The one use of an earlier release that is not a claim about the current one: the benchmarks page says which
+ * published release a calibration run measured. Only this phrase is dropped before matching, so the same number
+ * anywhere else, on a page, in `llms.txt` or in a README, is still read as a stale badge.
+ */
+const MEASUREMENT_PHRASE = /through\s+the\s+published\s+`\d+\.\d+\.\d+`\s+packages/g;
+
+/**
  * Version tokens a reader can actually see, excluding HTML comments.
  *
  * Comments are stripped because they are not rendered, so they cannot mislead anyone — and because they may
  * legitimately discuss other releases, which a bare-token match would otherwise flag forever.
  */
 function badgeVersions(html: string): string[] {
-  return removeAll(html, /<!--[\s\S]*?-->/g)
+  return removeAll(removeAll(html, /<!--[\s\S]*?-->/g), MEASUREMENT_PHRASE)
     .split('\n')
     .flatMap((line) => {
       const short = [...line.matchAll(SHORT_VERSION_RE)]
@@ -511,5 +513,32 @@ describe('markdown version claims', () => {
           `version rather than a claim about the current release, add it to FOREIGN_VERSIONS with the reason.`,
       ).toBe(version);
     }
+  });
+});
+
+describe('the measurement phrase is the one exempt use of an earlier release', () => {
+  const PHRASE = 'through the published `0.27.0` packages';
+
+  it('reports a stale badge on a site page', () => {
+    expect(badgeVersions('<p class="eyebrow">roaring shipped · v0.27.0</p>')).toContain('0.27.0');
+  });
+
+  it('reports a bare earlier version in a README', () => {
+    expect(badgeVersions('Current release: 0.27.0\n')).toContain('0.27.0');
+  });
+
+  it('reports a stale badge on the line of the phrase, and only that one', () => {
+    expect(badgeVersions(`<p>v0.27.0 · measured ${PHRASE}.</p>`)).toEqual(['0.27.0']);
+  });
+
+  it('lets the phrase itself pass, wrapped or not', () => {
+    expect(badgeVersions(`Measured ${PHRASE}.`)).toEqual([]);
+    expect(badgeVersions('Measured through the published\n`0.27.0` packages.')).toEqual([]);
+  });
+
+  it('lets the benchmarks page name the release its calibration runs measured', () => {
+    const page = readFileSync(join(ROOT, 'docs/benchmarks.md'), 'utf8');
+    expect(page.match(/through the published `0\.27\.0` packages/g)?.length).toBe(3);
+    expect(badgeVersions(page)).not.toContain('0.27.0');
   });
 });
