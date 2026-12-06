@@ -129,7 +129,7 @@ describe('the suite’s settings', () => {
   });
 
   it('refuses a release with no sorted load, and takes 0.23.0 and above', () => {
-    for (const bad of ['0.22.9', '0.1.0', 'next', '']) {
+    for (const bad of ['0.22.9', '0.22.0', 'next', '']) {
       expect(() => stages.checkSortedLoad(bad), bad).toThrow(/no sorted loads/);
     }
     for (const ok of ['0.23.0', '0.27.0', '1.0.0', '0.24.1-rc.1']) {
