@@ -765,7 +765,8 @@ store runs**:
 | `eraseSubject` | decodes and re-encodes every chunk of the segment — same order of work as a load | yields on the same cadence | an admin job, never a request handler |
 | `store.materializeMany` | decodes each operand chunk once per group and encodes every output, as an `*Into` does | not measured | a batch job or worker, as for a load |
 | a `RoaringBitmap`: a large `deserialize`, `toArray` or combine | synchronous, on the calling thread, for the whole call; its time is the in-memory table in [the codec page](roaring-codec.md#the-public-class-against-native-in-memory), and no event-loop figure exists for it | not measured | a worker or a batch job for large inputs; anywhere for small ones |
-| `has` / `count` / `intersect` / `union` / `andNot` | microseconds of CPU; dominated by network | — | anywhere |
+| `has` / `count` | microseconds of CPU; dominated by network | — | anywhere |
+| `intersect` / `union` / `andNot` and their counts | CPU that grows with the chunks of the operands: negligible for small ones, and at one billion ids per segment, measured only for `intersect` and `intersectCount` on the local disk, seconds (a cold `intersect` of two operands streaming a result of 799,992,676 ids took 6.3 s at the median, its count 0.68 s) | **1.23 s** at once for that `intersect` (0.20 s for a result of 99,942,400 ids; 0.17 s at most for `intersectCount`), run on one Mac: [the one-billion-id section of the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) | anywhere for small operands; a worker or a batch job for a very large combine, and `intersectCount` when only the count is needed |
 
 The **stall** column is the number that decides whether co-resident work survives, and it is not the same as
 cost. A load yields the event loop periodically, so its ~399 ms is spent in slices — the longest ~31 ms in the
