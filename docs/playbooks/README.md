@@ -31,5 +31,6 @@ your TypeScript runner as an ES module, which allows the top-level `await` the b
 | [Serverless intersection in AWS Lambda](lambda.md) | Builds a handler that intersects segments once per container, sizes the cache against the function's memory and states what is not measured | `intersect` with `after`, `cache` options, `S3Storage`, `errorKind` | M |
 | [Funnels: what sets can answer and what they cannot](funnels.md) | Counts "did both" from step sets, shows order and time are out of reach and names what to use instead | `intersect`, `andNot`, `count`, `RoaringBitmap` | S |
 | [Daily and monthly active users, and retention by cohort](active-users.md) | Loads a segment per day, counts daily and monthly actives, reads day-N retention of a signup cohort and expires old days from a rolling window | `unionCount`, `intersectCount`, `count`, `materializeMany` dry run, `intersectInto`, `andNot`, `allowAbsentOperands`, `setRetention`, `retireExpired` | L |
+| [Segmenting millions to billions of users](segmenting-at-scale.md) | Says what is measured at millions of ids, derives what the format gives at one billion ids in a segment, and goes past 4,294,967,295 people by splitting the id space by range | `load` with `sorted`, `intersect` and `intersectCount` per range, `pin`, `allowAbsentOperands` | L |
 
 More are planned: [the roadmap](../ROADMAP.md) lists them.
