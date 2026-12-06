@@ -68,12 +68,16 @@ describe('no test, bench or script file loads the native roaring package, and no
     expect(files.filter((f) => /(?:^|\/)pnpm-lock\.yaml$/.test(f))).toContain('pnpm-lock.yaml');
   });
 
+  // Budget 9 s, derived: the scan reads and checks every tracked file under three folders, and its time grows with the
+  // file count and the runner's load. The slowest time seen in CI was 2.9 s (node 22, 59 % of the 5 s default; 2.2 s on
+  // node 24), so the budget is that time x 3, rounded up. It must read every file: filtering by the word "roaring" first
+  // would hide the loader shapes this gate exists to catch.
   it('FILES: no file under tests/, bench/ or scripts/ (outside scripts/oracle/) imports or requires it', () => {
     const stray = files
       .filter(scanned)
       .filter((f) => findRoaringImports(readFileSync(resolve(ROOT, f), 'utf8'), f).length > 0);
     expect(stray).toEqual([]);
-  });
+  }, 9_000);
 
   it("no file under tests/ names the live check's native helpers, which only a bench or the live check may use", () => {
     // The needle is built in two pieces, so this file does not name what it forbids.
