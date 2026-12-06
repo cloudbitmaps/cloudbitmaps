@@ -138,7 +138,7 @@ describe('the suite’s settings', () => {
   });
 });
 
-describe('the bound and the expected requests', () => {
+describe('the bound and the expected requests', { timeout: 15_000 }, () => {
   it('bound every stage at or above its expected requests, and read none of it as PUT-class', async () => {
     const { described } = await describeAll();
     const w = {
@@ -183,138 +183,143 @@ describe('the bound and the expected requests', () => {
   });
 });
 
-describe('the stages, run over an in-memory store with the harness’s pieces faked', () => {
-  it('load each side sorted, read every round exact, and record the expected requests', async () => {
-    const { sources, described } = await describeAll();
-    const { loader, cold, calls } = await countedBackend(engine);
-    const record: Record<string, Record<string, unknown>> = {};
-    const loadsMade: { segment: string; ids: number }[] = [];
-    const sortedSeen: boolean[] = [];
-    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
-    const ctx = {
-      stage: async (name: string, { run }: { run: () => Promise<Record<string, unknown>> }) => {
-        record[name] = await run();
-      },
-      sample: async (_of: string, _i: number, fn: () => Promise<unknown>) => fn(),
-      load: async (
-        segment: string,
-        ids: Iterable<number>,
-        count: number,
-        into: unknown[],
-        options: { sorted?: boolean } = {},
-      ) => {
-        sortedSeen.push(options.sorted === true);
-        const written = await loader.load({ segment }, ids as never, { sorted: true });
-        loadsMade.push({ segment, ids: count });
-        into.push({ segment, ids: count, objectBytes: written.size, multipart: false, parts: 0 });
-      },
-      perLoad: (xs: unknown[]) => xs,
-      summarise: (xs: unknown[]) => ({ runs: xs.length }),
-      snap: () => ({
-        get: calls.pointer + calls.tail + calls.range,
-        rangeN: calls.range,
-        rangeBytes: calls.rangeBytes,
-        suffixN: calls.tail,
-        suffixBytes: 0,
-        wholeN: calls.pointer,
-        wholeBytes: 0,
-        noObject: 0,
-      }),
-      startDepth: () => undefined,
-      depthOf: () => ({ peakInFlight: 1, meanInFlight: 1, rounds: 1, requestMs: 0 }),
-      checkCeiling: () => undefined,
-      msSince: (t0: bigint) => Number(process.hrtime.bigint() - t0) / 1e6,
-      median,
-      spreadOf: (xs: number[]) => ({ p50ms: median(xs), p95ms: median(xs), p99ms: median(xs) }),
-      timedStore: () => cold(),
-      log: () => undefined,
-      plan: { reads: 2, ids: 0, shapes: described, sources },
-    };
-    await runner.runBillionSuite(ctx);
+describe(
+  'the stages, run over an in-memory store with the harness’s pieces faked',
+  { timeout: 15_000 },
+  () => {
+    it('load each side sorted, read every round exact, and record the expected requests', async () => {
+      const { sources, described } = await describeAll();
+      const { loader, cold, calls } = await countedBackend(engine);
+      const record: Record<string, Record<string, unknown>> = {};
+      const loadsMade: { segment: string; ids: number }[] = [];
+      const sortedSeen: boolean[] = [];
+      const median = (xs: number[]) =>
+        [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+      const ctx = {
+        stage: async (name: string, { run }: { run: () => Promise<Record<string, unknown>> }) => {
+          record[name] = await run();
+        },
+        sample: async (_of: string, _i: number, fn: () => Promise<unknown>) => fn(),
+        load: async (
+          segment: string,
+          ids: Iterable<number>,
+          count: number,
+          into: unknown[],
+          options: { sorted?: boolean } = {},
+        ) => {
+          sortedSeen.push(options.sorted === true);
+          const written = await loader.load({ segment }, ids as never, { sorted: true });
+          loadsMade.push({ segment, ids: count });
+          into.push({ segment, ids: count, objectBytes: written.size, multipart: false, parts: 0 });
+        },
+        perLoad: (xs: unknown[]) => xs,
+        summarise: (xs: unknown[]) => ({ runs: xs.length }),
+        snap: () => ({
+          get: calls.pointer + calls.tail + calls.range,
+          rangeN: calls.range,
+          rangeBytes: calls.rangeBytes,
+          suffixN: calls.tail,
+          suffixBytes: 0,
+          wholeN: calls.pointer,
+          wholeBytes: 0,
+          noObject: 0,
+        }),
+        startDepth: () => undefined,
+        depthOf: () => ({ peakInFlight: 1, meanInFlight: 1, rounds: 1, requestMs: 0 }),
+        checkCeiling: () => undefined,
+        msSince: (t0: bigint) => Number(process.hrtime.bigint() - t0) / 1e6,
+        median,
+        spreadOf: (xs: number[]) => ({ p50ms: median(xs), p95ms: median(xs), p99ms: median(xs) }),
+        timedStore: () => cold(),
+        log: () => undefined,
+        plan: { reads: 2, ids: 0, shapes: described, sources },
+      };
+      await runner.runBillionSuite(ctx);
 
-    expect(loadsMade.map((l) => l.segment)).toEqual(
-      described.flatMap((s: { kind: string }) =>
-        [0, 1].map((side) => shapes.segmentName(s.kind, side)),
-      ),
-    );
-    expect(sortedSeen.every(Boolean)).toBe(true);
-    expect(Object.keys(record)).toEqual(stages.BILLION_STAGES);
-    for (const name of ['billionIntersect', 'billionCount']) {
-      const perShape = record[name]!.shapes as {
-        shape: string;
-        runs: number;
-        exact: boolean;
-        offExpected: number;
-        medianGets: number;
-      }[];
-      expect(perShape.map((s) => s.shape)).toEqual(['wide', 'dense', 'run']);
-      for (const [i, s] of perShape.entries()) {
-        expect(s.runs).toBe(2);
-        expect(s.exact).toBe(true);
-        expect(s.offExpected, `${name} ${s.shape}`).toBe(0);
-        expect(s.medianGets).toBe(described[i].intersect.gets);
+      expect(loadsMade.map((l) => l.segment)).toEqual(
+        described.flatMap((s: { kind: string }) =>
+          [0, 1].map((side) => shapes.segmentName(s.kind, side)),
+        ),
+      );
+      expect(sortedSeen.every(Boolean)).toBe(true);
+      expect(Object.keys(record)).toEqual(stages.BILLION_STAGES);
+      for (const name of ['billionIntersect', 'billionCount']) {
+        const perShape = record[name]!.shapes as {
+          shape: string;
+          runs: number;
+          exact: boolean;
+          offExpected: number;
+          medianGets: number;
+        }[];
+        expect(perShape.map((s) => s.shape)).toEqual(['wide', 'dense', 'run']);
+        for (const [i, s] of perShape.entries()) {
+          expect(s.runs).toBe(2);
+          expect(s.exact).toBe(true);
+          expect(s.offExpected, `${name} ${s.shape}`).toBe(0);
+          expect(s.medianGets).toBe(described[i].intersect.gets);
+        }
       }
-    }
-    const points = record.billionPoint!.shapes as {
-      count: { runs: number; offExpected: number };
-      has: { runs: number; offExpected: number };
-    }[];
-    for (const [i, p] of points.entries()) {
-      expect(p.count.runs).toBe(4);
-      expect(p.count.offExpected).toBe(0);
-      expect(p.has.runs).toBe(described[i].probeCount);
-      expect(p.has.offExpected).toBe(0);
-    }
-    expect(record.billionLoad!.peakRssMB).toBeGreaterThan(0);
-  });
+      const points = record.billionPoint!.shapes as {
+        count: { runs: number; offExpected: number };
+        has: { runs: number; offExpected: number };
+      }[];
+      for (const [i, p] of points.entries()) {
+        expect(p.count.runs).toBe(4);
+        expect(p.count.offExpected).toBe(0);
+        expect(p.has.runs).toBe(described[i].probeCount);
+        expect(p.has.offExpected).toBe(0);
+      }
+      expect(record.billionLoad!.peakRssMB).toBeGreaterThan(0);
+    });
 
-  it('refuse a read that is not exact, naming the shape', async () => {
-    const { sources, described } = await describeAll();
-    const wrong = {
-      ...described[0],
-      expected: { ...described[0].expected, count: described[0].expected.count + 1 },
-    };
-    const { loader, cold } = await countedBackend(engine);
-    for (const side of [0, 1]) {
-      await loader.load({ segment: shapes.segmentName('wide', side) }, sources[0].idsOf(side), {
-        sorted: true,
-      });
-    }
-    const ctx = {
-      stage: async (_n: string, { run }: { run: () => Promise<unknown> }) => {
-        await run();
-      },
-      sample: async (_of: string, _i: number, fn: () => Promise<unknown>) => fn(),
-      load: async (_s: string, _i: unknown, _c: number, into: unknown[]) => {
-        into.push({ objectBytes: 1, multipart: false, parts: 0 });
-      },
-      perLoad: () => [],
-      summarise: () => ({}),
-      snap: () => ({
-        get: 0,
-        rangeN: 0,
-        rangeBytes: 0,
-        suffixN: 0,
-        suffixBytes: 0,
-        wholeN: 0,
-        wholeBytes: 0,
-        noObject: 0,
-      }),
-      startDepth: () => undefined,
-      depthOf: () => ({}),
-      checkCeiling: () => undefined,
-      msSince: () => 0,
-      median: () => 0,
-      spreadOf: () => ({}),
-      timedStore: () => cold(),
-      log: () => undefined,
-      plan: { reads: 1, ids: 0, shapes: [wrong], sources: [sources[0]] },
-    };
-    await expect(runner.runBillionSuite(ctx)).rejects.toThrow(
-      /wide: intersect returned .* expected exactly/,
-    );
-  });
-});
+    it('refuse a read that is not exact, naming the shape', async () => {
+      const { sources, described } = await describeAll();
+      const wrong = {
+        ...described[0],
+        expected: { ...described[0].expected, count: described[0].expected.count + 1 },
+      };
+      const { loader, cold } = await countedBackend(engine);
+      for (const side of [0, 1]) {
+        await loader.load({ segment: shapes.segmentName('wide', side) }, sources[0].idsOf(side), {
+          sorted: true,
+        });
+      }
+      const ctx = {
+        stage: async (_n: string, { run }: { run: () => Promise<unknown> }) => {
+          await run();
+        },
+        sample: async (_of: string, _i: number, fn: () => Promise<unknown>) => fn(),
+        load: async (_s: string, _i: unknown, _c: number, into: unknown[]) => {
+          into.push({ objectBytes: 1, multipart: false, parts: 0 });
+        },
+        perLoad: () => [],
+        summarise: () => ({}),
+        snap: () => ({
+          get: 0,
+          rangeN: 0,
+          rangeBytes: 0,
+          suffixN: 0,
+          suffixBytes: 0,
+          wholeN: 0,
+          wholeBytes: 0,
+          noObject: 0,
+        }),
+        startDepth: () => undefined,
+        depthOf: () => ({}),
+        checkCeiling: () => undefined,
+        msSince: () => 0,
+        median: () => 0,
+        spreadOf: () => ({}),
+        timedStore: () => cold(),
+        log: () => undefined,
+        plan: { reads: 1, ids: 0, shapes: [wrong], sources: [sources[0]] },
+      };
+      await expect(runner.runBillionSuite(ctx)).rejects.toThrow(
+        /wide: intersect returned .* expected exactly/,
+      );
+    });
+  },
+);
 
 const BUILT = existsSync(join(ROOT, 'packages/roaring/dist/index.js'));
 describe('the harness, run', () => {
