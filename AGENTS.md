@@ -6,10 +6,11 @@
 
 Distributed, cloud-native Roaring Bitmaps. A segment is a set of **write-once `.crbm` generations** in object
 storage behind one registry pointer, read through a bounded in-RAM **cache** over that immutable **storage** tier,
-with a TypeScript implementation of the portable Roaring format for the bit math (CRoaring, through `roaring`, is the
-test oracle it is held to). Data enters by **loading** a new generation, never by mutating a stored
-one. The crown jewel is **serverless chunk-skipping intersection**: `A ∩ B` fetches only the chunks that can possibly
-contribute.
+with a TypeScript implementation of the portable Roaring format for the bit math (held to CRoaring by committed
+golden files of its bytes, reads and operation results, a simple set model, and a weekly live check that installs
+`roaring` in a throwaway folder, outside every lockfile). Data enters by **loading** a new generation, never by
+mutating a stored one. The crown jewel is **serverless chunk-skipping intersection**: `A ∩ B` fetches only the chunks
+that can possibly contribute.
 
 Start with the [README](README.md), then the [getting-started guide](docs/guide/getting-started.md) and the
 [API reference](docs/guide/api-reference.md), the complete callable surface, kept in sync with the exports by CI.
