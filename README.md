@@ -324,8 +324,9 @@ More: [Loading in depth](docs/guide/loading.md), [Reading in depth](docs/guide/r
 
 ## Status
 
-CloudBitmaps 1.0 is released. From 1.0 the `.crbm` on-disk format is frozen and SemVer applies; [what the format
-promise covers](docs/format.md#11-versioning-and-compatibility) is written down. Everything described here is built
+CloudBitmaps 1.0 is released. SemVer covers every public entry except the main entry of `@cloudbitmaps/core` and its
+`/node` entry, and the `.crbm` format moves only by [its versioning policy](docs/format.md#11-versioning-and-compatibility):
+a minor release adds and never redefines. Everything described here is built
 behind tests and an adversarial review. The
 [validated envelope](docs/ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt) says where it is ready;
 GCS and Azure Blob sit outside it. [The roadmap](docs/ROADMAP.md) lists what is shipped and what is still open after

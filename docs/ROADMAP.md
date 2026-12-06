@@ -23,8 +23,9 @@ It's a living document, not a promise — see [the note at the bottom](#a-note-o
 
 ## Where it stands
 
-**1.0 is released.** The `.crbm` on-disk format is frozen and the public API follows SemVer; [what the format promise
-covers](format.md#11-versioning-and-compatibility) is written down. What 1.0 shipped, and what stays open after it, is under
+**1.0 is released.** SemVer covers every public entry except the main entry of `@cloudbitmaps/core` and its `/node`
+entry, and the `.crbm` format moves only by [its versioning policy](format.md#11-versioning-and-compatibility): a minor
+release adds and never redefines. What 1.0 shipped, and what stays open after it, is under
 [What 1.0 shipped, and what is open](#what-10-shipped-and-what-is-open): the calibration runs on AWS are in; Lambda and the
 other clouds are not.
 Everything described under [Shipped today](#shipped-today) is implemented and covered by tests — unit,
@@ -326,7 +327,7 @@ are labelled as such.
 
 ## What 1.0 shipped, and what is open
 
-`1.0` is a commitment to the on-disk format, and it shipped with the format frozen. The list below is what led to it:
+`1.0` is a commitment to the on-disk format, which now moves only by its versioning policy: a minor release adds and never redefines. The list below is what led to it:
 each item says whether 1.0 shipped it or whether it stays open after it. What stays open after 1.0, in short: the
 calibration runs from a Lambda and on GCS and Azure, a real-GCS run of the conditional-delete probe, a run at a larger
 scale on a real bucket than the one the envelope's scale row names, the GCS and Azure Blob backends outside the
@@ -569,7 +570,7 @@ move it up.
 - **The billions-of-IDs axis** — 64-bit IDs (space is already reserved in the format) plus an external-merge
   bulk load that never buffers the distinct set of unsorted ids (ids that already ascend need none: `sorted: true`).
 - **Language ports** — Go, Python, Rust reading and writing the same `.crbm` objects. Strictly *after* the
-  format freeze; a port before then would be a compatibility trap. One concrete requirement a port must meet:
+  format freeze, which has shipped; a port before then would be a compatibility trap. One concrete requirement a port must meet:
   storage generations contain **run containers**. Runs are part of the standard portable Roaring format, but a
   bitmap that has any announces itself with a different header cookie (`SERIAL_COOKIE` rather than
   `SERIAL_COOKIE_NO_RUNCONTAINER`). Every maintained Roaring implementation reads both; a hand-rolled or cut-down

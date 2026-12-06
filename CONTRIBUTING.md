@@ -5,7 +5,7 @@ How this project is built — the **canonical** record of our conventions and wo
 **principles** and the project's **hard correctness invariants**, and points here for the process below.
 `CLAUDE.md` is a symlink to `AGENTS.md`.)
 
-> CloudBitmaps is at `1.0`: the `.crbm` format is frozen and the API follows SemVer.
+> CloudBitmaps is at `1.0`: SemVer covers the public entries, and the `.crbm` format moves only by its versioning policy.
 > [`docs/ROADMAP.md`](docs/ROADMAP.md) is what's shipped, what's proven, and what's next.
 
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). Issues and pull requests use the
