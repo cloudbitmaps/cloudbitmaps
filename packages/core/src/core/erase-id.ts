@@ -221,10 +221,11 @@ export interface EraseIdDeps {
    */
   readonly rng?: Rng;
   /**
-   * The source of the rewrite's identity: 12 random bytes its footer carries when the segment is cleartext (an encrypted
-   * rewrite carries its index's AEAD nonce), so the rewrite is not the same object as a load of the same ids at its
-   * number. Required: an erasure without one (a JavaScript caller can leave it out) is refused with
-   * {@link ValidationError} before any read, keystore call, delete or write, even when it would find nothing to rewrite.
+   * The source of the rewrite's identity: 12 random bytes its footer carries when the segment is cleartext, and, when it
+   * is encrypted, 16 bytes mixed with the cipher's own source into the write id its footer carries, so the rewrite is
+   * not the same object as a load of the same ids at its number. Required: an erasure without one (a JavaScript caller
+   * can leave it out) is refused with {@link ValidationError} before any read, keystore call, delete or write, even when
+   * it would find nothing to rewrite.
    */
   readonly entropy: Entropy;
   /** Per-chunk decode ceiling (invariant 5); defaults to 1 MiB. The `.crbm` reader refuses an entry above its own `maxPayloadBytes` (1 MiB, plus 28 bytes when encrypted) at open, so raise that on the chunk source too. */
