@@ -765,7 +765,8 @@ store runs**:
 | `eraseSubject` | decodes and re-encodes every chunk of the segment — same order of work as a load | yields on the same cadence | an admin job, never a request handler |
 | `store.materializeMany` | decodes each operand chunk once per group and encodes every output, as an `*Into` does | not measured | a batch job or worker, as for a load |
 | a `RoaringBitmap`: a large `deserialize`, `toArray` or combine | synchronous, on the calling thread, for the whole call; its time is the in-memory table in [the codec page](roaring-codec.md#the-public-class-against-native-in-memory), and no event-loop figure exists for it | not measured | a worker or a batch job for large inputs; anywhere for small ones |
-| `has` / `count` / `intersect` / `union` / `andNot` | microseconds of CPU; dominated by network | — | anywhere |
+| `has` / `count` | microseconds of CPU; dominated by network | — | anywhere |
+| `intersect` / `union` / `andNot` and their counts | work that grows with the operands: for `intersect`, with the result it streams; measured at one billion ids per segment, below the table | see the paragraph below the table | anywhere for small operands; a worker or a batch job for a very large combine, and `intersectCount` when only the count is needed |
 
 The **stall** column is the number that decides whether co-resident work survives, and it is not the same as
 cost. A load yields the event loop periodically, so its ~399 ms is spent in slices — the longest ~31 ms in the
@@ -782,6 +783,12 @@ The harness, the per-run samples, the Node version and the load averages are in
 [`bench/event-loop-results.json`](../../bench/event-loop-results.json), written by
 [`bench/event-loop.cjs`](../../bench/event-loop.cjs); `pnpm bench:event-loop:check` fails in CI if this section's
 figures are not the ones in that file.
+
+**A combine at one billion ids per segment** is measured separately, for `intersect` and `intersectCount` only, and not by that harness or its file: the figures below are in
+[the one-billion-id section of the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) and are held to its committed record, not to
+`bench/event-loop-results.json`. They are wall time on the local disk through `LocalFs` on one Mac, with no network and not S3, and no CPU time was measured. A cold
+`intersect` of two operands streaming a result of 799,992,676 ids took 6.3 s at the median and its `intersectCount` 0.68 s. The longest event-loop block was **1.23 s** at once for that
+`intersect` (0.20 s for a result of 99,942,400 ids; 0.17 s at most for `intersectCount`); a stall may include the harness's own checksum of each batch it drained.
 
 Yielding is on by default for `@cloudbitmaps/roaring` users; there is nothing to configure. It needs a `Clock`,
 which the store passes to its loads and its erasures.

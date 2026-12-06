@@ -148,6 +148,9 @@ jobs:
       # reads: it runs every cell once on tiny data and fails if the output is malformed, the codecs disagree, a store
       # ran the wrong codec or the codecs wrote different bytes.
       - run: pnpm bench:ts-codec-engine:check
+      # bench/billion.cjs measures one segment of a billion ids. This runs its three shapes at 10,000,000 ids on the built
+      # packages, so the harness cannot rot unseen; it asserts every read is exact and measures nothing a figure rests on.
+      - run: pnpm bench:billion:smoke
       # bench/count-kernels.cjs times the counting operations of the TypeScript codec against building the result. This
       # times nothing: it runs every cell once on tiny data and fails if a count differs from the built result, a cell is
       # missing, or the head does not time the count.

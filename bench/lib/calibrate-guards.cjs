@@ -573,8 +573,9 @@ function suiteEvidenceDir(suite) {
   if (suite === 'large') return `${EVIDENCE_DIR}/large`;
   if (suite === 'batch') return `${EVIDENCE_DIR}/batch`;
   if (suite === 'multi') return `${EVIDENCE_DIR}/multi`;
+  if (suite === 'billion') return `${EVIDENCE_DIR}/billion`;
   throw new Error(
-    `"${String(suite)}" is not a suite: the suites are default, large, batch and multi`,
+    `"${String(suite)}" is not a suite: the suites are default, large, batch, multi and billion`,
   );
 }
 

@@ -272,7 +272,7 @@ describe('the multi suite is a suite of its own', () => {
       expect(cp, m).toContain(m);
       expect(sh.slice(sh.indexOf('harness_ref() {')), m).toContain(m);
     }
-    expect(sh).toContain('    multi) ;;');
+    expect(sh).toContain('    multi | billion) ;;');
     expect(sh).toContain('"$WORK"/bench/calibration/multi/*.json');
     expect(sh).toContain('"$WORK/bench/calibrate-aws-rehearsal-multi.json"');
     expect(sh).toContain('dir="bench/calibration/multi"');
