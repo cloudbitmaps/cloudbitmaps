@@ -749,7 +749,7 @@ a resumable upload, next to nothing on the local filesystem, and the whole objec
 for these.
 
 **Neither limits how many ids a segment can hold.** A segment holds up to the full 32-bit id space, about 4.29
-billion members. `maxScanSegments`, an option of `store.retireExpired` and `store.checkConsistency` (default 250,000), counts segments, not members: 500 audience segments count as 500, whatever their size.
+billion members. `maxScanSegments`, an option of `store.retireExpired` and `store.checkConsistency` (default 250,000), counts segments, not members: 500 audience segments count as 500, whatever their size. [The limits page](limits.md) lists every other limit.
 
 ## What blocks the event loop, and where to run it
 

@@ -233,7 +233,8 @@ ValidationError
   rows of it, and it cannot tell that two integers are the same person. A mistake in the table is a mistake in every
   audience built on it.
 - **Unsigned 32-bit only.** An id above 4,294,967,295 is refused, and so is a negative one: the format is 32-bit. A source
-  that is 64-bit has to be remapped to dense integers first; there is no 64-bit segment.
+  that is 64-bit has to be remapped to dense integers first; there is no 64-bit segment. More distinct people than 2^32 cannot be mapped
+  into one id space: [split the id space by range](segmenting-at-scale.md#more-than-4294967295-people).
 - **One id space.** Ids are the same space in every namespace, so one table serves every segment of a store. Two tables on
   one store give the same integer to two people.
 - **Erasing is two jobs.** `eraseSubject` removes an integer from the segments; removing the key from your table, and from

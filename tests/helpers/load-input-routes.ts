@@ -305,6 +305,8 @@ export const IDS_ONLY: Readonly<Record<string, string>> = {
     'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
   'tests/docs/superseded-behaviour-claims.test.ts':
     'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
+  'tests/docs/limits.test.ts':
+    'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
   'tests/core/bulk-load-cooperative.test.ts':
     'counts the yields of the id ingest and per-chunk flush loops, which a bitmap input never runs; the ' +
     "bitmap path's own yields, the writer's every 1,024 chunks, are tested in roaring/load-no-per-id.test.ts",
