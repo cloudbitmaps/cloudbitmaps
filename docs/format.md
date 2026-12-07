@@ -422,7 +422,7 @@ gap and bytes after a bitmap. Two different readings follow, by what the reader 
   open's first steps, and no more: the version and flag gate, then `reserved2`, the `writeId` rule, a cleartext `indexTag` and the index geometry (the index
   region ends where the footer begins), after the end magic and the CRC. It reads no
   index and no body, so on an encrypted object the extension bit of `flags`, `elementWidth`, `payloadCodecId`, `containerCodec`,
-  `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag` and `indexCrc32c` are free CRC input (its `generation` is checked against the number the caller asked for, and an encrypted object's `writeId` is part of what it compares): it
+  `chunkCount`, `totalCardinality`, `indexNonce`, `indexTag` and `indexCrc32c` are free CRC input. So is `generation`, on either kind of object: a read that names a generation (`readFooter`) refuses a footer whose `generation` differs, but a fingerprint compare does not parse it and binds it only through the footer's CRC, which covers those bytes. An encrypted object's `writeId` is part of what a fingerprint compares. A footer-only comparison
   identifies the footer and proves nothing about the body, and a chosen match is a calculation. A port that does a
   footer-only comparison must refuse the same fields and geometry, and must use the result only to decide whether to keep, skip,
   delete or move onto an object, never to serve a member from it.
@@ -430,7 +430,7 @@ gap and bytes after a bitmap. Two different readings follow, by what the reader 
 **Check order today.** The object's size and at least 112 bytes, then `endMagic`, then `footerCrc32c`, then the version and flag gate ([section 11](#11-versioning-and-compatibility)): `versionMajor`, `versionMinor` against
 the highest minor the reader reads, the little-endian flag, unknown flag bits; then `reserved2`, the `writeId` rule, a cleartext
 `indexTag`, `indexOffset` and `indexLength` each as a safe integer, and that the index ends where the footer begins (a
-footer-only read stops here); then (a missing key on an encrypted object is a `ValidationError`), `elementWidth`,
+footer-only read stops here; `readFooter` then compares `generation` with the number asked for, which a fingerprint compare does not); then (a missing key on an encrypted object is a `ValidationError`), `elementWidth`,
 `payloadCodecId` and `containerCodec`, the other two `u64` fields (`totalCardinality`, `generation`) each as a safe
 integer, (a key given for an object that is not encrypted is an `IntegrityError`), the index start and cap, the preamble
 against the footer and its bytes 6 and 7 (when the first read covers offset 0), the index CRC, the index's decryption,

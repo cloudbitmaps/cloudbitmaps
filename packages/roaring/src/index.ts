@@ -623,9 +623,10 @@ export interface SeamOptions {
   /** Defaults to `Math.random`-backed. Drives transient-retry jitter. */
   readonly rng?: Rng;
   /**
-   * Defaults to the platform's Web Crypto. The source of every written generation's identity: 12 bytes a cleartext
-   * generation's footer carries (an encrypted one carries its index's AEAD nonce), so two loads of the same ids are
-   * two objects. Inject a deterministic one to replay a run or pin bytes in a test; never inject a constant in
+   * Defaults to the platform's Web Crypto. The source of every written generation's identity. A cleartext generation
+   * draws 12 bytes from it, once, into its footer's `indexNonce` slot. An encrypted generation draws 16 bytes from it,
+   * exclusive-or'd with the cipher's own `newWriteId`, into the write id its footer carries. So two loads of the same
+   * ids are two objects. Inject a deterministic one to replay a run or pin bytes in a test; never inject a constant in
    * production, since a source that repeats makes the objects it writes alike again.
    */
   readonly entropy?: Entropy;
