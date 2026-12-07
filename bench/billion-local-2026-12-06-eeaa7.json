@@ -1,0 +1,2544 @@
+{
+  "kind": "billion-local",
+  "startedAt": "2026-12-06T12:41:00.663Z",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "cpus": 11,
+  "idsPerSegment": 1000000000,
+  "smoke": false,
+  "rounds": 20,
+  "thresholds": {
+    "loadMax": 6,
+    "loadSeconds": 120,
+    "memoryFreeMinPct": 25,
+    "rssMaxBytes": 6442450944,
+    "diskFreeMinBytes": 4294967296,
+    "budgetMs": 9000000
+  },
+  "machineAtStart": {
+    "load1": 1.26220703125,
+    "memoryFreePct": 48,
+    "rssBytes": 79822848,
+    "diskFreeBytes": 83369381888
+  },
+  "shapes": [
+    {
+      "shape": "wide",
+      "letter": "A",
+      "ids": 1000000000,
+      "chunks": 65536,
+      "sharedChunks": 65536,
+      "allBitsets": true,
+      "expected": {
+        "count": 99942400,
+        "hi": "3,274,862,592,000",
+        "lo": "304,624,435,200"
+      },
+      "phases": {
+        "load": {
+          "via": "store.load({ sorted: true }) from a generator",
+          "loads": [
+            {
+              "side": 0,
+              "ms": 40755.598084,
+              "idsPerSec": 24536506.566261977,
+              "objectBytes": 538574960,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 99
+            },
+            {
+              "side": 1,
+              "ms": 42108.703709,
+              "idsPerSec": 23748059.472708665,
+              "objectBytes": 538574960,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 126
+            }
+          ],
+          "objectBytes": [
+            538574960,
+            538574960
+          ]
+        },
+        "pointReads": {
+          "count": [
+            {
+              "side": 0,
+              "ms": 2.081708,
+              "count": 1000000000,
+              "localGets": 1
+            },
+            {
+              "side": 1,
+              "ms": 0.372584,
+              "count": 1000000000,
+              "localGets": 1
+            }
+          ],
+          "has": [
+            {
+              "side": 0,
+              "id": 0,
+              "present": true,
+              "ms": 9.160292,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 1,
+              "present": false,
+              "ms": 3.1985,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 2147483648,
+              "present": true,
+              "ms": 3.302084,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 2147483649,
+              "present": false,
+              "ms": 3.11275,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 4294901760,
+              "present": true,
+              "ms": 4.570584,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 4294901761,
+              "present": false,
+              "ms": 5.173208,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 1,
+              "present": true,
+              "ms": 3.129375,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 2,
+              "present": false,
+              "ms": 4.417791,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 2147483649,
+              "present": true,
+              "ms": 4.962875,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 2147483650,
+              "present": false,
+              "ms": 3.003625,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 4294901761,
+              "present": true,
+              "ms": 2.933583,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 4294901762,
+              "present": false,
+              "ms": 2.983916,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            }
+          ],
+          "countLatency": {
+            "runs": 2,
+            "p50ms": 0.372584,
+            "p95ms": 2.081708,
+            "p99ms": 2.081708,
+            "minMs": 0.372584,
+            "maxMs": 2.081708
+          },
+          "hasLatency": {
+            "runs": 12,
+            "p50ms": 3.1985,
+            "p95ms": 9.160292,
+            "p99ms": 9.160292,
+            "minMs": 2.933583,
+            "maxMs": 9.160292
+          }
+        },
+        "intersect": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 3833.378083,
+            "p95ms": 3910.961208,
+            "p99ms": 3912.624334,
+            "minMs": 3785.70075,
+            "maxMs": 3912.624334
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 3912.624334,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 480
+            },
+            {
+              "round": 1,
+              "ms": 3785.70075,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 540
+            },
+            {
+              "round": 2,
+              "ms": 3829.324583,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 553
+            },
+            {
+              "round": 3,
+              "ms": 3835.013375,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 575
+            },
+            {
+              "round": 4,
+              "ms": 3797.711417,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 5,
+              "ms": 3885.319417,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 6,
+              "ms": 3814.718292,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 7,
+              "ms": 3812.973208,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 8,
+              "ms": 3910.961208,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 9,
+              "ms": 3855.063292,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 10,
+              "ms": 3814.161542,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 11,
+              "ms": 3836.106083,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 12,
+              "ms": 3851.562417,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 13,
+              "ms": 3828.532042,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 14,
+              "ms": 3816.424709,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 15,
+              "ms": 3833.378083,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 16,
+              "ms": 3803.848583,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 17,
+              "ms": 3847.9895,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            },
+            {
+              "round": 18,
+              "ms": 3880.710875,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            },
+            {
+              "round": 19,
+              "ms": 3868.303084,
+              "result": {
+                "count": 99942400,
+                "hi": "3,274,862,592,000",
+                "lo": "304,624,435,200"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            }
+          ]
+        },
+        "intersectCount": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 2989.605208,
+            "p95ms": 3054.709583,
+            "p99ms": 3074.288417,
+            "minMs": 2876.061083,
+            "maxMs": 3074.288417
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 3036.094625,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 503
+            },
+            {
+              "round": 1,
+              "ms": 3003.898375,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 553
+            },
+            {
+              "round": 2,
+              "ms": 3022.939667,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 565
+            },
+            {
+              "round": 3,
+              "ms": 2876.061083,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 4,
+              "ms": 3074.288417,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 5,
+              "ms": 3054.709583,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 6,
+              "ms": 3043.738958,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 7,
+              "ms": 3039.057,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 8,
+              "ms": 2954.422208,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 9,
+              "ms": 2972.392667,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 10,
+              "ms": 2995.292958,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 11,
+              "ms": 2958.339334,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 12,
+              "ms": 3033.725292,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 13,
+              "ms": 3028.62975,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 14,
+              "ms": 2961.902459,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 15,
+              "ms": 2975.899917,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 588
+            },
+            {
+              "round": 16,
+              "ms": 2985.384291,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            },
+            {
+              "round": 17,
+              "ms": 2948.530458,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            },
+            {
+              "round": 18,
+              "ms": 2989.605208,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            },
+            {
+              "round": 19,
+              "ms": 2967.409541,
+              "result": 99942400,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 1310928,
+              "localRangeReads": 1034,
+              "localRangeBytes": 1075838976,
+              "localGets": 1038,
+              "processPeakSoFarMiB": 589
+            }
+          ]
+        }
+      },
+      "projected": {
+        "kind": "wide",
+        "letter": "A",
+        "ids": 1000000000,
+        "chunks": 65536,
+        "sharedChunks": 65536,
+        "sides": [
+          {
+            "segment": "billion-wide-0",
+            "chunks": 65536,
+            "chunkBytes": 8218,
+            "objectBytes": 538574960,
+            "parts": 65,
+            "ranges": 517,
+            "rangeBytes": 537853952
+          },
+          {
+            "segment": "billion-wide-1",
+            "chunks": 65536,
+            "chunkBytes": 8218,
+            "objectBytes": 538574960,
+            "parts": 65,
+            "ranges": 517,
+            "rangeBytes": 537853952
+          }
+        ],
+        "objectBytes": 1077149920,
+        "probeCount": 12,
+        "loadPuts": 136,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 1038,
+          "pointer": 2,
+          "tail": 2,
+          "range": 1034,
+          "rangeBytes": 1075707904
+        },
+        "expected": {
+          "count": 99942400,
+          "hi": "3,274,862,592,000",
+          "lo": "304,624,435,200"
+        }
+      },
+      "stopped": null,
+      "measured": [
+        {
+          "name": "setup",
+          "ms": 22,
+          "rssPeakMiB": 71.9,
+          "heapPeakMiB": 11.3,
+          "loopBlockMaxMs": 0,
+          "peakSoFarMiB": 74,
+          "runs": 1
+        },
+        {
+          "name": "load",
+          "runs": 2,
+          "ms": 82865,
+          "rssPeakMiB": 124.4,
+          "heapPeakMiB": 43.6,
+          "loopBlockMaxMs": 16.4,
+          "peakSoFarMiB": 126
+        },
+        {
+          "name": "pointReads",
+          "ms": 54,
+          "rssPeakMiB": 138.6,
+          "heapPeakMiB": 14.5,
+          "loopBlockMaxMs": 12.7,
+          "peakSoFarMiB": 139,
+          "runs": 1
+        },
+        {
+          "name": "intersect",
+          "runs": 20,
+          "ms": 76831,
+          "rssPeakMiB": 585.4,
+          "heapPeakMiB": 83.2,
+          "loopBlockMaxMs": 201.3,
+          "peakSoFarMiB": 589
+        },
+        {
+          "name": "intersectCount",
+          "runs": 20,
+          "ms": 59946,
+          "rssPeakMiB": 585.2,
+          "heapPeakMiB": 87.4,
+          "loopBlockMaxMs": 167.5,
+          "peakSoFarMiB": 589
+        }
+      ],
+      "peak": {
+        "processPeakMiB": 589
+      },
+      "wallMs": 219915
+    },
+    {
+      "shape": "dense",
+      "letter": "B",
+      "ids": 1000000000,
+      "chunks": 18311,
+      "sharedChunks": 18311,
+      "allBitsets": null,
+      "expected": {
+        "count": 799992676,
+        "hi": "7,323,796,411,110",
+        "lo": "26,213,438,136,882"
+      },
+      "phases": {
+        "load": {
+          "via": "store.load({ sorted: true }) from a generator",
+          "loads": [
+            {
+              "side": 0,
+              "ms": 38738.487042,
+              "idsPerSec": 25814121.21014966,
+              "objectBytes": 150498221,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 98
+            },
+            {
+              "side": 1,
+              "ms": 39992.326667,
+              "idsPerSec": 25004796.753302135,
+              "objectBytes": 150498221,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 100
+            }
+          ],
+          "objectBytes": [
+            150498221,
+            150498221
+          ]
+        },
+        "pointReads": {
+          "count": [
+            {
+              "side": 0,
+              "ms": 2.217584,
+              "count": 1000000000,
+              "localGets": 1
+            },
+            {
+              "side": 1,
+              "ms": 0.355584,
+              "count": 1000000000,
+              "localGets": 1
+            }
+          ],
+          "has": [
+            {
+              "side": 0,
+              "id": 1,
+              "present": true,
+              "ms": 6.560334,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 0,
+              "present": false,
+              "ms": 1.859417,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 599982081,
+              "present": true,
+              "ms": 3.42025,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 0,
+              "id": 599982080,
+              "present": false,
+              "ms": 4.088792,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 0,
+              "present": true,
+              "ms": 2.192,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 3,
+              "present": false,
+              "ms": 2.101375,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 599982080,
+              "present": true,
+              "ms": 2.080792,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            },
+            {
+              "side": 1,
+              "id": 599982083,
+              "present": false,
+              "ms": 2.325209,
+              "localGets": 3,
+              "localRangeBytes": 8208
+            }
+          ],
+          "countLatency": {
+            "runs": 2,
+            "p50ms": 0.355584,
+            "p95ms": 2.217584,
+            "p99ms": 2.217584,
+            "minMs": 0.355584,
+            "maxMs": 2.217584
+          },
+          "hasLatency": {
+            "runs": 8,
+            "p50ms": 2.192,
+            "p95ms": 6.560334,
+            "p99ms": 6.560334,
+            "minMs": 1.859417,
+            "maxMs": 6.560334
+          }
+        },
+        "intersect": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 6303.982083,
+            "p95ms": 6909.110458,
+            "p99ms": 6912.856333,
+            "minMs": 6187.14925,
+            "maxMs": 6912.856333
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 6317.016083,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 414
+            },
+            {
+              "round": 1,
+              "ms": 6247.731208,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 494
+            },
+            {
+              "round": 2,
+              "ms": 6205.79775,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 516
+            },
+            {
+              "round": 3,
+              "ms": 6608.000041,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 536
+            },
+            {
+              "round": 4,
+              "ms": 6823.994375,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 537
+            },
+            {
+              "round": 5,
+              "ms": 6187.14925,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 562
+            },
+            {
+              "round": 6,
+              "ms": 6194.121166,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 585
+            },
+            {
+              "round": 7,
+              "ms": 6302.241875,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 8,
+              "ms": 6325.85225,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 9,
+              "ms": 6273.945833,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 10,
+              "ms": 6760.0625,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 11,
+              "ms": 6303.982083,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 12,
+              "ms": 6290.773667,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 13,
+              "ms": 6705.335166,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 14,
+              "ms": 6263.020333,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 15,
+              "ms": 6251.553584,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 16,
+              "ms": 6777.086958,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 17,
+              "ms": 6912.856333,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 18,
+              "ms": 6909.110458,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 19,
+              "ms": 6364.202333,
+              "result": {
+                "count": 799992676,
+                "hi": "7,323,796,411,110",
+                "lo": "26,213,438,136,882"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            }
+          ]
+        },
+        "intersectCount": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 682.240083,
+            "p95ms": 708.624208,
+            "p99ms": 735.93925,
+            "minMs": 654.186125,
+            "maxMs": 735.93925
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 708.624208,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 461
+            },
+            {
+              "round": 1,
+              "ms": 689.460209,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 513
+            },
+            {
+              "round": 2,
+              "ms": 668.165209,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 533
+            },
+            {
+              "round": 3,
+              "ms": 668.506166,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 537
+            },
+            {
+              "round": 4,
+              "ms": 680.093334,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 537
+            },
+            {
+              "round": 5,
+              "ms": 670.181417,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 582
+            },
+            {
+              "round": 6,
+              "ms": 675.543,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 7,
+              "ms": 735.93925,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 8,
+              "ms": 685.941666,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 9,
+              "ms": 654.186125,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 10,
+              "ms": 680.402292,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 11,
+              "ms": 677.815125,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 12,
+              "ms": 682.7585,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 13,
+              "ms": 682.2995,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 14,
+              "ms": 662.544792,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 15,
+              "ms": 682.854333,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 16,
+              "ms": 689.46975,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 17,
+              "ms": 686.831625,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 18,
+              "ms": 682.240083,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            },
+            {
+              "round": 19,
+              "ms": 691.2265,
+              "result": 799992676,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 290,
+              "localRangeBytes": 300593376,
+              "localGets": 294,
+              "processPeakSoFarMiB": 586
+            }
+          ]
+        }
+      },
+      "projected": {
+        "kind": "dense",
+        "letter": "B",
+        "ids": 1000000000,
+        "chunks": 18311,
+        "sharedChunks": 18311,
+        "sides": [
+          {
+            "segment": "billion-dense-0",
+            "chunks": 18311,
+            "chunkBytes": 8219,
+            "objectBytes": 150498221,
+            "parts": 18,
+            "ranges": 145,
+            "rangeBytes": 150296688
+          },
+          {
+            "segment": "billion-dense-1",
+            "chunks": 18311,
+            "chunkBytes": 8219,
+            "objectBytes": 150498221,
+            "parts": 18,
+            "ranges": 145,
+            "rangeBytes": 150296688
+          }
+        ],
+        "objectBytes": 300996442,
+        "probeCount": 8,
+        "loadPuts": 42,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 294,
+          "pointer": 2,
+          "tail": 2,
+          "range": 290,
+          "rangeBytes": 300593376
+        },
+        "expected": {
+          "count": 799992676,
+          "hi": "7,323,796,411,110",
+          "lo": "26,213,438,136,882"
+        }
+      },
+      "stopped": null,
+      "measured": [
+        {
+          "name": "setup",
+          "ms": 49,
+          "rssPeakMiB": 74.5,
+          "heapPeakMiB": 13.2,
+          "loopBlockMaxMs": 10.6,
+          "peakSoFarMiB": 75,
+          "runs": 1
+        },
+        {
+          "name": "load",
+          "runs": 2,
+          "ms": 78732,
+          "rssPeakMiB": 99.2,
+          "heapPeakMiB": 26.9,
+          "loopBlockMaxMs": 14.7,
+          "peakSoFarMiB": 100
+        },
+        {
+          "name": "pointReads",
+          "ms": 28,
+          "rssPeakMiB": 88.2,
+          "heapPeakMiB": 19.1,
+          "loopBlockMaxMs": 11,
+          "peakSoFarMiB": 100,
+          "runs": 1
+        },
+        {
+          "name": "intersect",
+          "runs": 20,
+          "ms": 129032,
+          "rssPeakMiB": 583.5,
+          "heapPeakMiB": 78.7,
+          "loopBlockMaxMs": 1226.8,
+          "peakSoFarMiB": 586
+        },
+        {
+          "name": "intersectCount",
+          "runs": 20,
+          "ms": 13675,
+          "rssPeakMiB": 581.5,
+          "heapPeakMiB": 65.6,
+          "loopBlockMaxMs": 133.4,
+          "peakSoFarMiB": 586
+        }
+      ],
+      "peak": {
+        "processPeakMiB": 586
+      },
+      "wallMs": 221672
+    },
+    {
+      "shape": "run",
+      "letter": "C",
+      "ids": 1000000000,
+      "chunks": 22889,
+      "sharedChunks": 7630,
+      "allBitsets": null,
+      "expected": {
+        "count": 500000000,
+        "hi": "5,721,795,896,064",
+        "lo": "16,383,905,549,696"
+      },
+      "phases": {
+        "load": {
+          "via": "store.load({ sorted: true }) from a generator",
+          "loads": [
+            {
+              "side": 0,
+              "ms": 32009.248791,
+              "idsPerSec": 31240970.587262534,
+              "objectBytes": 381587,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 85
+            },
+            {
+              "side": 1,
+              "ms": 31898.670916,
+              "idsPerSec": 31349268.520727355,
+              "objectBytes": 381612,
+              "localPuts": 1,
+              "processPeakSoFarMiB": 99
+            }
+          ],
+          "objectBytes": [
+            381587,
+            381612
+          ]
+        },
+        "pointReads": {
+          "count": [
+            {
+              "side": 0,
+              "ms": 2.140833,
+              "count": 1000000000,
+              "localGets": 1
+            },
+            {
+              "side": 1,
+              "ms": 0.512417,
+              "count": 1000000000,
+              "localGets": 1
+            }
+          ],
+          "has": [
+            {
+              "side": 0,
+              "id": 0,
+              "present": true,
+              "ms": 6.298875,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 0,
+              "id": 999999999,
+              "present": true,
+              "ms": 1.973958,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 0,
+              "id": 1000000000,
+              "present": false,
+              "ms": 1.488125,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 1,
+              "id": 500000000,
+              "present": true,
+              "ms": 1.416333,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 1,
+              "id": 1499999999,
+              "present": true,
+              "ms": 1.547875,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 1,
+              "id": 1500000000,
+              "present": false,
+              "ms": 1.369208,
+              "localGets": 3,
+              "localRangeBytes": 15
+            },
+            {
+              "side": 1,
+              "id": 499999999,
+              "present": false,
+              "ms": 1.359292,
+              "localGets": 3,
+              "localRangeBytes": 15
+            }
+          ],
+          "countLatency": {
+            "runs": 2,
+            "p50ms": 0.512417,
+            "p95ms": 2.140833,
+            "p99ms": 2.140833,
+            "minMs": 0.512417,
+            "maxMs": 2.140833
+          },
+          "hasLatency": {
+            "runs": 7,
+            "p50ms": 1.488125,
+            "p95ms": 6.298875,
+            "p99ms": 6.298875,
+            "minMs": 1.359292,
+            "maxMs": 6.298875
+          }
+        },
+        "intersect": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 3138.93775,
+            "p95ms": 3516.706041,
+            "p99ms": 3532.411416,
+            "minMs": 3102.16075,
+            "maxMs": 3532.411416
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 3187.8675,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 241
+            },
+            {
+              "round": 1,
+              "ms": 3121.188791,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 276
+            },
+            {
+              "round": 2,
+              "ms": 3114.345958,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 285
+            },
+            {
+              "round": 3,
+              "ms": 3114.627167,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 289
+            },
+            {
+              "round": 4,
+              "ms": 3136.4005,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 297
+            },
+            {
+              "round": 5,
+              "ms": 3149.336958,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 297
+            },
+            {
+              "round": 6,
+              "ms": 3125.179333,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 297
+            },
+            {
+              "round": 7,
+              "ms": 3108.710459,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 8,
+              "ms": 3370.75175,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 9,
+              "ms": 3516.706041,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 10,
+              "ms": 3532.411416,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 11,
+              "ms": 3138.93775,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 12,
+              "ms": 3128.151875,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 13,
+              "ms": 3102.16075,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 14,
+              "ms": 3105.475166,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 15,
+              "ms": 3154.811542,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 16,
+              "ms": 3286.404541,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 17,
+              "ms": 3499.2405,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 18,
+              "ms": 3497.377792,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 19,
+              "ms": 3510.667916,
+              "result": {
+                "count": 500000000,
+                "hi": "5,721,795,896,064",
+                "lo": "16,383,905,549,696"
+              },
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            }
+          ]
+        },
+        "intersectCount": {
+          "rounds": 20,
+          "cold": true,
+          "exact": true,
+          "latency": {
+            "runs": 20,
+            "p50ms": 57.284708,
+            "p95ms": 63.909542,
+            "p99ms": 66.523958,
+            "minMs": 50.491083,
+            "maxMs": 66.523958
+          },
+          "runs": [
+            {
+              "round": 0,
+              "ms": 63.354,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 243
+            },
+            {
+              "round": 1,
+              "ms": 58.965625,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 277
+            },
+            {
+              "round": 2,
+              "ms": 55.772083,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 285
+            },
+            {
+              "round": 3,
+              "ms": 50.491083,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 292
+            },
+            {
+              "round": 4,
+              "ms": 66.523958,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 297
+            },
+            {
+              "round": 5,
+              "ms": 61.468625,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 297
+            },
+            {
+              "round": 6,
+              "ms": 56.15625,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 7,
+              "ms": 57.574292,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 8,
+              "ms": 56.246667,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 9,
+              "ms": 59.723209,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 10,
+              "ms": 58.5505,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 11,
+              "ms": 57.401583,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 12,
+              "ms": 57.616583,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 13,
+              "ms": 55.316416,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 14,
+              "ms": 63.909542,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 15,
+              "ms": 57.284708,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 16,
+              "ms": 56.000084,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 17,
+              "ms": 52.823875,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 18,
+              "ms": 55.066416,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            },
+            {
+              "round": 19,
+              "ms": 53.1155,
+              "result": 500000000,
+              "localPointerReads": 2,
+              "localTailReads": 2,
+              "localTailBytes": 524288,
+              "localRangeReads": 2,
+              "localRangeBytes": 228900,
+              "localGets": 6,
+              "processPeakSoFarMiB": 298
+            }
+          ]
+        }
+      },
+      "projected": {
+        "kind": "run",
+        "letter": "C",
+        "ids": 1000000000,
+        "chunks": 22889,
+        "sharedChunks": 7630,
+        "sides": [
+          {
+            "segment": "billion-run-0",
+            "chunks": 15259,
+            "chunkBytes": 25,
+            "objectBytes": 381587,
+            "parts": 0,
+            "ranges": 1,
+            "rangeBytes": 106820
+          },
+          {
+            "segment": "billion-run-1",
+            "chunks": 15260,
+            "chunkBytes": 25,
+            "objectBytes": 381613,
+            "parts": 0,
+            "ranges": 1,
+            "rangeBytes": 106820
+          }
+        ],
+        "objectBytes": 763200,
+        "probeCount": 7,
+        "loadPuts": 4,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 6,
+          "pointer": 2,
+          "tail": 2,
+          "range": 2,
+          "rangeBytes": 213640
+        },
+        "expected": {
+          "count": 500000000,
+          "hi": "5,721,795,896,064",
+          "lo": "16,383,905,549,696"
+        }
+      },
+      "stopped": null,
+      "measured": [
+        {
+          "name": "setup",
+          "ms": 53,
+          "rssPeakMiB": 73.9,
+          "heapPeakMiB": 12.8,
+          "loopBlockMaxMs": 12.5,
+          "peakSoFarMiB": 74,
+          "runs": 1
+        },
+        {
+          "name": "load",
+          "runs": 2,
+          "ms": 63909,
+          "rssPeakMiB": 98.1,
+          "heapPeakMiB": 24.3,
+          "loopBlockMaxMs": 13.1,
+          "peakSoFarMiB": 99
+        },
+        {
+          "name": "pointReads",
+          "ms": 18,
+          "rssPeakMiB": 98.3,
+          "heapPeakMiB": 24,
+          "loopBlockMaxMs": 9.7,
+          "peakSoFarMiB": 102,
+          "runs": 1
+        },
+        {
+          "name": "intersect",
+          "runs": 20,
+          "ms": 64904,
+          "rssPeakMiB": 295.9,
+          "heapPeakMiB": 91.4,
+          "loopBlockMaxMs": 0,
+          "peakSoFarMiB": 298
+        },
+        {
+          "name": "intersectCount",
+          "runs": 20,
+          "ms": 1157,
+          "rssPeakMiB": 296.6,
+          "heapPeakMiB": 99.2,
+          "loopBlockMaxMs": 12.1,
+          "peakSoFarMiB": 298
+        }
+      ],
+      "peak": {
+        "processPeakMiB": 298
+      },
+      "wallMs": 130193
+    }
+  ],
+  "machineAtEnd": {
+    "load1": 2.97119140625,
+    "memoryFreePct": 45,
+    "rssBytes": 51118080,
+    "diskFreeBytes": 83412738048
+  },
+  "wallMs": 572327
+}

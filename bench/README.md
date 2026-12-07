@@ -20,6 +20,7 @@ For what each published number means, how it was measured, and what it does *not
 - [The results files, and what reads them](#the-results-files-and-what-reads-them)
 - [How a pass records its tree, and where a bench keeps its temp files](#how-a-pass-records-its-tree-and-where-a-bench-keeps-its-temp-files)
 - [Real-cloud calibration](#real-cloud-calibration)
+- [The billion-id run](#the-billion-id-run)
 - [`lib/`](#lib)
 - [Adding a harness](#adding-a-harness)
 
@@ -34,6 +35,7 @@ For what each published number means, how it was measured, and what it does *not
 | `combine-counts.cjs` | The requests and bytes of counting a combine three ways: `intersectCount` / `unionCount` / `andNotCount`, the stream-and-count recipe (stream the batches, add up their lengths) and the `*Into` workaround (`intersectInto` / `unionInto` / `andNotInto` into a scratch segment, then `count()`), for intersect, union and `andNot` on two operands of 500,000, 1M, 5M and 10M ids (1,999 chunks each, sharing 100) and a 31-operand union, each on a packed and a spread layout, **counted** by wrapping the storage driver and the registry of the in-memory backend. Nothing is measured on a cloud and no time is recorded. The stop rule is in the file's header and in the record: the count ships only if it makes no more requests than the recipe on every cell, and reads fewer bytes on union and `andNot` on the packed layout and no more on every other cell; the bench prints the verdict per cell and overall. | `pnpm bench:combine-counts` (builds first) | `combine-counts-results.json` | yes, `pnpm bench:combine-counts:check` counts again and fails if the file is not what the engine makes |
 | `expected-figures.cjs` | Writes `expected-figures.json`: the figures the engine is expected to cost (a cold intersect's, `andNot`'s and `iterate`'s GETs and dollars, the Redis line in cold intersects a second, a spread layout's bytes), derived from `range-counts.json`, `results.json` and the **built** estimator's prices. `--check` (`pnpm bench:expected-figures:check`, after the build) fails if the committed file is not what that gives. Nothing in it is measured on a cloud. |
 | `scale.cjs` | A fleet of up to 100,000 segments on local disk: retained heap as the fleet grows (the memory bound; read once forced collections stop changing `heapUsed`, at least 8 and at most 40, and the count is recorded as `heapSettleGcs`, the reading after the first collection as `heapFirstGcMiB`; `rssAfterGcMiB` is read after that settle step too), the `O(total)` cost of enumerating it, and chunk-skipping on two large segments (each chunk's ids spread across its 65,536-id range, so a chunk is about 2 KB and an object about 4 MB, well past what a reader keeps whole, and the run's range requests send bytes). Records the day (`measuredOn`, read when the run ends), the CPU, Node version, the commit (read after the last child finishes; `-dirty` when `packages/` or `scale.cjs` differs from it, `unknown` outside git) and the 1-minute load average at the start (before the first fleet, after the wait below) and at the end (after the intersect), so a busy machine is visible in the evidence; `pnpm bench:scale` builds and then runs the bench at once, so the bench first waits for the build's load to leave: at least 3 minutes, and until the 1-minute load reads under 2.5 at two readings a minute apart, both taken at or after the 3 minutes (`SCALE_SETTLE_LOAD` sets the threshold), for at most 30 minutes (`SCALE_SETTLE_MAX_MIN`), printing each reading and what it waited for, and recording `env.settle` (`met`, `skipped`, `unreachable`, `waitedSeconds`, the threshold, the shortest and longest wait, and the last load before the start); a run that timed out measures anyway and its record says `met: false`; `SCALE_SETTLE_MAX_MIN=0` skips the wait (one reading, no sleep, `skipped: true`), which is what to set beside `SCALE_FLEETS` for a quick pass; a longest wait under 4 minutes (the floor and one reading gap) can never be met, so the run waits that long, prints why, and records `met: false, unreachable: true`; a value that is empty, only whitespace, not a number, or negative is ignored; the wait is timed on a monotonic clock, so a wall-clock correction does not stretch it; on Windows `os.loadavg()` always returns zeros, so the wait reads as settled at minute 4 and the recorded load is not a measurement; the footnote on both pages prints the commit, day and both loads, read from the file. Wall-clock and machine-dependent: recorded, not asserted. The intersect block's `storageBytesRead` counts the bytes of range requests sent, and a segment small enough for its reader to keep whole sends none, so it would read 0 for a small fixture (`storageBytesReadMeans` says so in the file); it leaves out each reader's one tail read, and the block records each object's size in `objectBytes`. | `pnpm bench:scale` (heavy); `SCALE_FLEETS=1000,10000` for a quick pass | `scale-results.json`, and the at-scale table in `docs/benchmarks.md` and `site/benchmarks.html` | no — too slow and too machine-dependent |
+| `billion.cjs` | One segment of a billion ids, in three shapes, on local disk through a counting storage wrapper: wall time per phase, each phase's sampled peak resident set, heap and longest event-loop block, object bytes, calls into the local storage wrapper by kind and bytes, latency percentiles, and every read held to the shape's exact result. [The billion-id run](#the-billion-id-run) says how to run it and what it stops on. | `pnpm bench:billion -- --ids 1000000000` (builds first; `--ids` is required); `pnpm bench:billion:smoke` for the 10,000,000-id size | `bench/billion-local-run.json` (ignored by git); the committed record of the first full run is [`billion-local-2026-12-06-eeaa7.json`](billion-local-2026-12-06-eeaa7.json) | the smoke size only, `pnpm bench:billion:smoke`, after the build |
 | `soak.cjs` | The loaded store under **sustained** mixed load — point reads, combines with `exclude` lists, and re-loads — watching post-GC heap *and* external memory (typed arrays' backing stores) for creep over time. A run with no combines or no re-loads is reported inconclusive, never a pass. The creep band for each axis is 15% of its first-third median plus a 1 MiB floor; the external floor is kept at 1 MiB because the recorded external series is bimodal (2.6 to 3.9 MiB sample to sample) and its creep measure spans -0.85 to +0.60 MiB over the sub-runs of the committed record (+0.17 in CI), so a tighter floor would trip honest runs; a ramp of about 60% of the baseline passes and about 80% fails. | `pnpm soak` (`SOAK_INJECT=1` to persist) | `soak-results.json` | yes, inside `pnpm rss-gate` (see `scripts/`) |
 | `encoding.cjs` | Encoded size of the same ids under roaring against a fixed array, a fixed bitset and a fixed run-length encoding — the evidence behind the site's claim that roaring's advantage is choosing a representation *per chunk*. | `pnpm bench:encoding` | `encoding-results.json` | no |
 | `resolution-heap.cjs` | The heap the resolution cache's entries take, against the bytes the cache counts for them, for four row shapes (cleartext and encrypted, with no metadata and with 300 bytes of it): one `.crbm` source at the default reader-cache settings, filled through the built package with a resolution for each of 8,192 segments, its heap read after a forced GC with them held and once they are cleared. It reaches into the source's private caches to clear them. Depends on the Node version and the machine: recorded, not asserted. | `pnpm run build && node --expose-gc bench/resolution-heap.cjs` (a few seconds); `RESOLUTION_HEAP_INJECT=1` to persist | `resolution-heap-results.json` | no: it never re-measures in CI. `pnpm bench:sizing:check` holds the sizing guide's range to the results file |
@@ -91,6 +93,7 @@ figure is published from it with no check behind it, the row says that too.
 | `load-input-results.json` | `load-input.cjs` | `load-input.cjs --check`, against the figures in the loading guide's "How fast a bitmap loads" section |
 | `resolution-heap-results.json` | `resolution-heap.cjs` | `sizing.cjs`, which publishes the range of its heap-to-counted multiples, and the Node version that measured them, in the `SIZING:RESOLUTIONS` region of `docs/guide/sizing.md`, and `pnpm bench:sizing:check`, which holds the page to it. Measured, not derived |
 | `encoding-results.json` | `encoding.cjs` | `scripts/site-figures.cjs`, against the sizes `site/flavors/roaring.html` quotes |
+| `billion-local-2026-12-06-eeaa7.json` | `billion.cjs --ids 1000000000 --rounds 20 --budget-min 150`, run 2026-12-06 | the benchmarks page's section "One billion ids per segment, local run `2026-12-06-eeaa7`": the record as the harness wrote it, never edited (integers of 10^11 or more are grouped strings, [`lib/billion-record.cjs`](lib/billion-record.cjs)) |
 | `rss-gate-results.json` | `scripts/rss-gate.sh` | `scripts/site-figures.cjs` — the hard RSS ceiling on the benchmarks page |
 | `calibration/` | `calibrate-aws.cjs`: one evidence file per real run, beside that run's report. The directory has [its own README](calibration/README.md), which lists every run; the large suite's runs live in `calibration/large/`, which has [one of its own](calibration/large/README.md), the batch suite's in `calibration/batch/` ([its README](calibration/batch/README.md)) and the multi suite's in `calibration/multi/` ([its README](calibration/multi/README.md)); these gates read none of them | `tests/docs/calibration-reports.test.ts`, against each run's report and the benchmarks page's section on the latest run; `scripts/site-figures.cjs`, against the site's single-bucket figures |
 
@@ -855,6 +858,209 @@ CR_CALIBRATE_CODEC=typescript CR_CALIBRATE_RUN_ID=codec-typescript-1 bash bench/
 
 Compare the two evidence files: the request counts of every stage are identical (the harness already holds each stage to the counts the engine makes), and the latencies (`p50`, `p95`, `p99` of the cold intersects, the load throughput) side by side. A pair of runs is one sample of a noisy network: a difference smaller than the spread between two runs of the same codec is not a difference. Run the pair again, in the other order, before reading one.
 
+## The billion-id run
+
+One segment of a billion ids. The 32-bit id space holds up to 4,294,967,296 ids in a segment, and the largest segment measured so
+far is far smaller (see [the benchmarks](../docs/benchmarks.md) for what is published). This suite measures a billion, locally first and
+then on S3. The local run is done, run `2026-12-06-eeaa7` ([`billion-local-2026-12-06-eeaa7.json`](billion-local-2026-12-06-eeaa7.json), published in
+[the benchmarks](../docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7)); the run on S3 is still open. **What stays unmeasured, whatever this run shows:** the number of segments in a store (the
+validated figure stays at about 100,000), more than 11 operands, Lambda, GCS and Azure, and any id above 2^32 - 1 (ids are 32-bit).
+
+```
+                  generator (ascending, never an id array)
+                          |
+          store.load({ sorted: true })  -->  one .crbm object, 65 parts of 8 MiB at the widest
+                          |
+   cold store ---> intersect / intersectCount / count / has ---> held to the exact result
+```
+
+### The three shapes
+
+Each shape is two segments (side 0 and side 1) of the same number of ids, with a known intersection. Letters are the suite's own.
+
+| shape | ids | chunks | what it shows |
+|---|---|---|---|
+| A, `wide` | spread over every chunk of the id space (about 15,259 in each of 65,536 chunks at a billion); side 1 shares a tenth of each chunk with side 0 | 65,536 | every chunk is a bitset (at the full 65,536 chunks that needs about 4,600 ids a chunk or more, so 300 million ids and up; a smaller `--ids` over all the chunks is arrays and the run says so, the record's `allBitsets` is `false`), so an intersect can skip nothing: the worst case for bytes and requests |
+| B, `dense` | packed into an id space 1.2 times their number, each full chunk 54,613 of 65,536 ids (83.3 percent); the sides share four residues of six | 18,311 | the README's example: a billion customers in a 1.2 billion id space |
+| C, `run` | contiguous ids; side 1 starts half way along side 0 | 22,889 | a control: one run a chunk, so the object is under a megabyte and the figures are the engine's, not the bytes' |
+
+The expected result is arithmetic, not a run of the generators: the count of ids in the intersection, the sum of their chunk keys
+(`id >>> 16`) and the sum of their low 16 bits. The sum of the ids themselves (about 10^18) would pass 2^53, so the two smaller
+sums are the checksum. A read that is not exact makes no figure.
+
+### Running it locally
+
+```
+pnpm bench:billion:smoke
+node bench/billion.cjs --project
+pnpm bench:billion -- --ids 1000000000
+```
+
+The first runs the three shapes at 10,000,000 ids a segment (the wide shape over 2,048 chunks, so its chunks are bitsets) in seconds;
+CI runs it after the build. The second prints the projection at a billion ids and stops. The third is the run (`pnpm bench:billion` builds first, then runs `node --expose-gc bench/billion.cjs`). It refuses to start (exit 2) unless `--ids` is given: no default size starts a billion-id job, so a bare `pnpm bench:billion` cannot. The projection (`--project`) and `--smoke` (10,000,000 ids) need no `--ids`. A run: each shape in a child
+process of its own, so its peak resident set is its own, with every phase preceded by the stop rule's check. Options:
+
+| option | what it does |
+|---|---|
+| `--shape wide,dense,run` | which shapes (default all three) |
+| `--ids N` | ids a segment. Required for a run (`--ids 1000000000` is the billion-id job); `--smoke` sets 10,000,000 and `--project` prints the billion-id projection without it |
+| `--wide-chunks N` | the wide shape's chunk count (default all 65,536; 2,048 with `--smoke`). The wide shape holds at most 16,384 ids a chunk, so `--ids` over `--wide-chunks` above that is refused |
+| `--rounds N` | rounds of the cold reads (default 5) |
+| `--budget-min N` | the wall-time budget in minutes (default 60) |
+| `--unsorted-peak` | also one unsorted load of the wide shape, in a child of its own, to record its peak memory |
+| `--out <path>` | where the record goes (default `bench/billion-local-run.json`, ignored by git) |
+| `--check-every-ms N`, `--thresholds '{...}'` | how often the timer runs the stop rule while a phase is awaited (default 20 s; 0 checks only between phases), and a threshold to override, each value a finite number (anything else exits 2 naming the key; the tests lower one to make each fire) |
+
+**What it records**, for each shape: wall time per phase (load, point reads, the rounds), the ids a second and the object's bytes,
+the chunk count and the parts the object will take on S3, the calls each phase made into the local storage wrapper and the bytes of each,
+latency p50, p95 and p99 over the rounds, the result's count and both checksums, and the projection beside the counted calls.
+Loads are `sorted: true` from a generator. Reads are cold: a store that has read nothing for each.
+
+Three things in the record are named so they are not misread:
+
+- **Request counts are local calls.** Every count starts with `local` (`localGets`, `localRangeReads`, `localPuts`, `localTailBytes`):
+  they count calls into the counting wrapper over `LocalFsStorage`, one for each `getTail`, `getRange`, registry read or
+  `putImmutable`. They are not S3 requests. The projection's `gets` are S3's, derived from the object's parts and the engine's range
+  rule (on S3 a wide side's load is a multipart upload of many parts, counted in the projection table below, and locally it is one `putImmutable`), and equal the local count of reads only
+  because a read makes one wrapper call for each request it would send.
+- **Peak memory is measured per phase.** `measured` lists, for `setup`, `load`, `pointReads`, `intersect` and `intersectCount`, the
+  highest resident set and heap a 25 ms timer sampled while the phase ran (a peak that rises and falls between two samples is
+  missed), the longest event-loop block (`perf_hooks.monitorEventLoopDelay`, 10 ms resolution) and the process's own high-water mark
+  so far. Phases of one name are merged, each figure the highest seen. Every other `processPeakSoFarMiB` and `peak.processPeakMiB` is
+  that high-water mark (`process.resourceUsage().maxRSS`): it covers every phase before it, so it never falls from one round to the
+  next and is not a phase's own peak.
+- **What the exact check proves.** The two sums (chunk keys and low 16 bits) and the count do not depend on order, and two wrong
+  ids can add up to the right ones, so the stream of an `intersect` is also held, as it is drained, to strictly ascending: an id that
+  does not come after the one before throws. Together that is the exact count, exact sums, ascending and unique; it does not compare
+  every id against the expected set, which at a billion ids would need the set.
+
+**The stop rule.** Before each phase and between rounds, and on a timer while a phase is being awaited (every 20 seconds, so a long
+load, a cold intersect or a point read is checked too), the run reads the machine and stops cleanly, deleting what it wrote and
+writing the record with `stopped` set, when:
+
+| limit | stops when |
+|---|---|
+| the 1-minute load | it has been at or above 6 for 2 minutes |
+| free memory | under 25 percent (`memory_pressure` on macOS, `/proc/meminfo` elsewhere) |
+| the run's resident set | over 6 GiB |
+| free disk where it writes | under 4 GiB |
+| the wall time | past the budget (60 minutes) |
+| a reading it cannot take | any of the above unreadable |
+
+The exit status is 3 when a stop ended the run. Run it with nothing else heavy on the machine; it needs about 1.1 GiB of disk for the wide shape.
+The timer fires only between event-loop turns: a stretch of synchronous work holds a stop (and a signal) back by its own length, and
+the longest such stretch of each phase is in the record's `loopBlockMaxMs` (the committed one-billion-id run's longest was 1,226.8 ms, a dense `intersect`). The rule guards every local billion-id path: this run,
+its unsorted load, and a rehearsal of the S3 suite against MinIO, which runs on this machine too (next section).
+
+**What a hard kill leaves.** Each shape runs in a child process and writes its files to a folder of the system's temp directory,
+`crbm-billion-<shape>-*`. A normal end, a thrown error, a stop and a SIGINT or SIGTERM all remove it, and so does a SIGKILL or a
+crash: `lib/work-folder.cjs` starts a detached process holding a pipe to the run, which removes the folders when the pipe closes. The
+only thing a kill can leave is that sentinel not running (a line on stderr names the folder in that case); delete the named
+`crbm-billion-*` folder by hand. Nothing here touches a cloud account.
+
+A kill sent to the run's own process alone (SIGINT or SIGKILL to its pid, not to its process group) does not reach a child. Each child is told its parent's pid (`--parent-pid`) and compares it with `process.ppid` on every timer tick; once the parent is gone it deletes its work folder and exits (code 4) within a tick, so the child does not run on with its folder.
+
+**At the smoke size.** `pnpm bench:billion:smoke` runs the three shapes at 10,000,000 ids a segment and writes the record (`bench/billion-local-run.json`, ignored by git), whose
+`shapes[].measured[]` holds, for each phase, the highest resident set a 25 ms timer sampled in it (`rssPeakMiB`) and the longest event-loop block
+(`loopBlockMaxMs`). No smoke figure is committed: a peak wobbles from run to run, because freed buffers are returned late, and it
+rises with the rounds, so a figure means something only with its rounds (20 is the S3 suite's default) and its machine. **The resident set is not reset
+between phases**: a phase that frees memory still reads what an earlier phase left resident, so a later phase can show an earlier one's residue (a cold
+`intersectCount` can repeat the cold `intersect`'s figure because that is where the process peaked, not because the count needs as much). The committed
+one-billion-id run's figures, from the same fields, are in [the benchmarks](../docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7); its
+load phase streams a chunk at a time, and its highest peaks are in the cold `intersect`. The memory floor of the S3 suite comes from that run (next section).
+
+### Running it on S3
+
+The same shapes run through the calibration harness as its `billion` suite, from AWS CloudShell, which the maintainer starts:
+
+```
+node bench/calibrate-aws.cjs --suite billion
+CR_CALIBRATE_CONFIRM=yes-spend-money CR_CALIBRATE_MAX_USD=0.10 CR_CALIBRATE_SUITE=billion bash bench/calibrate-cloudshell.sh
+```
+
+The first prints the projection and touches nothing. The second is the run, in the region CloudShell sits in, against the published
+packages. It has the harness's guards: the projection before anything is created, refused above `CR_CALIBRATE_MAX_USD`, teardown that
+deletes every object it wrote, a run id and an evidence file at `bench/calibration/billion/<runId>.json`. Its settings:
+`CR_CALIBRATE_BILLION_IDS` (default 1,000,000,000), `CR_CALIBRATE_BILLION_SHAPES` (default `wide,dense,run`),
+`CR_CALIBRATE_BILLION_READS` (cold reads of each verb a shape, default 20) and `CR_CALIBRATE_BILLION_WIDE_CHUNKS`. A release below
+0.23.0 is refused: it has no sorted load.
+
+**A rehearsal runs on this machine, so it is a smoke size.** `--rehearse --suite billion` runs the suite's real path against the
+MinIO in `docker-compose.yml` with no spend ceiling and no confirmation, and the suite's default size is a billion ids; it therefore
+refuses (exit 2, before anything is created) unless `CR_CALIBRATE_BILLION_IDS` is set, and set to at most 10,000,000:
+
+```
+CR_CALIBRATE_BILLION_IDS=10000000 CR_CALIBRATE_BILLION_WIDE_CHUNKS=2048 CR_CALIBRATE_BILLION_READS=1 \
+  node bench/calibrate-aws.cjs --rehearse --suite billion
+```
+
+`tests/integration/calibrate-billion-rehearsal.test.ts` runs that against CI's MinIO: the wide shape's two 16.8 MB objects go multipart
+from a generator, every stage is held to its exact requests and results, and teardown leaves no object and no incomplete multipart
+upload, after a clean run, after a SIGINT in the middle of a multipart load, and (by `--cleanup`) after a SIGKILL. It also runs the
+local stop rule below, on a 5 second timer, with `CR_CALIBRATE_BILLION_STOP_RULE='{"loadMax":1000}'` available to loosen a
+threshold for a busy runner (a rehearsal takes every threshold of the rule; `--run` takes three, below; a projection refuses it). The test lists the
+incomplete multipart uploads of the bucket right before teardown's abort step through the harness's own record (`teardown.uploadsListed`
+and `teardown.uploadsAborted` in the results, and a `teardown: aborted N of M` line) and holds the SIGINT case to exit code 130 and to
+an abort count of at least one, sent only after the test has seen an upload open: that the bucket is gone afterwards does not show the abort, because MinIO deletes a bucket that still holds uploads, so the count is what a teardown that skipped the abort would fail.
+
+**A real run is watched too.** `--run` of the suite starts the same timer watch as a rehearsal, during every stage: it samples the process every 25 ms and
+runs the stop rule every 5 seconds, with three limits and the rehearsal's defaults: the run's resident set (6 GiB), the machine's free memory (under 25
+percent) and the wall time (60 minutes). The load average and free disk are a rehearsal's alone (a run writes nothing local). Each can be set
+with `CR_CALIBRATE_BILLION_STOP_RULE`, a JSON object of `rssMaxBytes`, `memoryFreeMinPct` and `budgetMs`, each a finite number (a name outside
+those three, or a value that is not a finite number, exits 2). A limit crossed stops the run, runs the normal teardown (every object deleted,
+every incomplete multipart upload aborted), writes the results as partial and exits 3 with the reason on stderr (`calibrate: STOPPED`). This
+watch, not the memory floor below, is what stops a run that outgrows its machine.
+
+**Memory.** The suite refuses to start below a floor, **1,042 MiB** for a billion ids (**derived**): 1.25 x (589 + 16 + 128 + 100) = 1,041.25 MiB. The
+589 is the process's high-water resident set in the local one-billion-id run `2026-12-06-eeaa7`, the wide shape over 65,536 chunks (**measured**; the
+dense shape's was 586 and the run shape's 298): darwin-arm64, Node v24.22.3, 11 CPUs, `LocalFs` on the local disk, 20 cold rounds of each read,
+the cold `intersect` the phase that peaks. The other three terms are what the S3 driver holds that a local run does not:
+
+| term | MiB | where it comes from |
+|---|---|---|
+| upload buffers | 16 | one 8 MiB part buffered while the codec writes (`S3_PART_BYTES` and `S3MultipartSink` in `packages/s3/src/storage.ts`), and the same bytes joined into one body to send |
+| reads in flight | 128 | a window of 32 ranges on each of two operands (`DEFAULT_INTERSECT_CONCURRENCY`, `packages/core/src/core/engine.ts`), each at most 1 MiB (`MAX_COALESCED_READ_BYTES`, `packages/core/src/core/crbm/plan-reads.ts`), held twice while the driver joins a body (`readBounded`, `packages/s3/src/bounded-body.ts`); the local run holds each range once, so this counts those bytes twice on purpose |
+| the SDK's own overhead | 100 | **an assumption**: the AWS SDK's client, its handler with up to 128 sockets and its retry state cannot be measured without a cloud account; the first S3 run records the real peak |
+
+The floor does not depend on the chunk count, because the peaks do not follow it: 586 MiB at 18,311 chunks and 589 at 65,536, so every shape
+is held to the wide shape's. The floor is the same at every size: it never falls below the large suite's 768 MiB, and no committed record measures a smoke-size peak. A rehearsal needs less, and its floor is simply not tuned to it. A Linux resident set can differ from this
+Mac's, which is what the 1.25 margin and the timer watch below are for. `tests/bench/calibrate-billion.test.ts` holds the arithmetic and each
+buffer's constant to their sources.
+
+**The watch, not the floor, is what stops a run that outgrows its machine.** Under `--run` and under `--rehearse` the timer watch (above) ends the
+run with a clean teardown when the resident set, the free memory or the wall time crosses its limit, so a floor that proves low costs a clean stop and
+not an out-of-memory kill that leaves the bucket. The large suite's two CloudShell runs recorded about 2.5 GiB available (2,536 and 2,563 MiB, above), which clears the 1,042 MiB floor with room; a CloudShell
+with less than 1,042 MiB available is refused before anything is created. The settings `CR_CALIBRATE_LARGE_MIN_MEMORY_MB` and
+`CR_CALIBRATE_LARGE_MIN_DISK_MB` raise a floor and never lower one. The per-stage `peakRssMB` in the evidence is the process's high-water mark so far, which
+includes every earlier stage.
+
+**A hard kill.** The run's teardown removes every object and aborts every incomplete multipart upload on a normal end, an error and
+SIGINT, SIGTERM or SIGHUP (the signal handler runs between event-loop turns, so a block holds it back by its own length: the longest the committed run recorded was
+1,226.8 ms). A SIGKILL, an out-of-memory kill or a closed CloudShell gives it no chance: the bucket `cloudbitmaps-calib-<runId>` stays,
+with whatever it held. Remove it with the run id from the run's first lines of output:
+
+```
+node bench/calibrate-aws.cjs --cleanup <runId>
+```
+
+**The projection at a billion ids** (derived from the engine's own object sizes and range rule, and held to the engine's counts at smoke
+size; nothing here was measured on a cloud):
+
+| shape | object bytes | parts | load PUT-class | cold read GET-class | bytes read by ranges |
+|---|---|---|---|---|---|
+| A, wide | 538,574,960 | 65 | 68 | 1,038 | about 1.076 GB |
+| B, dense | 150,498,221 | 18 | 21 | 294 | about 0.30 GB |
+| C, run | about 380,000 | 0 | 2 | 6 | about 0.2 MB |
+
+At 20 rounds that is about 182 PUT-class and 53,658 GET-class requests, about $0.022 at the harness's list prices, and the objects take
+about 1.3 GiB while they exist. Set the ceiling well above it (`CR_CALIBRATE_MAX_USD=0.10`).
+
+**Keep CloudShell alive.** A run is expected to take 20 to 45 minutes (4 to 10 for each billion-id load), an estimate from the
+10,000,000-id loads at about half a second a side scaled by 100 to 200 for S3's part uploads, not a measurement; it is far longer than any committed run. CloudShell
+ends an idle session, which would stop the run part way: keep the tab open and active (type a key, or run `sleep 60` loops in a second
+tab) until it prints that teardown finished. If the session dies, start a new one and run `node bench/calibrate-aws.cjs --cleanup <runId>`
+with the same run id: it removes the bucket and everything in it.
+
 ## `lib/`
 
 | file | what it is |
@@ -880,6 +1086,13 @@ Compare the two evidence files: the request counts of every stage are identical 
 | `lib/batch-counts.cjs` | The batch suite's operands and outputs, built as `materialize-many-counts.cjs` builds them without the native binding, the size each output must have by plain arithmetic over those ids (`expectedSizes`), and one call's requests, groups and per-output results, and the requests of reading the outputs back, counted by running the real engine over the in-memory backend. |
 | `lib/batch-evidence.cjs` | The check a finished batch run's results file is held to (`batchRunProblems`): the suite, finished, no count missed, the projection not exceeded, a bill, every stage's kept requests and every sample's own equal to the expected in both classes. |
 | `lib/calibrate-reads.cjs` | The read helpers the large and multi suites share: draining a stream a chunk at a time, counting and summing every id (`drain`), holding it to the exact content (`exact`), and one uncached read on a fresh store with its requests, bytes and in-flight depth (`readHelpers`: `coldRead`, `describe`). |
+| `lib/billion-shapes.cjs` | The billion-id suite's three shapes (`planShape`: `wide`, `dense`, `run`), each a pair of segments as an ascending generator and the exact intersection as a count with a sum of chunk keys and a sum of offsets (`expected`), by closed form and a bounded loop for the one partly filled chunk (the wide shape refuses more than 16,384 ids a chunk and says whether every chunk is a bitset); the probes of a point read, and `checksumOf` (which also holds a stream to strictly ascending) and `checkChecksum`, which hold a read to that result. Pure. `tests/bench/billion-shapes.test.ts` holds each form to a merge of the two generators and to the engine. |
+| `lib/billion-plan.cjs` | What a shape weighs and what reading it costs before anything runs: the object's bytes from the engine on one and three chunks (`calibrateObject`), the parts, the requests of a load and of a cold read from the engine's range rule (`describeShape`), the prices (`dollars`) and the projection's lines (`projectionLines`). `tests/bench/billion-plan.test.ts` holds it to the engine's own counts at smoke size. |
+| `lib/billion-stop-rule.cjs` | The local run's stop rule (`createStopRule`, `readSystem`): the load, free memory, the run's resident set, free disk and the wall time, each with its threshold; the two readers of free memory as pure functions of their text (`parseMemoryPressure`, `parseMeminfo`), each with a fixture test. |
+| `lib/billion-watch.cjs` | The timer that guards a long phase (`createWatch`): it samples the resident set and heap every 25 ms, runs the stop rule every `checkEveryMs`, rejects `guard(promise)` the moment a tick finds a limit crossed, and records each phase's sampled peaks and longest event-loop block. A child of `billion.cjs` also gives it `orphaned()` and `onOrphaned()`, so it stops when its parent is gone. Used by `billion.cjs` and by the S3 suite's `--rehearse` and `--run`. `tests/bench/billion-watch.test.ts` holds it. |
+| `lib/billion-record.cjs` | How a record writes its numbers (`stringifyRecord`, `readCount`): an integer of 10^11 or more (a result checksum, free disk bytes) is written as a string grouped in threes, `"3,274,862,592,000"`, so a record holds no run of twelve or more digits (the leak scan reads one as an account identifier); a smaller integer stays a number, every other non-integer is rounded to at most 6 decimal places (so no run of twelve digits can form), `NaN` and `Infinity` are written as `null` and a bigint is a `TypeError`; in memory every value stays a number, and `readCount` takes a canonically grouped string or a safe integer back as the number it spells and refuses anything else (leading zeros, `-0`, a value past 2^53 - 1). `billion.cjs` calls `stringifyRecord` once, where it writes the record. `tests/bench/billion-record.test.ts` holds it. |
+| `lib/calibrate-billion-stages.cjs` | The billion suite's table of stages (`BILLION_STAGES`), its settings, the most each stage can request and the requests it is expected to make; the rehearsal's size limit (`checkRehearseSize`, 10,000,000 ids) and the memory floor with its arithmetic (`billionMemoryFloorMB`). |
+| `lib/calibrate-billion.cjs` | The billion suite's stages: the sorted loads, the cold `intersect` and `intersectCount` of each shape and the point reads, run through the harness's own meter, discard ledger, load helper and ceiling check, and `runGuardedBillionSuite`, which runs them under the timer watch for `--rehearse` and `--run` (a stop exits 3).
 | `lib/calibrate-multi-stages.cjs` | The multi suite's table of stages (`MULTI_STAGES`), its operand sets and shapes (`MULTI_POOLS`, `MULTI_SHAPES`), the near-miss layout (`planNearMissLayout`), the bound of a k-way read (`multiReadBound`), each stage's bound and exact expected requests (`projectMulti`, `expectedMulti`) and its knob. |
 | `lib/calibrate-multi.cjs` | The multi suite's stages: the operands' loads and the cold `intersect` and `intersectCount` reads of each shape, run through the harness's own meter, discard ledger, load helper and ceiling check, each read held to the exact ids the layout holds. Also its projection-only report. |
 | `lib/multi-counts.cjs` | The multi suite's requests, counted by running the real engine over the in-memory backend: each operand set's object sizes, each shape's cold `intersect` and `intersectCount` by pointer, tail and range requests and range bytes, with the content held to the layout's arithmetic before anything is created. |

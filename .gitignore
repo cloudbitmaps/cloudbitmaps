@@ -68,6 +68,9 @@ bench/calibration/batch/*.partial.json
 # The multi suite (`--suite multi`) the same, its evidence under `bench/calibration/multi/`.
 bench/calibrate-aws-rehearsal-multi.json
 bench/calibration/multi/*.partial.json
+# The billion suite (`--suite billion`) the same, its evidence under `bench/calibration/billion/`.
+bench/calibrate-aws-rehearsal-billion.json
+bench/calibration/billion/*.partial.json
 
 # Local review artifact from `pnpm site:screenshots` — regenerable, and 12 MB of PNGs that go stale
 # silently: a committed set would keep showing pages long after they changed.
@@ -81,3 +84,5 @@ tests/**/*.generated.ts
 
 # The tarballs and the work folder of scripts/consumer-install.cjs
 .consumer-install-tmp-*/
+# The local billion-id run (`node bench/billion.cjs`) writes its record here; a published figure is committed from it by hand.
+bench/billion-local-run.json
