@@ -32,6 +32,7 @@ README included: it is reachable on the site, though nothing links to it.
    +-- usage.html ............ Docs: get started in three steps, guides, the API
    +-- benchmarks.html ....... the measured costs, what is not measured, what does not prove
    +-- flavors/roaring.html .. the Roaring flavor, Redis calls first
+   +-- faq.html .............. short answers on scale, limits, cost and safety (no header tab)
    +-- demo.html, flavors.html  redirect stubs (see Redirects)       404.html
 ```
 
@@ -44,7 +45,8 @@ README included: it is reachable on the site, though nothing links to it.
 | `usage.html` | Docs: install and a first query in three steps (the first two need no cloud account), guides, the API with what each call costs in requests, and the storage drivers. |
 | `benchmarks.html` | One question per section, losses included: what is measured, the crossover past which a flat cluster is cheaper, memory bounds, what is not measured yet, and what the run does not prove. |
 | `flavors/roaring.html` | The Roaring flavor, opening with a map from Redis bitmap calls to CloudBitmaps calls, then how ids are cut into chunks and what each encoding costs. Other flavors are listed here. This page took over the old Flavors hub. |
-| `demo.html`, `flavors.html` | Redirect stubs for the two retired pages. They carry no content and no figures, repeat their target's canonical URL, and are marked `noindex`, so the sitemap and the canonical-count check read the five real pages. |
+| `faq.html` | Short answers to what people ask about scale, limits, cost and safety, in the same questions as `docs/guide/faq.md`, with what is derived and not measured said in each. It is not a header tab: Docs and Benchmarks link to it in one line each. Every answer ends in the page that holds it, and the page carries `FAQPage` structured data (a `application/ld+json` block in its `<head>`) whose questions and answers are the visible text; `tests/docs/faq-site.test.ts` compares the two, and holds every figure to the docs page. |
+| `demo.html`, `flavors.html` | Redirect stubs for the two retired pages. They carry no content and no figures, repeat their target's canonical URL, and are marked `noindex`, so the sitemap and the canonical-count check read the six real pages. |
 | `404.html` | The not-found page, inside the same page shell as every other page: the site header with its five tabs and the theme button (`theme.js`), a heading, links back to every page, and the site footer (so it carries the version line). The host serves it at any path depth, so its links and assets are root-absolute on purpose; `scripts/site-links.py` and `tests/docs/links.test.ts` resolve them against `site/` on this page only. It is marked `noindex` and declares no canonical URL. |
 
 ## The stylesheet and the two scripts
@@ -191,7 +193,7 @@ One header, with the same five tabs in the same order on every page: How it work
 (the last opens in a new tab), then the theme button. The markup is `<nav class="site-nav">` holding `<a
 class="nav-tab">` links, and the page you are on carries `aria-current="page"` (drawn as a 2 px accent underline).
 `cloudbitmaps.css` defines `.site-nav` and `.nav-tab`; under 640 px the nav drops to its own row and spreads its tabs
-across the width. Nav text is `--t-small` (`--t-ui` under 640 px), which renders 11.25 px on a mouse. On a phone or tablet (`pointer: coarse`) each tab is 44 px tall, and below 360 px the tabs' second row starts at the left instead of spreading across the width; on a mouse the header is unchanged. The footer's link columns (`.foot-col`) grow the same way, to about 44 px a link on touch. The 404 carries the same header, written with root-absolute links because the host serves that page at any depth; `scripts/site-links.py` holds its tabs to every other page's. A new page adds its tab to all six pages that carry the header (the 404 included) and marks its own as current.
+across the width. Nav text is `--t-small` (`--t-ui` under 640 px), which renders 11.25 px on a mouse. On a phone or tablet (`pointer: coarse`) each tab is 44 px tall, and below 360 px the tabs' second row starts at the left instead of spreading across the width; on a mouse the header is unchanged. The footer's link columns (`.foot-col`) grow the same way, to about 44 px a link on touch. The 404 carries the same header, written with root-absolute links because the host serves that page at any depth; `scripts/site-links.py` holds its tabs to every other page's. A new page that is a tab adds it to all seven pages that carry the header (the 404 and the FAQ included) and marks its own as current; the FAQ carries the same five tabs and marks none, because it is reached from Docs and Benchmarks and is not a tab.
 
 ## The film
 
@@ -315,6 +317,7 @@ against the files that produced them, and the pages against each other — with 
 | `pnpm bench:scale:check` | The at-scale table in `docs/benchmarks.md` is what `bench/scale-results.json` renders, and the memory table and heap band of `benchmarks.html` (`#b-memory`) state its figures. |
 | `tests/docs/site-type-scale.test.ts` | Every size on a page is a token from the stylesheet's scale, and every band and gutter is a spacing token, outside the one named drawing; a literal, a stray `data-drawing` or an undefined token fails. |
 | `tests/docs/version-claims.test.ts` | The version the site states is the version that ships. |
+| `tests/docs/faq-site.test.ts` | The FAQ page's questions and answers are those of `docs/guide/faq.md`, every figure in them is the docs page's, and its `FAQPage` structured data (questions and answer text) equals the visible text. |
 | `tests/docs/links.test.ts` | Relative links across the site and the docs resolve — and a link into a markdown file, its heading anchor too. |
 
 ## The link-preview banner

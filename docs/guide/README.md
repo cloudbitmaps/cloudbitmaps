@@ -39,6 +39,7 @@ lists all of it. New here? Read the [README](../../README.md), then [Getting sta
 - [**What it costs at your size**](sizing.md): a small, a medium and a large deployment priced term by term, and
   [how to estimate your own](cost.md) with `@cloudbitmaps/tools`.
 - [**Benchmarks**](../benchmarks.md): the measured cost and memory figures, and their method.
+- [**FAQ**](faq.md): short answers on scale, limits, cost and safety, each linking the page that holds it.
 
 ## Reference
 
