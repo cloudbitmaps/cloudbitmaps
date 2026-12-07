@@ -22,6 +22,8 @@
  *                                                            materializeMany call), in place of the default one
  *   node bench/calibrate-aws.cjs --suite multi [--rehearse | --run]   the multi suite (an intersect over 3 to 10
  *                                                            operands), in place of the default one
+ *   node bench/calibrate-aws.cjs --suite billion [--rehearse | --run]   the billion suite (one segment of up to a billion
+ *                                                            ids, in three shapes), in place of the default one
  *   bash bench/calibrate-cloudshell.sh                       --run from AWS CloudShell, against the PUBLISHED
  *                                                            packages — the only way latency means anything
  *
@@ -130,6 +132,7 @@ const { countMulti } = require('./lib/multi-counts.cjs');
 const {
   MULTI_STAGES,
   MULTI_POOLS,
+  MULTI_SUITE_KNOBS,
   resolveMultiKnobs,
   refuseMultiKnobs,
   refuseOtherKnobsUnderMulti,
@@ -140,6 +143,27 @@ const {
   runMultiSuite,
   projectionLines: multiProjectionLines,
 } = require('./lib/calibrate-multi.cjs');
+const {
+  BILLION_STAGES,
+  resolveBillionKnobs,
+  checkRehearseSize,
+  resolveStopRuleKnob,
+  stopThresholdsFor,
+  billionMemoryFloorMB,
+  refuseBillionKnobs,
+  refuseOtherKnobsUnderBillion,
+  checkSortedLoad,
+  projectBillion,
+  expectedBillion,
+} = require('./lib/calibrate-billion-stages.cjs');
+const { runGuardedBillionSuite, stopExitCode } = require('./lib/calibrate-billion.cjs');
+const { DEFAULT_THRESHOLDS: DEFAULT_STOP_THRESHOLDS } = require('./lib/billion-stop-rule.cjs');
+const { planShape } = require('./lib/billion-shapes.cjs');
+const {
+  calibrateObject: calibrateBillionObject,
+  describeShape: describeBillionShape,
+  projectionLines: billionProjectionLines,
+} = require('./lib/billion-plan.cjs');
 const { resourcesNow, installedSources } = require('./lib/calibrate-large-resources.cjs');
 const {
   coldIntersectIds,
@@ -255,7 +279,9 @@ const STAGES =
       ? BATCH_STAGES
       : SUITE === 'multi'
         ? MULTI_STAGES
-        : DEFAULT_STAGES;
+        : SUITE === 'billion'
+          ? BILLION_STAGES
+          : DEFAULT_STAGES;
 /** What teardown may do: the batch suite's destinations are far more versions than a bucket of the other suites holds. */
 const TEARDOWN = teardownLimits(SUITE === 'batch' ? BATCH_MAX_VERSIONS : 0);
 
@@ -512,14 +538,31 @@ async function main() {
   let largeKnobs = null;
   let batchKnobs = null;
   let multiKnobs = null;
+  let billionKnobs = null;
+  let billionStopRule = {};
   try {
     // A cleanup loads nothing, so no workload setting can refuse it.
     if (MODE !== 'cleanup' && SUITE !== 'batch') refuseBatchKnobs(process.env, SUITE);
     if (MODE !== 'cleanup' && SUITE !== 'multi') refuseMultiKnobs(process.env, SUITE);
+    if (MODE !== 'cleanup' && SUITE !== 'billion') refuseBillionKnobs(process.env, SUITE);
     if (MODE !== 'cleanup' && SUITE === 'large') {
       refuseDefaultKnobs(process.env);
       largeKnobs = resolveLargeKnobs(process.env);
       checkLargeWorkload({ sizes: LARGE_SIZES.length, intos: largeKnobs.intos });
+    } else if (MODE !== 'cleanup' && SUITE === 'billion') {
+      refuseOtherKnobsUnderBillion(process.env, [
+        ...DEFAULT_SUITE_KNOBS,
+        ...LARGE_SUITE_KNOBS,
+        ...MULTI_SUITE_KNOBS,
+      ]);
+      billionKnobs = resolveBillionKnobs(process.env);
+      billionStopRule = resolveStopRuleKnob(
+        process.env,
+        Object.keys(DEFAULT_STOP_THRESHOLDS),
+        MODE,
+      );
+      // A rehearsal runs on this machine with no money guards: it must state a smoke size, never default to a billion.
+      if (MODE === 'rehearse') checkRehearseSize(process.env, billionKnobs);
     } else if (MODE !== 'cleanup' && SUITE === 'multi') {
       refuseOtherKnobsUnderMulti(process.env, [...DEFAULT_SUITE_KNOBS, ...LARGE_SUITE_KNOBS]);
       multiKnobs = resolveMultiKnobs(process.env);
@@ -651,7 +694,9 @@ async function main() {
           ? { suite: 'batch', memoryMB: BATCH_MIN_MEMORY_MB }
           : SUITE === 'multi'
             ? { suite: 'multi' }
-            : undefined,
+            : SUITE === 'billion'
+              ? { suite: 'billion', memoryMB: billionMemoryFloorMB(billionKnobs) }
+              : undefined,
       );
     } catch (err) {
       refuse(`${redact(err.message)}. Nothing was created.`);
@@ -660,7 +705,7 @@ async function main() {
     // stores come from is asked (the installed packages, or the bundle a codec was named for), and a run against
     // others is refused. The batch suite's bound is the counted requests, which rest on no such constant. The multi suite's
     // read bound rests on the same range cap.
-    if (SUITE === 'large' || SUITE === 'multi') {
+    if (SUITE === 'large' || SUITE === 'multi' || SUITE === 'billion') {
       try {
         const sources = bundledSources(ROOT) ?? installedSources(ROOT);
         checkEngineConstants(constantsIn(sources.core, sources.s3), SUITE);
@@ -711,6 +756,15 @@ async function main() {
         refuse(err.message);
       }
     }
+    // The billion suite loads `sorted: true`, and its count stage calls `intersectCount`.
+    if (SUITE === 'billion') {
+      try {
+        checkSortedLoad(packageVersion);
+        checkCountVerbs(packageVersion, 'billionCount');
+      } catch (err) {
+        refuse(err.message);
+      }
+    }
     // The batch suite measures `materializeMany`, which the first release to have is 0.18.0: ask before anything is
     // created, and before the engine is asked to count it.
     if (SUITE === 'batch') {
@@ -738,7 +792,46 @@ async function main() {
     if (SUITE === 'default' && MODE !== 'project') {
       readsAfterCollect = await readsRowAfterCollect(await packageOf('roaring'), STEADY_KEEP);
     }
-    if (SUITE === 'multi') {
+    if (SUITE === 'billion') {
+      // The shapes weighed by the engine on a few chunks, and their reads worked out from its range rule, before anything is
+      // created: no billion-id segment is loaded for the projection.
+      const engine = await packageOf('roaring');
+      const sources = [];
+      const described = [];
+      for (const kind of billionKnobs.shapes) {
+        const source = planShape(
+          kind,
+          billionKnobs.ids,
+          kind === 'wide' && billionKnobs.wideChunks !== undefined
+            ? { chunks: billionKnobs.wideChunks }
+            : {},
+        );
+        sources.push(source);
+        described.push(
+          describeBillionShape(source, [
+            await calibrateBillionObject(engine, source, 0),
+            await calibrateBillionObject(engine, source, 1),
+          ]),
+        );
+      }
+      plan = {
+        suite: 'billion',
+        reads: billionKnobs.reads,
+        ids: billionKnobs.ids,
+        shapes: described,
+        sources,
+        retryBound: RETRY_BOUND,
+        discards: { perRun: DISCARDS_PER_RUN, perStage: DISCARDS_PER_STAGE },
+        fixedGets: 1 + RTT_SAMPLES,
+        fixedPuts: 1 /* CreateBucket */ + TEARDOWN_PUTS,
+      };
+      const bound = projectBillion(plan);
+      ops = bound.total;
+      stageBounds = bound.stages;
+      discardBound = bound.discards;
+      costliestSample = bound.costliestSample;
+      priced = priceTally({ put: ops.put, get: ops.get }, pricing);
+    } else if (SUITE === 'multi') {
       // The operand sets counted over the in-memory backend before anything is created: the bound needs the objects' sizes and
       // a run is held to the counts.
       log(
@@ -872,6 +965,27 @@ async function main() {
 
   if (MODE === 'project') {
     log('PROJECTION ONLY — nothing created, no credentials read.\n');
+    if (SUITE === 'billion') {
+      const shown = billionProjectionLines({
+        shapes: plan.shapes,
+        rounds: plan.reads,
+        prices: pricing.storage,
+      });
+      for (const line of shown.lines) console.log(line);
+      console.log(
+        `  bound        ${ops.put} PUT-class, ${ops.get} GET-class, $${priced.totalUSD.toFixed(6)}: what the ceiling is checked against (the expected requests are the ones above)`,
+      );
+      for (const name of STAGES) {
+        console.log(
+          `  ${name.padEnd(17)} bound ${String(stageBounds[name].put).padStart(4)} PUT-class ${String(stageBounds[name].get).padStart(8)} GET-class`,
+        );
+      }
+      console.log(
+        '\n  --rehearse   the workload against MinIO, free — the money guards do not run',
+      );
+      console.log('  --run        the real thing (needs region + ceiling + confirmation)');
+      return 0;
+    }
     if (SUITE === 'multi') {
       for (const line of multiProjectionLines({
         plan,
@@ -1026,6 +1140,9 @@ async function main() {
    * top-level catch — because they otherwise race, and a racing exit can kill an in-flight delete.
    */
   let teardownPromise;
+  // What teardown found and did with incomplete multipart uploads, recorded in the results as `teardown`: the bucket being
+  // gone afterwards does not show that its uploads were aborted (a store may delete a bucket that still holds them).
+  const teardownRecord = { uploadsListed: null, uploadsAborted: 0 };
   const teardown = ({ unanswered = false } = {}) => {
     teardownPromise ??= (async () => {
       const leftovers = [];
@@ -1087,7 +1204,9 @@ async function main() {
         ]);
         // Abort in-flight multipart uploads first: their parts are billed, and a real `DeleteBucket` fails while
         // they exist. MinIO cannot rehearse this on a real account's terms. An upload already gone — completed by
-        // the workload meanwhile, or aborted by an attempt whose answer was lost — is done, not an error.
+        // the workload meanwhile, or aborted by an attempt whose answer was lost — is done, not an error. The ones
+        // listed, and the ones this loop aborted, are counted into the results.
+        teardownRecord.uploadsListed = uploads.length;
         for (const u of uploads) {
           try {
             await admin.send(
@@ -1097,9 +1216,15 @@ async function main() {
                 UploadId: u.UploadId,
               }),
             );
+            teardownRecord.uploadsAborted += 1;
           } catch (err) {
             if (!uploadIsGone(err)) throw err;
           }
+        }
+        if (uploads.length > 0) {
+          log(
+            `teardown: aborted ${teardownRecord.uploadsAborted} of ${uploads.length} incomplete multipart uploads`,
+          );
         }
         // Versions, not just objects: `ListObjectsV2` + `DeleteObjects` cannot empty a versioned bucket. The first
         // pass deletes what the first listing showed, and each later pass lists what is left, until nothing is.
@@ -1245,57 +1370,65 @@ async function main() {
     // The large suite says which suite it is; the default suite's evidence has no such field.
     ...(SUITE !== 'default' ? { suite: SUITE, resources: resourcesSeen } : {}),
     workload:
-      SUITE === 'multi'
+      SUITE === 'billion'
         ? {
-            // What each operand set and shape is, and the requests the engine made of it in memory, which the run is held to.
+            // What each shape is and what the arithmetic expects of it; the run is held to these.
             reads: plan.reads,
-            pools: plan.pools,
+            idsPerSegment: plan.ids,
             shapes: plan.shapes,
-            expected: expectedMulti(plan),
+            expected: expectedBillion(plan),
           }
-        : SUITE === 'batch'
+        : SUITE === 'multi'
           ? {
-              // What the shape is, and the requests the engine made of it in memory, which the run is held to.
-              shape: plan.shape,
-              operands: plan.operands,
-              outputs: plan.outputs,
-              idsPerOperand: plan.idsPerOperand,
-              samples: plan.samples,
-              // The options the call was made with (`null`: not passed, the library's default), which the grouping, and so the
-              // requests counted below, depend on.
-              ...plan.call,
-              operandBytes: plan.operandBytes,
-              counts: plan.counts,
-              expected: expectedBatch(plan),
+              // What each operand set and shape is, and the requests the engine made of it in memory, which the run is held to.
+              reads: plan.reads,
+              pools: plan.pools,
+              shapes: plan.shapes,
+              expected: expectedMulti(plan),
             }
-          : SUITE === 'large'
+          : SUITE === 'batch'
             ? {
-                // What each size is, and the requests the engine made of it in memory, which the run is held to.
-                reads: plan.reads,
-                intos: plan.intos,
-                sizes: largeSizes.map((s) => ({
-                  idsPerSegment: s.n,
-                  stride: s.layout.stride,
-                  chunksPerSegment: s.chunksPerSegment,
-                  sharedChunks: s.sharedChunks,
-                  operandBytes: s.operandBytes,
-                  rangeCap: rangeCap(Math.max(...s.operandBytes)),
-                  counts: s.counts,
-                })),
-                expected: expectedLarge(plan),
+                // What the shape is, and the requests the engine made of it in memory, which the run is held to.
+                shape: plan.shape,
+                operands: plan.operands,
+                outputs: plan.outputs,
+                idsPerOperand: plan.idsPerOperand,
+                samples: plan.samples,
+                // The options the call was made with (`null`: not passed, the library's default), which the grouping, and so the
+                // requests counted below, depend on.
+                ...plan.call,
+                operandBytes: plan.operandBytes,
+                counts: plan.counts,
+                expected: expectedBatch(plan),
               }
-            : {
-                segments: SEGMENTS,
-                idsPerSegment: IDS,
-                chunksPerSegment: layout.chunksPerSegment,
-                sharedChunks: layout.sharedChunks,
-                largeSegments: LARGE,
-                largeChunks: LARGE_CHUNKS,
-                largeIdsPerSegment: LARGE_CHUNKS * LARGE_IDS_PER_CHUNK,
-                coldIntersects: READS,
-                // Everything every stage loads and reads, as the projection was computed from it.
-                plan,
-              },
+            : SUITE === 'large'
+              ? {
+                  // What each size is, and the requests the engine made of it in memory, which the run is held to.
+                  reads: plan.reads,
+                  intos: plan.intos,
+                  sizes: largeSizes.map((s) => ({
+                    idsPerSegment: s.n,
+                    stride: s.layout.stride,
+                    chunksPerSegment: s.chunksPerSegment,
+                    sharedChunks: s.sharedChunks,
+                    operandBytes: s.operandBytes,
+                    rangeCap: rangeCap(Math.max(...s.operandBytes)),
+                    counts: s.counts,
+                  })),
+                  expected: expectedLarge(plan),
+                }
+              : {
+                  segments: SEGMENTS,
+                  idsPerSegment: IDS,
+                  chunksPerSegment: layout.chunksPerSegment,
+                  sharedChunks: layout.sharedChunks,
+                  largeSegments: LARGE,
+                  largeChunks: LARGE_CHUNKS,
+                  largeIdsPerSegment: LARGE_CHUNKS * LARGE_IDS_PER_CHUNK,
+                  coldIntersects: READS,
+                  // Everything every stage loads and reads, as the projection was computed from it.
+                  plan,
+                },
     projected: ops,
     projectedStages: stageBounds,
     // What the samples a run may discard can cost, beside the stages' bounds: each at the costliest sample's bound.
@@ -1307,6 +1440,7 @@ async function main() {
   };
   const writeResults = () => {
     results.elapsedMs = Date.now() - started;
+    results.teardown = { ...teardownRecord };
     // What the agents hold now, not what was asked for: null when they cannot be read.
     Object.assign(results.measured, sockets.evidence());
     // Only a run that finished is evidence. One that did not goes to the partial file, which the figures gates skip.
@@ -1564,6 +1698,7 @@ async function main() {
       SUITE === 'large' ? expectedLarge(plan) : SUITE === 'batch' ? expectedBatch(plan) : {};
     // The multi suite's are the same two classes, held by the same function: an empty table above, filled here.
     if (SUITE === 'multi') Object.assign(expectedLargeByStage, expectedMulti(plan));
+    if (SUITE === 'billion') Object.assign(expectedLargeByStage, expectedBillion(plan));
     const stage = async (name, { setup, run }) => {
       // The large suite runs its own stages (`runLargeSuite`); the default suite's are laid out below it, and are not run.
       if (SUITE !== 'default' && DEFAULT_STAGES.includes(name)) return undefined;
@@ -1625,16 +1760,21 @@ async function main() {
     // The projection bounds a segment's FIRST load, so no segment is loaded twice (`firstLoads` says why).
     const claimFirstLoad = firstLoads();
     // `reload` is the steady stage's later loads of one segment, which its first load has claimed; `keep` is its window.
-    const load = async (segment, ids, count, into, { keep, reload = false } = {}) => {
+    const load = async (
+      segment,
+      ids,
+      count,
+      into,
+      { keep, reload = false, sorted = false } = {},
+    ) => {
       if (!reload) claimFirstLoad(segment);
       const before = snap();
       const t0 = process.hrtime.bigint();
       // The whole write path, as a user runs it: the next generation number, the object, the publish, the collection.
-      const { size, published, reason } = await loader.load(
-        { segment },
-        ids,
-        keep === undefined ? {} : { keep },
-      );
+      const { size, published, reason } = await loader.load({ segment }, ids, {
+        ...(keep === undefined ? {} : { keep }),
+        ...(sorted ? { sorted: true } : {}),
+      });
       if (!published) throw new Error(`load of ${segment} was refused: ${reason}`);
       const ms = msSince(t0);
       const after = snap();
@@ -1710,6 +1850,32 @@ async function main() {
           console.error(`calibrate: EXPECTED COUNT MISSED — ${message}`);
         },
       });
+    }
+
+    if (SUITE === 'billion') {
+      // The local stop rule is sampled on a timer while a stage is awaited, in a rehearsal (every limit: load, free
+      // memory, the resident set, disk, wall time) and in a real run (the resident set, free memory and wall time); a
+      // limit crossed fails the run into teardown, which deletes every object and aborts every incomplete upload.
+      await runGuardedBillionSuite(
+        {
+          stage,
+          sample,
+          load,
+          perLoad,
+          summarise,
+          snap,
+          startDepth,
+          depthOf,
+          checkCeiling,
+          msSince,
+          median,
+          spreadOf,
+          timedStore,
+          log,
+          plan,
+        },
+        { mode: MODE, thresholds: stopThresholdsFor(MODE, billionStopRule) },
+      );
     }
 
     if (SUITE === 'multi') {
@@ -2445,8 +2611,13 @@ async function main() {
     if (failure !== null) {
       // Its name, the transport code beneath it and the SDK's attempts, not the message alone (`faultOf`).
       results.error = failure;
-      console.error(`calibrate: FAILED — ${describeFault(failure)}`);
-      process.exitCode = 1;
+      const stopped = stopExitCode(err);
+      console.error(
+        stopped === null
+          ? `calibrate: FAILED — ${describeFault(failure)}`
+          : `calibrate: STOPPED — ${redact(err.message)}; tearing down`,
+      );
+      process.exitCode = stopped ?? 1;
     }
   } finally {
     // The same order as an interrupt's: the work stops, and what it sent answers, before teardown lists anything.

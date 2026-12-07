@@ -297,6 +297,12 @@ shred of the whole segment.
 
 ### Added
 
+- **A suite for one segment of a billion ids.** `bench/billion.cjs` loads three shapes of a billion-id segment (spread over every chunk, packed into a 1.2 times id space, and contiguous) `sorted: true` from a generator onto local disk, reads them cold through a counting storage wrapper and holds every read to the exact intersection, stopping cleanly on load, memory, disk, resident-set or time limits; the calibration harness runs the same shapes on S3 as `--suite billion`, with its guards and a projection of the requests and dollars before anything is created. The local run of one billion ids per segment is done (run `2026-12-06-eeaa7`, in [the benchmarks](docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7)): every round exact, on the local disk and not on S3; the real-bucket run is still open. Tests hold a count between 2^31 and 2^32 exactly on every path that sums or carries a cardinality.
+
+- **A playbook on segmenting millions to billions of users, and a page of every limit.** [`docs/playbooks/segmenting-at-scale.md`](docs/playbooks/segmenting-at-scale.md) says what is measured at millions of ids, derives what the format gives for one billion ids in a segment (labelled derived, not measured), and shows how to go past 4,294,967,295 people by splitting the id space by range. [`docs/guide/limits.md`](docs/guide/limits.md) lists every limit a caller can reach with its error, its option and how it is known, and `tests/docs/limits.test.ts` holds its figures to the code.
+
+- **A FAQ of short answers on scale, limits, cost and safety, in the docs and on the site.** [`docs/guide/faq.md`](docs/guide/faq.md) answers 19 questions in two to five sentences each and links the page that holds the answer; where a figure is derived and not measured, the answer says so, and none states a billion-id time, latency or cost as measured. The site has the same questions at `faq.html` (not a header tab, linked from Docs and Benchmarks), with `FAQPage` structured data. `tests/docs/faq.test.ts` holds every figure of the docs page to the code, a committed run or the page that derives it, and `tests/docs/faq-site.test.ts` holds the site page to the docs page and its structured data to the visible text. The limits test now holds "more than ten operands" to the multi-operand suite's widest shape. No package changes.
+
 - **The test suite holds the codec to CRoaring's recorded answers as files.** `tests/golden/roaring/` records what CRoaring
   4.5.0 (through `roaring` 2.7.0) writes for 143 seeded cases (plain and run-optimized), reads for 73 byte shapes (with the
   verdict the format requires beside CRoaring's own), and answers for 38 operand pairs (`and`, `or`, `andNot`, `xor`; the run operands run-optimized, so a run container reaches every combine), with
@@ -552,6 +558,8 @@ shred of the whole segment.
   No library code changes.
 
 ### Fixed
+
+- **The `export-segments` command no longer writes one segment's file over another's within a run.** On an output filesystem that ignores letter case (the macOS and Windows defaults), segments named `TenantA` and `tenanta` shared one file: the second replaced the first, both were listed as exported, and one file held the other's ids, although the export guide says such a collision is recorded in `failed`. The command now records which files it created (by device and inode, or by folded name where the platform gives no inode) and refuses a commit onto one of them: the second segment (a case variant, or a name Windows folds such as a trailing dot or space) is recorded in `failed`, the first file is left byte for byte, its temp is removed, and the command exits 1. A namespace whose folder is another namespace's on the filesystem is refused the same way. A re-run into an existing directory still overwrites the files it re-exports, as documented.
 
 - **A warm `has()` no longer spells and hashes its chunk cache key on every call.** The engine now keeps each key it
   spells and answers the same key again, on any segment: paired warm measurements show cleartext 777.3 to 536.4 ns and

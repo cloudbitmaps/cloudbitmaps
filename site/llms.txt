@@ -179,6 +179,7 @@ minor release adds and never redefines.
 - Usage (install, backends, the API): https://cloudbitmaps.pages.dev/usage
 - Architecture (generations, the pointer, chunk-skipping, errors): https://cloudbitmaps.pages.dev/architecture
 - Benchmarks (costs, the crossover, what is owed): https://cloudbitmaps.pages.dev/benchmarks
+- FAQ (scale, limits, cost, safety, with what is not measured said): https://cloudbitmaps.pages.dev/faq
 - Flavors (choose a codec): https://cloudbitmaps.pages.dev/flavors
 - Roaring flavor: https://cloudbitmaps.pages.dev/flavors/roaring
 - Chunk-skipping, stepped through on a recorded run: https://cloudbitmaps.pages.dev/demo

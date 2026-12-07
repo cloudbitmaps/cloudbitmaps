@@ -185,6 +185,18 @@ export const ROUTED: readonly string[] = [
 
 /** Run under ids only, each with the reason routing would change what the file tests. */
 export const IDS_ONLY: Readonly<Record<string, string>> = {
+  'tests/bench/calibrate-billion.test.ts':
+    "loads each shape with sorted: true from the shape's own generator, which a serialized rerouting would refuse (a bitmap " +
+    'load takes no sorted option)',
+  'tests/bench/billion-shapes.test.ts':
+    "loads each shape with sorted: true from the shape's own generator, which a serialized rerouting would refuse (a bitmap " +
+    'load takes no sorted option)',
+  'tests/bench/billion-plan.test.ts':
+    "loads each shape with sorted: true from the shape's own generator, which a serialized rerouting would refuse (a bitmap " +
+    'load takes no sorted option)',
+  'tests/core/count-above-int32.test.ts':
+    'loads every segment from a portable bitmap it builds, since a segment of billions of ids cannot be given as ids; ' +
+    'a rerouting would change nothing',
   'tests/core/load-sorted.test.ts':
     'tests the sorted input itself (its refusals, when it reads the ids, that it reads them once); a serialized rerouting ' +
     'would make each load a bitmap load, which refuses sorted: true',
@@ -292,6 +304,8 @@ export const IDS_ONLY: Readonly<Record<string, string>> = {
   'tests/docs/retired-names.test.ts':
     'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
   'tests/docs/superseded-behaviour-claims.test.ts':
+    'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
+  'tests/docs/limits.test.ts':
     'names store.load() only in the prose and strings it checks, and loads nothing, so there is nothing to route',
   'tests/core/bulk-load-cooperative.test.ts':
     'counts the yields of the id ingest and per-chunk flush loops, which a bitmap input never runs; the ' +

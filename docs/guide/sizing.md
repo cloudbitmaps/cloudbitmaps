@@ -179,7 +179,7 @@ And S3 has a rate of its own. AWS documents [at least 5,500 GET requests a secon
 The large deployment's reads average **180 GETs a second** on its one data prefix, **3%** of that documented rate, before any peak.
 <!-- SIZING:PREFIX:END -->
 Spread a deployment like that across namespaces, which give it more prefixes, and expect throttling at peaks until S3
-has scaled. How far one hot object alone can go is not documented.
+has scaled. How far one hot object alone can go is not documented. [The limits page](limits.md) lists every other limit.
 
 In those cases keep a cache tier in front of the hot path, or keep that path where it is, and let CloudBitmaps hold
 the long tail: the segments that are too many or too large to keep in RAM, and too rarely read to pay a node for.

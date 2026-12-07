@@ -88,9 +88,10 @@ export interface LoadDeps {
    */
   readonly rng?: Rng;
   /**
-   * The source of the write's identity: 12 random bytes the new generation's footer carries (for a cleartext generation;
-   * an encrypted one carries its index's AEAD nonce), so two loads of the same ids at the same number are two objects
-   * and every check that a footer is "mine" names this write. Required: a load without one (a JavaScript caller can
+   * The source of the write's identity. A cleartext generation draws 12 random bytes from it, once, into its footer's
+   * `indexNonce` slot. An encrypted generation draws 16 bytes from it, exclusive-or'd with the AEAD's own `newWriteId`,
+   * into the write id its footer carries. So two loads of the same ids at the same number are two objects and every
+   * check that a footer is "mine" names this write. Required: a load without one (a JavaScript caller can
    * leave it out) is refused with {@link ValidationError} before any read, keystore call or write.
    * `@cloudbitmaps/roaring` supplies Web Crypto's by default.
    */
