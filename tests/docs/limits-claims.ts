@@ -124,13 +124,6 @@ export const ALLOWED: readonly Allowance[] = [
       token === 'two' && endsWith(before, 'use the first ') && startsWith(after, ' ways'),
   },
   {
-    name: 'ten operands',
-    reason:
-      'the page\'s own threshold for what is not measured ("more than ten operands"): no evidence file records the operand count of the widest single combine, so nothing computes it',
-    test: (token, before, after) =>
-      token === 'ten' && endsWith(before, 'more than ') && startsWith(after, ' operands'),
-  },
-  {
     name: 'two of them',
     reason: 'two neighbouring pins in a loop, a narrative pair and not a limit',
     test: (token, before, after) =>

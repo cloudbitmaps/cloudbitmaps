@@ -5,6 +5,7 @@ Two audiences, two trees:
 | You are… | Go to |
 |---|---|
 | **using CloudBitmaps** (or evaluating it) | [**`guide/`**](guide/) — getting started, how-tos, and the [complete API reference](guide/api-reference.md), kept accurate to what is actually shipped |
+| **looking for a quick answer** (how big a segment gets, the limits, cost, safety) | the [**FAQ**](guide/faq.md) — short answers, each linking the page that holds it |
 | **deciding whether to adopt it** | the [**roadmap**](ROADMAP.md) — what has shipped, what is proven to what degree, and what has been deliberately ruled out — and the [**benchmarks**](benchmarks.md), with their method and what they do *not* establish |
 | **writing a reader or a port**, or reasoning about format versions | the [**format reference**](format.md) — every byte of a `.crbm` object and of the registry row, the checksums, the sealing, and the questions the 1.0 freeze review decides |
 | **doing one job end to end** | [**`playbooks/`**](playbooks/README.md) — 19 runnable walkthroughs, each run by the tests |

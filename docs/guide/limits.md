@@ -11,7 +11,7 @@ an option changes it and under what name, **how we know** it, and the page that 
 
 A message in a table is quoted from the code; a part that varies (a number, a name) is written as `N`. The limits of the
 format itself are in [the format page](../format.md). How these limits play out for a segment of millions to billions of
-ids is in [the playbook](../playbooks/segmenting-at-scale.md).
+ids is in [the playbook](../playbooks/segmenting-at-scale.md), and the common questions are answered in [the FAQ](faq.md).
 
 A writer's caps are a promise: the format page says a 1.x writer stays within every limit a 1.0 reader enforces (an
 extension block of 4 KiB, an index of 8 MiB, a chunk payload of 1 MiB, a registry row of 1 MiB, a wrapped key of 4 KiB and
