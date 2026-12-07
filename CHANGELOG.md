@@ -122,6 +122,10 @@ so, and so do the module headers in the code.
 
 ### Added
 
+- **A playbook on segmenting millions to billions of users, and a page of every limit.** [`docs/playbooks/segmenting-at-scale.md`](docs/playbooks/segmenting-at-scale.md) says what is measured at millions of ids, derives what the format gives for one billion ids in a segment (labelled derived, not measured), and shows how to go past 4,294,967,295 people by splitting the id space by range. [`docs/guide/limits.md`](docs/guide/limits.md) lists every limit a caller can reach with its error, its option and how it is known, and `tests/docs/limits.test.ts` holds its figures to the code.
+
+- **A FAQ of short answers on scale, limits, cost and safety, in the docs and on the site.** [`docs/guide/faq.md`](docs/guide/faq.md) answers 19 questions in two to five sentences each and links the page that holds the answer; where a figure is derived and not measured, the answer says so, and none states a billion-id time, latency or cost as measured. The site has the same questions at `faq.html` (not a header tab, linked from Docs and Benchmarks), with `FAQPage` structured data. `tests/docs/faq.test.ts` holds every figure of the docs page to the code, a committed run or the page that derives it, and `tests/docs/faq-site.test.ts` holds the site page to the docs page and its structured data to the visible text. The limits test now holds "more than ten operands" to the multi-operand suite's widest shape. No package changes.
+
 - **The test suite holds the codec to CRoaring's recorded answers as files.** `tests/golden/roaring/` records what CRoaring
   4.5.0 (through `roaring` 2.7.0) writes for 143 seeded cases (plain and run-optimized), reads for 73 byte shapes (with the
   verdict the format requires beside CRoaring's own), and answers for 38 operand pairs (`and`, `or`, `andNot`, `xor`; the run operands run-optimized, so a run container reaches every combine), with
