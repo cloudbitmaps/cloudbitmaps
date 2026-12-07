@@ -7,7 +7,14 @@ import type { Clock, SegmentRef } from '@/index';
 import { brandAsBackend } from '@/core/ports';
 import type { IRegistryDriver, RegistryRecord } from '@/core/ports';
 import { footerIdentityUnder } from '@/core/crbm-open';
-import { compactFingerprint, fingerprintParts } from '@/core/crbm/fingerprint';
+import {
+  compactFingerprint,
+  fingerprintFor,
+  fingerprintParts,
+  writeIdBytes,
+} from '@/core/crbm/fingerprint';
+import { BufferReader } from '@/core/blob';
+import { CrbmReader } from '@/core/crbm/reader';
 import { eraseIdFromSegment } from '@/core/erase-id';
 import {
   IntegrityError,
@@ -609,6 +616,31 @@ describe('every identity compare tells two write ids of one footer checksum apar
     await w.writer.load(A, SECOND);
     await putObject(w, 1, sameCrcOtherWriteId(await bytesOf(w, 1)));
     await expect(w.keyless().rollback(A, 1)).rejects.toThrow(/which is current/);
+  });
+});
+
+describe('the footer-only identity checks tell two write ids of one size and footer checksum apart', () => {
+  it('sameObject and sameIdentityAs are false for the other write id and true for the genuine one', async () => {
+    const w = world();
+    await w.writer.load(A, FIRST);
+    const genuine = await bytesOf(w, 0);
+    const forged = sameCrcOtherWriteId(genuine);
+    expect(forged.length).toBe(genuine.length);
+    const found = await footerIdentityUnder(w.backend.storage, { ...A, generation: 0 });
+    const forgedFooter = new DataView(forged.buffer).getUint32(
+      forged.length - FOOTER_BYTES + FOOTER.footerCrc32c,
+      true,
+    );
+    expect(forgedFooter).toBe(found.footerCrc); // the same footer checksum, so only the write id differs
+    const fingerprint = fingerprintFor(
+      genuine.length,
+      found.footerCrc,
+      writeIdBytes(found.writeId!),
+    );
+    expect(await CrbmReader.sameObject(new BufferReader(genuine), fingerprint)).toBe(true);
+    expect(await CrbmReader.sameObject(new BufferReader(forged), fingerprint)).toBe(false);
+    expect(await CrbmReader.sameIdentityAs(new BufferReader(genuine), found)).toBe(true);
+    expect(await CrbmReader.sameIdentityAs(new BufferReader(forged), found)).toBe(false);
   });
 });
 

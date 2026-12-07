@@ -66,3 +66,40 @@ describe('the associated data builder', () => {
     expect(built.aadFor(1)[0]).toBe(2);
   });
 });
+
+/**
+ * The key an object or a summary is sealed under depends on what it is for, apart from the associated data: each test
+ * seals under one derived key and opens under the other with the same associated data, so only the key can refuse it.
+ */
+describe('the derived keys are bound to what they seal', () => {
+  const plain = new TextEncoder().encode('chunk bytes');
+  const aad = new TextEncoder().encode('one associated data for both');
+
+  it('two writes of one generation under one data key seal under different keys', () => {
+    const first = forWrite(crypto, {
+      header12: zeros.header12,
+      writeId: new Uint8Array(16).fill(1),
+    });
+    const second = forWrite(crypto, {
+      header12: zeros.header12,
+      writeId: new Uint8Array(16).fill(2),
+    });
+    const sealed = first.aead.seal(plain, aad);
+    expect(Buffer.from(first.aead.open(sealed, aad)).toString()).toBe('chunk bytes');
+    expect(() => second.aead.open(sealed, aad)).toThrow();
+  });
+
+  it('a summary sealed for one segment does not open as another under the same data key', () => {
+    const forA = summarySeal(aead, { namespace: 'ns', segment: 'a' }, 3);
+    const forB = summarySeal(aead, { namespace: 'ns', segment: 'b' }, 3);
+    const sealed = forA.aead.seal(plain, aad);
+    expect(Buffer.from(forA.aead.open(sealed, aad)).toString()).toBe('chunk bytes');
+    expect(() => forB.aead.open(sealed, aad)).toThrow();
+  });
+
+  it('a summary sealed for one namespace does not open as the same segment name in another', () => {
+    const one = summarySeal(aead, { namespace: 'x', segment: 's' }, 3);
+    const other = summarySeal(aead, { namespace: 'y', segment: 's' }, 3);
+    expect(() => other.aead.open(one.aead.seal(plain, aad), aad)).toThrow();
+  });
+});
