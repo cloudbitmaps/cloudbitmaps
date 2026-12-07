@@ -384,6 +384,8 @@ so, and so do the module headers in the code.
 
 ### Fixed
 
+- **The `export-segments` command no longer writes one segment's file over another's within a run.** On an output filesystem that ignores letter case (the macOS and Windows defaults), segments named `TenantA` and `tenanta` shared one file: the second replaced the first, both were listed as exported, and one file held the other's ids, although the export guide says such a collision is recorded in `failed`. The command now records which files it created (by device and inode, or by folded name where the platform gives no inode) and refuses a commit onto one of them: the second segment (a case variant, or a name Windows folds such as a trailing dot or space) is recorded in `failed`, the first file is left byte for byte, its temp is removed, and the command exits 1. A namespace whose folder is another namespace's on the filesystem is refused the same way. A re-run into an existing directory still overwrites the files it re-exports, as documented.
+
 - **A warm `has()` no longer spells and hashes its chunk cache key on every call.** The engine now keeps each key it
   spells and answers the same key again, on any segment: paired warm measurements show cleartext 777.3 to 536.4 ns and
   encrypted 781.6 to 528.4 ns. An encrypted object's version carries its write id, which made its key about 80
