@@ -15,6 +15,7 @@ lists all of it. New here? Read the [README](../../README.md), then [Getting sta
 ## Run it
 
 - [**Before production**](production.md): the checklist, with permissions, lifecycle rules, timeouts and limits.
+- [**Limits**](limits.md): every limit a caller can reach, the error at it, the option that changes it and how we know it.
 - [**Loading in depth**](loading.md): generations and `keep`, rollback, the `*Into` verbs, `materializeMany` and its feed, and a summary of why a load is refused.
 - [**Our own Roaring**](roaring-codec.md): what the store's bitmaps are, why the bytes match CRoaring's, what it costs, and what can be used by itself.
 - [**Reading in depth**](reading.md): the combines, what a read costs, freshness, pins and paging.
@@ -38,6 +39,7 @@ lists all of it. New here? Read the [README](../../README.md), then [Getting sta
 - [**What it costs at your size**](sizing.md): a small, a medium and a large deployment priced term by term, and
   [how to estimate your own](cost.md) with `@cloudbitmaps/tools`.
 - [**Benchmarks**](../benchmarks.md): the measured cost and memory figures, and their method.
+- [**FAQ**](faq.md): short answers on scale, limits, cost and safety, each linking the page that holds it.
 
 ## Reference
 
