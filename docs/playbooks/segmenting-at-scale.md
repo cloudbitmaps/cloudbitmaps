@@ -25,7 +25,7 @@ page of its own, and this page does not repeat them:
 
 ## Millions: what is measured
 
-These are the largest figures with published evidence. Nothing larger has been measured.
+These are the largest figures with published evidence on S3 and in memory. Nothing larger has been measured there; the one larger run, of a billion ids on local disk, is in [the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 | What | Largest | How we know |
 |---|---|---|
@@ -291,8 +291,8 @@ is on [the roadmap](../ROADMAP.md) without a date. Until then, use the first two
 - Any segment above 12,582,912 ids on S3 for a load, or above 10,000,000 ids for a read or a combine.
 - Any segment above 3,899 chunks on S3, and any combine over more than ten operands.
 - A load, a read or an intersect at one billion ids on S3: time, latency, peak memory and the requests of the real call. The
-  figures above are derived. A [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured them on local disk, which says nothing about S3.
-- `iterate` over a wide segment on S3, and the sorted load's throughput.
+  figures above are derived. A [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured time, latency and peak memory on local disk, which says nothing about S3, and counted calls into the local storage wrapper, not requests.
+- `iterate` over a wide segment on S3, and the sorted load's throughput on S3.
 - A `count()` over a segment above 2^31 ids. The summary tests round-trip a count of 2^32 through a row summary and the
   registry, but no run counts such a segment in a store.
 - A range-split audience, its router and its cost.

@@ -22,9 +22,9 @@ See [ids, on the limits page](limits.md#ids).
 
 ### What is the largest segment you have measured?
 
-On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic.
+On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic. A run on local disk, with no network, loaded, read and combined segments of 1,000,000,000 ids.
 
-See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured) and [the benchmarks](../benchmarks.md).
+See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured), [the benchmarks](../benchmarks.md) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ### Can one segment hold a billion ids?
 
