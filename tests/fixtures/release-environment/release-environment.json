@@ -1,5 +1,5 @@
 {
-  "capture": "Captured 2026-12-08 with two read-only calls, `gh api repos/<owner>/<repo>/environments/release` and `gh api repos/<owner>/<repo>/environments/release/deployment-branch-policies`, against this repository. Every login, numeric id and node id is a placeholder and the avatar and profile URLs are dropped; every other field is as GitHub returned it. Re-capture when GitHub changes the shape.",
+  "capture": "Captured 2026-12-08 with two read-only calls, `gh api repos/<owner>/<repo>/environments/release` and `gh api repos/<owner>/<repo>/environments/release/deployment-branch-policies`, against this repository. Every login, numeric id and node id is a placeholder and the avatar and profile URLs are dropped; every other field is as GitHub returned it. Re-read 2026-12-09 after the environment's administrator bypass was turned off: `can_admins_bypass` and `updated_at` are as GitHub now returns them. Re-capture when GitHub changes the shape.",
   "environment": {
     "id": 1000001,
     "node_id": "NODE_ID_PLACEHOLDER",
@@ -7,8 +7,8 @@
     "url": "https://api.github.com/repos/OWNER/REPO/environments/release",
     "html_url": "https://github.com/OWNER/REPO/deployments/activity_log?environments_filter=release",
     "created_at": "2026-07-26T00:25:55Z",
-    "updated_at": "2026-07-26T00:25:55Z",
-    "can_admins_bypass": true,
+    "updated_at": "2026-12-09T17:54:32Z",
+    "can_admins_bypass": false,
     "protection_rules": [
       {
         "id": 2000001,

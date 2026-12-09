@@ -11,10 +11,10 @@
 //                   environment exists, has a required-reviewers rule with at least one reviewer, and admits
 //                   deployments only from the one tag pattern a release uses (`v*.*.*`): a custom policy that
 //                   holds that tag entry and nothing else (no branch entry, no broader pattern).
-//                   Two settings are read but never required: `prevent_self_review` and `can_admins_bypass`.
-//                   A repository with one maintainer approves its own release (a self-review block would make
-//                   every release unapprovable), and administrators bypassing is how that maintainer is
-//                   an administrator at all; refusing either would refuse the repository as configured.
+//                   Two settings are neither read nor required: `prevent_self_review` and `can_admins_bypass`.
+//                   A repository with one maintainer approves its own release, so a self-review block would
+//                   make every release unapprovable; whether an administrator may skip the approval is a
+//                   setting the security checklist in RELEASING.md asks a maintainer to look at.
 //
 //   --tree          Two facts about the tagged commit that the tag name alone does not prove, both checked
 //                   before anything is packed: the commit is on the default branch (a tag can be pushed on a

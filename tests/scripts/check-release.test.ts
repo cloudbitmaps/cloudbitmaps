@@ -58,8 +58,11 @@ describe('the release environment check', () => {
 
   it('does not require self-review prevention or an admin lock: one maintainer approves their own release', () => {
     const env = clone(real.environment);
-    expect(env.can_admins_bypass).toBe(true);
-    expect(env.protection_rules[0]?.prevent_self_review).toBe(false);
+    env.can_admins_bypass = true;
+    const rule = env.protection_rules[0];
+    if (rule) rule.prevent_self_review = false;
+    expect(check(env)).toEqual([]);
+    env.can_admins_bypass = false;
     expect(check(env)).toEqual([]);
   });
 

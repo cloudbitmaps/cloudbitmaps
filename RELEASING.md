@@ -173,7 +173,7 @@ scope, `actions: read`, is not held by `verify`, which runs every dependency's i
 the environment exists, has a required-reviewers rule naming at least one reviewer, and has a custom deployment
 policy that admits exactly the tag pattern `v*.*.*` (no branch entry, nothing broader, no protected-branches
 shortcut). It does not require `prevent_self_review` or a block on administrator bypass: one maintainer approves
-their own release. Anything it cannot classify (an unexpected shape, an error status, an incomplete policy list)
+their own release, and the administrator bypass is a setting the security checklist above asks you to look at. Anything it cannot classify (an unexpected shape, an error status, an incomplete policy list)
 is a refusal. What a maintainer sees, and what to do:
 
 | `::error::` begins | What to do |
