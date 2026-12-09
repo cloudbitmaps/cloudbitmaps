@@ -7,7 +7,7 @@ project's own cost model, at AWS `us-east-1` on-demand rates, and set against th
 would hold its data.** The workloads are made up; the arithmetic is not. Each workload is a guess at what a typical
 deployment of that size looks like, not anyone's measured system. To price your own, see [Price your own](#price-your-own).
 
-**There is no latency on this page.** How fast these deployments would answer is not modelled here. The loaded read path was timed inside a region for one shape, and the [benchmarks page](../benchmarks.md#real-cloud-calibration--aws) has the figures.
+**There is no latency on this page.** How fast these deployments would answer is not modelled here. The loaded read path was timed inside a region on S3 for a set of shapes, and the [benchmarks page](../benchmarks.md#real-cloud-calibration--aws) has the figures and [what is still owed](../benchmarks.md#what-is-still-owed).
 
 ## Contents
 
@@ -220,7 +220,7 @@ the size its `stat()` reports.
 
 ## What this page does not establish
 
-- **Latency.** Nothing here says how fast a query returns; the [in-region run](../benchmarks.md#real-cloud-calibration--aws) measured one shape.
+- **Latency.** Nothing here says how fast a query returns; the [in-region runs](../benchmarks.md#real-cloud-calibration--aws) measured a set of shapes on S3, and [what is still owed](../benchmarks.md#what-is-still-owed) lists the rest.
 - **A warm reader's intersects.** They are priced cold: an upper bound on their requests, but for what a call reads
   again when it outlives `cache.genTtlMs` (a pointer, and an index once the row's `pointerId` has moved: a load's
   publish moves it, a lease or a policy write does not) or the reader cache evicts its reader part-way through (an

@@ -240,7 +240,7 @@ ValidationError
 - **No write verb.** A service cannot add one id. A change is a load of the whole set, produced elsewhere, and each retained generation is a
   whole copy in storage ([generations and `keep`](../guide/loading.md#generations-and-keep)).
 - **Not measured here.** This page ran on `MemoryStorage`, so it says nothing about a check's latency or about cost: see
-  [the benchmarks](../benchmarks.md) for what has been timed (one shape of cold read, in one region on S3) and what has not.
+  [the benchmarks](../benchmarks.md) for what has been timed (S3, from inside one region) and what has not.
 - **The validated envelope is narrow.** Single-tenant, single-region, S3, read-mostly, up to about 100,000 segments:
   [what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt). A service outside it is
   yours to test.

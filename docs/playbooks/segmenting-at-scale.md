@@ -101,7 +101,7 @@ An encrypted segment reads its index with 1 more range read for each operand, be
 the row, so the same intersect makes 1,040 GETs. Its chunks are 8,236 bytes, still 127 to a range and 517 ranges, and the
 chunk bytes read are 1,079,508,992.
 
-All of it is **derived** from the planner's rule and the object's layout, not measured. The most a single combine has been
+All of it is **derived** from the planner's rule and the object's layout, not measured on S3 (the local run's call counts match them). The most a single combine has been
 measured to read is 22,555,584 bytes (a union of two 10,000,000-id operands), so an intersect at this size reads about 48
 times that. A `materializeMany` call over 100 operands has read up to 156,515,808 bytes of ranges at the defaults. The parsed index each
 reader holds is 20 bytes a chunk, 1.25 MiB at 65,536 chunks.
