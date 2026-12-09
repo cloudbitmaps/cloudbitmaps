@@ -329,7 +329,7 @@ produced the package they installed**. In short:
 | **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify job has passed, and nothing publishes before |
 | **The approval gate is checked on every run** | A small job that installs nothing reads the `release` environment before `verify` starts and refuses unless it has a required reviewer and admits deployments from the `v*.*.*` tag pattern alone; a missing, loosened or unreadable environment stops the run |
 | **A release is cut from the default branch, with no pending changeset** | Before any dependency code runs, the run refuses a tagged commit that is not on the default branch and a tree that still holds a changeset |
-| **What publishes is what was scanned** | `verify` hands the SHA-256 of the checksums file to `publish` as a job output; `publish` recomputes it first and refuses on a mismatch |
+| **What publishes is what `verify` summed after its scan** | `verify` hands the SHA-256 of the checksums file to `publish` as a job output; `publish` recomputes it first and refuses on a mismatch. This does not prove `verify`'s own environment was clean: that job runs dependency code |
 | **The release scan needs its private needles** | The release run refuses, instead of scanning in the less strict mode, when the needle list is missing |
 | **Every CI action pinned to a full commit SHA** | A moved or hijacked tag cannot inject code into the build |
 | **Frozen installs** | `pnpm install --frozen-lockfile` in CI and release; build scripts of dependencies are limited to an allowlist |
