@@ -113,3 +113,54 @@ describe('leak-scan-tarballs --from', () => {
     expect(r.out).toContain('FAILED');
   });
 });
+
+// `--require-extra` is the release scan's flag: with no needles it refuses instead of falling back to the less
+// strict mode. The script reads `.leak-needles` from `LEAK_SCAN_NEEDLES_DIR` when that is set, so these runs
+// look in an empty temporary folder and neither pass because of, nor read, a needles file in the checkout.
+describe('leak-scan-tarballs --require-extra', () => {
+  function scanRequiring(dir: string, env: Record<string, string>) {
+    const empty = mkdtempSync(join(tmpdir(), 'cbm-no-needles-'));
+    dirs.push(empty);
+    const r = spawnSync(process.execPath, [SCRIPT, '--from', dir, '--require-extra'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, LEAK_SCAN_NEEDLES_DIR: empty, ...env },
+    });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  }
+
+  it('refuses when no needles are supplied, naming what is missing and how to supply it', () => {
+    const r = scanRequiring(setOf(), { LEAK_SCAN_EXTRA: '' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('--require-extra, but no needles were supplied');
+    expect(r.out).toContain('LEAK_SCAN_EXTRA');
+    expect(r.out).toContain('.leak-needles');
+    // It refused before scanning anything.
+    expect(r.out).not.toContain('package(s)');
+  });
+
+  it('treats a blank LEAK_SCAN_EXTRA as no needles', () => {
+    const r = scanRequiring(setOf(), { LEAK_SCAN_EXTRA: '  \n ' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('no needles were supplied');
+  });
+
+  it('scans in the strict mode when a needle is supplied', () => {
+    const r = scanRequiring(setOf(), { LEAK_SCAN_EXTRA: 'a-needle-nothing-here-matches' });
+    expect(r.out).toContain('SNAPSHOT mode');
+    expect(r.out).toContain('all package tarballs clean');
+    expect(r.status).toBe(0);
+  });
+
+  it('without the flag still scans in the default mode when no needle is supplied', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'cbm-no-needles-'));
+    dirs.push(empty);
+    const r = spawnSync(process.execPath, [SCRIPT, '--from', setOf()], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, LEAK_SCAN_NEEDLES_DIR: empty, LEAK_SCAN_EXTRA: '' },
+    });
+    expect(`${r.stdout}${r.stderr}`).toContain('default mode (no needles');
+    expect(r.status).toBe(0);
+  });
+});
