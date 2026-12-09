@@ -79,8 +79,9 @@ function publishablePackages() {
   return found;
 }
 
-// `LEAK_SCAN_NEEDLES_DIR` names the folder searched for `.leak-needles` (default: this checkout), so a test can
-// run the script without it finding, or reading, a real needles file.
+// `LEAK_SCAN_NEEDLES_DIR` names the folder searched for `.leak-needles` (default: this checkout), so a test
+// controls which mode this script chooses and whether `--require-extra` refuses. It chooses the mode only: the
+// scan this script runs on each tarball reads its own needles (`scripts/leak-scan.cjs`).
 const NEEDLES_DIR = process.env.LEAK_SCAN_NEEDLES_DIR
   ? resolve(process.env.LEAK_SCAN_NEEDLES_DIR)
   : ROOT;

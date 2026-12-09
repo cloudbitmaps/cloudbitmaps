@@ -2,7 +2,9 @@
 #
 # A tag push publishes for real; a manual run defaults to **dry-run** (pack + `npm publish --dry-run`, no
 # upload), so the pipeline can be exercised without pushing a version. A manual run publishes for real
-# (`dryRun=false`) only when it is dispatched on a version tag; on a branch it fails before any work.
+# (`dryRun=false`) only when it is dispatched on a version tag; on a branch it fails before `verify` does any work.
+# A dry run on a branch runs `release-gate` and `verify`, then reaches the `publish` job, where the `release`
+# environment (which admits only version tags) refuses it before any step runs.
 #
 # Four jobs, so that no dependency code runs beside the publish identity or beside a token that can read settings:
 #
@@ -64,12 +66,12 @@
 #     changeset may be pending, both checked before anything is packed, beside the tag and version match.
 #   - **The release scan refuses without its needles**: the scan runs with `--require-extra`, so a run that
 #     received no private needles stops instead of scanning in the less strict mode.
-#   - **One runtime**: every `setup-node` reads `.nvmrc` (the publish job takes the exact version `verify`
-#     installed), so the release runs on the runtime the repository names, not one written here.
+#   - **One runtime**: every `setup-node` reads `.nvmrc` (the publish job takes the exact version `release-gate`
+#     resolved), so the release runs on the runtime the repository names, not one written here.
 #   - **SHA-pinned Actions**: every `uses:` is pinned to a full commit SHA (a moved tag can't inject code).
 #   - **Version/tag agreement**: every package manifest's `version` must equal the `vX.Y.Z` tag, or the run
 #     fails. Every run on a tag ref makes the check, and a real publish runs only on a tag ref: a manual run
-#     with `dryRun=false` on a branch fails first, before the checkout.
+#     with `dryRun=false` on a branch fails first in `verify`, before its checkout.
 # Prerequisites (one-time, outside this file — see RELEASING.md):
 #   1. npmjs.com → each published package (`@cloudbitmaps/core`, `@cloudbitmaps/roaring`, `@cloudbitmaps/s3`,
 #      `@cloudbitmaps/gcs`, `@cloudbitmaps/azure-blob`, `@cloudbitmaps/tools`) → Trusted Publisher:
@@ -123,13 +125,17 @@ env:
   EXPECTED_PACKAGES: 6
 
 jobs:
-  # Reads the settings that make `release` an approval gate. Its own small job: it needs `actions: read` (to read
-  # an environment of a private repository) and runs nothing from the dependency tree, which is why that scope is
+  # Reads the settings that make `release` an approval gate. Its own small job: it needs `actions: read` (so the
+  # run's token may read the environment's settings whatever the repository's visibility) and runs nothing from the dependency tree, which is why that scope is
   # not on `verify`. Checkout, node and one repo script: no install, no cache, no `id-token`, no write scope.
   release-gate:
     name: check the release environment
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The Node version resolved from `.nvmrc`, for `publish` (which has no checkout) to install. It comes from this
+    # job, which installs nothing, and not from `verify`, whose outputs a dependency's code could influence.
+    outputs:
+      node-version: ${{ steps.node.outputs.node-version }}
     permissions:
       contents: read
       actions: read
@@ -138,6 +144,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
         with:
           node-version-file: .nvmrc
       # Fails closed: a missing environment, no required reviewer, a policy that is not exactly the `v*.*.*` tag
@@ -155,7 +162,6 @@ jobs:
     # and not a file in the artifact, so a changed artifact cannot carry its own matching hash.
     outputs:
       sums-sha256: ${{ steps.sums.outputs.sha256 }}
-      node-version: ${{ steps.node.outputs.node-version }}
     # 60 — the job's work is the whole gate, a build and a pack, about 10-15 minutes. It has no environment, so
     # no reviewer wait: a bound a few times the real duration is the right one, and a hung step fails in an hour
     # rather than six. (`publish` is the job with the long bound.)
@@ -166,8 +172,9 @@ jobs:
       contents: read
     steps:
       # A real publish by hand is allowed only from a version tag. A dispatch with dryRun=false on a branch
-      # (or on any ref that is not a version tag) fails here, first, before the checkout, the install or the build:
-      # no dependency code has run and nothing was packed. (A dry run on a branch still works; it never reaches a publish step.)
+      # (or on any ref that is not a version tag) fails here, first in this job, before the checkout, the install or the build:
+      # no dependency code has run and nothing was packed. (A dry run on a branch still runs `verify`; its `publish` job
+      # is then refused by the `release` environment, which admits only version tags.)
       - name: Refuse a real publish that does not start from a version tag
         if: github.event_name == 'workflow_dispatch' && !inputs.dryRun && !startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -354,7 +361,7 @@ jobs:
 
   publish:
     name: publish (tokenless, provenance)
-    needs: verify
+    needs: [verify, release-gate]
     runs-on: ubuntu-latest # provenance needs a GitHub-hosted runner's OIDC identity — never a self-hosted one
     # 360 — GitHub's default, but set EXPLICITLY so it reads as a decision rather than an omission.
     #
@@ -415,10 +422,10 @@ jobs:
             exit 1
           fi
 
-      # This job has no checkout, so it cannot read `.nvmrc`; it installs the exact version `verify` resolved from it.
+      # This job has no checkout, so it cannot read `.nvmrc`; it installs the exact version `release-gate` (which installs nothing) resolved from it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ needs.verify.outputs.node-version }}
+          node-version: ${{ needs.release-gate.outputs.node-version }}
           registry-url: 'https://registry.npmjs.org'
 
       # Trusted Publishing (OIDC) requires npm >= 11.5.1; the runner's bundled npm is older.

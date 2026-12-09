@@ -171,7 +171,7 @@ function evaluateTree({ root, sha, defaultBranch }) {
 }
 
 /** GET with a short backoff on a throttle or a 5xx. A 200 and a 404 are answers; nothing else is. */
-async function probe(url, headers) {
+async function probe(url, headers, backoffMs) {
   let last;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
@@ -181,25 +181,25 @@ async function probe(url, headers) {
     } catch (err) {
       last = err;
     }
-    if (attempt < 4) await sleep(1000 * 2 ** (attempt - 1));
+    if (attempt < 4) await sleep(backoffMs * 2 ** (attempt - 1));
   }
   if (last instanceof Error) throw last;
   return last;
 }
 
-async function checkEnvironment(env) {
+async function checkEnvironment(env, backoffMs = 1000) {
   const slug = env.GITHUB_REPOSITORY;
   if (!slug) return ['GITHUB_REPOSITORY is not set: cannot tell which repository to check.'];
   const headers = { accept: 'application/vnd.github+json', 'user-agent': 'check-release' };
   if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
   const base = `https://api.github.com/repos/${slug}/environments/${ENVIRONMENT}`;
   try {
-    const res = await probe(base, headers);
+    const res = await probe(base, headers, backoffMs);
     const body = res.status === 200 ? await res.json() : undefined;
     let policiesBody;
     if (res.status === 200) {
       try {
-        const list = await probe(`${base}/deployment-branch-policies`, headers);
+        const list = await probe(`${base}/deployment-branch-policies`, headers, backoffMs);
         if (list.status === 200) policiesBody = await list.json();
       } catch {
         // left undefined: reported as unreadable, never as fine
@@ -214,14 +214,14 @@ async function checkEnvironment(env) {
   }
 }
 
-async function main(argv, env) {
+async function main(argv, env, backoffMs = 1000) {
   const modes = argv.filter((a) => a === '--environment' || a === '--tree');
   if (modes.length === 0 || modes.length !== argv.length) {
     console.error('usage: node scripts/check-release.cjs (--environment | --tree)');
     return 2;
   }
   const problems = [];
-  if (argv.includes('--environment')) problems.push(...(await checkEnvironment(env)));
+  if (argv.includes('--environment')) problems.push(...(await checkEnvironment(env, backoffMs)));
   if (argv.includes('--tree')) {
     problems.push(
       ...evaluateTree({
@@ -240,7 +240,15 @@ async function main(argv, env) {
   return 0;
 }
 
-module.exports = { ENVIRONMENT, TAG_PATTERN, evaluateEnvironment, evaluateTree, pendingChangesets };
+module.exports = {
+  ENVIRONMENT,
+  TAG_PATTERN,
+  checkEnvironment,
+  evaluateEnvironment,
+  evaluateTree,
+  main,
+  pendingChangesets,
+};
 
 if (require.main === module) {
   main(process.argv.slice(2), process.env).then(
