@@ -79,7 +79,7 @@ every load. It is idempotent, so re-running is harmless, but it is a write.
   `createdRow: true`) with no storage generation (`currentGen: null`). A create that gets no answer is read back, and
   `createdRow` stays `true` when the row carries the call's own write, even after a later policy or lease write. It
   turns `false` only when a later load's publish moved the row's pointer before the read-back, since the call then
-  decides again from the row and sets the policy on it. with no storage generation (`currentGen: null`). The policy is recorded ahead of the data, the
+  decides again from the row and sets the policy on it. The policy is recorded ahead of the data, the
   sweep can already see the segment, and the first load publishes onto that row. A load already running when
   `setRetention` creates the row found none, so it is refused `superseded`, guarded or not: re-run it, and it
   publishes onto that row. Reads are unaffected: a pointer-less row resolves exactly like a segment with no row.
@@ -367,7 +367,7 @@ Two limits to know before you automate it:
   once their grace period has passed and their storage is empty, and on a registry with a conditional delete removes
   them for good. [A tombstone a hand-run `dropSegment` or a `destroySegment` wrote is never
   purged by the library](correctness.md#tombstones-purged-narrowly); the
-  [disaster-recovery runbook](disaster-recovery.md#repair-an-unstamped-tombstone-after-a-hard-kill) shows how to
+  [disaster-recovery runbook](disaster-recovery.md#repair-a-hard-kill-during-a-retirement-and-a-tombstone-nobodys-sweep-wrote) shows how to
   delete such a row by hand once its storage is empty.
 - **"Reads as empty" depends on a timed refresh.** See [how soon a reader sees a change](reading.md#how-soon-a-reader-sees-a-new-load).
   A reader with no timed refresh (no registry, or `cache: { genTtlMs: 0 }`) notices the drop only when a read has to
