@@ -93,7 +93,7 @@ describe('release workflow shape', () => {
       'release-gate',
       'verify',
     ]);
-    expect(job('publish').needs).toBe('verify');
+    expect([job('publish').needs].flat().sort()).toEqual(['release-gate', 'verify']);
     expect(job('github-release').needs).toBe('publish');
     expect(job('verify').needs).toBe('release-gate');
     expect(job('release-gate').needs).toBeUndefined();
@@ -219,7 +219,7 @@ describe('release workflow shape', () => {
   it('keeps the tag/version and still-private guards ahead of publishing', () => {
     // Both guards are in `verify`, which `publish` needs: a failed guard stops the run before the reviewer is
     // asked, and before the publish job exists.
-    expect(job('publish').needs).toBe('verify');
+    expect([job('publish').needs].flat().sort()).toEqual(['release-gate', 'verify']);
     at('verify', 'Verify tag matches every package version');
     at('verify', 'Refuse to "publish" a still-private package');
     at('publish', 'Publish (real)');
@@ -790,7 +790,7 @@ describe('release workflow shape', () => {
   });
 
   describe('the runtime comes from .nvmrc', () => {
-    it('names no literal node-version, and every setup-node reads .nvmrc or the version verify read from it', () => {
+    it('names no literal node-version, and every setup-node reads .nvmrc or the version release-gate read from it', () => {
       const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
       expect(raw).not.toMatch(/^\s*node-version:\s*['"]?\d/m);
       const setups = Object.values(wf.jobs).flatMap((j) =>
@@ -799,16 +799,30 @@ describe('release workflow shape', () => {
       expect(setups).toHaveLength(4);
       for (const s of setups) {
         const fromFile = s.with?.['node-version-file'] === '.nvmrc';
-        const fromVerify = s.with?.['node-version'] === '${{ needs.verify.outputs.node-version }}';
-        expect(fromFile || fromVerify, 'a setup-node pins its own runtime').toBe(true);
+        const fromGate =
+          s.with?.['node-version'] === '${{ needs.release-gate.outputs.node-version }}';
+        expect(fromFile || fromGate, 'a setup-node pins its own runtime').toBe(true);
       }
-      // `publish` has no checkout, so it cannot read the file; it takes what verify installed from it.
-      expect(job('verify').outputs?.['node-version']).toBe(
+    });
+
+    it('gives publish its version from release-gate, which installs nothing, and never from verify', () => {
+      // `publish` has no checkout, so it cannot read the file. `verify` runs every dependency's code, and what
+      // `publish` (the job with the publish identity) trusts must not come from its outputs.
+      const publishSetup = job('publish').steps.find((s) =>
+        (s.uses ?? '').startsWith('actions/setup-node@'),
+      );
+      expect(publishSetup?.with?.['node-version']).toBe(
+        '${{ needs.release-gate.outputs.node-version }}',
+      );
+      expect(job('release-gate').outputs?.['node-version']).toBe(
         '${{ steps.node.outputs.node-version }}',
       );
-      expect(job('verify').steps.find((s) => s.id === 'node')?.with?.['node-version-file']).toBe(
-        '.nvmrc',
-      );
+      expect(
+        job('release-gate').steps.find((s) => s.id === 'node')?.with?.['node-version-file'],
+      ).toBe('.nvmrc');
+      expect(job('verify').outputs?.['node-version']).toBeUndefined();
+      const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
+      expect(raw).not.toMatch(/needs\.verify\.outputs\.node-version/);
     });
   });
 });

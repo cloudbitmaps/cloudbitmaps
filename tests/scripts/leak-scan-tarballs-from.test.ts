@@ -115,8 +115,9 @@ describe('leak-scan-tarballs --from', () => {
 });
 
 // `--require-extra` is the release scan's flag: with no needles it refuses instead of falling back to the less
-// strict mode. The script reads `.leak-needles` from `LEAK_SCAN_NEEDLES_DIR` when that is set, so these runs
-// look in an empty temporary folder and neither pass because of, nor read, a needles file in the checkout.
+// strict mode. The script looks for `.leak-needles` in `LEAK_SCAN_NEEDLES_DIR` when that is set, so these runs
+// look in a temporary folder and the mode chosen does not depend on a needles file in the checkout. (The scan of
+// each tarball still reads its own needles; only the choice of mode and the refusal come from this folder.)
 describe('leak-scan-tarballs --require-extra', () => {
   function scanRequiring(dir: string, env: Record<string, string>) {
     const empty = mkdtempSync(join(tmpdir(), 'cbm-no-needles-'));
@@ -150,6 +151,20 @@ describe('leak-scan-tarballs --require-extra', () => {
     expect(r.out).toContain('SNAPSHOT mode');
     expect(r.out).toContain('all package tarballs clean');
     expect(r.status).toBe(0);
+  });
+
+  it('takes the needles from a .leak-needles file in LEAK_SCAN_NEEDLES_DIR: strict mode, no refusal', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'cbm-needles-dir-'));
+    dirs.push(folder);
+    writeFileSync(join(folder, '.leak-needles'), '# an invented needle\ninvented-needle-xyz\n');
+    const r = spawnSync(process.execPath, [SCRIPT, '--from', setOf(), '--require-extra'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, LEAK_SCAN_NEEDLES_DIR: folder, LEAK_SCAN_EXTRA: '' },
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(out).toContain('SNAPSHOT mode');
+    expect(out).not.toContain('no needles were supplied');
   });
 
   it('without the flag still scans in the default mode when no needle is supplied', () => {

@@ -13,7 +13,11 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SCRIPT = join(ROOT, 'scripts', 'check-release.cjs');
 const require_ = createRequire(import.meta.url);
-const { evaluateEnvironment, evaluateTree, pendingChangesets } = require_(SCRIPT) as {
+const { checkEnvironment, evaluateEnvironment, evaluateTree, main, pendingChangesets } = require_(
+  SCRIPT,
+) as {
+  checkEnvironment: (env: Record<string, string>, backoffMs?: number) => Promise<string[]>;
+  main: (argv: string[], env: Record<string, string>, backoffMs?: number) => Promise<number>;
   evaluateEnvironment: (a: {
     status: number | null;
     body?: unknown;
@@ -99,6 +103,12 @@ describe('the release environment check', () => {
     expect(check(env).join('\n')).toMatch(/does not use a custom deployment policy/);
   });
 
+  it('fails when only the branch_policy rule is gone and the custom policy flags remain', () => {
+    const env = clone(real.environment);
+    env.protection_rules = env.protection_rules.filter((r) => r.type !== 'branch_policy');
+    expect(check(env).join('\n')).toMatch(/does not use a custom deployment policy/);
+  });
+
   it('fails when a branch policy is admitted beside the tag', () => {
     const policies = clone(real.policies);
     policies.branch_policies.push({ name: 'main', type: 'branch' });
@@ -146,13 +156,127 @@ describe('the release environment check', () => {
   });
 });
 
+// The HTTP layer, with `fetch` replaced: what the command line does with each answer GitHub can give. The
+// backoff is 1 ms here (the workflow's is seconds), so the retried cases are quick.
+describe('the release environment check over HTTP', () => {
+  const ENV = { GITHUB_REPOSITORY: SLUG, GITHUB_TOKEN: 'placeholder-token' };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const respond = (routes: { env: () => Response; policies: () => Response }) =>
+    vi.fn((url: string) =>
+      Promise.resolve(
+        String(url).endsWith('/deployment-branch-policies') ? routes.policies() : routes.env(),
+      ),
+    );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('passes on a 200 environment and a 200 policy list', async () => {
+    const fetchMock = respond({
+      env: () => json(real.environment),
+      policies: () => json(real.policies),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await checkEnvironment(ENV, 1)).toEqual([]);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      `https://api.github.com/repos/${SLUG}/environments/release`,
+    );
+  });
+
+  it('refuses a 404 environment, without asking for policies', async () => {
+    const fetchMock = respond({ env: () => json({}, 404), policies: () => json(real.policies) });
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await checkEnvironment(ENV, 1)).join('\n')).toMatch(/has no `release` environment/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([404, 403, 500])('refuses when the policy list answers %s', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      respond({ env: () => json(real.environment), policies: () => json({}, status) }),
+    );
+    expect((await checkEnvironment(ENV, 1)).join('\n')).toMatch(/could not read the complete list/);
+  });
+
+  it('refuses when the policy list is not JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      respond({
+        env: () => json(real.environment),
+        policies: () => new Response('<html>', { status: 200 }),
+      }),
+    );
+    expect((await checkEnvironment(ENV, 1)).join('\n')).toMatch(/could not read the complete list/);
+  });
+
+  it('refuses when the environment is not JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      respond({
+        env: () => new Response('<html>', { status: 200 }),
+        policies: () => json(real.policies),
+      }),
+    );
+    expect((await checkEnvironment(ENV, 1)).join('\n')).toMatch(/could not reach the GitHub API/);
+  });
+
+  it.each([403, 429])('retries a %s, then refuses when it persists', async (status) => {
+    const fetchMock = respond({ env: () => json({}, status), policies: () => json(real.policies) });
+    vi.stubGlobal('fetch', fetchMock);
+    const problems = await checkEnvironment(ENV, 1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(problems.join('\n')).toContain(`GitHub answered ${status}`);
+  });
+
+  it('retries a throttle and then accepts the answer', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      respond({
+        env: () => (++calls < 3 ? json({}, 429) : json(real.environment)),
+        policies: () => json(real.policies),
+      }),
+    );
+    expect(await checkEnvironment(ENV, 1)).toEqual([]);
+  });
+
+  it('refuses when the network fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('socket hang up'))),
+    );
+    expect((await checkEnvironment(ENV, 1)).join('\n')).toMatch(
+      /could not reach the GitHub API.*socket hang up/,
+    );
+  });
+
+  it('refuses when the repository is not named', async () => {
+    expect((await checkEnvironment({}, 1)).join('\n')).toMatch(/GITHUB_REPOSITORY is not set/);
+  });
+
+  it('exits 0 on a pass and 1 on a refusal, naming the problem as an error annotation', async () => {
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((m: unknown) => void errors.push(String(m)));
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.stubGlobal(
+      'fetch',
+      respond({ env: () => json(real.environment), policies: () => json(real.policies) }),
+    );
+    expect(await main(['--environment'], ENV, 1)).toBe(0);
+    vi.stubGlobal('fetch', respond({ env: () => json({}, 404), policies: () => json({}) }));
+    expect(await main(['--environment'], ENV, 1)).toBe(1);
+    expect(errors.join('\n')).toContain('::error::');
+    vi.restoreAllMocks();
+  });
+});
+
 // A real repository with a default branch `main`, as a clone sees it (`origin/main`), built in a temp folder.
 const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=tests', ...args], {
     cwd,
     encoding: 'utf8',
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
@@ -242,6 +366,15 @@ describe('the tagged-tree check', () => {
     mkdirSync(join(root, '.changeset'));
     writeFileSync(join(root, '.changeset', 'README.md'), 'readme');
     writeFileSync(join(root, '.changeset', 'config.json'), '{}');
+    expect(pendingChangesets(root)).toEqual([]);
+    expect(evaluateTree({ root, sha: onMain, defaultBranch: 'main' })).toEqual([]);
+  });
+
+  it('ignores a markdown file in a subfolder and an upper-case .MD file, as the changeset tool does', () => {
+    const { root, onMain } = repo();
+    mkdirSync(join(root, '.changeset', 'sub'), { recursive: true });
+    writeFileSync(join(root, '.changeset', 'sub', 'nested.md'), 'x');
+    writeFileSync(join(root, '.changeset', 'SHOUT.MD'), 'x');
     expect(pendingChangesets(root)).toEqual([]);
     expect(evaluateTree({ root, sha: onMain, defaultBranch: 'main' })).toEqual([]);
   });
