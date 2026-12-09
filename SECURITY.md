@@ -392,7 +392,7 @@ The controls in full:
 - **SHA-pinned GitHub Actions.** Every third-party `uses:`, in every workflow and in the composite actions under
   `.github/actions/`, is pinned to a **full commit SHA** (with a `# vX` comment for readability), so a hijacked or
   force-moved tag on a third-party Action cannot inject code into our build. The repository's Actions settings require
-  it as well, so an action named by a tag is refused. A local action
+  it as well, so GitHub runs no action named by a tag (the setting does not cover reusable workflows). A local action
   (`uses: ./.github/actions/…`) is read from the same commit as the workflow that uses it, so it has no tag to move.
   Bumps are deliberate (Dependabot's `github-actions` ecosystem, monthly + grouped, over the workflows and the
   composite actions).

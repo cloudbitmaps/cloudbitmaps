@@ -78,14 +78,17 @@ function evaluateEnvironment({ status, body, slug, policiesBody }) {
     );
   }
   // With the bypass on, an administrator can publish without the reviewer's approval, which makes the reviewer a
-  // suggestion. Checked before the policy, whose problems end the list early. A missing field is no answer.
+  // suggestion. Checked before the policy, whose problems end the list early. A missing field, or one that is not
+  // a boolean, is no answer.
   if (body.can_admins_bypass !== false) {
     problems.push(
       `the \`${ENVIRONMENT}\` environment of ${slug} ` +
         (body.can_admins_bypass === true
-          ? "lets administrators bypass its protection rules, so an administrator could publish without the required reviewer's approval."
-          : 'did not report `can_admins_bypass`, so an administrator bypass cannot be ruled out.') +
-        ' Untick "Allow administrators to bypass configured protection rules" under Settings, Environments, release.',
+          ? 'lets administrators bypass its protection rules, so an administrator could publish without the ' +
+            "required reviewer's approval."
+          : 'did not report `can_admins_bypass` as `false`, so an administrator bypass cannot be ruled out.') +
+        ' Untick "Allow administrators to bypass configured protection rules" under Settings, Environments, ' +
+        'release.',
     );
   }
 

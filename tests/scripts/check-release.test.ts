@@ -79,7 +79,9 @@ describe('the release environment check', () => {
     for (const value of [null, 'false', 0]) {
       const odd = clone(real.environment);
       odd.can_admins_bypass = value;
-      expect(check(odd)).toHaveLength(1);
+      expect(check(odd)).toEqual([
+        expect.stringMatching(/did not report `can_admins_bypass` as `false`/),
+      ]);
     }
   });
 

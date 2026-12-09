@@ -99,8 +99,8 @@ runs for you, except where a line says what the run already checks.
       was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
       `.github/workflows/release.yml` and the others with the previous tag.
-- [ ] **No one can bypass the `release` environment** (repository settings, Environments: the administrators' bypass
-      is off, so an administrator waits for the reviewer like anyone else). The run's `release-gate` job refuses a
+- [ ] **No administrator can bypass the `release` environment's reviewer** (repository settings, Environments: the
+      administrators' bypass is off, so an administrator waits for the reviewer like anyone else). The run's `release-gate` job refuses a
       release while it is on, as it does when the environment is missing, has no required reviewer, or admits
       anything but the `v*.*.*` tag pattern; looking here first saves a refused run.
 
@@ -174,14 +174,15 @@ the environment exists, has a required-reviewers rule naming at least one review
 that rule (`can_admins_bypass` is `false`), and has a custom deployment policy that admits exactly the tag pattern
 `v*.*.*` (no branch entry, nothing broader, no protected-branches shortcut). It does not require
 `prevent_self_review`: one maintainer approves their own release. Anything it cannot classify (an unexpected shape,
-an error status, an incomplete policy list, an answer without `can_admins_bypass`) is a refusal. What a maintainer sees, and what to do:
+an error status, an incomplete policy list, a `can_admins_bypass` that is missing or not a boolean) is a refusal.
+What a maintainer sees, and what to do:
 
 | `::error::` begins | What to do |
 | --- | --- |
 | ``… has no `release` environment`` | Create it as in [One-time setup](#one-time-setup). GitHub would otherwise have created it empty, with no reviewer. |
 | `… has no required reviewer` | Add the maintainer as a required reviewer of `release`. |
 | `… lets administrators bypass its protection rules …` | Untick _Allow administrators to bypass configured protection rules_ on `release`. |
-| ``… did not report `can_admins_bypass` …`` | Not evidence either way, so it refuses. Read the field with `gh api repos/cloudbitmaps/cloudbitmaps/environments/release --jq .can_admins_bypass`; it must be `false`. |
+| ``… did not report `can_admins_bypass` as `false` …`` | Not evidence either way, so it refuses. Read the field with `gh api repos/cloudbitmaps/cloudbitmaps/environments/release --jq .can_admins_bypass`; it must be `false`. |
 | `… does not use a custom deployment policy` | Set _Deployment branches and tags_ to _Selected branches and tags_. |
 | ``… admits [...], not exactly `tag v*.*.*` `` | Remove every other entry; keep the one tag pattern `v*.*.*`. |
 | `GitHub answered <status> …`, `came back in a shape …`, `could not read the complete list …`, `could not reach the GitHub API …` | Not evidence either way, so it refuses. Re-run the job; if it persists, read the environment's JSON with `gh api repos/cloudbitmaps/cloudbitmaps/environments/release` and its policies at `…/release/deployment-branch-policies`. |
@@ -387,10 +388,13 @@ so the hardening below is part of first-publishing one, not an afterthought:
 
 - A **`release` environment** with the maintainer as a **required reviewer** — that reviewer is the approval
   gate; without it the publish job runs unpaused. Untick _Allow administrators to bypass configured protection
-  rules_, so an administrator cannot skip the reviewer (`release-gate` refuses while it is ticked). Limit its deployment branches and tags to the `v*.*.*`
-  tag pattern alone (_Selected branches and tags_), so a tag push can deploy and nothing else can. A manual run
-  from a branch is refused at `publish` (it still proves `release-gate` and `verify`), and the policy stays the
-  tag pattern alone because `release-gate` refuses any other: start a manual run that must reach `publish` from a tag.
+  rules_, so an administrator cannot skip the reviewer (`release-gate` refuses while it is ticked). Limit its
+  deployment branches and tags to the `v*.*.*` tag pattern alone (_Selected branches and tags_), so a tag push can
+  deploy and nothing else can. A manual run from a branch is refused at `publish` (it still proves `release-gate`
+  and `verify`), and the policy stays the tag pattern alone because `release-gate` refuses any other: start a
+  manual run that must reach `publish` from a tag.
+- Actions settings: tick **Require actions to be pinned to a full-length commit SHA**, so GitHub runs no action
+  named by a tag (every `uses:` here is pinned already; the setting does not cover reusable workflows).
 - `main` **branch-protected**: PRs required, force-pushes and deletions blocked.
 - Account 2FA.
 
