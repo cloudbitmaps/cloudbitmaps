@@ -905,7 +905,7 @@ The texts a user sees for a newer object:
 **Stores written before 1.0.** The format and the row changed in minor releases before 1.0. A store written by one of
 them moves by **exporting its segments with the release that wrote them and loading them with 1.0 into a new prefix**,
 for each segment that 1.0 refuses: there is no upgrade in place and no downgrade, and the rows of one prefix are all of
-one release. The [changelog's 1.0.0 entry](../CHANGELOG.md#100--2026-12-06) says which segments those are and gives
+one release. The [changelog's 1.0.0 entry](../CHANGELOG.md#100--2026-12-08) says which segments those are and gives
 the steps and what stays behind.
 
 **What the 1.0 promise covers.** The compatibility promise is in force from the library's 1.0 release. The policy

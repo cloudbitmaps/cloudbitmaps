@@ -13,7 +13,7 @@ so, and so do the module headers in the code.
 
 ## [Unreleased]
 
-## [1.0.0] — 2026-12-06
+## [1.0.0] — 2026-12-08
 
 ### Breaking changes since 0.10.0
 
