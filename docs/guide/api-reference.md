@@ -128,7 +128,9 @@ service applies only to the version the registry read: `DeleteObject` with `If-M
 `WriteConflictError`, and the registry re-reads. Off, every delete leaves a tombstone in the row's place, which every
 full listing reads. `backend.registry.capabilities()`
 reports which (`conditionalDelete: true` or `false`). A value that is not a boolean is refused with `ValidationError`.
-The registry needs delete permission on its prefix for it.
+The registry needs delete permission on its prefix for it. Azure Blob is the exception for the registry: its
+`conditionalDelete` is the storage half's alone, and its registry removes a row only when `removeRows` is also set
+(default `false`), so by default it leaves tombstones whatever `conditionalDelete` says.
 
 **The same option covers the storage half.** Where it is on, a delete the storage driver is given a version for
 (`delete(key, { ifVersion })`, the version a tail read of the object reported) is sent under that precondition, so it
@@ -147,7 +149,7 @@ conditional delete: `capabilities().conditionalDelete` reads `false` until then 
 |---|---|---|
 | `S3Storage` | `true` when the host the client resolves is an AWS S3 host; `false` for any other host, or one that cannot be resolved | AWS documents `If-Match` on `DeleteObject` for general purpose and directory buckets. An S3-compatible store may accept the header and ignore it, and MinIO does, so a client that sends to one keeps tombstones until you set `true`. The host is the one the SDK resolves for a request, so an endpoint set by `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or an `endpoint_url` in the shared config file counts as a constructor `endpoint` does; an AWS regional, FIPS, dual-stack or VPC interface host is AWS, as is an access point's, a multi-region access point's, an Object Lambda's, an Outpost's and a directory bucket's; another AWS service's host whose name starts with `s3` (a load balancer, an API Gateway, a website endpoint) is not |
 | `GcsStorage` | `false`, on the public endpoint too; `true` removes rows for good | Whether real GCS applies `ifGenerationMatch` to a delete has not been verified by a run against the service, and fake-gcs-server accepts it and ignores it, so CI cannot show it |
-| `AzureBlobStorage` | `true` | Azure Blob applies `If-Match` on Delete Blob, and Azurite does too |
+| `AzureBlobStorage` | `true` for the storage half; the registry removes rows only with `removeRows: true` (default `false`) | Azure Blob applies `If-Match` on Delete Blob, and Azurite does too; the registry keeps tombstones by default so a late retried create cannot write a purged row back |
 
 **The S3 default is read from the client, once, before the registry's first request.** The registry serialises the
 requests it will send through a second client built from the first one's configuration, without sending anything,
@@ -873,7 +875,7 @@ leaves the flag clear.
   section types are covered by CRCs, which take no key, so whoever can write the object can remove the block, and the
   object then reads as one with no metadata.
 - **The write identity.** Bytes 40 to 51 of the footer, the `indexNonce` field, are random per write in every object.
-  An encrypted generation keeps the AEAD nonce of its sealed index there, as it always has. A cleartext generation
+  An encrypted generation keeps the AEAD nonce of its sealed index there. A cleartext generation
   stores 12 bytes its writer drew from a random source, once, when it was constructed (so a source that returns the
   wrong shape fails before the first byte is uploaded), and the field is otherwise unused. The footer's CRC32C covers
   it, so the object's fingerprint (`<size>:<footer checksum>`) names one write, to the 32 bits of that checksum (two
@@ -1167,7 +1169,7 @@ does not declare ([a registry row the library did not write](disaster-recovery.m
 patch that names it as `undefined`, adds it to a row without it other than with the new `wrappedDeks` it marks,
 changes it, sets new `wrappedDeks` without it, or replaces the `wrappedDeks` a row holds; clearing them is the
 crypto-shred and is allowed. `ObjectStoreRegistry` already does. A registry that drops the field makes every
-encrypted segment this release writes read as one an earlier release wrote, which a read refuses with
+encrypted segment read as one whose row carries wrapped keys and no `sealVersion`, which a read refuses with
 `UnsupportedError`.
 
 `pointerId` is the token of the most recent write that named a field a read resolves through: the row's `create`, or a
