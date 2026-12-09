@@ -327,6 +327,10 @@ produced the package they installed**. In short:
 | **npm Trusted Publishing, no token** | No long-lived npm credential exists to steal: the release workflow authenticates with a short-lived identity token bound to this repository, workflow and environment |
 | **Provenance on every package** | A signed attestation links each tarball to the workflow, repository and commit that built it; verify with `npm audit signatures` or the "Provenance" panel on the package's npm page |
 | **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify job has passed, and nothing publishes before |
+| **The approval gate is checked on every run** | A small job that installs nothing reads the `release` environment before `verify` starts and refuses unless it has a required reviewer and admits deployments from the `v*.*.*` tag pattern alone; a missing, loosened or unreadable environment stops the run |
+| **A release is cut from the default branch, with no pending changeset** | Before any dependency code runs, the run refuses a tagged commit that is not on the default branch and a tree that still holds a changeset |
+| **What publishes is what `verify` summed after its scan** | `verify` hands the SHA-256 of the checksums file to `publish` as a job output; `publish` recomputes it first and refuses on a mismatch. This does not prove `verify`'s own environment was clean: that job runs dependency code |
+| **The release scan needs its private needles** | The release run refuses, instead of scanning in the less strict mode, when the needle list is missing |
 | **Every CI action pinned to a full commit SHA** | A moved or hijacked tag cannot inject code into the build |
 | **Frozen installs** | `pnpm install --frozen-lockfile` in CI and release; build scripts of dependencies are limited to an allowlist |
 | **The dependency audit and the leak scan** | A blocking production audit at high severity, re-run on the exact release commit; the packed tarballs are scanned for credentials, keys, emails, local paths and cloud account ids before publish |
@@ -437,8 +441,10 @@ so a malicious locked dependency could run there: not only one whose build scrip
 write scope, so it cannot ask for the publish token or publish, but it can change the tarballs it packs and uploads.
 Three things stand against that: the frozen lockfile and the allowlist, the leak scan of the very files that are
 published, and the reviewer's approval, which comes after `verify` and before anything is published. The `publish`
-job checks the tarballs against their `SHA256SUMS`, which catches damage or a swap between the two jobs and nothing
-more, since the sums travel with the files. None of the three would notice code a dependency injects into a tarball in `verify`. Any publish through the workflow needs the `release`
+job first checks that the downloaded `SHA256SUMS` hashes to the value `verify` recorded after its scan and handed over
+as a job output, then checks the tarballs against those sums. That proves `publish` uploads exactly the files `verify`
+summed after its scan, so a swap or damage between the two jobs is caught. It does not prove that `verify`'s own
+environment was clean. None of the three would notice code a dependency injects into a tarball in `verify`. Any publish through the workflow needs the `release`
 environment's reviewer, and the Trusted Publisher is bound to the workflow and environment. The two hand-run paths above
 (a new name's bootstrap and the break-glass release) need no reviewer: only the maintainer can perform them, on the
 npm account's own protections (its login and two-factor authentication).

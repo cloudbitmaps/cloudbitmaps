@@ -1,4 +1,15 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -27,11 +38,13 @@ interface Step {
   if?: string;
   uses?: string;
   run?: string;
+  id?: string;
   env?: Record<string, unknown>;
   with?: Record<string, unknown>;
 }
 interface Job {
   needs?: string | string[];
+  outputs?: Record<string, string>;
   permissions?: Record<string, string>;
   environment?: string;
   'runs-on'?: string;
@@ -73,11 +86,17 @@ function stepOf(stepName: string): Step {
 const NPM_EXACT = 'Install the exact npm for Trusted Publishing';
 
 describe('release workflow shape', () => {
-  it('has exactly the three jobs: verify, then publish, then github-release', () => {
-    expect(Object.keys(wf.jobs).sort()).toEqual(['github-release', 'publish', 'verify']);
-    expect(job('publish').needs).toBe('verify');
+  it('has exactly the four jobs: release-gate, then verify, then publish, then github-release', () => {
+    expect(Object.keys(wf.jobs).sort()).toEqual([
+      'github-release',
+      'publish',
+      'release-gate',
+      'verify',
+    ]);
+    expect([job('publish').needs].flat().sort()).toEqual(['release-gate', 'verify']);
     expect(job('github-release').needs).toBe('publish');
-    expect(job('verify').needs).toBeUndefined();
+    expect(job('verify').needs).toBe('release-gate');
+    expect(job('release-gate').needs).toBeUndefined();
   });
 
   it('publishes ONLY from the publish job', () => {
@@ -200,7 +219,7 @@ describe('release workflow shape', () => {
   it('keeps the tag/version and still-private guards ahead of publishing', () => {
     // Both guards are in `verify`, which `publish` needs: a failed guard stops the run before the reviewer is
     // asked, and before the publish job exists.
-    expect(job('publish').needs).toBe('verify');
+    expect([job('publish').needs].flat().sort()).toEqual(['release-gate', 'verify']);
     at('verify', 'Verify tag matches every package version');
     at('verify', 'Refuse to "publish" a still-private package');
     at('publish', 'Publish (real)');
@@ -233,6 +252,7 @@ describe('release workflow shape', () => {
     expect(iUpload, 'verify does not upload the tarballs').toBeGreaterThan(-1);
     for (const precondition of [
       'Require release notes to exist before publishing',
+      'Verify the tagged commit is on the default branch and no changeset is pending',
       'Leak-scan the packed tarballs',
       'node scripts/audit.cjs',
       'Verify tag matches every package version',
@@ -249,6 +269,7 @@ describe('release workflow shape', () => {
       names.indexOf('Publish (real)'),
     );
     for (const precondition of [
+      'Check the checksums file is the one verify recorded',
       'Check the tarball checksums',
       'Check the tarball set and work out the publish order',
       'Refuse to publish an unbootstrapped name or a version already on the registry',
@@ -341,8 +362,9 @@ describe('release workflow shape', () => {
     // tarball-set check (which opens them), and either publish.
     const names = stepNames(job('publish'));
     const iDownload = names.findIndex((n) => n.startsWith('actions/download-artifact'));
+    // After the check that the sums file is the one `verify` hashed (the next test).
     const iSums = at('publish', 'Check the tarball checksums');
-    expect(iSums).toBe(iDownload + 1);
+    expect(iSums).toBe(iDownload + 2);
     const run = stepOf('Check the tarball checksums').run ?? '';
     expect(run).toMatch(/sha256sum --check --strict SHA256SUMS/);
     // No tarball may sit in the directory without a sum, or it would be published unchecked.
@@ -597,5 +619,210 @@ describe('release workflow shape', () => {
     );
     expect(packages.length).toBeGreaterThan(1);
     expect(Number(wf.env?.EXPECTED_PACKAGES)).toBe(packages.length);
+  });
+  describe('the sums file is tied to what verify recorded', () => {
+    // `sha256sum` is a GNU tool; on a machine without it (macOS) a one-line shim over `shasum` stands in, so the
+    // step's own shell runs here exactly as written.
+    const dirs: string[] = [];
+    afterAll(() => {
+      for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    });
+    function shimBin(): string {
+      const bin = mkdtempSync(join(tmpdir(), 'cbm-wf-bin-'));
+      dirs.push(bin);
+      writeFileSync(
+        join(bin, 'sha256sum'),
+        '#!/bin/sh\nargs=""\nfor a in "$@"; do [ "$a" = "--" ] || args="$args $a"; done\nexec shasum -a 256 $args\n',
+      );
+      chmodSync(join(bin, 'sha256sum'), 0o755);
+      return bin;
+    }
+    function runStep(stepName: string, temp: string, env: Record<string, string>) {
+      const r = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', stepOf(stepName).run ?? ''], {
+        encoding: 'utf8',
+        env: { PATH: `${shimBin()}:${process.env.PATH ?? ''}`, RUNNER_TEMP: temp, ...env },
+      });
+      return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    }
+    function artifact(): string {
+      const temp = mkdtempSync(join(tmpdir(), 'cbm-wf-temp-'));
+      dirs.push(temp);
+      const dir = join(temp, 'release-tarballs');
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'a-1.0.0.tgz'), 'tarball a');
+      writeFileSync(join(dir, 'b-1.0.0.tgz'), 'tarball b');
+      return temp;
+    }
+    /** Run the `verify` step that records the sums; returns the output it wrote and the temp folder. */
+    function record(): { temp: string; hash: string } {
+      const temp = artifact();
+      const output = join(temp, 'github-output');
+      writeFileSync(output, '');
+      const r = runStep('Record the tarball checksums', temp, {
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(temp, 'summary'),
+      });
+      expect(r.status, r.out).toBe(0);
+      const m = /^sha256=([0-9a-f]{64})$/m.exec(readFileSync(output, 'utf8'));
+      expect(m, 'the step wrote no sha256 output').not.toBeNull();
+      return { temp, hash: (m as RegExpExecArray)[1] as string };
+    }
+    const check = (temp: string, expected: string) =>
+      runStep('Check the checksums file is the one verify recorded', temp, {
+        EXPECTED_SUMS_SHA256: expected,
+      });
+
+    it('exposes the sums file hash as a verify job output, set by the step that writes the sums', () => {
+      expect(job('verify').outputs?.['sums-sha256']).toBe('${{ steps.sums.outputs.sha256 }}');
+      expect(stepOf('Record the tarball checksums').id).toBe('sums');
+    });
+
+    it('hands the hash of the file as written, and publish accepts exactly that file', () => {
+      const { temp, hash } = record();
+      const r = check(temp, hash);
+      expect(r.status, r.out).toBe(0);
+    });
+
+    it('refuses a sums file that changed after verify hashed it, even when its tarballs still match', () => {
+      const { temp, hash } = record();
+      const sums = join(temp, 'release-tarballs', 'SHA256SUMS');
+      // A replaced artifact: new tarball, and a sums file rewritten to match it.
+      writeFileSync(join(temp, 'release-tarballs', 'a-1.0.0.tgz'), 'tarball a, replaced');
+      const r0 = runStep('Record the tarball checksums', temp, {
+        GITHUB_OUTPUT: join(temp, 'second-output'),
+        GITHUB_STEP_SUMMARY: join(temp, 'summary'),
+      });
+      expect(r0.status, r0.out).toBe(0);
+      expect(readFileSync(sums, 'utf8')).toContain('a-1.0.0.tgz');
+      const r = check(temp, hash);
+      expect(r.status).not.toBe(0);
+      expect(r.out).toContain('is not the one verify built');
+    });
+
+    it.each(['', 'not-a-hash', 'ABCDEF'.repeat(11).slice(0, 64), 'a'.repeat(63)])(
+      'refuses an empty or malformed expected hash (%j)',
+      (expected) => {
+        const { temp } = record();
+        const r = check(temp, expected);
+        expect(r.status).not.toBe(0);
+        expect(r.out).toContain('did not hand over a SHA-256');
+      },
+    );
+
+    it('refuses an artifact with no sums file', () => {
+      const { temp, hash } = record();
+      rmSync(join(temp, 'release-tarballs', 'SHA256SUMS'));
+      expect(check(temp, hash).status).not.toBe(0);
+    });
+
+    it('runs first after the download, ahead of every use of the files', () => {
+      const names = stepNames(job('publish'));
+      const iDownload = names.findIndex((n) => n.startsWith('actions/download-artifact'));
+      expect(at('publish', 'Check the checksums file is the one verify recorded')).toBe(
+        iDownload + 1,
+      );
+      const step = stepOf('Check the checksums file is the one verify recorded');
+      expect(step.env?.EXPECTED_SUMS_SHA256).toBe('${{ needs.verify.outputs.sums-sha256 }}');
+    });
+  });
+
+  describe('the approval gate is asserted by the run', () => {
+    it('reads the environment in its own job that installs nothing, with the one extra scope it needs', () => {
+      const gate = job('release-gate');
+      expect(gate.permissions).toEqual({ contents: 'read', actions: 'read' });
+      for (const s of gate.steps) {
+        expect(s.run ?? '', `"${s.name}" installs`).not.toMatch(
+          /(^|[\s;&|(])(pnpm|yarn|npx|corepack|bun|npm)(\s|$)/,
+        );
+        expect(s.with?.cache, `${s.uses} caches`).toBeUndefined();
+      }
+      const script = gate.steps.filter((s) => s.run !== undefined);
+      expect(script.map((s) => s.run)).toEqual(['node scripts/check-release.cjs --environment']);
+      expect(script[0]?.env?.GITHUB_TOKEN).toBe('${{ github.token }}');
+      // The checkout keeps no credentials in the repository's git config.
+      const checkout = gate.steps.find((s) => (s.uses ?? '').startsWith('actions/checkout'));
+      expect(checkout?.with?.['persist-credentials']).toBe(false);
+    });
+
+    it('runs on every run, a dry run on a branch included, and `verify` waits for it', () => {
+      const gate = job('release-gate');
+      for (const s of gate.steps)
+        expect(s.if, `"${s.name ?? s.uses}" is conditional`).toBeUndefined();
+      expect((gate as unknown as { if?: string }).if).toBeUndefined();
+      expect(job('verify').needs).toBe('release-gate');
+    });
+
+    it('keeps the `actions` scope off the job that runs the dependencies and off the publish job', () => {
+      expect(effectivePermissions('verify').actions).toBeUndefined();
+      expect(effectivePermissions('publish').actions).toBeUndefined();
+      expect(wf.permissions?.actions).toBeUndefined();
+    });
+  });
+
+  describe('the tag, the history and the tree agree', () => {
+    it('checks the commit and the changesets on tag runs, before the install and any pack', () => {
+      const name = 'Verify the tagged commit is on the default branch and no changeset is pending';
+      const step = stepOf(name);
+      expect(step.if).toBe("startsWith(github.ref, 'refs/tags/v')");
+      expect(step.run).toBe('node scripts/check-release.cjs --tree');
+      // The default branch comes from the event, never a literal.
+      expect(step.env?.DEFAULT_BRANCH).toBe('${{ github.event.repository.default_branch }}');
+      const names = stepNames(job('verify'));
+      const install = names.indexOf('pnpm install --frozen-lockfile');
+      expect(install).toBeGreaterThan(-1);
+      expect(at('verify', name)).toBeLessThan(install);
+      expect(at('verify', name)).toBeLessThan(at('verify', 'Pack every package to a tarball'));
+    });
+
+    it('keeps the full history the merge-base check reads', () => {
+      const checkout = job('verify').steps.find((s) => (s.uses ?? '').includes('actions/checkout'));
+      expect(checkout?.with?.['fetch-depth']).toBe(0);
+    });
+  });
+
+  describe('the release scan refuses without the private needles', () => {
+    it('passes --require-extra in the release workflow and not in the pull-request workflow', () => {
+      expect(stepOf('Leak-scan the packed tarballs').run).toContain('--require-extra');
+      const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+      expect(ci).toContain('leak-scan-tarballs.cjs');
+      expect(ci).not.toContain('--require-extra');
+    });
+  });
+
+  describe('the runtime comes from .nvmrc', () => {
+    it('names no literal node-version, and every setup-node reads .nvmrc or the version release-gate read from it', () => {
+      const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
+      expect(raw).not.toMatch(/^\s*node-version:\s*['"]?\d/m);
+      const setups = Object.values(wf.jobs).flatMap((j) =>
+        j.steps.filter((s) => (s.uses ?? '').startsWith('actions/setup-node@')),
+      );
+      expect(setups).toHaveLength(4);
+      for (const s of setups) {
+        const fromFile = s.with?.['node-version-file'] === '.nvmrc';
+        const fromGate =
+          s.with?.['node-version'] === '${{ needs.release-gate.outputs.node-version }}';
+        expect(fromFile || fromGate, 'a setup-node pins its own runtime').toBe(true);
+      }
+    });
+
+    it('gives publish its version from release-gate, which installs nothing, and never from verify', () => {
+      // `publish` has no checkout, so it cannot read the file. `verify` runs every dependency's code, and what
+      // `publish` (the job with the publish identity) trusts must not come from its outputs.
+      const publishSetup = job('publish').steps.find((s) =>
+        (s.uses ?? '').startsWith('actions/setup-node@'),
+      );
+      expect(publishSetup?.with?.['node-version']).toBe(
+        '${{ needs.release-gate.outputs.node-version }}',
+      );
+      expect(job('release-gate').outputs?.['node-version']).toBe(
+        '${{ steps.node.outputs.node-version }}',
+      );
+      expect(
+        job('release-gate').steps.find((s) => s.id === 'node')?.with?.['node-version-file'],
+      ).toBe('.nvmrc');
+      expect(job('verify').outputs?.['node-version']).toBeUndefined();
+      const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
+      expect(raw).not.toMatch(/needs\.verify\.outputs\.node-version/);
+    });
   });
 });
