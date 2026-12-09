@@ -44,7 +44,10 @@ import { Ledger, scannedLines, tokensOf, tokensWithAt, type Line } from './limit
  * of the committed record; the three billion-id answers each say it was measured on local disk and not on S3.
  *
  * KNOWN LIMITS. A claim binds the figures of an answer, not its words: an answer reworded around the same figures still
- * passes, and a sentence's truth beside a correct figure is read by a reviewer.
+ * passes, and a sentence's truth beside a correct figure is read by a reviewer. A figure in a unit the tokenizer does
+ * not read gives no token and is not held, and cost wording is not judged. A record figure of the wrong shape (the dense
+ * shape's median for the wide one) passes the sentence guard and is caught by the claims, which compute each figure from
+ * the record.
  */
 const ROOT = join(__dirname, '..', '..');
 const read = (...rel: string[]): string => readFileSync(join(ROOT, ...rel), 'utf8');
@@ -122,6 +125,7 @@ const RECORD_FIGURES: ReadonlySet<string> = new Set([
   'one billion',
   WORD[billionRecord.shapes.length] as string,
   WORD[2] as string,
+  `${fmt(billionRecord.idsPerSegment)} ids`,
   ...billionRecord.shapes.flatMap((s) => [
     ...s.phases.load.objectBytes.map((b) => `${fmt(readCount(b))} bytes`),
     ms(s.phases.intersect.latency.p50ms),
@@ -193,10 +197,11 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       T('one billion', heldByPlaybook('**538,574,960 bytes**', u(538574960, 'bytes'))),
     );
     faq.claim(
-      'A run on local disk',
+      'segments of one billion ids in three shapes',
       T('one billion', WORD[billionRecord.shapes.length] as string, u(wideObjectBytes, 'bytes')),
     );
     expect(billionRecord.idsPerSegment).toBe(1_000_000_000);
+    faq.claim('segments of 1,000,000,000 ids', T(u(billionRecord.idsPerSegment, 'ids')));
     expect(wideObjectBytes).toBe(538574960);
     faq.claim(
       'Derived, not measured: an unsorted load',
@@ -361,9 +366,11 @@ const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
  * it is one of the committed record's. A figure the record does not hold, or a sentence that puts the figure on S3,
  * is not measured locally and is held to the rules below.
  */
+const NOT_LOCAL =
+  /\b(?:s3|bucket|buckets|object storage|cloud|aws|gcs|azure|production|region|remote)\b/i;
 const measuredLocally = (sentence: string): boolean =>
   /\bon local disk\b/i.test(sentence) &&
-  !/\bS3\b/.test(sentence) &&
+  !NOT_LOCAL.test(sentence) &&
   tokensOf(sentence).every((token) => RECORD_FIGURES.has(token));
 
 /**
@@ -501,6 +508,38 @@ describe('the FAQ page keeps its promises about itself', () => {
         ),
       ),
     ).toHaveLength(1);
+    // a place or store word other than S3 keeps a sentence out of the measured-locally class
+    const dropped =
+      'Measured on local disk, a cold `intersect` of two wide segments of one billion ids, drained to the end, took 3,833 ms at the median in one run on one Mac.';
+    for (const probe of [
+      'In a bucket, a cold intersect of one billion ids took 3,833 ms on local disk.',
+      'On local disk and on object storage, a cold intersect took 3,833 ms.',
+      'A cold intersect of one billion ids took 3,833 ms on local disk and in production.',
+    ]) {
+      expect(flaws(mutate(dropped, `${dropped} ${probe}`)), probe).toHaveLength(1);
+    }
+    // a record figure of the wrong shape is caught by the claims, not the sentence guard
+    const wrongShape = faqMd.replace('took 3,833 ms at the median', 'took 6,304 ms at the median');
+    expect(wrongShape).not.toBe(faqMd);
+    expect(() =>
+      new Ledger('mutant', scannedLines(wrongShape)).claim('Measured on local disk, a cold', [
+        WORD[2] as string,
+        'one billion',
+        ms(widePeakMs),
+      ]),
+    ).toThrow();
+    const extraSentence = mutate(
+      dropped,
+      `${dropped} On local disk, a cold intersect of the dense shape took 6,304 ms.`,
+    );
+    expect(flaws(extraSentence)).toEqual([]);
+    const extra = new Ledger('mutant', scannedLines(extraSentence));
+    extra.claim('Measured on local disk, a cold', [
+      WORD[2] as string,
+      'one billion',
+      ms(widePeakMs),
+    ]);
+    expect(extra.unclaimed().some((l) => l.includes('6,304 ms'))).toBe(true);
     // look-alikes pass: the figure's sentence says it, the limits of the format stand, a code span holds no sentence end
     expect(
       flaws(mutate('Derived, not measured: an unsorted load', 'Derived: an unsorted load')),
