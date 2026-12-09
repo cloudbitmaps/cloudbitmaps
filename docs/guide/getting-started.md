@@ -20,7 +20,7 @@ pnpm add @cloudbitmaps/roaring              # the store; includes in-memory and 
 pnpm add @cloudbitmaps/s3                   # only when you move to S3 (or /gcs, or /azure-blob); give it the version @cloudbitmaps/roaring is at
 ```
 
-Install the same version of every `@cloudbitmaps/*` package. The six release together at one version, and each one pins the exact version of `@cloudbitmaps/core` it was built with, so a flavor and a driver of different versions are two copies of `core`. A mix, such as a later `pnpm add @cloudbitmaps/s3` run beside an older `roaring`, installs with no warning and puts two copies of `core` in your tree. `new CloudRoaring({ storage: new S3Storage(...) })` then fails to compile with `TS2322 ... Property '[STORAGE_BACKEND_BRAND]' is missing`, and `instanceof` does not hold across the copies (`errorKind(err)` still classifies an error). `npm ls @cloudbitmaps/core` shows the copies; `pnpm up --latest '@cloudbitmaps/*'`, or `npm install @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z` with the same `X.Y.Z`, aligns them. Mixed minor versions always did this; mixed patch versions now do too.
+Install the same version of every `@cloudbitmaps/*` package. The six release together at one version, and each one pins the exact version of `@cloudbitmaps/core` it was built with, so a flavor and a driver of different versions are two copies of `core`. A mix, such as a later `pnpm add @cloudbitmaps/s3` run beside an older `roaring`, installs with no warning and puts two copies of `core` in your tree. `new CloudRoaring({ storage: new S3Storage(...) })` then fails to compile with `TS2322 ... Property '[STORAGE_BACKEND_BRAND]' is missing`, and `instanceof` does not hold across the copies (`errorKind(err)` still classifies an error). `npm ls @cloudbitmaps/core` shows the copies; `pnpm up --latest '@cloudbitmaps/*'`, or `npm install @cloudbitmaps/roaring@X.Y.Z @cloudbitmaps/s3@X.Y.Z` with the same `X.Y.Z`, aligns them. Mixed versions of any kind put two copies of `core` in the tree.
 
 `@cloudbitmaps/roaring` is the package you import from. `@cloudbitmaps/core` is the engine underneath; it arrives on
 its own, and you install or import it only to name a driver port's type, such as `IStorageDriver`, which
@@ -364,7 +364,7 @@ one row per item, each linking to the detail.
 
 - [Before production](production.md): the checklist.
 - [Loading in depth](loading.md) and [Reading in depth](reading.md).
-- [Playbooks](../playbooks/README.md): one runnable walkthrough per job (audience segments, feature flags, dedup, permissions, counting a combine, a Redis migration, Lambda and ten more).
+- [Playbooks](../playbooks/README.md): one runnable walkthrough per job (audience segments, feature flags, dedup, permissions, counting a combine, a Redis migration, Lambda and twelve more).
 - [The guide index](README.md): retention, encryption, erasure, observability, export and disaster recovery.
 - [API reference](api-reference.md): every export, kept in sync with the code by CI.
 - [Roadmap](../ROADMAP.md): what is shipped, the **validated envelope** (what is proven and what is not), and

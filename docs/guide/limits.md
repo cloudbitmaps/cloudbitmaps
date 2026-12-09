@@ -17,7 +17,7 @@ A writer's caps are a promise: the format page says a 1.x writer stays within ev
 extension block of 4 KiB, an index of 8 MiB, a chunk payload of 1 MiB, a registry row of 1 MiB, a wrapped key of 4 KiB and
 at most 8 wrapped keys, governance objects of 64 Ki characters of JSON, metadata of 1 KiB, and a tail read of at most
 8,392,820 bytes), and writes a ledger of at most 192 entries and holds at most 64 live leases, below the 384 and 256 a reader
-accepts. The compatibility promise takes effect with the 1.0 release; until then these can change in a minor release
+accepts. The compatibility promise holds from the 1.0 release
 ([the format page](../format.md#11-versioning-and-compatibility)).
 
 ## Contents

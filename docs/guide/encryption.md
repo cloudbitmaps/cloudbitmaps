@@ -39,7 +39,7 @@ Read these first. They are the traps.
 ## Turn it on
 
 Each segment gets its own random **DEK**, wrapped under your KEK and stored in the registry. The chunks and the index
-are AES-256-GCM-encrypted with the DEK, under associated data that binds each blob to its namespace, segment,
+are AES-256-GCM-encrypted under a key derived from the DEK for each write, with associated data that binds each blob to its namespace, segment,
 generation and purpose (a chunk and its key, the index, the metadata or the summary).
 
 <!-- typecheck -->

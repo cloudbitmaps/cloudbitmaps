@@ -536,7 +536,7 @@ leased generation in the bucket until the lease has ended. It is a hold on one n
   reader whose clock is behind a collector's by more than that, or a collector whose clock is ahead of the reader's by
   more, can find the generation collected inside the lease: a `NotFoundError` on a chunk it has not cached, never a wrong
   answer and never empty.
-- **A lease is not an erasure shield.** `eraseSubject`, `eraseIdFromSegment`, `destroySegment`, `dropSegment` and a
+- **A lease is not an erasure shield.** `eraseSubject`, the engine's internal per-segment erasure, `destroySegment`, `dropSegment` and a
   retention expiry delete a leased generation and clear the lease. A lease keeps superseded generations in the bucket,
   including ids a newer load removed, until it ends: [Erasing a subject](erasure.md) says what that means for a
   deletion request.
