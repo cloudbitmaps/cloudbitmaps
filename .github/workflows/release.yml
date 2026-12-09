@@ -60,8 +60,8 @@
 #     `verify` summed after its scan. It does not prove `verify`'s own environment was clean: that job runs
 #     every dependency's code, which is why the approval comes after it and the scan reads the packed bytes.
 #   - **The approval gate is checked, not assumed**: the `release-gate` job refuses unless the `release`
-#     environment has a required reviewer and admits deployments from the `v*.*.*` tag pattern only. Naming
-#     an environment is not a gate: GitHub creates a missing one with no rules.
+#     environment has a required reviewer, lets no administrator bypass it, and admits deployments from the
+#     `v*.*.*` tag pattern only. Naming an environment is not a gate: GitHub creates a missing one with no rules.
 #   - **The tag, the history and the tree agree**: the tagged commit must be on the default branch and no
 #     changeset may be pending, both checked before anything is packed, beside the tag and version match.
 #   - **The release scan refuses without its needles**: the scan runs with `--require-extra`, so a run that
@@ -80,7 +80,8 @@
 #      created first, by hand with interactive 2FA, at a throwaway prerelease (`pnpm release:bootstrap`; see
 #      RELEASING.md "Bootstrapping a name"). Every release after that runs through here, tokenless.
 #   2. GitHub → Settings → Environments → `release`, with the maintainer as a **required reviewer**.
-#      That reviewer IS the gate; without it the publish job would run unpaused.
+#      That reviewer IS the gate; without it the publish job would run unpaused. Leave "Allow administrators
+#      to bypass configured protection rules" unticked, so no administrator can skip the reviewer.
 
 name: Release
 
@@ -147,8 +148,8 @@ jobs:
         id: node
         with:
           node-version-file: .nvmrc
-      # Fails closed: a missing environment, no required reviewer, a policy that is not exactly the `v*.*.*` tag
-      # pattern, or an answer it cannot classify is a refusal. See scripts/check-release.cjs.
+      # Fails closed: a missing environment, no required reviewer, an administrator bypass, a policy that is not
+      # exactly the `v*.*.*` tag pattern, or an answer it cannot classify is a refusal. See scripts/check-release.cjs.
       - name: Check the release environment is an approval gate for version tags
         env:
           GITHUB_TOKEN: ${{ github.token }}

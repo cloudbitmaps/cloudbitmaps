@@ -8,13 +8,13 @@
 //                   creates a referenced environment that does not exist, with no protection rules, so a deleted
 //                   or loosened environment would let the publish job run with nobody asked. This reads the
 //                   environment and its deployment policies with the run's token and refuses unless the
-//                   environment exists, has a required-reviewers rule with at least one reviewer, and admits
-//                   deployments only from the one tag pattern a release uses (`v*.*.*`): a custom policy that
-//                   holds that tag entry and nothing else (no branch entry, no broader pattern).
-//                   Two settings are read but never required: `prevent_self_review` and `can_admins_bypass`.
-//                   A repository with one maintainer approves its own release (a self-review block would make
-//                   every release unapprovable), and administrators bypassing is how that maintainer is
-//                   an administrator at all; refusing either would refuse the repository as configured.
+//                   environment exists, has a required-reviewers rule with at least one reviewer, lets no
+//                   administrator bypass that rule (`can_admins_bypass` is `false`; an answer without the field
+//                   is refused), and admits deployments only from the one tag pattern a release uses
+//                   (`v*.*.*`): a custom policy that holds that tag entry and nothing else (no branch entry, no
+//                   broader pattern). `prevent_self_review` is neither read nor required: a repository with one
+//                   maintainer approves its own release, so a self-review block would make every release
+//                   unapprovable.
 //
 //   --tree          Two facts about the tagged commit that the tag name alone does not prove, both checked
 //                   before anything is packed: the commit is on the default branch (a tag can be pushed on a
@@ -75,6 +75,20 @@ function evaluateEnvironment({ status, body, slug, policiesBody }) {
     problems.push(
       `the \`${ENVIRONMENT}\` environment of ${slug} has no required reviewer, so the publish job pauses ` +
         'for nobody. Add one under Settings, Environments, release.',
+    );
+  }
+  // With the bypass on, an administrator can publish without the reviewer's approval, which makes the reviewer a
+  // suggestion. Checked before the policy, whose problems end the list early. A missing field, or one that is not
+  // a boolean, is no answer.
+  if (body.can_admins_bypass !== false) {
+    problems.push(
+      `the \`${ENVIRONMENT}\` environment of ${slug} ` +
+        (body.can_admins_bypass === true
+          ? 'lets administrators bypass its protection rules, so an administrator could publish without the ' +
+            "required reviewer's approval."
+          : 'did not report `can_admins_bypass` as `false`, so an administrator bypass cannot be ruled out.') +
+        ' Untick "Allow administrators to bypass configured protection rules" under Settings, Environments, ' +
+        'release.',
     );
   }
 

@@ -56,11 +56,42 @@ describe('the release environment check', () => {
     expect(check()).toEqual([]);
   });
 
-  it('does not require self-review prevention or an admin lock: one maintainer approves their own release', () => {
+  it('does not require self-review prevention: one maintainer approves their own release', () => {
     const env = clone(real.environment);
-    expect(env.can_admins_bypass).toBe(true);
-    expect(env.protection_rules[0]?.prevent_self_review).toBe(false);
+    for (const r of env.protection_rules)
+      if (r.type === 'required_reviewers') r.prevent_self_review = false;
     expect(check(env)).toEqual([]);
+    for (const r of env.protection_rules)
+      if (r.type === 'required_reviewers') r.prevent_self_review = true;
+    expect(check(env)).toEqual([]);
+  });
+
+  it('refuses an administrator bypass, and an answer that does not report it', () => {
+    expect(real.environment.can_admins_bypass).toBe(false);
+    const on = clone(real.environment);
+    on.can_admins_bypass = true;
+    expect(check(on)).toEqual([
+      expect.stringMatching(/lets administrators bypass .*Untick "Allow administrators/),
+    ]);
+    const missing = clone(real.environment);
+    delete missing.can_admins_bypass;
+    expect(check(missing)).toEqual([expect.stringMatching(/did not report `can_admins_bypass`/)]);
+    for (const value of [null, 'false', 0]) {
+      const odd = clone(real.environment);
+      odd.can_admins_bypass = value;
+      expect(check(odd)).toEqual([
+        expect.stringMatching(/did not report `can_admins_bypass` as `false`/),
+      ]);
+    }
+  });
+
+  it('reports the bypass beside a policy problem, which ends the list early', () => {
+    const env = clone(real.environment);
+    env.can_admins_bypass = true;
+    env.deployment_branch_policy = { protected_branches: true, custom_branch_policies: false };
+    const problems = check(env).join('\n');
+    expect(problems).toMatch(/lets administrators bypass/);
+    expect(problems).toMatch(/does not use a custom deployment policy/);
   });
 
   it('fails when the environment does not exist', () => {
