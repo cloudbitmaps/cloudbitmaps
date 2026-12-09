@@ -324,7 +324,7 @@ produced the package they installed**. In short:
 | --- | --- |
 | **npm Trusted Publishing, no token** | No long-lived npm credential exists to steal: the release workflow authenticates with a short-lived identity token bound to this repository, workflow and environment |
 | **Provenance on every package** | A signed attestation links each tarball to the workflow, repository and commit that built it; verify with `npm audit signatures` or the "Provenance" panel on the package's npm page |
-| **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify job has passed, and nothing publishes before |
+| **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify job has passed, and nothing publishes before that approval. An administrator cannot skip it: the environment's administrator bypass is off |
 | **The approval gate is checked on every run** | A small job that installs nothing reads the `release` environment before `verify` starts and refuses unless it has a required reviewer and admits deployments from the `v*.*.*` tag pattern alone; a missing, loosened or unreadable environment stops the run |
 | **A release is cut from the default branch, with no pending changeset** | Before any dependency code runs, the run refuses a tagged commit that is not on the default branch and a tree that still holds a changeset |
 | **What publishes is what `verify` summed after its scan** | `verify` hands the SHA-256 of the checksums file to `publish` as a job output; `publish` recomputes it first and refuses on a mismatch. This does not prove `verify`'s own environment was clean: that job runs dependency code |
@@ -391,7 +391,8 @@ The controls in full:
   environment in, and its job holds no secret and restores and saves no cache; the release workflow does not run it.
 - **SHA-pinned GitHub Actions.** Every third-party `uses:`, in every workflow and in the composite actions under
   `.github/actions/`, is pinned to a **full commit SHA** (with a `# vX` comment for readability), so a hijacked or
-  force-moved tag on a third-party Action cannot inject code into our build. A local action
+  force-moved tag on a third-party Action cannot inject code into our build. The repository's Actions settings require
+  it as well, so a workflow that names an action by tag fails when its job is set up. A local action
   (`uses: ./.github/actions/…`) is read from the same commit as the workflow that uses it, so it has no tag to move.
   Bumps are deliberate (Dependabot's `github-actions` ecosystem, monthly + grouped, over the workflows and the
   composite actions).

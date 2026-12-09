@@ -99,9 +99,10 @@ runs for you, except where a line says what the run already checks.
       was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
       `.github/workflows/release.yml` and the others with the previous tag.
-- [ ] **The reviewer is not the only person who can bypass the `release` environment** (repository settings,
-      Environments). The run's `release-gate` job already refuses a release when the environment is missing, has
-      no required reviewer, or admits anything but the `v*.*.*` tag pattern; it does not look at who can bypass it.
+- [ ] **No one can bypass the `release` environment** (repository settings, Environments: the administrators' bypass
+      is off, so an administrator waits for the reviewer like anyone else). The run's `release-gate` job already
+      refuses a release when the environment is missing, has no required reviewer, or admits anything but the
+      `v*.*.*` tag pattern; it does not look at the bypass setting, so look at it here.
 
 ## The version bump
 
