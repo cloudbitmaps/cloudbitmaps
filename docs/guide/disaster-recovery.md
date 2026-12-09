@@ -389,8 +389,9 @@ process. Take new pins after that invalidation. ([A pin across a re-creation](co
 
 ## Repair: a hard kill during a retirement, and a tombstone nobody's sweep wrote
 
-A hard kill of a process that runs `retireExpired` (whatever scheduler you run it from) needs no repair: a later sweep
-finishes the retirement by itself. What does need a person is a tombstone **no sweep wrote** (a hand-run
+A hard kill of a process that runs `retireExpired` (whatever scheduler you run it from) needs no repair when the sweep
+runs with `scan: 'fleet'` (the default): a later sweep finishes the retirement by itself. A schedule that runs only
+`scan: 'index'` can miss a retirement killed after its expiry pointer was removed (the table below says where). What does need a person is a tombstone **no sweep wrote** (a hand-run
 `dropSegment`, a `destroySegment`, an `eraseNamespace`), which is permanent by design and which a kill can also leave
 half done. This section says what each kill point leaves, then how to find and settle the tombstones that stay.
 
@@ -416,7 +417,7 @@ sequence. What each point leaves, and what cleans it up:
 | In step 2's storage sweep | A tombstone that carries the mark, and the objects the sweep had not yet deleted. The name is fenced and the objects are billed until the purge | The purge pass of a later sweep with `purgeTombstones` not set to `false`, once `tombstoneGraceMs` (default 24 h) has passed since the mark: it collects every generation still under the row, checks storage is empty, and deletes the row. A `scan: 'index'` sweep finds it through the expiry pointer, which step 3 has not yet removed; a `scan: 'fleet'` sweep finds it by listing the rows |
 | After step 2, before step 3 | The same, with the storage already swept | The same, by either scan |
 | After step 3, before step 4 | The same, with no pointer to find the tombstone by | A `scan: 'fleet'` sweep (the default) purges it. A `scan: 'index'` sweep never sees it: the expiry pointer is gone and no purge pointer was filed. On a registry that does not remove rows no purge pointer is ever filed, so the fleet scan is the one that purges there |
-| After an empty segment's tombstone, before the delete that removes it at once (`purgeTombstones` on) | A tombstone that carries the mark | The same purge pass, after the grace |
+| After an empty segment's tombstone, before the delete that removes it at once (`purgeTombstones` on) | A tombstone that carries the mark | A `scan: 'fleet'` sweep's purge pass, after the grace, as in the row above: the expiry pointer is already gone and no purge pointer was filed |
 
 The killed call's ledger is lost with its process, so nothing reports the interrupted retirement until the purge pass
 reports the row as `purged-tombstone`. Until then a load of that name is refused (the tombstone fences it) and any
