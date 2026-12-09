@@ -170,7 +170,7 @@ And a store loads one straight back, with no per-id work:
   your own record of it.
   A file also holds what the segment held when it was read, so run again every erasure processed since the export
   began.
-- **Moving a store to a release that reads a newer registry schema.** A store refuses a row stamped with an older schema
+- **Moving a store to a release that reads a newer registry schema.** A store refuses a row stamped with a schema it does not read (1 to 4, or above 6)
   with `UnsupportedError`, naming its key; there is no upgrade in place. Export every segment with the release that
   wrote the rows, load the files into a new prefix with the new release and the same `encryption` options, restore each
   row's `retention` and `residency` as above, re-run every erasure processed since the export began, move every reader

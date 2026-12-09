@@ -211,6 +211,6 @@ ValidationError
   ids over a segment that has ids is refused unless it says `allowEmpty: true`.
 - **One writer per bucket.** A load replaces a segment; two jobs recording into one day's bucket race, and the loser is
   told (`superseded`) rather than merged.
-- **Scale and tenancy.** The validated envelope is single-tenant and single-region on S3, up to about 100,000 segments, and it lists the `*Into` verbs and the other combine shapes as outside it
+- **Scale and tenancy.** The validated envelope is single-tenant and single-region on S3, up to about 100,000 segments, and it lists the combine shapes beyond those it measured as outside it
   ([what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)). This page ran on
   `MemoryStorage`, so it says nothing about latency or cost; see [the benchmarks](../benchmarks.md).

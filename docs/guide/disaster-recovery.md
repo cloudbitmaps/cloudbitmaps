@@ -16,7 +16,7 @@ catches a torn restore before it bites.
 - [Restore procedure](#restore-procedure)
 - [Quiesce writers during a restore](#quiesce-writers-during-a-restore)
 - [Readers still on an old generation](#readers-still-on-an-old-generation)
-- [Repair: an unstamped tombstone after a hard kill](#repair-an-unstamped-tombstone-after-a-hard-kill)
+- [Repair: a hard kill during a retirement, and a tombstone nobody's sweep wrote](#repair-a-hard-kill-during-a-retirement-and-a-tombstone-nobodys-sweep-wrote)
 - [`checkConsistency()` — verify before you serve traffic](#checkconsistency--verify-before-you-serve-traffic)
 - [A registry row the library did not write](#a-registry-row-the-library-did-not-write)
 - [This runbook is exercised, not just written](#this-runbook-is-exercised-not-just-written)
@@ -387,40 +387,56 @@ it reads that object again once its store is invalidated (`store.invalidate(ref)
 re-created is another incarnation and stays over on a store with a timed refresh. A restart ends the pin with its
 process. Take new pins after that invalidation. ([A pin across a re-creation](correctness.md#pin-safe-across-re-creation).)
 
-## Repair: an unstamped tombstone after a hard kill
+## Repair: a hard kill during a retirement, and a tombstone nobody's sweep wrote
 
-The one failure in the retention path that does **not** self-heal, so it needs a human. It costs nothing in steady
-state and is cheap to check for, so check for it after any hard kill of a process that runs `retireExpired`
-(whatever scheduler you run it from).
+A hard kill of a process that runs `retireExpired` (whatever scheduler you run it from) needs no repair when the sweep
+runs with `scan: 'fleet'` (the default): a later sweep finishes the retirement by itself. A schedule that runs only
+`scan: 'index'` can miss a retirement killed after its expiry pointer was removed (the table below says where). What does need a person is a tombstone **no sweep wrote** (a hand-run
+`dropSegment`, a `destroySegment`, an `eraseNamespace`), which is permanent by design and which a kill can also leave
+half done. This section says what each kill point leaves, then how to find and settle the tombstones that stay.
 
-**What happens.** Retiring an expired segment is two registry writes with the whole storage sweep between them:
+**What happens.** A retirement writes the registry row once, and that one write is both the retirement and the
+sweep's mark; the storage sweep follows it:
 
 ```text
-  1. dropSegment(ref)          CAS the registry row → status: 'destroyed'   ← the retirement itself
+  1. retireExpired re-reads the row and finds its policy still expired
+  2. dropSegment(ref)          CAS the registry row → status: 'destroyed', carrying retention.retiredBySweepAt = now
+                               (the retirement and its mark are ONE write)
                                then sweep Storage: list + delete, up to three passes
-     forgetDuePointer(ref)     delete the segment's due-index pointer, if it has one
-  2. stampRetirement(ref)      CAS retention.retiredBySweepAt = now         ← the attribution
-     filePurgePointer(ref)     create a due-index pointer under the day the grace ends
+  3. forgetDuePointer(ref)     delete the segment's due-index pointer, if it has one
+  4. filePurgePointer(ref)     create a due-index pointer under the day the grace ends
                                (only on a registry that removes rows: `conditionalDelete`)
 ```
 
-A `SIGKILL` — or a `terminationGracePeriodSeconds` that expires, or a node that vanishes — landing anywhere after
-the tombstone and before the stamp, a window that spans the storage sweep, leaves a tombstone with no stamp. The
-in-process `catch` that would re-stamp it cannot run.
+A `SIGKILL`, a `terminationGracePeriodSeconds` that expires, or a node that vanishes can land anywhere in that
+sequence. What each point leaves, and what cleans it up:
 
-**Why the stamp is a separate write, and why we won't merge it.** The stamp is a *positive marker the sweep writes on
-its own work*. The alternative — inferring "this tombstone was a retirement because the row is `destroyed` and carries
-an expired policy" — is wrong in a way that matters: `destroySegment` never touches `retention`, so the ordinary
-sequence *(set a 30-day policy → a GDPR request arrives mid-window → `destroySegment`)* produces a **crypto-shred**
-tombstone (a cleartext destroy's is the same) carrying an expired policy. Auto-purging that row destroys your local
-attestation for a right-to-erasure execution and un-fences the name for every writer. The marker cannot be forged by
-that ordering; the inference can. One narrower ordering does put the marker on a crypto-shred's tombstone: a
-`destroySegment` that lands between the sweep's re-read of an expired row and its drop. The drop finds the tombstone,
-reports it dropped, and the sweep stamps it. The trail then holds a `segment.erase` and a `segment.dispose`, as a
-sweep's own retirement of an encrypted segment does; only the actors your sinks stamp on the two tell them apart.
+| The kill lands | It leaves | What finishes it |
+|---|---|---|
+| Before the write in step 2 | The row is as it was: active, its policy expired, its due-index pointer in place | The next sweep, on either scan, retires it again from the start |
+| In step 2's storage sweep | A tombstone that carries the mark, and the objects the sweep had not yet deleted. The name is fenced and the objects are billed until the purge | The purge pass of a later sweep with `purgeTombstones` not set to `false`, once `tombstoneGraceMs` (default 24 h) has passed since the mark: it collects every generation still under the row, checks storage is empty, and deletes the row. A `scan: 'index'` sweep finds it through the expiry pointer, which step 3 has not yet removed; a `scan: 'fleet'` sweep finds it by listing the rows |
+| After step 2, before step 3 | The same, with the storage already swept | The same, by either scan |
+| After step 3, before step 4 | The same, with no pointer to find the tombstone by | A `scan: 'fleet'` sweep (the default) purges it. A `scan: 'index'` sweep never sees it: the expiry pointer is gone and no purge pointer was filed. On a registry that does not remove rows no purge pointer is ever filed, so the fleet scan is the one that purges there |
+| After an empty segment's tombstone, before the delete that removes it at once (`purgeTombstones` on) | A tombstone that carries the mark | A `scan: 'fleet'` sweep's purge pass, after the grace, as in the row above: the expiry pointer is already gone and no purge pointer was filed |
 
-**Why nothing tells you.** The purge path reads the stamp and, finding none, returns without a ledger entry
-(pseudocode):
+The killed call's ledger is lost with its process, so nothing reports the interrupted retirement until the purge pass
+reports the row as `purged-tombstone`. Until then a load of that name is refused (the tombstone fences it) and any
+objects the sweep had not reached stay. A purge the sweep cannot finish is reported rather than silent: an entry with
+the reason `tombstone-not-empty` and a count in `purgeFaults`, with `firstPurgeFault` naming the cause (see
+[retention](retention.md)). A sweep that is cut short by its `limit` before the row (`limited: true`) reaches it on a
+later call.
+
+**Why only the sweep's own tombstone carries the mark.** The mark is a *positive marker the sweep writes on its own
+work*, in the same write as the tombstone. The alternative, inferring "this tombstone was a retirement because the row
+is `destroyed` and carries an expired policy", is wrong in a way that matters: `destroySegment` never touches the
+policy, so the ordinary sequence *(set a 30-day policy, a GDPR request arrives mid-window, `destroySegment`)* produces
+a **crypto-shred** tombstone (a cleartext destroy's is the same) carrying an expired policy. Auto-purging that row
+destroys your local attestation for a right-to-erasure execution and un-fences the name for every writer. The marker
+cannot be forged by that ordering, and every other tombstone write removes a mark a restored or hand-edited row
+carried. A sweep that finds a row already destroyed, or one whose policy changed, between its re-read and its write
+leaves it alone.
+
+**What the purge path does with an unmarked tombstone.** Nothing, and without a ledger entry (pseudocode):
 
 <!-- typecheck-skip: a fragment: the page leaves `rec`, `retirementStamp` to the reader; it is the body of a loop shown without the loop -->
 ```ts
@@ -434,7 +450,10 @@ segments by design. **The symptom you will actually notice is downstream**, and 
 | | What you see |
 |---|---|
 | **The name is fenced, permanently** | A load **throws** on a `destroyed` row, and `eraseSubject` finds no generation of it to rewrite: it searches only the objects under the tombstone, and deletes them all when a cleartext one holds the id ([erasure](correctness.md#how-an-erasure-stays-correct)). Re-loading that segment name never produces a readable generation — the load's object may land in the bucket, but nothing will ever point at it. |
-| **The row and its objects are billed forever** | the sweep will not purge an unstamped tombstone, and no job in the library collects under one unprompted (an erasure does so only if an object there holds its id, and a re-run `dropSegment` sweeps it) — so any generations left behind (and any object a late load wrote) stay. |
+| **The row and its objects are billed forever** | the sweep will not purge an unmarked tombstone, and no job in the library collects under one unprompted (an erasure does so only if an object there holds its id, and a re-run `dropSegment` sweeps it) — so any generations left behind (and any object a late load wrote) stay. |
+
+A hand-run `dropSegment` killed mid-sweep leaves exactly this: an unmarked tombstone with objects under it, which no
+sweep will ever finish. That is the case the rest of this section is for.
 
 ### Detect
 
@@ -449,12 +468,12 @@ row it cannot parse; see [a registry row the library did not write](#a-registry-
 // states. A smaller value is almost certainly epoch seconds.
 const EPOCH_MS_FLOOR = 1_000_000_000_000;
 
-const { registry, storage } = backend; // used by the repairs below too
+const { registry, storage } = backend; // used by the repair below too
 for await (const rec of registry.list(/* namespace? */)) {
   if (rec.status !== 'destroyed') continue;
-  // Match the sweep's OWN predicate, not a looser one: it accepts a stamp only if it is an INTEGER at or
+  // Match the sweep's OWN predicate, not a looser one: it accepts a mark only if it is an INTEGER at or
   // above the epoch floor it uses for expiry instants. A row carrying `0`, `NaN` or a fractional value is
-  // unstamped as far as the sweep is concerned — it will never be auto-purged — so a looser check here
+  // unmarked as far as the sweep is concerned — it will never be auto-purged — so a looser check here
   // silently drops exactly the rows this audit exists to surface.
   const stamp = rec.retention?.retiredBySweepAt;
   if (typeof stamp === 'number' && Number.isInteger(stamp) && stamp >= EPOCH_MS_FLOOR) continue;
@@ -462,9 +481,11 @@ for await (const rec of registry.list(/* namespace? */)) {
 }
 ```
 
-Every row this prints is an unstamped tombstone. **Most of them are legitimate** — a crypto-shred or a cleartext
-destroy (`destroySegment` / `eraseNamespace`) or a manual `dropSegment` is *supposed* to be unstamped and permanent.
-Deciding which is which is the part that needs a person:
+Every row this prints is an unmarked tombstone, which no sweep will purge. **Most of them are legitimate** — a
+crypto-shred or a cleartext destroy (`destroySegment` / `eraseNamespace`) or a manual `dropSegment` is *supposed* to
+be unmarked and permanent. A tombstone that carries a mark is not printed: the sweep that wrote it purges it, so it
+needs a person only if it outlasts several sweeps past the grace, and the sweeps' `purgeFaults` say why. Deciding
+which of the printed rows is which is the part that needs a person:
 
 - **Check your audit sink** for that segment, and read its events together, because no event says who made the
   call: an event carries no origin, only what your sink stamps on it. A crypto-shred (`destroySegment`,
@@ -472,54 +493,25 @@ Deciding which is which is the part that needs a person:
   cleartext destroy (`allowCleartext`) destroys no key and emits `segment.tombstone` instead of `segment.erase`.
   A `dropSegment` of an encrypted segment emits the same `segment.erase` first, and every `dropSegment` that writes or
   finds a tombstone then emits `segment.dispose` once its storage sweep ends (a drop of a name with no row and no
-  objects, and a dry run, emit nothing). The sweep's retirements are `dropSegment` calls, so they emit
-  exactly what a manual drop does. One killed mid-sweep emits the `segment.erase` if the segment was encrypted,
-  nothing if it was cleartext, and no `segment.dispose`; one killed after its sweep but before the stamp emits
-  both. So a `segment.erase` with no `segment.dispose` is a crypto-shred or an interrupted drop of an encrypted
-  segment, a `segment.dispose` is a drop, the sweep's or anyone's, a `segment.tombstone` is a cleartext destroy, and a
-  tombstone with no event at all is an interrupted drop of a cleartext segment, or a shred whose answer and read-back
-  were both lost ([encryption](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)). What tells the sweep's drops apart is the actor your
-  sink stamps, when the process that runs the sweep passes a sink that names it. If the events cannot settle it,
-  leave the row alone: a tombstone kept costs a fenced name and a few bytes, and a crypto-shred's tombstone deleted
-  is a lost attestation.
+  objects, and a dry run, emit nothing). So a `segment.erase` with no `segment.dispose` is a crypto-shred or a
+  drop of an encrypted segment killed mid-sweep, a `segment.dispose` is a drop, a `segment.tombstone` is a cleartext
+  destroy, and a tombstone with no event at all is a drop of a cleartext segment killed mid-sweep, or a shred whose
+  answer and read-back were both lost ([encryption](encryption.md#erase-a-segment-or-a-namespace-crypto-shred)). If the
+  events cannot settle it, leave the row alone: a tombstone kept costs a fenced name and a few bytes, and a
+  crypto-shred's tombstone deleted is a lost attestation.
 - An expired `retention.expiresAt` on the row is **not** sufficient evidence on its own — see the GDPR ordering
   above. Treat it as a hint that narrows the list, never as the answer.
-- Correlate with the kill: an interrupted retirement is contemporaneous with the crash. `updatedAt` on the row is
+- Correlate with the kill: an interrupted drop is contemporaneous with the crash. `updatedAt` on the row is
   the tombstone write, which precedes the kill by at most the storage sweep, including any hang in it.
 
 ### Repair
 
-Once you have established a row was an interrupted *retirement*, pick by whether the name must come back:
+Once you have established a row is an interrupted *hand-run drop*, and the name must come back or its objects must go:
 
-**(a) Let the sweep finish its job — the default.** Write the stamp the crash prevented. The first fleet sweep
-that reaches the row at least `tombstoneGraceMs` (default 24 h) after the stamp's value — `retireExpired` with the
-default `scan: 'fleet'`, over the row's namespace (and shard, if you shard), with `purgeTombstones` not set to
-`false`, and not cut short by its `limit` before the row (`limited: true`) — then treats the row as its own,
-verifies storage is actually empty, collects any orphan generations itself, and deletes the row. A `scan: 'index'` pass may never
-reach it: that scan reads only the rows the due index points at, the retirement can have removed the segment's
-expiry pointer before the kill, and the pointer that finds a tombstone for its purge is filed only after the stamp
-the kill prevented. A stamp you write by hand files none.
-
-<!-- typecheck-skip: a fragment: the page leaves `ref`, `registry` to the reader -->
-```ts
-const EPOCH_MS_FLOOR = 1_000_000_000_000; // the sweep's floor on an instant, as in the audit above
-
-const rec = await registry.get(ref);
-const stamp = rec?.retention?.retiredBySweepAt;
-const stamped = typeof stamp === 'number' && Number.isInteger(stamp) && stamp >= EPOCH_MS_FLOOR;
-if (rec?.status === 'destroyed' && !stamped) {
-  await registry.compareAndSwap(ref, rec.token, {
-    retention: { ...rec.retention, retiredBySweepAt: Date.now() },
-  });
-}
-```
-
-Use the *original* retirement time if you have it from your logs rather than `Date.now()`; the value only
-controls when the grace window elapses.
-
-**(b) Return the name to service now.** Delete the row — but **only** after confirming storage holds nothing for
-it. That precondition is not bureaucracy: deleting the row while storage objects remain strands them permanently
-(the collection reads the row to decide what to collect, and collects nothing when there is none).
+**Return the name to service.** Re-run the drop first if storage still holds objects, then delete the row — but
+**only** after confirming storage holds nothing for it. That precondition is not bureaucracy: deleting the row while
+storage objects remain strands them permanently (the collection reads the row to decide what to collect, and
+collects nothing when there is none).
 
 <!-- typecheck-skip: a fragment: the page leaves `ref`, `registry`, `storage` to the reader -->
 ```ts
@@ -529,13 +521,14 @@ await registry.delete(ref);
 
 If storage is non-empty, re-run `store.dropSegment(ref, { confirmSegment: ref.segment, audit })` first (it is
 idempotent and re-sweeps storage, so it is how a residual in `generationsRemaining` is collected, and with the
-`audit` sink it records the re-run as a `segment.dispose`), then prefer **(a)** and let the sweep reclaim it.
+`audit` sink it records the re-run as a `segment.dispose`), then run the check above. A tombstone that carries the
+sweep's mark needs none of this: leave it to the sweep.
 
 ### Prevent
 
-The window only opens on a kill that skips the graceful path, so close that path:
+A kill leaves a half-done hand-run drop, and delays a retirement's cleanup, so close the kill path:
 
-- **Give the sweep's process a termination grace period longer than a full cycle, plus margin** —
+- **Give the process that runs a drop or a sweep a termination grace period longer than a full cycle, plus margin** —
   `terminationGracePeriodSeconds` on Kubernetes, `stopTimeout` on ECS, the function timeout on Lambda. A cycle's
   length is knowable because you bound it: `limit` (default 100) caps the retirements per call, so size the
   grace period to the p99 of a `limit`-sized pass. Otherwise every deploy is a `SIGKILL`.
@@ -546,10 +539,10 @@ The window only opens on a kill that skips the graceful path, so close that path
   of its own would abandon a write in flight; the only requests it can time are reads, through `readTimeoutMs` on
   `S3Storage`, `GcsStorage` and `AzureBlobStorage`. The consequence is that a black-holed connection hangs a write, a
   listing or an untimed read indefinitely; without a client timeout, a stuck sweep eats its whole grace period and is
-  then killed between the two writes above. This is the single highest-value thing you own.
+  then killed in the middle of a retirement. This is the single highest-value thing you own.
 
-The library does not pair the audit trail against unstamped tombstones itself; an automated reconcile is listed on
-the [roadmap](../ROADMAP.md) and not shipped, so this section is the procedure.
+The library does not pair the audit trail against unmarked tombstones itself, and does not delete one: a tombstone
+no sweep wrote is permanent until a person removes it, so this section is the procedure.
 
 ## `checkConsistency()` — verify before you serve traffic
 

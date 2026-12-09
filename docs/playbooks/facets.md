@@ -174,9 +174,10 @@ empty field.
 
 The number beside each value is what the filter would leave if the shopper ticked that value in its field and kept the rest.
 That is one expression per value: the query with that field's selection replaced by the value. A combine returns ids and no
-count, so the counts come from a dry run, which computes every output in one pass and writes nothing. It reads every chunk
-of each `or` (a union reads everything), so on S3 the counts are not request-path cheap, and a facet screen with a budget of
-tens of milliseconds needs a warm reader and a cached count. The ways to count a
+count, so the counts come from a dry run, which computes every output in one pass and writes nothing. An `or` is read only at the chunk
+keys the whole expression can hold (an `or` under an `and` is fetched only where every `and` term can hold the key), so the cost
+follows the chunks the facets share; an `or` at the root of an expression reads all its operands' chunks. On S3 the counts are
+not request-path cheap either way, and a facet screen with a budget of tens of milliseconds needs a warm reader and a cached count. The ways to count a
 combine, and what each costs, are [on the counting page](counting.md).
 
 <!-- typecheck -->
@@ -271,7 +272,7 @@ ValidationError
   `cache.genTtlMs` after that ([how soon a reader sees a new load](../guide/reading.md#how-soon-a-reader-sees-a-new-load)).
 - **Single-valued fields.** An item with two colours is in two colour segments, so the counts of a field no longer sum to
   the total, and an item with no value for a field is in none of its segments.
-- **Wide expressions are unmeasured on S3.** More than two operands, other overlaps, `materializeMany`'s dry run and a `materializeMany` onto destinations that already hold a generation (whose request
+- **Wide expressions are unmeasured on S3.** `intersect` and `intersectCount` over three to ten operands are [measured](../benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36); `or` expressions, a `union` over many operands, other overlaps, `materializeMany`'s dry run and a `materializeMany` onto destinations that already hold a generation (whose request
   counts are counted in memory, not measured) are not published, so the requests and latency of the counts and the `or`
   expressions across many facets are unknown ([what is still owed](../benchmarks.md#what-is-still-owed)).
 - **Not measured here.** This page ran on `MemoryStorage`, so it says nothing about latency or cost; see

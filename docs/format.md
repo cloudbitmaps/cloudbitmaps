@@ -5,10 +5,9 @@ registry row that points at it, and the rules a reader follows to stay safe when
 understand. It is for someone writing a reader or a port in another language, and for anyone reasoning about what a
 version change means.
 
-> **The compatibility promise is decided and takes effect with the library's 1.0 release.** Until then this page
-> describes this release, and the object layout and the registry row can still change in a minor release; a store moves
-> to such a release by exporting its segments and loading them again. [Versioning and
-> compatibility](#11-versioning-and-compatibility) says what readers do and what the promise covers.
+> **The compatibility promise is in force from the library's 1.0 release.** This page describes the layout 1.0 writes
+> and reads. [Versioning and compatibility](#11-versioning-and-compatibility) says what readers do and what the promise
+> covers.
 
 ## Contents
 
@@ -116,7 +115,7 @@ The first 8 bytes of the object.
 |---:|---:|---|---|
 | 0 | 4 | `magic` | the ASCII bytes `CRBM`: `43 52 42 4D` |
 | 4 | 1 | `versionMajor` | the format's major version; 1 |
-| 5 | 1 | `versionMinor` | the format's minor version, the minimum a reader needs ([section 11](#11-versioning-and-compatibility)); 0 |
+| 5 | 1 | `versionMinor` | the format's minor version, the minimum a reader needs ([section 11](#11-versioning-and-compatibility)); 0 on a cleartext object, 1 on an encrypted one |
 | 6 | 2 | `reserved` | written as zero |
 
 - **Layout.** The footer repeats `magic`, `versionMajor` and `versionMinor`, and the footer is the authority: a reader
@@ -344,7 +343,7 @@ The last 104 bytes of the object. Its position is fixed, so a reader finds it fr
 | 26 | 1 | `elementWidth` | `u8` | bits per id; 32 |
 | 27 | 1 | `containerCodec` | `u8` | a transform over each payload; 0 is none |
 | 28 | 1 | `versionMajor` | `u8` | the format's major version; 1 |
-| 29 | 1 | `versionMinor` | `u8` | the minimum minor a reader needs ([section 11](#11-versioning-and-compatibility)); 0 today |
+| 29 | 1 | `versionMinor` | `u8` | the minimum minor a reader needs ([section 11](#11-versioning-and-compatibility)); 0 on a cleartext object, 1 on an encrypted one |
 | 30 | 2 | `reserved2` | `u16` | reserved; written as zero, and refused when not |
 | 32 | 8 | `generation` | `u64` | the generation number the object was written as |
 | 40 | 12 | `indexNonce` | bytes | the index's AEAD nonce when encrypted; on a cleartext object, the write's identity: 12 bytes its writer drew once for the object |
@@ -382,7 +381,7 @@ that cannot be ignored. (A change that can be ignored is a new extension section
 - **`containerCodec`.** A reader refuses any value but 0.
 - **`versionMajor`.** A reader refuses any value but its own major version, 1, with an `UnsupportedError` ([section
   11](#11-versioning-and-compatibility)).
-- **`versionMinor`.** The minimum reader version of the object's content, 0 today. A reader refuses a value above the highest
+- **`versionMinor`.** The minimum reader version of the object's content: 0 on a cleartext object, 1 on an encrypted one. A reader refuses a value above the highest
   minor it reads with an `UnsupportedError`, and one that is not the minimum its content implies with an `IntegrityError`
   ([section 11](#11-versioning-and-compatibility)).
 - **`reserved2`.** Written as zero; a reader refuses a non-zero value with an `IntegrityError`, and so must a port.
@@ -860,9 +859,6 @@ section types are known only then.
           IntegrityError   \______ UnsupportedError ______/   \______________ IntegrityError ______________/
 ```
 
-Before this order, the reserved-byte and geometry checks ran first, so a newer object that also set a reserved byte reported
-"tampering".
-
 **The associated data.** The construction that binds the footer's interpretation header takes its 12 bytes (footer bytes
 20 to 31) verbatim, never re-serialised from parsed fields, and the version gate runs before any AEAD call. The
 associated data of an encrypted object binds the header ([section 8](#8-encryption-at-rest)); a cleartext object has none.
@@ -903,20 +899,19 @@ The texts a user sees for a newer object:
 - `.crbm major version <M> not supported; this build reads major version 1: upgrade @cloudbitmaps/core`
 - `.crbm has unknown flag bits set: 0x<flags>; upgrade @cloudbitmaps/core`
 
-**Before 1.0.** The format and the row can change in a minor release. A change that makes the stored bytes of one
-release unreadable by the next is listed under **Breaking** in the [changelog](../CHANGELOG.md), and a store moves by
-**exporting its segments with the release that wrote them and loading them with the new one into a new prefix**: there
-is no upgrade in place and no downgrade, and the rows of one prefix are all of one release. The changelog's Breaking
-entries on registry schemas 4 and 5 and on the encrypted format give the steps and say what stays behind.
+**Stores written before 1.0.** The format and the row changed in minor releases before 1.0. A store written by one of
+them moves by **exporting its segments with the release that wrote them and loading them with 1.0 into a new prefix**,
+for each segment that 1.0 refuses: there is no upgrade in place and no downgrade, and the rows of one prefix are all of
+one release. The [changelog's 1.0.0 entry](../CHANGELOG.md#100--2026-12-09) says which segments those are and gives
+the steps and what stays behind.
 
-**What the 1.0 promise covers.** The compatibility promise is decided and takes effect with the library's 1.0 release;
-until then this page describes this release and a change that breaks a reader may land in any minor release. The policy
+**What the 1.0 promise covers.** The compatibility promise is in force from the library's 1.0 release. The policy
 above gates how a version moves (a new codec, row schemas, what a major is, how an incompatible change is marked,
-extension points, reserved bytes and the minor), and the encrypted format of this release is the baseline. These are the
-decisions behind the promise, by the number the rest of this page cites.
+extension points, reserved bytes and the minor), and the encrypted format 1.0 writes is the baseline. These are the
+decisions behind the promise, by the number the rest of this page cites. The numbers are stable ids, so the list skips some.
 
 1. **Which number is "1.0".** The cleartext object format keeps 1.0 and the encrypted object format is 1.1,
-   the same major with the first encrypted minor: the baseline this release writes and every later reader reads, called
+   the same major with the first encrypted minor: the baseline 1.0 writes and every later reader reads, called
    format 1, encrypted revision 1. The promise attaches to the library's 1.0 release, a different number.
 2. **What is in scope.** Everything a reader needs: the object layout of sections 2 to 6, the codec ids, the object-key
    layout and name codec of section 1, the CRC32C and its coverage of section 7, the cipher, framing, associated-data

@@ -766,7 +766,7 @@ store runs**:
 | `store.materializeMany` | decodes each operand chunk once per group and encodes every output, as an `*Into` does | not measured | a batch job or worker, as for a load |
 | a `RoaringBitmap`: a large `deserialize`, `toArray` or combine | synchronous, on the calling thread, for the whole call; its time is the in-memory table in [the codec page](roaring-codec.md#the-public-class-against-native-in-memory), and no event-loop figure exists for it | not measured | a worker or a batch job for large inputs; anywhere for small ones |
 | `has` / `count` | microseconds of CPU; dominated by network | — | anywhere |
-| `intersect` / `union` / `andNot` and their counts | work that grows with the operands: for `intersect`, with the result it streams; measured at one billion ids per segment, below the table | see the paragraph below the table | anywhere for small operands; a worker or a batch job for a very large combine, and `intersectCount` when only the count is needed |
+| `intersect` / `union` / `andNot` and their counts | work that grows with the operands: for `intersect`, with the result it streams; `intersect` and `intersectCount` are measured at one billion ids per segment on local disk, not on S3, below the table, and the other verbs are not | see the paragraph below the table | anywhere for small operands; a worker or a batch job for a very large combine, and `intersectCount` when only the count is needed |
 
 The **stall** column is the number that decides whether co-resident work survives, and it is not the same as
 cost. A load yields the event loop periodically, so its ~399 ms is spent in slices — the longest ~31 ms in the

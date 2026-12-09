@@ -58,7 +58,7 @@ export interface AzureBlobStorageOptions {
    * read of that object: an erasure's holder, a refused load's reclaim of an object it proved its own, and a refused
    * rewrite's discard above the winner's pointer, each removed only while it is still the blob that was read, by its
    * ETag; with it off every Azure delete is unconditional. Defaults to `true`: Azure Blob applies it, and Azurite does
-   * too. It is the storage half's option alone: whether the registry removes a row is {@link removeRows}.
+   * too. The registry removes a row for good only when this and {@link removeRows} are both on.
    */
   readonly conditionalDelete?: boolean;
   /**

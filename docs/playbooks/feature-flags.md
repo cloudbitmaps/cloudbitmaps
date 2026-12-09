@@ -258,6 +258,6 @@ ValidationError
 - **Not for a sub-millisecond path without the cache.** A first `has` of a segment reads its registry row, its index and one
   chunk; after that it answers from memory. Keep one store per process.
 - **Scale and tenancy.** One segment per flag and per variant is cheap, but the validated envelope is single-tenant and
-  single-region on S3, up to about 100,000 segments, and it lists the `*Into` verbs and the other combine shapes as outside it
+  single-region on S3, up to about 100,000 segments, and it lists the combine shapes beyond those it measured as outside it
   ([what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)). This page ran on
   `MemoryStorage`, so it says nothing about latency; see [the benchmarks](../benchmarks.md).

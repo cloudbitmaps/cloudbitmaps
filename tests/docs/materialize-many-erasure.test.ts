@@ -29,7 +29,7 @@ export const SENTENCES = [
   '`eraseSubject` deletes the generation it rewrites even when a call holds it pinned, so a pin does not outlive an erasure, and an output that still needs a deleted operand generation fails with `NotFoundError`.',
   "A `materializeMany` call with a feed is refused at its next record, and immediately before each fed output's publish (after the output has waited for its room in the memory budget), once `eraseSubject` has started in this store, one already running when the call began included: nothing is published from operands the call read before the erasure returned, apart from the window below, and the one record in hand when the erasure lands is processed and discarded.",
   "An erasure that starts after a fed output's last check and finishes before that publish's pointer write is not caught by the counter, and its window is the publish's own object write and pointer write, which lasts as long as the object takes to upload; the fences above still apply to what it touched.",
-  "Only this store's `eraseSubject` moves the counter such a call reads, so an erasure by any other path (another store, another process, or the free function `eraseIdFromSegment` in this process) is not seen by it, and is bounded by nothing.",
+  "Only this store's `eraseSubject` moves the counter such a call reads, so an erasure by any other path (another store, another process, or the engine's internal per-segment erasure run in this process) is not seen by it, and is bounded by nothing.",
 ];
 
 /** How many times `sentence` occurs in `text`, with its line breaks undone. */

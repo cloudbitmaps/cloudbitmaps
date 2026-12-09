@@ -244,8 +244,8 @@ Output:
   ([what is planned for each weakness](../guide/why-cloudbitmaps.md#what-is-planned-for-each-weakness)).
 - **Freshness is stated, and it is not zero.** A container sees a new load within `cache.genTtlMs` after it next reads
   ([how soon a reader sees a new load](../guide/reading.md#how-soon-a-reader-sees-a-new-load)).
-- **A wide intersect is unmeasured on S3.** The published requests are for two operands; more operands and other overlaps
-  are not measured, and the validated envelope is single-tenant, single-region, S3, read-mostly
+- **Wider combines are measured on S3 only in part.** The published requests are for two operands, and `intersect` and `intersectCount` over three to ten operands are [measured](../benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36); a `union` or `andNot` over many operands, run containers, unequal sizes and other overlaps
+  are not, and the validated envelope is single-tenant, single-region, S3, read-mostly
   ([what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)).
 - **`arm64` is not run in CI.** The packages are the same JavaScript on both architectures; only `x86_64` is exercised.
 - **Bytes outside the region cost.** A function in another region from the bucket pays for the bytes it reads, which can cost

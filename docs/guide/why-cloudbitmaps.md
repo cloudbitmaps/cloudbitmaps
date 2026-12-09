@@ -4,8 +4,8 @@ For anyone deciding whether to keep large bitmap sets in CloudBitmaps or in an a
 answer](#the-short-answer) is first. Every cost here comes from `estimateCost()` in `@cloudbitmaps/tools`, the
 project's own cost model. The prices are AWS's
 `us-east-1` list prices, on demand unless a sentence says otherwise, and the three deployments are illustrative
-workloads, not anyone's measured system. The one latency figure is the [in-region run's](../benchmarks.md#real-cloud-calibration--aws), quoted where it
-applies.
+workloads, not anyone's measured system. The latency figures are the [in-region runs'](../benchmarks.md#real-cloud-calibration--aws), quoted where they
+apply.
 
 A **segment** is a named set of ids, stored in chunks of up to 65,536 ids each. A **cold intersect** is an
 intersection that starts from an empty cache, so it fetches every chunk it needs; a **point read** is one `has()`;
@@ -164,7 +164,7 @@ A dashboard running 200 cold intersects a second over 5 GB costs **$1,262** a mo
 A cold intersect of two segments sharing 100 chunks waits on a chain of requests, derived from the engine's constants, **3 deep**: both operands' pointers, then both indexes, then each operand's range of shared chunks, a stream that opens 4 ranges wide and widens to 32, so up to 2 requests are in flight. At an even latency that is 3 request times end to end. A slow request holds up those queued behind it. The in-region run of 2026-11-03 measured 3.7 request times for this shape, 103.85 ms at the median, above the derived 3, with a mean of 1.6 requests in flight and a peak of 2, against its client's 128 sockets. It did not vary the socket count, so it does not say why the rounds differ from the derived chain. A repeat served from the chunk cache makes no request within `cache.genTtlMs`, and one round of pointer reads after it.
 <!-- SIZING:DEPTH:END -->
 
-The in-region run timed one shape of cold intersect, its sweep over the overlap, an `andNot` and the point reads; the [benchmarks page](../benchmarks.md#real-cloud-calibration--aws) has the figures. The other shapes are not timed.
+The in-region runs timed, on S3, a cold intersect and its sweep over the overlap, an `andNot` against several operands, the point reads, `intersect`, `union`, `andNot` and the count verbs on large operands, and `intersect` and `intersectCount` over several operands; the [benchmarks page](../benchmarks.md#real-cloud-calibration--aws) has the figures. A `union` over many operands, run-encoded containers, operands of unequal sizes, `iterate`, ranges of other sizes, GCS and Azure Blob are not timed ([what is still owed](../benchmarks.md#what-is-still-owed)).
 
 **S3's request rate.**
 
@@ -211,7 +211,7 @@ proposed in an issue on this repo before it is built.
 
 ## What this page does not establish
 
-- **Latency.** Nothing here says how fast a query returns; the [in-region run](../benchmarks.md#real-cloud-calibration--aws) measured one shape.
+- **Latency.** Nothing here says how fast a query returns; the [in-region runs](../benchmarks.md#real-cloud-calibration--aws) measured a set of shapes on S3, and [what is still owed](../benchmarks.md#what-is-still-owed) lists the rest.
 - **A warm reader's intersects.** They are priced cold: an upper bound on their requests, but for what a call reads
   again when it outlives `cache.genTtlMs` (a pointer, and an index once the row's `pointerId` has moved: a load's
   publish moves it, a lease or a policy write does not) or the reader cache evicts its reader part-way through (an

@@ -156,8 +156,9 @@ cost $346/month to keep warm. The in-region run of 2026-11-03 measured a cold co
 
 ## Status
 
-v0.27.0, Apache-2.0, published tokenlessly with SLSA build provenance. Pre-1.0: breaking changes are possible in
-a minor bump until the .crbm format freezes at 1.0.
+v1.0.0, Apache-2.0, published tokenlessly with SLSA build provenance. SemVer covers every public entry except the main entry of
+@cloudbitmaps/core and its /node entry, and the .crbm format moves only by the versioning policy in docs/format.md: a
+minor release adds and never redefines.
 
 ## Links
 
@@ -179,6 +180,5 @@ a minor bump until the .crbm format freezes at 1.0.
 - Architecture (generations, the pointer, chunk-skipping, errors): https://cloudbitmaps.pages.dev/architecture
 - Benchmarks (costs, the crossover, what is owed): https://cloudbitmaps.pages.dev/benchmarks
 - FAQ (scale, limits, cost, safety, with what is not measured said): https://cloudbitmaps.pages.dev/faq
-- Flavors (choose a codec): https://cloudbitmaps.pages.dev/flavors
 - Roaring flavor: https://cloudbitmaps.pages.dev/flavors/roaring
-- Chunk-skipping, stepped through on a recorded run: https://cloudbitmaps.pages.dev/demo
+- Chunk-skipping, stepped through on a recorded run: https://cloudbitmaps.pages.dev/architecture#hw-example

@@ -136,7 +136,7 @@ Adding a changeset:
 pnpm changeset
 ```
 
-Pre-`1.0`, a breaking change is a **minor** bump. Choose the bump for the family, since they move together.
+From `1.0` the bump follows SemVer: a breaking change is a **major** bump, a feature a **minor** one and a fix a **patch**. Choose the bump for the family, since they move together.
 
 `@cloudbitmaps/core`'s main entry and `/node` are internal and outside the stability promise, so a change to either gets
 no CHANGELOG Breaking entry. All six packages publish at one version and pin each other exactly (`workspace:*` in the source, which
@@ -144,7 +144,7 @@ pnpm packs as `X.Y.Z`), so a published `roaring` never resolves a later `core` t
 core's internal entry may change freely between releases. A user who mixes versions of the family (a `roaring` of one release with an `s3` of another) gets two copies of `core` and no
 install warning: a TypeScript build refuses `storage: new S3Storage(...)` with `TS2322 ... [STORAGE_BACKEND_BRAND]`, and
 `instanceof` does not hold across the copies (`errorKind` still classifies). `npm ls @cloudbitmaps/core` shows the copies,
-and `pnpm up --latest '@cloudbitmaps/*'` aligns them. Mixed minors always did this; mixed patch versions now do too. Read the diff of `api-surface/internal.json` since the last tag anyway. `scripts/smoke.cjs`
+and `pnpm up --latest '@cloudbitmaps/*'` aligns them. Mixed versions of any kind put two copies of `core` in the tree. Read the diff of `api-surface/internal.json` since the last tag anyway. `scripts/smoke.cjs`
 fails if a source manifest ranges another `@cloudbitmaps/*` package, and `scripts/leak-scan-tarballs.cjs` fails if a
 packed one does.
 

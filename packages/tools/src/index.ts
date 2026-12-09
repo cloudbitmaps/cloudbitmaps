@@ -7,7 +7,7 @@
  * Redis wins. It is a planning tool: the price lists here are as old as the release that ships them, so pass your
  * own for your region, your cloud or a committed term.
  *
- * Nothing here reads or writes a store. It takes `ValidationError` from `@cloudbitmaps/core`'s public entry, so a
+ * Nothing here reads or writes a store. It takes `ValidationError` from `@cloudbitmaps/core`, so a
  * caller classifies the model's refusals as it does the library's.
  */
 export {

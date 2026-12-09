@@ -1,6 +1,6 @@
 # CloudBitmaps guide
 
-> **These docs describe `main`.** The library is pre-1.0 and the API can still change. [The changelog](../../CHANGELOG.md#unreleased)
+> **These docs describe `main`.** [The changelog](../../CHANGELOG.md#unreleased)
 > lists what `main` has that the latest release does not, and the docs for each release are at its tag, on the
 > [releases page](https://github.com/cloudbitmaps/cloudbitmaps/releases).
 

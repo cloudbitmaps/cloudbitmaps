@@ -1,7 +1,7 @@
 # Adopters
 
 Teams and projects that use CloudBitmaps. If you use it, in production, in staging or while you evaluate it, we would
-like to know: it is how the project learns what to build next and when the format is ready to freeze at `1.0`.
+like to know: it is how the project learns what to build next.
 
 Tell us in whichever way suits you:
 

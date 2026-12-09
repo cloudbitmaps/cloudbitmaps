@@ -851,11 +851,10 @@ would be replaced by a result built from the one before, and no conflict would b
 however its handle was made: a second handle, a pin of it and the same name in the same namespace all count. `materializeMany` applies
 the same rule to each `dest`, and `store.load` refuses ids that a stream of this library read from the segment it is
 loading (`store.load(x, x.intersect([y]))`), for the same reason. That check covers a stream of the same store, or of a
-store built over the same registry driver object; a copy between two stores over different backends loads as it always
-did. Two separate store instances built over the same bucket cannot be told apart, so it does not cover them, and the
+store built over the same registry driver object; a copy between two stores over different backends loads without that check. Two separate store instances built over the same bucket cannot be told apart, so it does not cover them, and the
 advice below applies there.
 
-**This release has no fenced in-place update of a segment from its own content.** Write the result into a new segment and
+**There is no fenced in-place update of a segment from its own content** (see the [roadmap](../ROADMAP.md#planned--exploring)). Write the result into a new segment and
 point readers at it, for example a dated target or a pair of segments you alternate between. A load of ids derived from
 the segment it writes, in two steps (`x.intersectInto(tmp, …)` then `store.load(x, tmp.iterate())`) or through a stream of
 your own that wraps a read of `x`, is not refused and is **unfenced**: it publishes over whatever `x` is by then, so it is
@@ -977,7 +976,7 @@ assumed unchanged, and its outputs are not published. A subtracted operand destr
 destroyed in the clear or dropped) resolves no generation, so it counts as moved and its outputs are not published, as
 such an operand is refused at the start of a call (without `allowAbsentOperands`). A subtracted operand pinned as
 absent (`allowAbsentOperands`) and still absent is not refused, whatever its row: a tombstone pinned as absent
-publishes, where an earlier release refused it as moved.
+publishes.
 
 **`stats.operands[name]`** (an object with no prototype, so any name is a key) gives each operand's `pinnedGeneration`,
 `startGeneration`, `endGeneration` and `moved`, for every operand of the call, those read live included: the end is

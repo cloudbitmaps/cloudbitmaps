@@ -274,11 +274,10 @@ ValidationError
   a stable integer is the warehouse's job; the library never sees the identifier.
 - **Not a join.** A segment holds ids only: no attributes, no order, no time. "Bought in the last 90 days" is a query in the
   warehouse that loads a segment; the set algebra starts after it.
-- **An intersect of more than two operands is unmeasured on S3.** The page intersects three; its correctness is tested, its
-  request counts and latency at that width are not published.
+- **A wider intersect is measured on S3 only for `intersect` and `intersectCount`.** The page intersects three; its correctness is tested, and an `intersect` and an `intersectCount` over three to ten operands are [measured](../benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36) on S3; a `union` or `andNot` over many operands is not.
 - **How far it scales.** Millions of ids per segment are measured on S3; a billion is the design ceiling and is measured only on local disk, in
   [a local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), and not on S3, and more than 4,294,967,295 people need a split of the id space: [segmenting millions to billions of users](segmenting-at-scale.md).
 - **Scale and tenancy.** The validated envelope is single-tenant and single-region on S3, up to about 100,000 segments, and
-  it lists `materializeMany` and the other combine shapes as outside it: [what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt). This page ran on
+  it lists only the refresh call of `materializeMany` onto destinations that already hold a generation, and combine shapes it did not measure, as outside it: [what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt). This page ran on
   `MemoryStorage`, so it says nothing about latency or cost; for those, see [the cost guide](../guide/cost.md) and
   [the benchmarks](../benchmarks.md).

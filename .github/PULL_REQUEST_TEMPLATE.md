@@ -16,8 +16,8 @@
       README / `docs/guide/` / `CHANGELOG.md` (top of its `[Unreleased]` subsection, newest-first) / roadmap
 - [ ] Changes or adds a public signature? `pnpm api:surface:check` and the `api-surface-base` workflow fail it unless
       `api-surface/allowed.json` carries a reason row this PR adds, agreed with the maintainer before building
-- [ ] Moves the version? A changeset from `pnpm changeset` records the bump type for the family (pre-`1.0`, a
-      breaking change is a minor); a change to docs, tests or tooling alone needs none
+- [ ] Moves the version? A changeset from `pnpm changeset` records the bump type for the family (a breaking
+      change is a major, a feature a minor, a fix a patch); a change to docs, tests or tooling alone needs none
 - [ ] Consequential + hard to reverse (public exports, `.crbm` format, a dependency)? Say so in the PR body,
       with the options and the trade-offs, so the decision is reviewable rather than implied
 - [ ] Hot path (`has` / `count` / `iterate` / `intersect`) not taxed for a feature most users won't use

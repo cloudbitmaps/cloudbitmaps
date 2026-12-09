@@ -292,7 +292,7 @@ the cohort once with a dry run of `materializeMany` when N is large.
 
 ## Limits
 
-- **Not measured on S3 for this shape.** The count verbs are measured on S3 for two operands, and the 31-operand union is
+- **Not measured on S3 for this shape.** The count verbs are measured on S3 for two operands, `intersectCount` for up to ten ([the multi-operand run](../benchmarks.md#the-multi-operand-suite--run-2026-11-29-17b36)), and the 31-operand union is
   counted in memory only. A 30-day union on S3 is therefore unmeasured: its request count is the model's, and its latency
   is not known ([what is still owed](../benchmarks.md#what-is-still-owed), [the validated envelope](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)).
 - **Operands and budget.** A combine takes as many operands as you list, each charged to the per-op budget (1,000,000
