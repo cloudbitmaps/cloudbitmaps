@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -33,12 +34,20 @@ import { Ledger, scannedLines, tokensOf, tokensWithAt, type Line } from './limit
  *     cold intersect's reads). The playbook's own test (`limits.test.ts`) holds each one to the code, so here the FAQ is
  *     held to the playbook: its figure must be the one the playbook's paragraph or table row prints.
  *
+ *   - RECORD: a figure of the local one-billion-id run, read from the committed record `bench/billion-local-2026-12-06-eeaa7.json`
+ *     through the writer's `readCount` (the object's bytes, the sorted load's process peak, a cold `intersect`'s median).
+ *
  * WHAT ELSE IT HOLDS. The page keeps its promises about itself: each answer is two to five sentences and ends in a
- * link to a page that holds it, the questions are 12 to 20, and the three things the page must never say as a
- * measurement (a billion-id time, latency or cost; a run above the largest measured) are absent.
+ * link to a page that holds it, the questions are 12 to 20, and the things the page must never say as a measurement
+ * (a billion-id time, latency or cost on S3; a run above the largest measured on S3) are absent. A billion-id figure
+ * may be stated as measured only in a sentence that says "on local disk", does not mention S3, and holds only figures
+ * of the committed record; the three billion-id answers each say it was measured on local disk and not on S3.
  *
  * KNOWN LIMITS. A claim binds the figures of an answer, not its words: an answer reworded around the same figures still
- * passes, and a sentence's truth beside a correct figure is read by a reviewer.
+ * passes, and a sentence's truth beside a correct figure is read by a reviewer. A figure in a unit the tokenizer does
+ * not read gives no token and is not held, and cost wording is not judged. A record figure of the wrong shape (the dense
+ * shape's median for the wide one) passes the sentence guard and is caught by the claims, which compute each figure from
+ * the record.
  */
 const ROOT = join(__dirname, '..', '..');
 const read = (...rel: string[]): string => readFileSync(join(ROOT, ...rel), 'utf8');
@@ -81,6 +90,51 @@ const large = JSON.parse(readPath('bench/calibration/large/2026-11-03-fbbb8.json
 const widestOperand = {
   idsPerSegment: Math.max(...large.workload.sizes.map((x) => x.idsPerSegment)),
 };
+
+const require_ = createRequire(import.meta.url);
+const { readCount } = require_(join(ROOT, 'bench/lib/billion-record.cjs')) as {
+  readCount: (v: number | string) => number;
+};
+interface BillionShape {
+  shape: string;
+  phases: {
+    load: { objectBytes: (number | string)[] };
+    intersect: { latency: { p50ms: number } };
+  };
+  measured: { name: string; rssPeakMiB: number }[];
+}
+const billionRecord = JSON.parse(readPath('bench/billion-local-2026-12-06-eeaa7.json')) as {
+  idsPerSegment: number;
+  shapes: BillionShape[];
+};
+const wideShape = billionRecord.shapes.find((s) => s.shape === 'wide') as BillionShape;
+const loadPeakMiB = Math.max(
+  ...billionRecord.shapes.map(
+    (s) => (s.measured.find((m) => m.name === 'load') as { rssPeakMiB: number }).rssPeakMiB,
+  ),
+);
+const wideObjectBytes = readCount(wideShape.phases.load.objectBytes[0] as number | string);
+/** A latency as the benchmarks page prints it: whole milliseconds. */
+const ms = (x: number): string => `${fmt(Math.round(x))} ms`;
+const widePeakMs = wideShape.phases.intersect.latency.p50ms;
+/**
+ * The figures a sentence of the local run may state as measured: the record's, and nothing else. The words are the
+ * counts the record itself holds (a billion ids, three shapes, two segments).
+ */
+const RECORD_FIGURES: ReadonlySet<string> = new Set([
+  'one billion',
+  WORD[billionRecord.shapes.length] as string,
+  WORD[2] as string,
+  `${fmt(billionRecord.idsPerSegment)} ids`,
+  ...billionRecord.shapes.flatMap((s) => [
+    ...s.phases.load.objectBytes.map((b) => `${fmt(readCount(b))} bytes`),
+    ms(s.phases.intersect.latency.p50ms),
+  ]),
+  ...billionRecord.shapes.map(
+    (s) =>
+      `${(s.measured.find((m) => m.name === 'load') as { rssPeakMiB: number }).rssPeakMiB.toFixed(1)} MiB`,
+  ),
+]);
 
 // ---- PAGE ----------------------------------------------------------------------------------------------------------
 
@@ -143,12 +197,20 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       T('one billion', heldByPlaybook('**538,574,960 bytes**', u(538574960, 'bytes'))),
     );
     faq.claim(
+      'segments of one billion ids in three shapes',
+      T('one billion', WORD[billionRecord.shapes.length] as string, u(wideObjectBytes, 'bytes')),
+    );
+    expect(billionRecord.idsPerSegment).toBe(1_000_000_000);
+    faq.claim('segments of 1,000,000,000 ids', T(u(billionRecord.idsPerSegment, 'ids')));
+    expect(wideObjectBytes).toBe(538574960);
+    faq.claim(
       'Derived, not measured: an unsorted load',
       T(
         heldByPlaybook('about **0.54 GiB**', '0.54 GiB'),
         heldByPlaybook('about **7 MiB** of its own heap', '7 MiB'),
       ),
     );
+    faq.claim('Measured on local disk, a load', T('one billion', `${loadPeakMiB.toFixed(1)} MiB`));
     faq.claim(
       'Derived, not measured: when both segments',
       T(
@@ -162,6 +224,10 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       ),
     );
     expect(1040 - 1038).toBe(2);
+    faq.claim(
+      'Measured on local disk, a cold',
+      T(WORD[2] as string, 'one billion', ms(widePeakMs)),
+    );
     faq.claim('What would a cold intersect of', ['two']);
   });
 
@@ -296,6 +362,18 @@ const idCount = (token: string): number | undefined => {
 const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
 
 /**
+ * A sentence that states a billion-id figure as measured: it says "on local disk", never names S3, and every figure in
+ * it is one of the committed record's. A figure the record does not hold, or a sentence that puts the figure on S3,
+ * is not measured locally and is held to the rules below.
+ */
+const NOT_LOCAL =
+  /\b(?:s3|bucket|buckets|object storage|cloud|aws|gcs|azure|production|region|remote)\b/i;
+const measuredLocally = (sentence: string): boolean =>
+  /\bon local disk\b/i.test(sentence) &&
+  !NOT_LOCAL.test(sentence) &&
+  tokensOf(sentence).every((token) => RECORD_FIGURES.has(token));
+
+/**
  * What an answer says beyond what is measured, without saying so in the same sentence:
  *   - in an answer about a billion ids (the question or any paragraph says it), every sentence that holds a figure
  *     says "derived" or "not measured" itself, for every paragraph, so a neighbouring sentence cannot vouch for it;
@@ -308,7 +386,7 @@ function unmarked(answers: readonly Faq[]): string[] {
   for (const a of answers) {
     const billion = /billion/i.test(`${a.question} ${a.body.join(' ')}`);
     for (const sentence of a.body.flatMap(sentencesOf)) {
-      if (MARKED.test(sentence)) continue;
+      if (MARKED.test(sentence) || measuredLocally(sentence)) continue;
       const tokens = tokensOf(sentence);
       const beyond = tokensWithAt(sentence).filter(({ text, at }) => {
         // "50 million bytes": the scale word is the figure's unit, so the noun after it says what is counted
@@ -367,6 +445,24 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(unmarked(questions)).toEqual([]);
   });
 
+  it('says in each billion-id answer that it was measured on local disk and is not measured on S3', () => {
+    const billionAnswers = questions.filter((q) => /billion/i.test(q.question));
+    expect(billionAnswers).toHaveLength(3);
+    for (const { question, body } of billionAnswers) {
+      const sentences = body.flatMap(sentencesOf);
+      expect(
+        sentences.some((s) => /\bon local disk\b/i.test(s)),
+        `"${question}" says what was measured on local disk`,
+      ).toBe(true);
+      expect(
+        sentences.some(
+          (s) => /\bS3\b/.test(s) && /not (yet )?(been )?measured|has run on S3/.test(s),
+        ),
+        `"${question}" says what is not measured on S3`,
+      ).toBe(true);
+    }
+  });
+
   it('binds "derived" and "not measured" to the sentence of each billion-id figure, in every paragraph', () => {
     const flaws = (md: string): string[] => unmarked(parse(md));
     expect(flaws(faqMd)).toEqual([]);
@@ -378,9 +474,9 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(
       flaws(mutate('Derived, not measured: an unsorted load', 'An unsorted load')),
     ).toHaveLength(1);
-    expect(
-      flaws(mutate('derived and not measured, and worked out', 'and worked out')),
-    ).toHaveLength(1);
+    expect(flaws(mutate('derived from the format and worked out', 'and worked out'))).toHaveLength(
+      1,
+    );
     expect(flaws(mutate('Also derived: a load with', 'A load with'))).toHaveLength(1);
     expect(
       flaws(mutate('Derived the same way, an encrypted pair', 'An encrypted pair')),
@@ -389,8 +485,8 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(
       flaws(
         mutate(
-          'Peak memory at this size has not been measured.\n',
-          'Peak memory at this size has not been measured.\n\nIt reads 12 MiB more.\n',
+          'Peak memory on S3 has not been measured.\n',
+          'Peak memory on S3 has not been measured.\n\nIt reads 12 MiB more.\n',
         ),
       ),
     ).toHaveLength(1);
@@ -398,6 +494,52 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(
       flaws(mutate('a segment of 12,582,912 ids', `a segment of ${fmt(MEASURED_CEILING + 1)} ids`)),
     ).toHaveLength(1);
+    // a billion-id figure stated as measured passes only on local disk and as the record holds it
+    expect(flaws(mutate('at most 124.4 MiB', 'at most 125.4 MiB'))).toHaveLength(1);
+    expect(
+      flaws(mutate('took 3,833 ms at the median', 'took 3,833 ms at the median on S3')),
+    ).toHaveLength(1);
+    expect(flaws(mutate('Measured on local disk, a cold', 'Measured, a cold'))).toHaveLength(1);
+    expect(
+      flaws(
+        mutate(
+          "the wide shape's object was 538,574,960 bytes",
+          "the wide shape's object was 538,574,961 bytes",
+        ),
+      ),
+    ).toHaveLength(1);
+    // a place or store word other than S3 keeps a sentence out of the measured-locally class
+    const dropped =
+      'Measured on local disk, a cold `intersect` of two wide segments of one billion ids, drained to the end, took 3,833 ms at the median in one run on one Mac.';
+    for (const probe of [
+      'In a bucket, a cold intersect of one billion ids took 3,833 ms on local disk.',
+      'On local disk and on object storage, a cold intersect took 3,833 ms.',
+      'A cold intersect of one billion ids took 3,833 ms on local disk and in production.',
+    ]) {
+      expect(flaws(mutate(dropped, `${dropped} ${probe}`)), probe).toHaveLength(1);
+    }
+    // a record figure of the wrong shape is caught by the claims, not the sentence guard
+    const wrongShape = faqMd.replace('took 3,833 ms at the median', 'took 6,304 ms at the median');
+    expect(wrongShape).not.toBe(faqMd);
+    expect(() =>
+      new Ledger('mutant', scannedLines(wrongShape)).claim('Measured on local disk, a cold', [
+        WORD[2] as string,
+        'one billion',
+        ms(widePeakMs),
+      ]),
+    ).toThrow();
+    const extraSentence = mutate(
+      dropped,
+      `${dropped} On local disk, a cold intersect of the dense shape took 6,304 ms.`,
+    );
+    expect(flaws(extraSentence)).toEqual([]);
+    const extra = new Ledger('mutant', scannedLines(extraSentence));
+    extra.claim('Measured on local disk, a cold', [
+      WORD[2] as string,
+      'one billion',
+      ms(widePeakMs),
+    ]);
+    expect(extra.unclaimed().some((l) => l.includes('6,304 ms'))).toBe(true);
     // look-alikes pass: the figure's sentence says it, the limits of the format stand, a code span holds no sentence end
     expect(
       flaws(mutate('Derived, not measured: an unsorted load', 'Derived: an unsorted load')),

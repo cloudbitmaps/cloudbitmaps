@@ -118,6 +118,10 @@ describe('the site FAQ page', () => {
     });
   });
 
+  it('says what the docs answer says: the visible text is the docs text, caveats included', () => {
+    expect(differences(visible(html), docs(faqMd))).toEqual([]);
+  });
+
   it('states no figure outside its answers', () => {
     const main = /<main[^>]*>(.*)<\/main>/s.exec(html)?.[1] as string;
     const outside = main
@@ -164,6 +168,16 @@ describe('the comparison', () => {
     const answer = base.find((q) => q.answer.includes('2,000 ms'))?.answer as string;
     expect(tokensOf(answer.replace('2,000 ms', '2,500 ms'))).not.toEqual(tokensOf(answer));
     expect(tokensOf(answer.replace('2,000 ms', '2,000 s'))).not.toEqual(tokensOf(answer));
+  });
+
+  it('fires on a site answer that drops a caveat, or names S3 where the docs say local disk', () => {
+    const doc = docs(faqMd);
+    const dropped = html.replaceAll('Measured on local disk, a cold', 'A cold');
+    expect(dropped).not.toBe(html);
+    expect(differences(visible(dropped), doc)).toHaveLength(1);
+    const moved = html.replaceAll('Measured on local disk, a cold', 'Measured on S3, a cold');
+    expect(moved).not.toBe(html);
+    expect(differences(visible(moved), doc)).toHaveLength(1);
   });
 
   it('does not fire on look-alikes: a code span, an apostrophe, an entity', () => {

@@ -195,6 +195,9 @@ describe('the roadmap and the production guide quote the record', () => {
     expect(row).toContain(
       `a process peak of ${Math.max(...record.shapes.map((s) => s.peak.processPeakMiB))} MiB at most`,
     );
+    expect(row).toContain(
+      `the sorted load with a process peak of ${Math.max(...record.shapes.map(loadPeak)).toFixed(1)} MiB at most`,
+    );
   });
 
   it('gives the production guide’s combine figures from the record', () => {

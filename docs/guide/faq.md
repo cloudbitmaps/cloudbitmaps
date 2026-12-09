@@ -22,27 +22,27 @@ See [ids, on the limits page](limits.md#ids).
 
 ### What is the largest segment you have measured?
 
-On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic.
+On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read on S3 held 3,899 chunks. Nothing larger has been measured on S3: what the format allows above those figures is derived arithmetic. A run on local disk, with no network, loaded, read and combined segments of 1,000,000,000 ids.
 
-See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured) and [the benchmarks](../benchmarks.md).
+See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured), [the benchmarks](../benchmarks.md) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ### Can one segment hold a billion ids?
 
-The format can: one billion ids spread over every chunk make an object of 538,574,960 bytes, derived and not measured, and worked out in full in the playbook. That is the design ceiling, not a measurement: no run has yet loaded, read or combined a segment of that size, so its figures are derived from the format and the code.
+The format can: one billion ids spread over every chunk make an object of 538,574,960 bytes, derived from the format and worked out in full in the playbook. A run on local disk loaded, read and combined segments of one billion ids in three shapes with every read exact, and the wide shape's object was 538,574,960 bytes, the size the format's arithmetic gives. Nothing at this size has run on S3, so its latency, throughput and bill are not measured.
 
-See [the billion-id section of the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you).
+See [the billion-id section of the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ### What would a billion-id load hold in memory?
 
-Derived, not measured: an unsorted load keeps one bitmap for each chunk until it writes the object, so it holds about 0.54 GiB. Also derived: a load with `sorted: true` holds one chunk and the writer's index, up to about 7 MiB of its own heap, with the storage backend's upload buffer on top. Either way, pass a generator or a cursor, never an array of a billion numbers. Peak memory at this size has not been measured.
+Derived, not measured: an unsorted load keeps one bitmap for each chunk until it writes the object, so it holds about 0.54 GiB. Also derived: a load with `sorted: true` holds one chunk and the writer's index, up to about 7 MiB of its own heap, with the storage backend's upload buffer on top. Either way, pass a generator or a cursor, never an array of a billion numbers. Measured on local disk, a load with `sorted: true` of one billion ids reached a process peak of at most 124.4 MiB in one run on one Mac, and no unsorted load of that size was run. Peak memory on S3 has not been measured.
 
-See [what a load holds, in the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you) and [memory, and where a load runs](loading.md#memory-and-where-a-load-runs).
+See [what a load holds, in the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you), [memory, and where a load runs](loading.md#memory-and-where-a-load-runs) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ### What would a cold intersect of two segments of a billion ids read?
 
-Derived, not measured: when both segments are cleartext with a usable row summary and hold ids in every chunk, chunk-skipping saves nothing, so the intersect reads all 65,536 chunks of each: 1,075,838,976 bytes of chunks in 1,038 GETs for the two. Derived the same way, an encrypted pair makes two more GETs, 1,040 in all. Its latency and cost as a real call have not been measured.
+Derived, not measured: when both segments are cleartext with a usable row summary and hold ids in every chunk, chunk-skipping saves nothing, so the intersect reads all 65,536 chunks of each: 1,075,838,976 bytes of chunks in 1,038 GETs for the two. Derived the same way, an encrypted pair makes two more GETs, 1,040 in all. Measured on local disk, a cold `intersect` of two wide segments of one billion ids, drained to the end, took 3,833 ms at the median in one run on one Mac. That is one machine's disk and CPU and says nothing about S3: its latency and cost as a real call have not been measured.
 
-See [the cold intersect, in the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you) and [what is not measured yet](../playbooks/segmenting-at-scale.md#what-is-not-measured-yet).
+See [the cold intersect, in the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you), [what is not measured yet](../playbooks/segmenting-at-scale.md#what-is-not-measured-yet) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ### What happens to an id above 4,294,967,295?
 

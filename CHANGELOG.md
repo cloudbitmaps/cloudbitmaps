@@ -403,6 +403,8 @@ shred of the whole segment.
 
 ### Changed
 
+- **The pages that said no billion-id segment was ever measured now say it was, on local disk, and still not on S3.** [The FAQ](docs/guide/faq.md) and [its site page](site/faq.html), [the scale playbook](docs/playbooks/segmenting-at-scale.md) and [the audience playbook](docs/playbooks/audience-segments.md) give what [the local run](docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured (the wide shape's object, the sorted load's process peak, a cold `intersect`'s median) and keep the unsorted load, the request counts and everything on S3 as derived or not measured. The FAQ's test lets a billion-id figure stand as measured only in a sentence that says it was on local disk, names no S3 and holds only figures of the committed record.
+
 - **No test, bench or lockfile installs the native `roaring` package; the codec is held to CRoaring by golden files and a live check.** `roaring` leaves the repository's devDependencies, its
   build-script allowance, the `undici` override that existed only for its installer, and the root lockfile (with `@mapbox/node-pre-gyp`, `node-gyp` and `tar` 7, which came with it); the `cross-os` and release
   steps that verified its prebuilt binary go with it. The tests judge the TypeScript codec by the golden files in `tests/golden/roaring/`, the written format rule, a naive reader and a `Set` model, and a

@@ -65,13 +65,14 @@ change, and the tag goes on the commit that pull request makes on `main`.
    request that lands after it cannot take the tag instead: `gh pr view <number> --json mergeCommit -q
    .mergeCommit.oid` prints it, then `git fetch origin && git tag v<version> <sha> && git push origin
    v<version>`.
-6. **Wait for `verify`, then approve the deployment.** The first job re-runs the gate and the audit, checks the tag
-   and that no package is private, checks the notes, packs the six tarballs and leak-scans them. It needs no
-   approval. The `publish` job then waits on the `release` environment: open the run → _Review deployments_ →
+6. **Wait for `verify`, then approve the deployment.** A first small job, `release-gate`, checks that the
+   `release` environment is still an approval gate. `verify` then refuses a tagged commit that is not on the
+   default branch and a tree with a pending changeset, re-runs the gate and the audit, checks the tag and that
+   no package is private, checks the notes, packs the six tarballs and leak-scans them. It needs no approval. The `publish` job then waits on the `release` environment: open the run → _Review deployments_ →
    approve `release`. What you approve is a build that has already passed.
-7. `publish` checks the tarballs against their checksums, probes the registry, and publishes all six packages from
+7. `publish` checks that the checksums file is the one `verify` hashed, then the tarballs against it, probes the registry, and publishes all six packages from
    those tarballs, tokenlessly, with a signed provenance attestation, `core` first and then the packages that
-   depend on it. A third job then creates the GitHub Release, with that changelog section as its notes.
+   depend on it. The last job then creates the GitHub Release, with that changelog section as its notes.
 
 Nothing reaches npm before the approval. Everything in `verify` has passed before you are asked; after it, `publish`
 checks the tarballs' sums and set and probes the registry, and any of those can still refuse the run. The publish step
@@ -80,7 +81,7 @@ is the one that cannot be taken back.
 ## Security checklist before the tag
 
 Walk this list on the commit the tag will go on, before step 5 above. Each line is a thing to look at, not a gate that
-runs for you.
+runs for you, except where a line says what the run already checks.
 
 - [ ] **Dependency audit clean.** `node scripts/audit.cjs` (the release job runs it again and refuses what it refuses).
 - [ ] **CodeQL clean on `main`.** Read the default branch's code-scanning alerts: a pull request's check shows only the
@@ -98,8 +99,9 @@ runs for you.
       was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
       `.github/workflows/release.yml` and the others with the previous tag.
-- [ ] **The `release` environment still requires a reviewer** (repository settings, Environments), and the reviewer is not
-      the only person who can bypass it.
+- [ ] **The reviewer is not the only person who can bypass the `release` environment** (repository settings,
+      Environments). The run's `release-gate` job already refuses a release when the environment is missing, has
+      no required reviewer, or admits anything but the `v*.*.*` tag pattern; it does not look at who can bypass it.
 
 ## The version bump
 
@@ -148,18 +150,38 @@ packed one does.
 
 ## What the automation does
 
-A pushed `v*.*.*` tag starts a workflow of three jobs, in this order:
+A pushed `v*.*.*` tag starts a workflow of four jobs, in this order:
 
 ```
-  verify ───────────────────▶ publish ───────────────────▶ github-release
-  contents: read              environment: release         contents: write
-  no id-token, no approval    id-token: write              (tag pushes only)
-  runs every dependency's     waits for the reviewer;      creates the Release
-  code: install, gate,        runs NO repo or dependency   from the changelog
-  pack, leak scan             code: downloads, checks,
-  uploads the tarballs +      publishes the tarballs
-  SHA256SUMS
+  release-gate ──▶ verify ───────────────▶ publish ───────────────▶ github-release
+  contents: read   contents: read          environment: release     contents: write
+  actions: read    no id-token, no         id-token: write          (tag pushes only)
+  installs         approval                waits for the reviewer;  creates the Release
+  nothing; reads   runs every dependency's runs NO repo or          from the changelog
+  the `release`    code: install, gate,    dependency code:
+  environment      pack, leak scan         checks, publishes
+                   uploads the tarballs +  the tarballs
+                   SHA256SUMS; outputs
+                   the hash of SHA256SUMS
 ```
+
+`release-gate` runs first, on every run (a dry run on a branch included, so a dry run proves the check against the
+real settings). It installs nothing and runs one script, `scripts/check-release.cjs --environment`, which reads the
+`release` environment and its deployment policies with the run's token. It is its own job so that its one extra
+scope, `actions: read`, is not held by `verify`, which runs every dependency's install scripts. It refuses unless
+the environment exists, has a required-reviewers rule naming at least one reviewer, and has a custom deployment
+policy that admits exactly the tag pattern `v*.*.*` (no branch entry, nothing broader, no protected-branches
+shortcut). It does not require `prevent_self_review` or a block on administrator bypass: one maintainer approves
+their own release. Anything it cannot classify (an unexpected shape, an error status, an incomplete policy list)
+is a refusal. What a maintainer sees, and what to do:
+
+| `::error::` begins | What to do |
+| --- | --- |
+| ``… has no `release` environment`` | Create it as in [One-time setup](#one-time-setup). GitHub would otherwise have created it empty, with no reviewer. |
+| `… has no required reviewer` | Add the maintainer as a required reviewer of `release`. |
+| `… does not use a custom deployment policy` | Set _Deployment branches and tags_ to _Selected branches and tags_. |
+| ``… admits [...], not exactly `tag v*.*.*` `` | Remove every other entry; keep the one tag pattern `v*.*.*`. |
+| `GitHub answered <status> …`, `came back in a shape …`, `could not read the complete list …`, `could not reach the GitHub API …` | Not evidence either way, so it refuses. Re-run the job; if it persists, read the environment's JSON with `gh api repos/cloudbitmaps/cloudbitmaps/environments/release` and its policies at `…/release/deployment-branch-policies`. |
 
 `verify` does the following, in order (a run started by hand skips some of these; see [A manual run](#a-manual-run)).
 It holds no publish identity, so a dependency that runs in it cannot publish; it can change the tarballs it
@@ -180,6 +202,14 @@ that has already passed (neither the scan nor the approval would notice code a d
   merge commit and waits for that run. The tarball's own `leak-scan` DOES run here. The **dependency audit** is repeated
   here rather than trusted from CI because it is the one gate whose verdict changes with *no commit at all*: an advisory
   published after `main` went green makes the same tree newly vulnerable.
+- **Refuses a tagged commit that is not on the default branch, and a pending changeset**, before the install, so
+  before any dependency code has run (`scripts/check-release.cjs --tree`, on tag runs). The commit must be an ancestor
+  of `origin/<default branch>` (the branch name comes from the event, not from the file; the checkout holds the whole
+  history), and `.changeset/` must hold no `.md` file but its README: the version bump consumes every changeset, so one
+  still there means the tagged tree is not the bumped one. The errors read `the tagged commit <sha> is not on
+  origin/<branch>` (merge it there and tag the merged commit), `could not tell whether <sha> is on origin/<branch>`
+  (git could not answer; it refuses), and `<n> changeset(s) are still pending (<files>)` (merge the release pull
+  request and tag that commit).
 - **Refuses a mistagged release** — every publishable package's `version` must equal the tag, or the run fails.
 - **Refuses a still-private package.** npm will not publish a package with `"private": true`, and the run
   should fail before the approval, not after the first packages have gone out. No package carries `private` — only
@@ -194,22 +224,34 @@ that has already passed (neither the scan nor the approval would notice code a d
   scripts, which do not belong beside the job that can publish.
 - **Packs the six tarballs** with `pnpm pack` (which builds each package and writes the exact versions of the
   family into the packed `package.json`), **leak-scans those files** (`pnpm leak-scan:tarballs`, here as
-  `--from <dir>`, which fails on a missing or extra tarball), writes a `SHA256SUMS` over them and uploads them
+  `--from <dir>`, which fails on a missing or extra tarball), writes a `SHA256SUMS` over them, records the SHA-256 of
+  that sums file as a job output for `publish`, and uploads them
   as one artifact with a short retention (7 days: it only has to outlive the approval; if it has expired, re-run the
   workflow, which re-verifies) and lists each tarball's name and SHA-256 sum on the run's summary page, so the reviewer can read what
   `publish` will upload before approving; `publish` checks the same sums. The scan is a different surface from the everyday `pnpm leak-scan`: `dist/` is gitignored,
   so the tracked-file and history modes structurally cannot see the bytes a consumer downloads, and the
-  sourcemaps carry every `src` comment verbatim via `sourcesContent`. Set the optional `LEAK_SCAN_EXTRA` repo
-  secret to include the private needle list and run in strict snapshot mode; without it the scan still fails on
-  credentials, private keys, real email addresses and absolute local paths. The run prints which mode it chose.
+  sourcemaps carry every `src` comment verbatim via `sourcesContent`. The `LEAK_SCAN_EXTRA` repo secret holds the private
+  needle list and the scan runs in strict snapshot mode with it. The release scan passes `--require-extra`, so a run
+  with no needles (the secret empty or missing, and no `.leak-needles`) stops with `leak-scan-tarballs:
+  --require-extra, but no needles were supplied` instead of falling back to the less strict mode, where only
+  credentials, private keys, real email addresses and absolute local paths fail. Set the secret and re-run. The
+  pull-request scan in `ci.yml` does not pass the flag, because a pull request from a fork has no secrets.
 
 `publish` then runs, after the approval. It checks out nothing and installs no dependency, so no code from the
 repo's dependency tree runs in the one job that can mint the publish token:
 
-- **Checks the tarballs against `SHA256SUMS`**, first, and refuses a directory that holds anything the sums do
-  not list. The sums are stored beside the files, so they catch a file that was damaged, replaced or lost between
-  the two jobs; they do not prove the files are the ones `verify` built. What ties them to `verify` is that an artifact belongs to
-  its run: `publish` downloads from this run only, and only this run's jobs can upload to it.
+- **Checks that the sums file is the one `verify` hashed**, first, before it reads anything else from the
+  download: it recomputes the SHA-256 of `SHA256SUMS` and compares it with the value `verify` computed right after
+  writing the file and exposed as a job output, which reaches `publish` outside the artifact. It refuses on any
+  mismatch and on an empty or malformed value (`verify did not hand over a SHA-256 for SHA256SUMS`, or `SHA256SUMS
+  in the artifact hashes to … but verify recorded …`; either way nothing was published, and "Re-run all jobs"
+  rebuilds the artifact). **What this proves:** `publish` uploads exactly the files `verify` summed after its scan,
+  because a changed sums file, or a changed tarball whose sums were rewritten to match, no longer hashes to the
+  recorded value. **What it does not prove:** that `verify`'s own environment was clean. That job runs every
+  dependency's code, so a dependency could change what is packed before the scan and the sums see it; the
+  approval after `verify`, and the scan of the packed bytes, are what stand in front of that.
+- **Checks the tarballs against `SHA256SUMS`**, next, and refuses a directory that holds anything the sums do
+  not list. With the sums file itself held to the recorded hash, these sums are the ones `verify` wrote.
 - **Installs one exact npm** (`npm@11.21.1`; Trusted Publishing needs 11.5.1 or newer).
   It is exact, not a floor, because this is the job that holds the publish identity and the npm that runs in it is
   code with that identity: a new npm is a reviewed edit (see [Bumping npm](#bumping-npm)).
@@ -237,7 +279,7 @@ runs before the one step that cannot be undone. (Creating the GitHub Release bef
 announce a version that never reached npm;
 [`tests/ci/release-workflow.test.ts`](tests/ci/release-workflow.test.ts) asserts this ordering.)
 
-A third job, `github-release`, runs only after a tag push whose publish job succeeded, and creates the GitHub
+The last job, `github-release`, runs only after a tag push whose publish job succeeded, and creates the GitHub
 Release with the same changelog section as its notes. It holds the file's one `contents: write`, which neither
 `verify` nor `publish` has. The file's top level grants only `contents: read`, and `id-token: write` is on `publish`
 alone; [`tests/ci/release-workflow.test.ts`](tests/ci/release-workflow.test.ts) fails if either moves.
@@ -263,7 +305,7 @@ workflow test fails on a range, a tag or a version below that, and accepts any e
 _Actions → Release → Run workflow_ starts the same jobs by hand, on the ref you pick, with one input, `dryRun`,
 which defaults to `true`. `verify` runs without approval; `publish` waits for the same approval as a tag push.
 
-- **A dry run** (the default) runs `verify` (the gate, the pack and the tarball leak scan), then `publish` checks
+- **A dry run** (the default) runs `release-gate`, then `verify` (the gate, the pack and the tarball leak scan), then `publish` checks
   the tarballs and ends with `npm publish <tarball> --dry-run` for each, which uploads nothing and mints no
   attestation. npm refuses a dry run of a version that is already on the registry, so the step skips each such
   package and says so; it exercises npm only on a version not yet released. The `release` environment admits
@@ -284,10 +326,15 @@ which defaults to `true`. `verify` runs without approval; `publish` waits for th
   manifests carry (which the tag check has proved equals the tag). Dispatched on a branch, or on any ref that is not a
   version tag, it fails in the first step of `verify`, before the checkout, the install or the build, so nothing is
   installed, packed or published, and `publish` never starts, so no approval is asked for.
-- **A dry run on a branch runs `verify` in full; `publish` runs only if the `release` environment admits the
-  branch, which the setup below does not.** On a branch `verify` skips the tag check and the release-notes check, which key
-  on a tag ref; on a tag ref both run. Only `publish` holds the `id-token: write` permission, and it runs no code from
-  the repo's dependencies, on a branch dry run too; `verify`, which runs them, has no `id-token`.
+- **A dry run on a branch runs `release-gate` and `verify` in full; its `publish` job is refused by the `release`
+  environment, which admits only version tags.** That policy must stay the tag pattern alone: `release-gate`
+  refuses any other policy, so `main` is never added to it. On a branch `verify` skips the tag check, the
+  default-branch and changeset check (`--tree`) and the release-notes check, which key on a tag ref; on a tag ref
+  all run (a dispatch on a tag runs `--tree` too). A branch dry run therefore proves the environment check, the
+  gate, the pack and the scan, and cannot reach the sums-hash check, `publish`'s `setup-node` and the
+  node-version wiring from `release-gate`, or any other step of `publish`; the first run to exercise those is a
+  dispatch on a tag or the real release. Only `publish` holds the `id-token: write` permission, and it runs no
+  code from the repo's dependencies, on a branch dry run too; `verify`, which runs them, has no `id-token`.
 - **No run started by hand creates a GitHub Release**: that job runs only on a tag push. After a real manual
   publish, create it yourself, as the [break-glass](#manual--break-glass-release) steps do.
 
@@ -337,8 +384,9 @@ so the hardening below is part of first-publishing one, not an afterthought:
 
 - A **`release` environment** with the maintainer as a **required reviewer** — that reviewer is the approval
   gate; without it the publish job runs unpaused. Limit its deployment branches and tags to the `v*.*.*`
-  tag pattern alone (_Selected branches and tags_), so a tag push can deploy and nothing else can: a manual run
-  started from `main` is refused until `main` is added to that policy, so start a manual run from a tag.
+  tag pattern alone (_Selected branches and tags_), so a tag push can deploy and nothing else can. A manual run
+  from a branch is refused at `publish` (it still proves `release-gate` and `verify`), and the policy stays the
+  tag pattern alone because `release-gate` refuses any other: start a manual run that must reach `publish` from a tag.
 - `main` **branch-protected**: PRs required, force-pushes and deletions blocked.
 - Account 2FA.
 
@@ -425,8 +473,9 @@ npm 2FA** — automation tokens are disallowed by design, so there is no unatten
 Run it on the `main` commit the version bump made — the [TL;DR](#tldr--cutting-a-release)'s steps 1–4 still
 apply. This path runs only what you type, so it types the checks the workflow runs around the publish: the
 gate, the audit, the check that every manifest carries `<version>` and none is private, the release-notes check
-and the tarball leak scan. Set `LEAK_SCAN_EXTRA` to the
-needle list, as the workflow's secret does, for the scan's strict mode.
+and the tarball leak scan. It has neither check that `release-gate` and `--tree` make, so check by hand that the
+`release` environment is still the gate and that the commit is on `main` with no changeset pending. Set `LEAK_SCAN_EXTRA` to the
+needle list, as the workflow's secret does, and pass `--require-extra`, so the scan refuses rather than running in the less strict mode.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -435,7 +484,7 @@ node scripts/audit.cjs                                      # the dependency aud
 node -e 'for (const d of require("fs").readdirSync("packages")) { const m = require(`./packages/${d}/package.json`);
   if (m.version !== process.argv[1] || m.private) throw new Error(`${m.name}@${m.version}`); }' <version>
 node scripts/changelog-section.cjs v<version> > /dev/null   # the release notes exist
-pnpm leak-scan:tarballs                                     # packs each package and scans the tarball
+pnpm leak-scan:tarballs --require-extra                     # packs each package and scans the tarball
 pnpm -r --filter './packages/**' publish --access public
 git tag v<version> && git push origin v<version>
 node scripts/changelog-section.cjs v<version> > notes.md
@@ -458,10 +507,13 @@ automated flow. This exists so a broken pipeline never blocks a critical securit
 | `… still has "private": true` | Someone added `private` to a package manifest. Only the workspace root is private; every package under `packages/` publishes. |
 | Publish rejected: token not permitted | Something re-introduced token auth. The packages disallow tokens; the workflow must authenticate via OIDC. |
 | `npm error unable to authenticate` on a fresh package | The Trusted Publisher binding is missing, its repo/workflow/environment don't match exactly, or its "Allow npm publish" box is unticked: check with `npm trust list <name>`, which must show `permissions: publish, stage publish`. |
+| `release-gate` fails | The `release` environment is no longer an approval gate for version tags; the error names which rule. See [What the automation does](#what-the-automation-does) for each message and the fix. Nothing was packed or published: fix the setting, then use **"Re-run failed jobs"** on the run (the gate runs again, then `verify`). |
+| `verify` fails at the default-branch or changeset check | The tag is on a commit that is not on the default branch, or a changeset is still in `.changeset/`. Delete the tag (`git push origin --delete vX.Y.Z && git tag -d vX.Y.Z`), land the release pull request, and tag the merged commit. |
+| The tarball scan says `--require-extra, but no needles were supplied` | The `LEAK_SCAN_EXTRA` secret is empty or missing. Set it and re-run. |
 | The run never pauses for approval | The `release` environment has no required reviewer — the gate is the reviewer, not the environment. |
 | Provenance missing on the published package | `id-token: write` was dropped from the `publish` job, or the job ran on a self-hosted runner. Provenance needs a GitHub-hosted runner's OIDC identity. |
 | A publish failed PART-WAY through the family | Some packages are on the registry at this version, immutably, and the rest are not. **Do not re-run the workflow**, whether "Re-run all jobs" or "Re-run failed jobs": the registry probe refuses, correctly, because those packages' version now exists, so a re-run publishes nothing more. Nor can the stragglers ship alone at the next patch: the workflow refuses a tag any manifest disagrees with, and the `fixed` group moves all six together. Recovery is a **patch release of the whole family**: fix what failed first (the log names the package), then a patch changeset and the [TL;DR](#tldr--cutting-a-release) at `X.Y.Z+1`, with a changelog section that says why. Every package publishes at the new version, and the partial one stays on the registry beside it. Expensive and untidy; not fatal. |
-| `publish` fails at the download, or at the checksum or tarball-set check | The artifact expired before the approval (it is kept 7 days), or it does not hold exactly the six tarballs and their `SHA256SUMS`. Nothing was published: use "Re-run all jobs", which re-verifies, packs again and replaces the artifact. |
+| `publish` fails at the download, or at the sums-file, checksum or tarball-set check | The artifact expired before the approval (it is kept 7 days), it does not hold exactly the six tarballs and their `SHA256SUMS`, or its `SHA256SUMS` is not the file `verify` hashed. Nothing was published: use "Re-run all jobs", which re-verifies, packs again and replaces the artifact. |
 | `gh release create` failed after a successful publish | Use GitHub's **"Re-run failed jobs"**, which skips the already-green `verify` and `publish` jobs. A full re-run cannot work: it stops at the already-on-the-registry guard, by design. |
 | `npm i @cloudbitmaps/s3` fails to resolve `@cloudbitmaps/core@X.Y.Z` | **Expected, and it is why the bootstrap window is time-sensitive.** The bootstrap rewrites only the MISSING packages' versions to `-rc.0`; `packages/core/package.json` keeps the real version, so pnpm rewrites the rc tarballs' `workspace:*` dependency to `X.Y.Z` — a version the registry does not have until the real release, when the bootstrap runs after the version bump. (When core's version is already on the registry, the rc tarballs resolve.) The rc tarballs exist to create the NAME so a Trusted Publisher can bind to it; they are not installable and are not meant to be. Ship the real version promptly. |
 | `npm i @cloudbitmaps/roaring` serves a prerelease | `latest` landed on the bootstrap version — either because `--tag` was omitted (`npm publish` defaults to `latest` and is not semver-aware) or because the registry assigned it to the package's first version anyway. **Do not chase `npm dist-tag rm … latest`** — npm refuses to remove `latest`. Ship the real release; it claims `latest` and closes the window. |

@@ -24,7 +24,8 @@
 // available: with needles → `--snapshot`, where the migration class is fatal too; without → the default mode,
 // where the HARD class (credentials, private keys, real email addresses, absolute local paths) still fails the
 // build. That is a real gate either way, and it degrades to "less strict", never to "silently off" — the
-// chosen mode is printed on every run.
+// chosen mode is printed on every run. The release run passes `--require-extra`, which refuses instead of
+// degrading: a release that did not receive its needles does not scan, and so does not publish.
 //
 // The obvious worry, answered: the HARD class includes absolute local paths (`/Users/…`, `/home/…`), and a CI
 // runner builds under a `/home/<user>/work/…` path — so would this step go permanently red on CI? (Written with
@@ -47,6 +48,7 @@ const { join, resolve } = require('node:path');
 
 const ROOT = resolve(__dirname, '..');
 const KEEP = process.argv.includes('--keep'); // leave the unpacked trees behind for eyeballing
+// `--require-extra`: refuse when no needles are supplied (see below).
 // `--from <dir>`: scan the tarballs already in <dir> instead of packing (see tarballsToScan).
 
 /** Run a command, letting its output through, and throw with a useful message if it fails. */
@@ -77,8 +79,15 @@ function publishablePackages() {
   return found;
 }
 
+// `LEAK_SCAN_NEEDLES_DIR` names the folder searched for `.leak-needles` (default: this checkout), so a test
+// controls which mode this script chooses and whether `--require-extra` refuses. It chooses the mode only: the
+// scan this script runs on each tarball reads its own needles (`scripts/leak-scan.cjs`).
+const NEEDLES_DIR = process.env.LEAK_SCAN_NEEDLES_DIR
+  ? resolve(process.env.LEAK_SCAN_NEEDLES_DIR)
+  : ROOT;
 const needles =
-  (process.env.LEAK_SCAN_EXTRA ?? '').trim() !== '' || existsSync(join(ROOT, '.leak-needles'));
+  (process.env.LEAK_SCAN_EXTRA ?? '').trim() !== '' ||
+  existsSync(join(NEEDLES_DIR, '.leak-needles'));
 const strict = needles ? ['--snapshot'] : [];
 
 /**
@@ -130,6 +139,19 @@ const fromIndex = process.argv.indexOf('--from');
 const from = fromIndex === -1 ? null : resolve(process.argv[fromIndex + 1] ?? '');
 if (fromIndex !== -1 && (!process.argv[fromIndex + 1] || !existsSync(from))) {
   console.error('leak-scan-tarballs: --from needs an existing directory of .tgz files');
+  process.exit(1);
+}
+
+// `--require-extra`: the release scan. With no needles supplied the run would fall back to the less strict mode
+// and still go green, so a release that did not get its private needles (a missing secret) would publish having
+// skipped the check for the strings only those needles name. This flag turns that fallback into a refusal. CI's
+// pull-request scan does not pass it: a pull request from a fork has no secrets.
+if (process.argv.includes('--require-extra') && !needles) {
+  console.error(
+    'leak-scan-tarballs: --require-extra, but no needles were supplied. Set LEAK_SCAN_EXTRA (one pattern per ' +
+      'line; the release workflow reads it from the repository secret of that name) or put a `.leak-needles` file ' +
+      'in the repository root. Refusing to scan in the less strict mode.',
+  );
   process.exit(1);
 }
 

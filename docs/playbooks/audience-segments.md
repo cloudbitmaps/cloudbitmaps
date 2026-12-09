@@ -276,8 +276,8 @@ ValidationError
   warehouse that loads a segment; the set algebra starts after it.
 - **An intersect of more than two operands is unmeasured on S3.** The page intersects three; its correctness is tested, its
   request counts and latency at that width are not published.
-- **How far it scales.** Millions of ids per segment are measured; a billion is the design ceiling and is not measured, and
-  more than 4,294,967,295 people need a split of the id space: [segmenting millions to billions of users](segmenting-at-scale.md).
+- **How far it scales.** Millions of ids per segment are measured on S3; a billion is the design ceiling and is measured only on local disk, in
+  [a local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), and not on S3, and more than 4,294,967,295 people need a split of the id space: [segmenting millions to billions of users](segmenting-at-scale.md).
 - **Scale and tenancy.** The validated envelope is single-tenant and single-region on S3, up to about 100,000 segments, and
   it lists `materializeMany` and the other combine shapes as outside it: [what is proven and what is not](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt). This page ran on
   `MemoryStorage`, so it says nothing about latency or cost; for those, see [the cost guide](../guide/cost.md) and
