@@ -4,16 +4,21 @@
 # upload), so the pipeline can be exercised without pushing a version. A manual run publishes for real
 # (`dryRun=false`) only when it is dispatched on a version tag; on a branch it fails before any work.
 #
-# Two jobs, so that no dependency code runs beside the publish identity:
+# Four jobs, so that no dependency code runs beside the publish identity or beside a token that can read settings:
 #
+#   release-gate  Installs nothing. Reads the `release` environment and its deployment policies with the run's
+#            token (`actions: read`) and refuses unless the environment is an approval gate for version tags and
+#            nothing else. It runs on every run, a dry run on a branch included, so a dry run proves the check
+#            against the real settings. `verify` needs it, and `verify` holds no `actions` scope.
 #   verify   Runs everything that executes code from the repo's dependencies, with `contents: read` and NO
 #            `id-token` (so nothing in it can mint an OIDC token, and it has no environment). It installs, runs
 #            the whole gate, packs each package to a tarball the way a publish would, scans those tarballs and
 #            uploads them, with a SHA256SUMS, as one artifact.
 #   publish  Needs `verify`, so the reviewer on the `release` environment approves a build that has already
 #            passed. It holds `id-token: write` and runs no code from the repo: no checkout, no `pnpm install`,
-#            no repo script. It downloads the artifact, checks the sums, installs one exact npm, probes the
-#            registry and publishes the tarballs with `npm publish <file> --provenance`.
+#            no repo script. It downloads the artifact, checks that the sums file is the one `verify` hashed and
+#            then the tarballs against it, installs one exact npm, probes the registry and publishes the tarballs
+#            with `npm publish <file> --provenance`.
 #   github-release  Needs `publish`; the one job with `contents: write`. See below.
 #
 # Supply-chain guarantees this pipeline enforces:
@@ -45,9 +50,22 @@
 #     created — a green `main` is necessary but not sufficient; the exact commit being published is
 #     re-verified. It is not every check CI runs: CI's site, benchmark-page and tracked-tree checks and its
 #     other jobs stay there, and RELEASING.md "What the automation does" says why.
-#   - **What was verified is what is published**: the tarballs are packed once, scanned once, and published
-#     from the artifact after `publish` checks their SHA256SUMS, their count against `EXPECTED_PACKAGES`, and
-#     that every one carries the same version (the tag's, on a tag ref).
+#   - **What was scanned is what is published**: the tarballs are packed once, scanned once, summed once, and
+#     published from the artifact. `verify` hands the SHA-256 of the SHA256SUMS file to `publish` as a job
+#     output, apart from the artifact; `publish` recomputes it first thing and refuses on any mismatch, then
+#     checks every tarball against the sums and their count against `EXPECTED_PACKAGES`, and that every one
+#     carries the same version (the tag's, on a tag ref). That proves `publish` uploads exactly the files
+#     `verify` summed after its scan. It does not prove `verify`'s own environment was clean: that job runs
+#     every dependency's code, which is why the approval comes after it and the scan reads the packed bytes.
+#   - **The approval gate is checked, not assumed**: the `release-gate` job refuses unless the `release`
+#     environment has a required reviewer and admits deployments from the `v*.*.*` tag pattern only. Naming
+#     an environment is not a gate: GitHub creates a missing one with no rules.
+#   - **The tag, the history and the tree agree**: the tagged commit must be on the default branch and no
+#     changeset may be pending, both checked before anything is packed, beside the tag and version match.
+#   - **The release scan refuses without its needles**: the scan runs with `--require-extra`, so a run that
+#     received no private needles stops instead of scanning in the less strict mode.
+#   - **One runtime**: every `setup-node` reads `.nvmrc` (the publish job takes the exact version `verify`
+#     installed), so the release runs on the runtime the repository names, not one written here.
 #   - **SHA-pinned Actions**: every `uses:` is pinned to a full commit SHA (a moved tag can't inject code).
 #   - **Version/tag agreement**: every package manifest's `version` must equal the `vX.Y.Z` tag, or the run
 #     fails. Every run on a tag ref makes the check, and a real publish runs only on a tag ref: a manual run
@@ -105,9 +123,39 @@ env:
   EXPECTED_PACKAGES: 6
 
 jobs:
+  # Reads the settings that make `release` an approval gate. Its own small job: it needs `actions: read` (to read
+  # an environment of a private repository) and runs nothing from the dependency tree, which is why that scope is
+  # not on `verify`. Checkout, node and one repo script: no install, no cache, no `id-token`, no write scope.
+  release-gate:
+    name: check the release environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      # Fails closed: a missing environment, no required reviewer, a policy that is not exactly the `v*.*.*` tag
+      # pattern, or an answer it cannot classify is a refusal. See scripts/check-release.cjs.
+      - name: Check the release environment is an approval gate for version tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-release.cjs --environment
+
   verify:
     name: verify (gate, pack, scan)
+    needs: release-gate
     runs-on: ubuntu-latest
+    # The hash of the SHA256SUMS file, for `publish` to check the downloaded sums against. It is a job output
+    # and not a file in the artifact, so a changed artifact cannot carry its own matching hash.
+    outputs:
+      sums-sha256: ${{ steps.sums.outputs.sha256 }}
+      node-version: ${{ steps.node.outputs.node-version }}
     # 60 — the job's work is the whole gate, a build and a pack, about 10-15 minutes. It has no environment, so
     # no reviewer wait: a bound a few times the real duration is the right one, and a hung step fails in an hour
     # rather than six. (`publish` is the job with the long bound.)
@@ -134,9 +182,19 @@ jobs:
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: pnpm
+
+      # Before the install, so no dependency code has run when a refusal comes. The tagged commit must be on the
+      # default branch (the checkout above holds the whole history) and no changeset may be pending: the version
+      # bump consumes them, so one still on disk means this is not the bumped tree. See scripts/check-release.cjs.
+      - name: Verify the tagged commit is on the default branch and no changeset is pending
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/check-release.cjs --tree
 
       - run: pnpm install --frozen-lockfile
 
@@ -256,20 +314,24 @@ jobs:
       # whole job is to prove the pipeline should exercise the gates, not skip them.
       - name: Leak-scan the packed tarballs
         env:
-          # Optional. Set the repo secret to check the employer-name class of needle too; with it the scan runs
-          # in the strict SNAPSHOT mode, without it the HARD class (credentials, keys, real addresses, absolute
-          # local paths) still fails the build. The script prints which mode it chose, so the weaker mode can
-          # never be mistaken for the stronger one.
+          # Required. The repo secret holds the private needles (the strings no public rule can name); with them the
+          # scan runs in the strict SNAPSHOT mode. `--require-extra` makes the run refuse when the secret is empty
+          # or missing, instead of scanning in the less strict mode and going green. (The pull-request scan in
+          # `ci.yml` does not pass the flag: a pull request from a fork has no secrets.)
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
-        run: node scripts/leak-scan-tarballs.cjs --from "$RUNNER_TEMP/release-tarballs"
+        run: node scripts/leak-scan-tarballs.cjs --require-extra --from "$RUNNER_TEMP/release-tarballs"
 
-      # The sums are written after the scan, over the scanned files. `publish` checks them before it does
-      # anything else: they catch a file that changed or went missing between the two jobs (a damaged or
-      # replaced artifact), which is all a checksum stored beside the files can prove.
+      # The sums are written after the scan, over the scanned files, and the SHA-256 of the sums file itself is
+      # taken here and handed to `publish` as a job output. `publish` recomputes it on the downloaded file before
+      # it does anything else, so the sums file, and through it every tarball, is the one written here, after
+      # the scan. A checksum stored only beside the files could be replaced along with them.
       - name: Record the tarball checksums
+        id: sums
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
           sha256sum -- *.tgz > SHA256SUMS
+          sums_hash="$(sha256sum SHA256SUMS | cut -d' ' -f1)"
+          echo "sha256=$sums_hash" >> "$GITHUB_OUTPUT"
           # The approver reads this on the run's summary page: what `publish` will upload, by name and sum.
           {
             echo '### Tarballs that `publish` will upload'
@@ -321,8 +383,27 @@ jobs:
           name: release-tarballs
           path: ${{ runner.temp }}/release-tarballs
 
-      # Before anything else touches the files: every tarball matches its recorded sum, and the directory holds
-      # nothing but those tarballs and the sums file (an extra .tgz would be published unchecked).
+      # First, before anything reads the files: the sums file must be the one `verify` hashed after its scan.
+      # `verify`'s job output reaches this job outside the artifact, so a replaced artifact cannot bring a hash
+      # that matches its own replacement. It proves `publish` uploads the files `verify` summed; it does not prove
+      # `verify`'s environment was clean. An empty or malformed expected value is a refusal, not a pass.
+      - name: Check the checksums file is the one verify recorded
+        env:
+          EXPECTED_SUMS_SHA256: ${{ needs.verify.outputs.sums-sha256 }}
+        run: |
+          if ! printf '%s' "$EXPECTED_SUMS_SHA256" | grep -Eqx '[0-9a-f]{64}'; then
+            echo "::error::verify did not hand over a SHA-256 for SHA256SUMS (got '${EXPECTED_SUMS_SHA256}'), so the downloaded sums cannot be tied to what verify recorded. Re-run the release."
+            exit 1
+          fi
+          actual=''
+          actual="$(sha256sum "$RUNNER_TEMP/release-tarballs/SHA256SUMS" | cut -d' ' -f1)" || true
+          if [ "$actual" != "$EXPECTED_SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS in the artifact hashes to '${actual}', but verify recorded ${EXPECTED_SUMS_SHA256}. The artifact is not the one verify built; refusing to publish."
+            exit 1
+          fi
+
+      # Then every tarball matches its recorded sum, and the directory holds nothing but those tarballs and the
+      # sums file (an extra .tgz would be published unchecked).
       - name: Check the tarball checksums
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
@@ -334,9 +415,10 @@ jobs:
             exit 1
           fi
 
+      # This job has no checkout, so it cannot read `.nvmrc`; it installs the exact version `verify` resolved from it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: ${{ needs.verify.outputs.node-version }}
           registry-url: 'https://registry.npmjs.org'
 
       # Trusted Publishing (OIDC) requires npm >= 11.5.1; the runner's bundled npm is older.
@@ -532,7 +614,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       # Fails loudly on a missing or empty section rather than publishing blank notes — see
       # scripts/changelog-section.cjs and its tests.
       - name: Extract the release notes
