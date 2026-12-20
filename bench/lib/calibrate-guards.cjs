@@ -740,16 +740,31 @@ function teardownLimits(maxVersions = 0) {
 }
 
 /**
+ * The command that removes a run's bucket, as the shell the run came from can run it. From a developer checkout it is
+ * the harness's own `--cleanup`. From CloudShell (`cloudshell`, set by `bench/calibrate-cloudshell.sh` for the harness
+ * it starts) it is the script's cleanup mode: a fresh clone there has no packages, and the scratch folder that held
+ * them died with the session, so only the script, which installs them again, can run it. A rehearsal's bucket is on the
+ * local MinIO, which the script's cleanup mode does not reach, so a rehearsal always gets the harness's form.
+ */
+function cleanupCommand({ rehearse, runId, suite = 'default', cloudshell = false }) {
+  if (cloudshell && !rehearse) {
+    const suiteEnv = suite === 'default' ? '' : ` CR_CALIBRATE_SUITE=${suite}`;
+    return `CR_CALIBRATE_CLEANUP=${runId}${suiteEnv} bash bench/calibrate-cloudshell.sh`;
+  }
+  const suiteFlag = suite === 'default' ? '' : ` --suite ${suite}`;
+  return `node bench/calibrate-aws.cjs${rehearse ? ' --rehearse' : ''}${suiteFlag} --cleanup ${runId}`;
+}
+
+/**
  * The last line of a LEFTOVERS report: how to remove what is left, or, for a bucket that holds keys the harness did
  * not write, that `--cleanup` will not.
  */
-function leftoversHint({ notOurs, rehearse, runId, suite = 'default' }) {
+function leftoversHint({ notOurs, rehearse, runId, suite = 'default', cloudshell = false }) {
   // A bucket of the batch suite holds far more versions than a default bucket, which `--cleanup` is sized for only when it is
   // told the suite; the large suite's is named too, so a hint is always the command that finishes the job.
-  const suiteFlag = suite === 'default' ? '' : ` --suite ${suite}`;
   return notOurs
     ? '  --cleanup will not empty a bucket holding keys the harness did not write; inspect it by hand'
-    : `  remove them with: node bench/calibrate-aws.cjs${rehearse ? ' --rehearse' : ''}${suiteFlag} --cleanup ${runId}`;
+    : `  remove them with: ${cleanupCommand({ rehearse, runId, suite, cloudshell })}`;
 }
 
 /**
@@ -757,10 +772,10 @@ function leftoversHint({ notOurs, rehearse, runId, suite = 'default' }) {
  * made holds up to `maxVersions` object versions, more than the default limits reach, and `--suite batch` sizes them for it.
  * Empty for a run that named a suite, since its limits already are the one's it asked for.
  */
-function batchBucketNote({ suite, runId, maxVersions }) {
+function batchBucketNote({ suite, runId, maxVersions, cloudshell = false }) {
   return suite !== 'default'
     ? ''
-    : ` (a bucket the batch suite made holds up to ${maxVersions} object versions: run node bench/calibrate-aws.cjs --suite batch --cleanup ${runId})`;
+    : ` (a bucket the batch suite made holds up to ${maxVersions} object versions: run ${cleanupCommand({ rehearse: false, runId, suite: 'batch', cloudshell })})`;
 }
 
 /**
@@ -845,6 +860,7 @@ module.exports = {
   foreignKeys,
   MAX_LISTING_PAGES,
   teardownLimits,
+  cleanupCommand,
   leftoversHint,
   batchBucketNote,
   ADMIN_TIMEOUTS,

@@ -1190,7 +1190,9 @@ describe('a rehearsal cannot be committed as the evidence', () => {
         expect(sh.indexOf(needle)).toBeLessThan(sh.indexOf('nvm install'));
         expect(sh.indexOf(needle)).toBeLessThan(sh.indexOf('npm i '));
       }
-      expect(sh.indexOf('\nrefuse_bad_rehearse\n')).toBeLessThan(sh.indexOf('MODE_FLAG="--run"'));
+      expect(sh.indexOf('\nrefuse_bad_rehearse\n')).toBeLessThan(
+        sh.indexOf('HARNESS_ARGS=(--run)'),
+      );
       const harness = readFileSync(join(ROOT, 'bench', 'calibrate-aws.cjs'), 'utf8');
       expect(harness).toContain('clientRegion: process.env.CR_CALIBRATE_CLIENT_REGION ?? null');
     });
@@ -1396,7 +1398,7 @@ describe('a rehearsal cannot be committed as the evidence', () => {
       expect(finish, 'the script no longer defines finish').not.toBe('');
       expect(runHarness, 'the script no longer defines run_harness').not.toBe('');
       expect(sh).toMatch(
-        /^run_harness node bench\/calibrate-aws\.cjs "\$MODE_FLAG" \|\| rc=\$\?$/m,
+        /^run_harness node bench\/calibrate-aws\.cjs "\$\{HARNESS_ARGS\[@\]\}" \|\| rc=\$\?$/m,
       );
       expect(sh.indexOf('\ntrap finish EXIT\n')).toBeLessThan(sh.indexOf('\nrun_harness node'));
     });
@@ -2619,8 +2621,8 @@ describe('teardown — what counts as done', () => {
         suite: 'default',
       }),
     ).toBe('  remove them with: node bench/calibrate-aws.cjs --cleanup 2026-09-23-a');
-    expect(teardown).toContain(
-      'leftoversHint({ notOurs, rehearse: REHEARSE, runId, suite: SUITE })',
+    expect(teardown).toMatch(
+      /leftoversHint\(\{\s*notOurs,\s*rehearse: REHEARSE,\s*runId,\s*suite: SUITE,\s*cloudshell: VIA_CLOUDSHELL,\s*\}\)/,
     );
   });
 
