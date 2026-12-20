@@ -45,10 +45,13 @@ import { Ledger, scannedLines, tokensOf, tokensWithAt, type Line } from './limit
  * (a billion-id figure that no committed run holds; a run above the largest measured) are absent. A billion-id figure
  * may be stated as measured only in a sentence that says "on local disk", does not mention S3, and holds only figures
  * of the committed record, or in a sentence that says "measured on S3", does not say "local disk", and holds only figures
- * of the S3 run's evidence; the three billion-id answers each say what was measured on local disk and what is, or is not,
- * measured on S3.
+ * of the S3 run's evidence, and is one of the sentences registered in `S3_SENTENCES` by the words its claim is anchored on
+ * (a new "measured on S3" sentence needs a reviewed edit of that list); the three billion-id answers each say what was
+ * measured on local disk and what is, or is not, measured on S3.
  *
- * KNOWN LIMITS. A claim binds the figures of an answer, not its words: an answer reworded around the same figures still
+ * KNOWN LIMITS. The "measured on local disk" class is as open as the "measured on S3" class was: a new sentence that says
+ * "on local disk" and holds only figures of the record passes the sentence guard, and is stopped only by the unclaimed-figure
+ * gate below; only the S3 class is closed by a registered list. A claim binds the figures of an answer, not its words: an answer reworded around the same figures still
  * passes, and a sentence's truth beside a correct figure is read by a reviewer. A figure in a unit the tokenizer does
  * not read gives no token and is not held, and cost wording is not judged. A record figure of the wrong shape (the dense
  * shape's median for the wide one) passes the sentence guard and is caught by the claims, which compute each figure from
@@ -150,6 +153,15 @@ const RECORD_FIGURES: ReadonlySet<string> = new Set([
       `${(s.measured.find((m) => m.name === 'load') as { rssPeakMiB: number }).rssPeakMiB.toFixed(1)} MiB`,
   ),
 ]);
+
+/**
+ * The sentences that may say "measured on S3", each by the words its claim below is anchored on: a new one needs a
+ * reviewed edit here, beside the claim that holds its figures.
+ */
+const S3_SENTENCES: readonly string[] = [
+  'A run on S3 from AWS CloudShell in the same region loaded',
+  'Measured on S3 from AWS CloudShell',
+];
 
 /** The figures a sentence of the S3 run may state as measured: the evidence's, and nothing else. */
 const S3_FIGURES: ReadonlySet<string> = new Set([
@@ -254,15 +266,8 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       'Measured on local disk, a cold',
       T(WORD[2] as string, 'one billion', ms(widePeakMs)),
     );
-    faq.claim(
-      'Measured on S3 from AWS CloudShell',
-      T(u(s3Wide.medianGets, 'GETs'), ms(s3Wide.p50ms)),
-    );
-    faq.claim(
-      'A run on S3 from AWS CloudShell in the same region loaded',
-      T(WORD[3] as string, WORD[2] as string, ms(s3Wide.p50ms)),
-    );
-    expect(s3Wide.medianGets).toBe(1038);
+    faq.claim(S3_SENTENCES[1] as string, T(u(s3Wide.medianGets, 'GETs'), ms(s3Wide.p50ms)));
+    faq.claim(S3_SENTENCES[0] as string, T(WORD[3] as string, WORD[2] as string, ms(s3Wide.p50ms)));
     faq.claim('What would a cold intersect of', ['two']);
   });
 
@@ -406,6 +411,7 @@ const NOT_LOCAL =
 const measuredOnS3 = (sentence: string): boolean =>
   /\bmeasured on S3\b/i.test(sentence) &&
   !/\blocal disk\b/i.test(sentence) &&
+  S3_SENTENCES.some((anchor) => sentence.includes(anchor)) &&
   tokensOf(sentence).every((token) => S3_FIGURES.has(token));
 const measuredLocally = (sentence: string): boolean =>
   /\bon local disk\b/i.test(sentence) &&
@@ -516,6 +522,16 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(flaws(mutate('derived from the format and worked out', 'and worked out'))).toHaveLength(
       1,
     );
+    // a sentence that says "measured on S3" with figures of the S3 run passes only if it is a registered one
+    for (const extra of [
+      'The peak memory of a load was 258 MiB, measured on S3.',
+      'The throughput at one billion ids is excellent, measured on S3.',
+    ]) {
+      expect(
+        flaws(mutate('was not measured on S3.\n', `was not measured on S3.\n\n${extra}\n`)),
+        extra,
+      ).toHaveLength(1);
+    }
     expect(flaws(mutate('Also derived: a load with', 'A load with'))).toHaveLength(1);
     expect(
       flaws(mutate('Derived the same way, an encrypted pair', 'An encrypted pair')),
@@ -523,7 +539,7 @@ describe('the FAQ page keeps its promises about itself', () => {
     // a figure in a later paragraph of an answer is checked too
     expect(
       flaws(
-        mutate('has not been measured.\n', 'has not been measured.\n\nIt reads 12 MiB more.\n'),
+        mutate('was not measured on S3.\n', 'was not measured on S3.\n\nIt reads 12 MiB more.\n'),
       ),
     ).toHaveLength(1);
     // an id count above the largest measured, in a sentence that does not say it is derived

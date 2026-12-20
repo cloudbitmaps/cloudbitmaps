@@ -92,6 +92,7 @@ const WORD: Readonly<Record<number, string>> = {
   3: 'three',
   4: 'four',
   5: 'five',
+  8: 'eight',
   10: 'ten',
 };
 const ORD = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth'] as const;
@@ -231,6 +232,30 @@ const large = JSON.parse(readPath(LARGE)) as {
 const widestOperand = large.workload.sizes[
   large.workload.sizes.length - 1
 ] as (typeof large.workload.sizes)[number];
+
+/**
+ * How many committed runs measured each size the playbook's table says more than one run measured: the large suite's
+ * in-region runs that read operands of the widest size, and the default suite's in-region runs that loaded segments of
+ * the in-region run's large size.
+ */
+const evidenceRuns = (
+  dir: string,
+): { partial: boolean; network: { client: string }; workload: unknown }[] =>
+  readdirSync(join(ROOT, ...dir.split('/')))
+    .filter((f) => /^\d{4}-\d{2}-\d{2}-[0-9a-f]+\.json$/.test(f))
+    .map((f) => JSON.parse(readPath(`${dir}/${f}`)) as ReturnType<typeof evidenceRuns>[number]);
+const inRegionFinished = (dir: string) =>
+  evidenceRuns(dir).filter((r) => !r.partial && r.network.client === 'in-region');
+const largeOperandRuns = inRegionFinished('bench/calibration/large').filter((r) =>
+  (r.workload as { sizes: { idsPerSegment: number }[] }).sizes.some(
+    (x) => x.idsPerSegment === widestOperand.idsPerSegment,
+  ),
+).length;
+const largeLoadRuns = inRegionFinished('bench/calibration').filter(
+  (r) =>
+    (r.workload as { largeIdsPerSegment?: number }).largeIdsPerSegment ===
+    inRegion.workload.largeIdsPerSegment,
+).length;
 
 const BATCH = 'bench/calibration/batch/2026-11-19-cb5aa.json';
 const batch = JSON.parse(readPath(BATCH)) as { workload: { operands: number } };
@@ -1265,18 +1290,34 @@ describe('the playbook derives and quotes its figures', () => {
       T(u(sparse.chunkCount, 'chunks'), u(sparse.members, 'ids'), u(sparse.crbmBytes, '-byte')),
     );
     playbook.claim(
-      'the largest with published evidence',
+      'The table below holds the largest figures that more than one run measured',
+      T(
+        u(widestOperand.idsPerSegment, 'ids'),
+        WORD[largeOperandRuns] as string,
+        u(inRegion.workload.largeIdsPerSegment, 'ids'),
+        WORD[largeLoadRuns] as string,
+      ),
+    );
+    playbook.claim(
+      'the largest measured in more than one run',
       T(u(widestOperand.idsPerSegment, '-id'), u(widestOperand.chunksPerSegment, 'chunks')),
     );
     playbook.claim(
-      'in the calibration runs',
+      'in the runs the table rests on',
       T(widestS3, sharedAtWidest[sharedAtWidest.length - 1] as number, CHUNK_COUNT),
     );
     playbook.claim('A 65,536-chunk object', T(u(CHUNK_COUNT, '-chunk')));
     playbook.claim(
       'A segment of ten million ids',
-      T(`${WORD[widestOperand.idsPerSegment / 1_000_000]} million`),
+      T(
+        `${WORD[widestOperand.idsPerSegment / 1_000_000]} million`,
+        WORD[largeOperandRuns] as string,
+        WORD[largeLoadRuns] as string,
+      ),
     );
+    // the counts the page states are the runs the evidence holds, and each is more than one
+    expect(largeOperandRuns).toBeGreaterThan(1);
+    expect(largeLoadRuns).toBeGreaterThan(1);
   });
 
   it('the headline and the id range', () => {

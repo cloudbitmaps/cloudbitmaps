@@ -914,10 +914,9 @@ Compare the two evidence files: the request counts of every stage are identical 
 
 ## The billion-id run
 
-One segment of a billion ids. The 32-bit id space holds up to 4,294,967,296 ids in a segment, and the largest segment measured so
-far is far smaller (see [the benchmarks](../docs/benchmarks.md) for what is published). This suite measures a billion, locally first and
-then on S3. The local run is done, run `2026-12-06-eeaa7` ([`billion-local-2026-12-06-eeaa7.json`](billion-local-2026-12-06-eeaa7.json), published in
-[the benchmarks](../docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7)); the run on S3 is done too, run `2026-12-20-b21fc` ([`calibration/billion/2026-12-20-b21fc.json`](calibration/billion/2026-12-20-b21fc.json), published in
+One segment of a billion ids. The 32-bit id space holds up to 4,294,967,296 ids in a segment. This suite measures a billion, and has
+been run twice (see [the benchmarks](../docs/benchmarks.md) for what is published): locally first, run `2026-12-06-eeaa7` ([`billion-local-2026-12-06-eeaa7.json`](billion-local-2026-12-06-eeaa7.json), published in
+[the benchmarks](../docs/benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7)), and then on S3, run `2026-12-20-b21fc` ([`calibration/billion/2026-12-20-b21fc.json`](calibration/billion/2026-12-20-b21fc.json), published in
 [the benchmarks](../docs/benchmarks.md)). **What stays unmeasured, whatever this run shows:** the number of segments in a store (the
 validated figure stays at about 100,000), more than 11 operands, Lambda, GCS and Azure, and any id above 2^32 - 1 (ids are 32-bit).
 
@@ -933,7 +932,7 @@ validated figure stays at about 100,000), more than 11 operands, Lambda, GCS and
 
 Each shape is two segments (side 0 and side 1) of the same number of ids, with a known intersection. Letters are the suite's own.
 
-| shape | ids | chunks | what it shows |
+| shape | ids | chunks, both sides together | what it shows |
 |---|---|---|---|
 | A, `wide` | spread over every chunk of the id space (about 15,259 in each of 65,536 chunks at a billion); side 1 shares a tenth of each chunk with side 0 | 65,536 | every chunk is a bitset (at the full 65,536 chunks that needs about 4,600 ids a chunk or more, so 300 million ids and up; a smaller `--ids` over all the chunks is arrays and the run says so, the record's `allBitsets` is `false`), so an intersect can skip nothing: the worst case for bytes and requests |
 | B, `dense` | packed into an id space 1.2 times their number, each full chunk 54,613 of 65,536 ids (83.3 percent); the sides share four residues of six | 18,311 | the README's example: a billion customers in a 1.2 billion id space |
@@ -1076,7 +1075,7 @@ the cold `intersect` the phase that peaks. The other three terms are what the S3
 |---|---|---|
 | upload buffers | 16 | one 8 MiB part buffered while the codec writes (`S3_PART_BYTES` and `S3MultipartSink` in `packages/s3/src/storage.ts`), and the same bytes joined into one body to send |
 | reads in flight | 128 | a window of 32 ranges on each of two operands (`DEFAULT_INTERSECT_CONCURRENCY`, `packages/core/src/core/engine.ts`), each at most 1 MiB (`MAX_COALESCED_READ_BYTES`, `packages/core/src/core/crbm/plan-reads.ts`), held twice while the driver joins a body (`readBounded`, `packages/s3/src/bounded-body.ts`); the local run holds each range once, so this counts those bytes twice on purpose |
-| the SDK's own overhead | 100 | **an assumption**: the AWS SDK's client, its handler with up to 128 sockets and its retry state cannot be measured without a cloud account; the first S3 run records the real peak |
+| the SDK's own overhead | 100 | **an assumption**: the AWS SDK's client, its handler with up to 128 sockets and its retry state cannot be measured without a cloud account; the S3 run recorded only a whole-process high-water mark (`peakRssMB`, `ceil(maxRSS / 1024)`: 486 MiB at most, after its last stage), which does not isolate the SDK's overhead, so this row stays an assumption |
 
 The floor does not depend on the chunk count, because the peaks do not follow it: 586 MiB at 18,311 chunks and 589 at 65,536, so every shape
 is held to the wide shape's. The floor is the same at every size: it never falls below the large suite's 768 MiB, and no committed record measures a smoke-size peak. A rehearsal needs less, and its floor is simply not tuned to it. A Linux resident set can differ from this

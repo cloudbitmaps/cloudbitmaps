@@ -671,7 +671,7 @@ Each shape is two segments of a billion ids loaded `sorted: true` from a generat
 **cold** rounds of `intersect` and of `intersectCount`, a store that has read nothing for each. Every round returned exactly the count and both
 checksums the shape's arithmetic gives, and an `intersect` stream is also held to strictly ascending ([how the run stays exact](../bench/README.md#the-billion-id-run)).
 
-| Shape | Chunks | Ids in the intersection | Object bytes, each side | Load, each side | Load ids a second, each side | Process peak |
+| Shape | Chunks (both sides together) | Ids in the intersection | Object bytes, each side | Load, each side | Load ids a second, each side | Process peak |
 | --- | --- | --- | --- | --- | --- | --- |
 | wide: every chunk a bitset | 65,536 | 99,942,400 | 538,574,960 | 40.8 s and 42.1 s | 24.54 and 23.75 million | 589 MiB |
 | dense: a billion customers in a 1.2 billion id space | 18,311 | 799,992,676 | 150,498,221 | 38.7 s and 40.0 s | 25.81 and 25.00 million | 586 MiB |
@@ -721,7 +721,7 @@ its time grows with the ids in the result; an `intersectCount` returns a number.
 > teardown removed the bucket.
 
 **What was run.** Three shapes, each two segments of a billion ids loaded `sorted: true` from a generator: `wide` (every chunk a
-bitset, 65,536 chunks), `dense` (a billion ids in a 1.2 billion id space, 18,311 chunks) and `run` (contiguous ids, 22,889 chunks). The six
+bitset, 65,536 chunks a segment), `dense` (a billion ids in a 1.2 billion id space, 18,311 chunks a segment) and `run` (contiguous ids, 15,259 and 15,260 chunks a segment). The six
 objects were loaded through `store.load()` (multipart for the wide and dense sides: 65 and 18 parts), then each shape was read
 cold, 20 `intersect` reads (streamed and drained, every id counted and checksummed) and 20 `intersectCount` reads, each on a store
 that had read nothing, and then point reads. Every kept read returned exactly the count (and, for `intersect`, the checksums) the shape's
@@ -760,8 +760,7 @@ in a call was 64 for the wide and dense shapes and 2 for the run shape.
 each dense side (18 parts) and 2 PUT-class for each run side (one object). Together they uploaded 1,378,912,239 bytes. The median rate was 23.65 million ids a second
 over the four multipart loads and 33.72 million over the two single-part loads (**measured**, each the median of only four and of two loads).
 
-**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault (the harness's `TransientError`, caused by a timeout, with
-code `ECONNRESET`, on the first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests). As the harness
+**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault (the harness's `TransientError`: a connection reset, whose recorded transport code is `ECONNRESET` and which the S3 driver reports as a transient fault; on the first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests). As the harness
 is designed, a sample that meets a transient fault is not retried inside its timing: it is discarded whole and run again on a fresh store,
 and the figures are those of the attempts that finished, 20 of them, all exact. The run's bound is three discards and two in a stage; this
 run used two, both in that one stage, so the stage was at its bound. Their 324 GET-class requests are billed and recorded

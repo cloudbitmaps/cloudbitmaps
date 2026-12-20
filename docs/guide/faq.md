@@ -22,7 +22,7 @@ See [ids, on the limits page](limits.md#ids).
 
 ### What is the largest segment you have measured?
 
-On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read in those runs held 3,899 chunks. The one exception is the run of the next answer, on S3; past all of these figures, what the format allows is derived arithmetic. A run on local disk, with no network, loaded, read and combined segments of 1,000,000,000 ids.
+On S3, operands of 10,000,000 ids have been read and combined, and a segment of 12,582,912 ids has been loaded and not read back. A load onto in-memory storage reached 14,450,718 ids, measured on a laptop and not on a bucket. The widest object read in the S3 runs behind those figures held 3,899 chunks. A run on local disk, with no network, loaded, read and combined segments of 1,000,000,000 ids. The run of the next answer did the same on S3, and past all of these figures what the format allows is derived arithmetic.
 
 See [what is measured, in the scale playbook](../playbooks/segmenting-at-scale.md#millions-what-is-measured), [the benchmarks](../benchmarks.md) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) and [the billion-id S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc).
 
@@ -34,7 +34,7 @@ See [the billion-id section of the scale playbook](../playbooks/segmenting-at-sc
 
 ### What would a billion-id load hold in memory?
 
-Derived, not measured: an unsorted load keeps one bitmap for each chunk until it writes the object, so it holds about 0.54 GiB. Also derived: a load with `sorted: true` holds one chunk and the writer's index, up to about 7 MiB of its own heap, with the storage backend's upload buffer on top. Either way, pass a generator or a cursor, never an array of a billion numbers. Measured on local disk, a load with `sorted: true` of one billion ids reached a process peak of at most 124.4 MiB in one run on one Mac, and no unsorted load of that size was run. On S3 the run recorded only a whole-process high-water mark, 258 MiB after its loads, so the peak memory of a load on S3 has not been measured.
+Derived, not measured: an unsorted load keeps one bitmap for each chunk until it writes the object, so it holds about 0.54 GiB. Also derived: a load with `sorted: true` holds one chunk and the writer's index, up to about 7 MiB of its own heap, with the storage backend's upload buffer on top. Either way, pass a generator or a cursor, never an array of a billion numbers. Measured on local disk, a load with `sorted: true` of one billion ids reached a process peak of at most 124.4 MiB in one run on one Mac, and no unsorted load of that size was run. On S3 the run recorded only a whole-process high-water mark, 258 MiB after its loads, which bounds each load's peak from above; a load's own peak, apart from the process, was not measured on S3.
 
 See [what a load holds, in the scale playbook](../playbooks/segmenting-at-scale.md#one-billion-ids-per-segment-what-the-format-gives-you), [memory, and where a load runs](loading.md#memory-and-where-a-load-runs) and [the billion-id local run, in the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) and [the billion-id S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc).
 

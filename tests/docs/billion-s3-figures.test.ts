@@ -14,16 +14,19 @@ import { describe, expect, it } from 'vitest';
  *
  * HELD, each against the run it names:
  *  - the evidence: each shape's three checksums are the arithmetic's, as grouped strings;
- *  - docs/benchmarks.md, the section of the latest run: the run id, date, version, harness, Node, floor, both verbs'
- *    median and 99th percentile, median GET-class and bytes read in one row of a table for each shape, the point reads, the
- *    requests of each stage and of the whole run, the bill and the projected bound, the load's requests and rates, the two
- *    discarded samples, and the process high-water marks;
+ *  - docs/benchmarks.md, the section of the latest run: each figure is claimed by the phrase or table that states it (a
+ *    phrase built from the evidence and found on the page, then taken out of a working copy), and the last test of the
+ *    block fails on any number the working copy still holds, so a figure no claim names, or one repeated in a second
+ *    sentence, is caught where it stands;
+ *  - docs/guide/production.md and bench/README.md: they hold none of the evidence's distinctive figures but the one listed;
  *  - docs/guide/faq.md, docs/ROADMAP.md, bench/calibration/billion/README.md and CHANGELOG.md: the figures each quotes.
  * What a later run must update is in bench/calibration/billion/README.md, "A later run". Numbers are matched whole: no
  * digit, comma or point beside them, so 118.80 does not satisfy 18.80.
  *
  * KNOWN LIMITS. It reads figures, not the sentences around them: the prose about causes and about what was not measured
- * is not held. A figure kept beside a unit this file does not list is not seen.
+ * is not held. The unclaimed-figure rule reads digits, not number words ("four", "twelve"), and a number glued to a letter
+ * on its left (S3, p99, a commit hash) is not read; the other pages are held to the figures each quotes, not to every
+ * number on them.
  */
 const ROOT = join(__dirname, '..', '..');
 const DIR = join(ROOT, 'bench', 'calibration', 'billion');
@@ -37,6 +40,8 @@ const { planShape } = require_(join(ROOT, 'bench/lib/billion-shapes.cjs')) as {
 
 interface Verb {
   shape: string;
+  chunkReadsPerCall: number;
+  medianPeakInFlight: number;
   p50ms: number;
   p99ms: number;
   medianGets: number;
@@ -47,8 +52,8 @@ interface Verb {
 }
 interface Point {
   shape: string;
-  count: { p50ms: number; p99ms: number; medianGets: number };
-  has: { p50ms: number; p99ms: number; medianGets: number };
+  count: { n: number; p50ms: number; p99ms: number; medianGets: number };
+  has: { n: number; p50ms: number; p99ms: number; medianGets: number };
 }
 interface Requests {
   put: number;
@@ -56,6 +61,7 @@ interface Requests {
 }
 interface Evidence {
   runId: string;
+  region: string;
   startedAt: string;
   partial: boolean;
   measured: { packageVersion: string; harness: string; node: string };
@@ -64,11 +70,15 @@ interface Evidence {
   elapsedMs: number;
   discards: { count: number; perRun: number; perStage: number };
   cost: { totalUSD: number; ops: { put: number; get: number; bytesDown: number } };
+  resources: { cpus: number; memoryMB: number };
   workload: {
+    reads: number;
     shapes: {
       kind: string;
       ids: number;
+      chunks: number;
       loadPuts: number;
+      sides: { chunks: number; parts: number; rangeBytes: number }[];
       expected: { count: number; hi: unknown; lo: unknown };
     }[];
   };
@@ -76,6 +86,7 @@ interface Evidence {
     billionLoad: {
       peakRssMB: number;
       requests: Requests & { bytesUp: number };
+      perLoad: { put: number; parts: number; kind: string }[];
       multipart: { medianIdsPerSec: number };
       singlePart: { medianIdsPerSec: number };
     };
@@ -162,25 +173,80 @@ describe('the evidence', () => {
   });
 });
 
+/**
+ * The section's figures, claimed one by one. `work` starts as the section; each claim removes the one phrase (or table)
+ * that states a figure, after checking the phrase is on the page as the evidence gives it. The last test of this block
+ * then reads what is left: a number that no claim removed is a figure the page states and no test holds. A phrase that
+ * appears twice on the page needs two claims, so a figure repeated in another sentence is held there too.
+ */
+let work = section;
+const phraseRe = (phrase: string): RegExp => {
+  const lead = /^\d/.test(phrase) ? '(?<![\\d.,])' : '';
+  const tail = /\d$/.test(phrase) ? '(?!\\d|[.,]\\d)' : '';
+  return new RegExp(lead + esc(phrase).replaceAll(' ', '(?:\\s*\\n>)?\\s+') + tail);
+};
+function take(phrase: string): void {
+  const re = phraseRe(phrase);
+  expect(re.test(work), `the section states "${phrase}" and no other claim has taken it`).toBe(
+    true,
+  );
+  work = work.replace(re, ' ¤ ');
+}
+function takeTable(header: string): void {
+  const lines = work.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(header));
+  expect(at, `the table "${header}"`).toBeGreaterThanOrEqual(0);
+  let end = at;
+  while (end + 1 < lines.length && lines[end + 1]!.startsWith('|')) end++;
+  lines.splice(at, end - at + 1, '¤');
+  work = lines.join('\n');
+}
+const WORDS: Record<number, string> = { 1: 'one', 2: 'two', 3: 'three' };
+const by = (vs: Verb[], shape: string): Verb => vs.find((v) => v.shape === shape)!;
+
 describe('the benchmarks page’s section of the latest run', () => {
-  it('exists and names the run, its date, versions, floor and harness', () => {
+  const shapeOf = (kind: string) => e.workload.shapes.find((s) => s.kind === kind)!;
+  const wide = shapeOf('wide');
+  const dense = shapeOf('dense');
+  const run = shapeOf('run');
+  const reads = e.workload.reads;
+
+  it('exists and names the run, its date, versions, machine, floor, harness and length', () => {
     expect(section).not.toBe('');
-    expect(
-      lacking(section, [
-        e.runId,
-        day,
-        `\`${e.measured.packageVersion}\``,
-        `\`${e.measured.harness}\``,
-        e.measured.node,
-        `${e.network.rttFloorMs.toFixed(2)} ms`,
-        `bench/calibration/billion/${e.runId}.json`,
-        `${(e.elapsedMs / 60000).toFixed(1)} minutes`,
-        fmt(e.elapsedMs),
-      ]),
-    ).toEqual([]);
+    take(`## One billion ids per segment, S3 run \`${e.runId}\``);
+    take(`against real S3 in \`${e.region}\` on ${day} (UTC)`);
+    take(
+      `(${e.resources.cpus} CPUs, ${fmt(e.resources.memoryMB)} MiB of available memory, a round-trip floor of ${e.network.rttFloorMs.toFixed(2)} ms to the region, so in-region)`,
+    );
+    take(`on Node ${e.measured.node}`);
+    take(`through the published \`${e.measured.packageVersion}\` packages`);
+    take(`at commit \`${e.measured.harness}\``);
+    take(
+      `[\`bench/calibration/billion/${e.runId}.json\`](../bench/calibration/billion/${e.runId}.json)`,
+    );
+    take(
+      `The run took ${(e.elapsedMs / 60000).toFixed(1)} minutes (derived: ${fmt(e.elapsedMs)} ms)`,
+    );
+  });
+
+  it('states what was run, shape by shape, per segment', () => {
+    const [r0, r1] = run.sides;
+    // The dense shape's id space is 1.2 times its ids: its chunks of 65,536 ids hold the billion ids 83.3 percent full.
+    expect((dense.sides[0]!.chunks * 65_536) / dense.ids).toBeCloseTo(1.2, 3);
+    take(`every chunk a bitset, ${fmt(wide.sides[0]!.chunks)} chunks a segment`);
+    take(`in a 1.2 billion id space, ${fmt(dense.sides[0]!.chunks)} chunks a segment`);
+    take(`contiguous ids, ${fmt(r0!.chunks)} and ${fmt(r1!.chunks)} chunks a segment`);
+    expect(wide.sides.every((x) => x.chunks === wide.sides[0]!.chunks)).toBe(true);
+    expect(dense.sides.every((x) => x.chunks === dense.sides[0]!.chunks)).toBe(true);
+    take(
+      `multipart for the wide and dense sides: ${wide.sides[0]!.parts} and ${dense.sides[0]!.parts} parts`,
+    );
+    take(`${reads} \`intersect\` reads`);
+    take(`${reads} \`intersectCount\` reads`);
   });
 
   it('prints each shape’s latency, median GET-class and bytes read in one row', () => {
+    take(`with ${reads} reads a shape the 99th percentile`);
     const rows = rowsAfter(section, '| shape | `intersect` p50 / p99 |');
     expect(rows.map((r) => r[0])).toEqual(['`wide`', '`dense`', '`run`']);
     for (const row of rows) {
@@ -195,9 +261,42 @@ describe('the benchmarks page’s section of the latest run', () => {
         `${fmt(a.bytesReadPerCall)} of ${fmt(a.objectBytes)}`,
       ]);
     }
+    takeTable('| shape | `intersect` p50 / p99 |');
   });
 
-  it('prints each shape’s point reads in one row', () => {
+  it('states the ranges a call made, and the run shape’s bytes, from the evidence', () => {
+    const wi = by(intersect.shapes, 'wide');
+    const di = by(intersect.shapes, 'dense');
+    const ri = by(intersect.shapes, 'run');
+    take(
+      `${fmt(wi.chunkReadsPerCall)} ranges for the wide shape and ${fmt(di.chunkReadsPerCall)} for the dense`,
+    );
+    take(
+      `the run shape fetches ${fmt(ri.bytesReadPerCall)} bytes of ${fmt(ri.objectBytes)}, one range of ${fmt(run.sides[0]!.rangeBytes)} bytes an operand`,
+    );
+    expect(run.sides[1]!.rangeBytes).toBe(run.sides[0]!.rangeBytes);
+  });
+
+  it('compares the two verbs with figures that are the evidence’s differences', () => {
+    const wi = by(intersect.shapes, 'wide');
+    const wc = by(count.shapes, 'wide');
+    const di = by(intersect.shapes, 'dense');
+    const dc = by(count.shapes, 'dense');
+    const ri = by(intersect.shapes, 'run');
+    const rc = by(count.shapes, 'run');
+    expect(di.medianGets).toBe(dc.medianGets);
+    take(
+      `At the same median ${fmt(di.medianGets)} GET-class requests, a dense \`intersectCount\` took ${ms(dc.p50ms)} ms against ${ms(di.p50ms)} ms for the \`intersect\``,
+    );
+    take(`differ by ${ms(wi.p50ms - wc.p50ms)} ms at the median`);
+    take(`the run shape's \`intersectCount\` took ${ms(rc.p50ms)} ms against ${ms(ri.p50ms)} ms`);
+    expect(wi.medianPeakInFlight).toBe(di.medianPeakInFlight);
+    take(
+      `was ${wi.medianPeakInFlight} for the wide and dense shapes and ${ri.medianPeakInFlight} for the run shape`,
+    );
+  });
+
+  it('prints each shape’s point reads in one row, over the probes the evidence counts', () => {
     const rows = rowsAfter(section, '| shape | `count()` |');
     expect(rows.map((r) => r[0])).toEqual(['`wide`', '`dense`', '`run`']);
     for (const row of rows) {
@@ -209,59 +308,87 @@ describe('the benchmarks page’s section of the latest run', () => {
         fmt(p.has.medianGets),
       ]);
     }
+    takeTable('| shape | `count()` |');
+    const [w, d, r] = ['wide', 'dense', 'run'].map((k) => point.shapes.find((s) => s.shape === k)!);
+    expect(new Set(point.shapes.map((s) => s.count.n))).toEqual(new Set([w!.count.n]));
+    take(
+      `over ${w!.count.n} \`count()\` reads and ${w!.has.n}, ${d!.has.n} and ${r!.has.n} \`has()\` probes`,
+    );
+  });
+
+  it('states the load: its requests, its puts a side, its bytes up and its rates', () => {
+    take(
+      `written with ${fmt(load.requests.put)} PUT-class requests, ${fmt(load.requests.get)} GET-class requests`,
+    );
+    const side = (kind: string) => load.perLoad.find((l) => l.kind === kind)!;
+    for (const [name, s] of [
+      ['wide', wide],
+      ['dense', dense],
+    ] as const) {
+      const one = e.workload.shapes.find((x) => x.kind === name)!;
+      take(`${fmt(one.loadPuts / 2)} PUT-class for each ${name} side (${s.sides[0]!.parts} parts)`);
+    }
+    take(`${fmt(run.loadPuts / 2)} PUT-class for each run side (one object)`);
+    expect(side('single').parts).toBe(0);
+    take(`uploaded ${fmt(load.requests.bytesUp)} bytes`);
+    take(`${(load.multipart.medianIdsPerSec / 1e6).toFixed(2)} million ids a second`);
+    take(`${(load.singlePart.medianIdsPerSec / 1e6).toFixed(2)} million over the`);
   });
 
   it('states the requests of each stage, the whole run, the bill and the projected bound', () => {
-    expect(
-      lacking(section, [
-        `${fmt(load.requests.put)} PUT-class requests, ${fmt(load.requests.get)} GET-class`,
-        `${fmt(intersect.requests.get)} GET-class`,
-        `${fmt(count.requests.get)}`,
-        `${fmt(point.requests.get)}`,
-        `${fmt(e.cost.ops.put)} PUT-class and ${fmt(e.cost.ops.get)}`,
-        fmt(e.cost.ops.bytesDown),
-        fmt(load.requests.bytesUp),
-        `${e.cost.totalUSD} USD`,
-        `${fmt(e.projected.put)} PUT-class and ${fmt(e.projected.get)} GET-class`,
-      ]),
-    ).toEqual([]);
+    const made = intersect.discarded.reduce((n, d) => n + d.requests.get, 0);
+    take(
+      `The \`intersect\` stage made ${fmt(intersect.requests.put)} PUT-class and ${fmt(intersect.requests.get)} GET-class, of which the kept reads made the expected ${fmt(intersect.requests.get - made)}`,
+    );
+    take(`\`intersectCount\` stage ${fmt(count.requests.put)} and ${fmt(count.requests.get)}`);
+    take(`the point stage ${fmt(point.requests.put)} and ${fmt(point.requests.get)}`);
+    take(
+      `The whole run made ${fmt(e.cost.ops.put)} PUT-class and ${fmt(e.cost.ops.get)} GET-class, ${fmt(e.cost.ops.bytesDown)} bytes downloaded, and the bill at the \`aws-us-east-1-ondemand\` list prices was ${e.cost.totalUSD} USD`,
+    );
+    take(
+      `projected upper bound of ${fmt(e.projected.put)} PUT-class and ${fmt(e.projected.get)} GET-class requests`,
+    );
   });
 
-  it('states the load: its puts a side, its rates and the process high-water marks', () => {
-    const puts = e.workload.shapes.map((s) => s.loadPuts / 2);
-    expect(
-      lacking(section, [
-        ...puts.map((p) => `${fmt(p)} PUT-class`),
-        `${(load.multipart.medianIdsPerSec / 1e6).toFixed(2)} million`,
-        `${(load.singlePart.medianIdsPerSec / 1e6).toFixed(2)} million`,
-        `${load.peakRssMB} MiB`,
-        `${intersect.peakRssMB} MiB`,
-        `${count.peakRssMB} MiB`,
-      ]),
-    ).toEqual([]);
+  it('states the process high-water marks and the machine they were taken on', () => {
+    take(
+      `${load.peakRssMB} MiB after the load, ${intersect.peakRssMB} MiB after the \`intersect\` stage and ${count.peakRssMB} MiB after the \`intersectCount\` and point stages`,
+    );
     expect(point.peakRssMB).toBe(count.peakRssMB);
+    take(`on a CloudShell machine of ${e.resources.cpus} CPUs`);
+    take(`read cold by one client with ${e.resources.cpus} CPUs in one`);
+    take(`CloudShell session in one region, ${reads} reads a verb`);
   });
 
   it('states the discarded samples plainly: which, why, and the requests they made', () => {
     expect(e.discards.count).toBe(intersect.discarded.length);
     expect(intersect.discarded.every((d) => d.requests.put === 0)).toBe(true);
+    const [d0, d1] = intersect.discarded;
     const made = intersect.discarded.reduce((n, d) => n + d.requests.get, 0);
     const kept = intersect.requests.get - made;
-    expect(
-      lacking(section, [
-        ...intersect.discarded.flatMap((d) => [
-          `${d.sample}`,
-          ms(d.failedAfterMs),
-          fmt(d.requests.get),
-        ]),
-        fmt(made),
-        fmt(kept),
-        fmt(e.discards.perRun),
-        fmt(e.discards.perStage),
-      ]),
-    ).toEqual([]);
+    take(`Samples ${d0!.sample} and ${d1!.sample} of the dense shape's cold \`intersect\``);
+    take(
+      `after ${ms(d0!.failedAfterMs)} ms and ${ms(d1!.failedAfterMs)} ms, having made ${fmt(d0!.requests.get)} and ${fmt(d1!.requests.get)} GET-class requests`,
+    );
+    take(`the attempts that finished, ${reads} of them`);
+    take(
+      `The run's bound is ${WORDS[e.discards.perRun]} discards and ${WORDS[e.discards.perStage]} in a stage; this run used ${WORDS[e.discards.count]}`,
+    );
+    take(`Their ${fmt(made)} GET-class requests`);
+    take(
+      `(${fmt(intersect.requests.get)} GET-class in the \`intersect\` stage against the ${fmt(kept)} of the ${reads} kept reads a shape)`,
+    );
     expect(section).toMatch(/discarded/);
     expect(section).toMatch(/dense/);
+  });
+
+  it('claims every figure: nothing in the section is left unclaimed', () => {
+    // A figure is a run of digits (thousands commas, an optional decimal part) not glued to a letter on the left (S3, p99,
+    // a commit hash) or followed by "th" (99th); a link target is not read. The test above takes each one it holds.
+    const left = work
+      .replace(/\]\([^)]*\)/g, ']()')
+      .match(/(?<![A-Za-z_\d.,])\d[\d,]*(?:\.\d+)?(?!\d|th\b)/g);
+    expect(left ?? []).toEqual([]);
   });
 });
 
@@ -336,6 +463,46 @@ describe('every other page that quotes the run', () => {
       ]),
     ).toEqual([]);
     expect(wideCount.p50ms).toBeGreaterThan(0);
+  });
+});
+
+describe('the pages that link the run quote only the figures they are held to', () => {
+  // The production guide and the bench README carry no figure test of their own, so a figure of the run added to either
+  // is caught here: the evidence's distinctive figures (times, totals, the bill, bytes, rates and process marks) that a
+  // page holds must be exactly the ones listed. A median request count is not among them: it is a small number that
+  // other pages state of other things.
+  const distinctive = (): string[] => [
+    ...[...intersect.shapes, ...count.shapes].flatMap((v) => [
+      ...[v.p50ms, v.p99ms].flatMap((x) => [`${ms(x)} ms`, `${fmt(x)} ms`]),
+      fmt(v.bytesReadPerCall),
+    ]),
+    ...point.shapes.flatMap((p) =>
+      [p.count, p.has].flatMap((x) => [`${ms(x.p50ms)} ms`, `${ms(x.p99ms)} ms`]),
+    ),
+    ...intersect.discarded.map((d) => `${ms(d.failedAfterMs)} ms`),
+    fmt(e.cost.ops.get),
+    fmt(e.cost.ops.bytesDown),
+    fmt(load.requests.bytesUp),
+    fmt(intersect.requests.get),
+    fmt(count.requests.get),
+    fmt(point.requests.get),
+    fmt(e.elapsedMs),
+    `${(e.elapsedMs / 60000).toFixed(1)} minutes`,
+    `${e.cost.totalUSD}`,
+    ...[load, intersect, count].map((x) => `${x.peakRssMB} MiB`),
+    `${(load.multipart.medianIdsPerSec / 1e6).toFixed(2)} million`,
+    `${(load.singlePart.medianIdsPerSec / 1e6).toFixed(2)} million`,
+  ];
+  const heldBy = (rel: string): string[] => [
+    ...new Set(distinctive().filter((f) => holds(flat(rel), f))),
+  ];
+
+  it('the production guide quotes none of them', () => {
+    expect(heldBy('docs/guide/production.md')).toEqual([]);
+  });
+
+  it('the bench README quotes only the process high-water mark after the last stage', () => {
+    expect(heldBy('bench/README.md')).toEqual([`${count.peakRssMB} MiB`]);
   });
 });
 

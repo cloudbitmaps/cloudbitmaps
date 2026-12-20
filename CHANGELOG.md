@@ -32,9 +32,9 @@ so, and so do the module headers in the code.
 
 - **A calibration results file writes the billion suite's `hi` and `lo` checksums grouped, as it writes `sum`.** The billion suite
   records the sum of the chunk keys (`hi`) and of the low 16 bits (`lo`) of each shape's exact intersection, and the writer
-  wrote them as bare JSON numbers, one of which was exactly twelve digits, the run the leak scan refuses as a possible account id, so
+  wrote them as bare JSON numbers, one of which was a run of exactly twelve digits, which the leak scan refuses as a possible account id, so
   the first run on S3 could not be committed as written. They are now written as strings of digits grouped by `_` every three from the
-  right, whatever their size, and only the `hi` and `lo` of a `{ count, hi, lo }` are: every other `hi` or `lo`, and every other
+  right, whatever their size, and only the `hi` and `lo` held by a shape's `expected` (`workload.shapes[i].expected`) in a results file whose suite is `billion` are, found by that place and not by the keys a holder has: every other `hi` or `lo`, and every other
   suite's results file, is written exactly as before. A checksum that is not a whole number is still written like any number. No committed
   results file held one. No library change.
 

@@ -788,7 +788,7 @@ figures are not the ones in that file.
 [the one-billion-id section of the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) and are held to its committed record, not to
 `bench/event-loop-results.json`. They are wall time on the local disk through `LocalFs` on one Mac, with no network and not S3, and no CPU time was measured. A cold
 `intersect` of two operands streaming a result of 799,992,676 ids took 6.3 s at the median and its `intersectCount` 0.68 s. The longest event-loop block was **1.23 s** at once for that
-`intersect` (0.20 s for a result of 99,942,400 ids; 0.17 s at most for `intersectCount`); a stall may include the harness's own checksum of each batch it drained. The [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) read the same two verbs in the same shapes through the network, and recorded no event-loop block, so the stall figures here are the local run's alone.
+`intersect` (0.20 s for a result of 99,942,400 ids; 0.17 s at most for `intersectCount`); a stall may include the harness's own checksum of each batch it drained. The [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) read the same two verbs in the same shapes through the network, and did not measure the event loop (its evidence has no event-loop field), so the stall figures here are the local run's alone.
 
 Yielding is on by default for `@cloudbitmaps/roaring` users; there is nothing to configure. It needs a `Clock`,
 which the store passes to its loads and its erasures.
