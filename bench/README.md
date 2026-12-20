@@ -48,7 +48,7 @@ For what each published number means, how it was measured, and what it does *not
 | `count-kernels.cjs` | `andCardinality` against building the intersection and taking its size (clone, `andInPlace`, `size`), with `intersects`, `isSubset` (true and false) and `isEqual` timed beside it against the same build as information only. The `orCardinality`, `xorCardinality` and `andNotCardinality` counts are arithmetic on the AND count and the two sizes and have no cell of their own. Cells are `<group> <operation>` over eight groups: the five data sets of `lib/codec-data.cjs` (dense, sparse, runs, mixed, spread8k, each as segments 0 and 1), eight values against one chunk of 150 runs (the per-value run search), and two disjoint pairs (evens against odds over 1,000 values, and 1,000 each in 256 chunks) that only `andCardinality` and `intersects` are timed on. It is the paired comparison of `ts-codec-paired.cjs` with other subjects: the build, the count, and the build again as the control, one subject per process, in an order rotating through the six permutations, 31 rounds, each cell's verdict, interval and A/A control computed by `lib/paired-verdict.cjs` and printed as information, with its load rule and its sleep rule applied by the same code; each child reports which function it timed, and the run stops if the head did not time the count. **The decision is one for the family:** the four cardinalities and `intersects` call the kernels if `andCardinality` beats building then taking the size on every data set (the eight groups), which is when the median of the 31 rounds of the count against the build is below zero on each; otherwise all five are derived by building then counting. **`--gate` prints each cell's median, interval and A/A control as information, and one final line, `RESULT kept`, `RESULT derived` or `RESULT invalid`, and exits 0 (kept), 3 (derived) or 4 (invalid)**; a record that does not hold every cell of every group of the full run (a partial `--only` pass), whose cells disagree on an answer, that was judged by another rule or is a smoke pass, or that the paired gate refuses for its load or sleep rounds, is invalid and decides nothing. A run that gives up exits 2 and one that fails its own checks exits 1. It does not judge the store's hot paths: that is `ts-codec-paired.cjs` against the same commit. Each run appends a pass to the results file, never replacing an earlier one, and takes a pass with an inconclusive cell again (`COUNT_RETAKES`, default 2). The process ends when its work is done. Wall-clock and machine-dependent: recorded, not asserted. | `pnpm bench:count-kernels` (needs `node --expose-gc`, which the script passes); `--only=<a>\|<b>` keeps the cells containing either text, `--gate` judges the file without measuring; environment `COUNT_RESULTS`, `COUNT_ROUNDS` (at least 31), `COUNT_RETAKES`, `COUNT_ANY_LOAD=1`, `COUNT_SMOKE=1` (3 rounds at a tiny scale into the scratch file `COUNT_RESULTS` names; the gate refuses such a pass) | `count-kernels-results.json` (written by the run), every pass, each with every round of every cell and its verdict | yes: `pnpm bench:count-kernels:check` runs every cell once at a tiny scale and fails if a count differs from the build, a cell is missing, or the head does not time the count; it times nothing against any bound. `tests/bench/count-kernels-cells.test.ts` holds the cell list, the decision, the gate's exit statuses and the committed record to the rule; `tests/bench/bench-exit.test.ts` holds that the process ends |
 | `bitmap-api.cjs` | The public `RoaringBitmap` class (imported from `@cloudbitmaps/roaring`) against the pinned `roaring` package and, where the codec has a counterpart, the codec's own call, on dense, sparse, runs, mixed and spread8k: build (array, `Uint32Array`, `addMany`, per-id `add`), `has`, the four combines returning and in place, the first operand's next write after a returning `or`, `xor` or `andNot`, `andCardinality`, `orCardinality`, `isSubset`, `isEqual`, `intersects`, `serialize`, `deserialize`, `runOptimize`, iteration, `toUint32Array`, `toArray`, `orMany` of 8 and 64, `clone` and a write after it, the first call of a fresh process (a pass records how many fresh processes each cold sample took, `environment.coldProcesses`, and how many it set aside as slept, `environment.coldSlept`: a full pass takes five a subject and each round's figure is their median, each process judged by the sleep rule against the median of its own sample's processes before that median is taken, and another run in place of one that slept; a smoke pass takes one; the first two committed passes were taken before the field existed, with one process a sample, and read as one, which the generated table says; the later passes record five), and `store.load(ref, { bitmap })` against the serialize and checked decode it makes. One subject per process, four per round (the package, the class, the class again as the A/A control, the codec), rotated orders, 31 rounds, the paired bench's load rule and sleep rule from `lib/paired-verdict.cjs`. A figure is the median of the class's time over the package's in the same round with its 95% interval; the control must be within 2% or the table marks the cell. The count cells: `andCardinality` and `orCardinality` against the package and against build-then-count (the codec's combine, then its size), and `isSubset` and `isEqual` (both answering true, a full scan) and `intersects` against the package, on a pair that meets at its first shared container and on a disjoint pair that is walked in full. Whether the count kernels ship is the count bench's decision (`count-kernels.cjs --gate` ends with `RESULT kept` or `RESULT derived`), read and never recomputed here: a pass records the route the build ran (`environment.countRoute`) and the decision it was taken under (`environment.countResult`), and the gate refuses a pass whose route is not that decision's. Every sleep and load rule is the paired bench's, applied to the load part as well. A pass is complete only when it holds every cell of the full run; a pass from `--only`, a part of the run or a smoke run is marked `partial`, is kept, and is never the pass the table or the stop rules are judged on (the gate exits 5 when the record holds passes and none is complete). Each run appends a pass, never replacing one. Wall-clock and machine-dependent: recorded, not asserted. Measured at five processes a cold sample: the four passes taken that way (passes 3 to 6) took 76 to 99 minutes each with the load rule on (the sixth retook 460 rounds set aside at a load of 6 or more); the earlier estimate of about 70 minutes was made for one process, and five adds about 1,500 process starts over 31 rounds. | `pnpm bench:bitmap-api` (builds first; `node --expose-gc`); `--steady`, `--cold`, `--load` run one part (a partial pass), `--only=<a>\|<b>` (a partial pass), `--gate` (exit 4 for a problem, 5 when no pass is complete); environment `BITMAP_API_RESULTS`, `BITMAP_API_ROUNDS` (at least 31), `BITMAP_API_RETAKES`, `BITMAP_API_ANY_LOAD=1`, `BITMAP_API_SMOKE=1` (a few rounds at a tiny scale into the scratch file `BITMAP_API_RESULTS` names; the gate refuses such a pass) | `bitmap-api-results.json`, every pass with every round of every cell | yes: `pnpm bench:bitmap-api:check` runs every cell once at a tiny scale from the built package and fails if the output is malformed or the subjects disagree; it loads no native package, and its `native` subject is the class itself under that name, so agreement with CRoaring is not what this mode shows; `tests/bench/bitmap-api-cells.test.ts` holds the cells to one answer on all three subjects |
 | `calibrate-aws.cjs` | Against a **real** object store: load throughput (single-part and multipart), cold intersect latency, and what a single-bucket topology actually costs per request. It spends money — see [below](#real-cloud-calibration). | `pnpm calibrate:aws` | one evidence file per finished real run, `calibration/<runId>.json`; a real run that does not finish writes `calibration/<runId>.partial.json`, and a rehearsal `calibrate-aws-rehearsal.json`, both of which git ignores. `--suite large` writes the same three kinds of file for the [large suite](#the-large-suite), its evidence under `calibration/large/` and its rehearsal to `calibrate-aws-rehearsal-large.json`, and `--suite batch` the [batch suite](#the-batch-suite)'s, under `calibration/batch/` and to `calibrate-aws-rehearsal-batch.json`, and `--suite multi` the [multi suite](#the-multi-operand-suite)'s, under `calibration/multi/` and to `calibrate-aws-rehearsal-multi.json` | its guards, via `tests/bench/calibrate-guards.test.ts`, and how it discards a sample that meets a transient fault, via `tests/bench/calibrate-samples.test.ts` |
-| `calibrate-cloudshell.sh` | The same calibration, run from AWS CloudShell inside the region, against the **published** packages installed from npm; with `CR_CALIBRATE_CODEC=native` or `typescript`, against stores bundled from the clone's own sources with the store package's internal codec switch set to that codec ([how](#the-codec-comparison-in-region)). | `bash bench/calibrate-cloudshell.sh` | `~/<runId>.json` in CloudShell, which belongs in `calibration/`, or `~/<runId>.partial.json` for a run that did not finish; the large suite's land in `~/bench/calibration/large/` and belong in `calibration/large/`, and the batch suite's in `~/bench/calibration/batch/` and belong in `calibration/batch/`, and the multi suite's in `~/bench/calibration/multi/` and belong in `calibration/multi/` | no |
+| `calibrate-cloudshell.sh` | The same calibration, run from AWS CloudShell inside the region, against the **published** packages installed from npm; with `CR_CALIBRATE_CLEANUP=<runId>`, the removal of a dead run's bucket instead ([how](#cleaning-up-after-a-dead-session)); with `CR_CALIBRATE_CODEC=native` or `typescript`, against stores bundled from the clone's own sources with the store package's internal codec switch set to that codec ([how](#the-codec-comparison-in-region)). | `bash bench/calibrate-cloudshell.sh` | `~/<runId>.json` in CloudShell, which belongs in `calibration/`, or `~/<runId>.partial.json` for a run that did not finish; the large suite's land in `~/bench/calibration/large/` and belong in `calibration/large/`, and the batch suite's in `~/bench/calibration/batch/` and belong in `calibration/batch/`, and the multi suite's in `~/bench/calibration/multi/` and belong in `calibration/multi/` | no |
 | `check-elasticache-prices.cjs` | Holds the estimator's on-demand catalogue, and the reserved prices `sizing.cjs` prices Redis with, to a downloaded AWS price list, node by node and on each node's full key. | `node bench/check-elasticache-prices.cjs <offer.json>`, by hand whenever the cited price list version moves | nothing: it exits non-zero, naming every node that disagrees | no: it needs the price list, a 2 MB download from AWS. CI tests its reader, `tests/bench/elasticache-prices.test.ts` |
 
 ## The native figures are a dated record
@@ -280,10 +280,10 @@ the packages built.
 
 | mode | what it does |
 |---|---|
-| `pnpm calibrate:aws` | **Projection only.** Prints the worst-case request count and dollar cost. Touches nothing, reads no credentials. |
+| `pnpm calibrate:aws` | **Projection only.** Prints the worst-case request count and dollar cost. Touches nothing, reads no credentials. It runs on a developer checkout where `pnpm install` and `pnpm build` are done; a fresh CloudShell clone has no packages installed, and there it fails with `Cannot find package '@cloudbitmaps/tools'`, so there read the projection a run prints before it creates anything (it refuses above `CR_CALIBRATE_MAX_USD` first). |
 | `pnpm calibrate:aws --rehearse` | The workload, the metering, teardown and signal handling, against the MinIO in `docker-compose.yml` (`docker compose up -d minio`). Free — and so none of the money guards run. `CR_CALIBRATE_FAULT_GETS` fails the GetObject requests it lists once each, to rehearse a discard. |
 | `pnpm calibrate:aws --run` | The real thing. Refuses unless the region, a spend ceiling and a typed confirmation are each set. |
-| `pnpm calibrate:aws [--rehearse] --cleanup <runId>` | Removes a run's bucket after a kill that nothing could catch; a bucket the batch suite made needs `pnpm calibrate:aws [--rehearse] --suite batch --cleanup <runId>`, since without the suite its limits (3 delete passes, 10 listing pages) cannot reach the bucket's versions. It checks the account pin as a run does, and refuses a bucket holding anything the harness did not write. |
+| `pnpm calibrate:aws [--rehearse] --cleanup <runId>` | Removes a run's bucket after a kill that nothing could catch. It needs the AWS SDK, so on a developer checkout; **from CloudShell use `CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh`** ([how](#cleaning-up-after-a-dead-session)). A bucket the batch suite made needs `pnpm calibrate:aws [--rehearse] --suite batch --cleanup <runId>`, since without the suite its limits (3 delete passes, 10 listing pages) cannot reach the bucket's versions. It checks the account pin as a run does, and refuses a bucket holding anything the harness did not write. |
 
 A real run needs, separately:
 
@@ -381,7 +381,7 @@ is sent, and waits up to 30 s for the requests already sent to answer (`interrup
 bucket while loads are still writing leaves the bucket behind, because a PUT that lands after the listing is not in
 it. Waiting also lets a `CreateBucket` still in flight land before teardown looks for the bucket; if a request is
 still unanswered after 30 s, teardown goes ahead, and a bucket it then cannot find is reported as one that may yet
-appear, with the `--cleanup` line. The handler writes the results, every phase it had finished and the cost, marked
+appear, with the cleanup line (`--cleanup`, or the script's cleanup mode when the script started the harness). The handler writes the results, every phase it had finished and the cost, marked
 `interrupted`, with anything teardown left under `leftovers`, and a request that failed meanwhile under `error`. It
 exits 130, unless the workload had finished and only teardown was left, when the run keeps its own exit code. A
 second signal warns instead of killing the process mid-delete. The handler is armed before the bucket is created, so
@@ -393,10 +393,61 @@ whose first line of output is stderr's first use blocks there, before any teardo
 streams at startup and writes nothing more to a terminal once it hangs up. Output to a pipe or a file carries on,
 since a log still has a reader. The harness stops on a hang-up by design, `nohup` included, so to keep a run going
 after the terminal closes, run it inside `tmux` or `screen`. A supervisor that sends SIGKILL soon after SIGTERM, as
-`docker stop` does after 10 s, can kill it during the 30 s wait; give it longer, or run `--cleanup` afterwards.
+`docker stop` does after 10 s, can kill it during the 30 s wait; give it longer, or run the cleanup afterwards (`--cleanup` on a checkout, [the script's cleanup mode](#cleaning-up-after-a-dead-session) in CloudShell).
 
 The gate is tested against a local server that answers slowly, the stop-drain-teardown order with stand-ins, the
 hang-up on a real pseudo-terminal that is then closed, and the whole path by interrupting rehearsals. Each ended with the bucket gone and the results written: eleven interrupted during the loads, three during the intersects, four by closing the terminal, and a cleanup interrupted mid-delete, which finished and exited 130. A cleanup was also pointed at a bucket holding someone else's upload, and at one whose foreign key sat on a second page of 1,002 objects; each was refused with nothing touched.
+
+### Cleaning up after a dead session
+
+A SIGKILL, an out-of-memory kill or a session that ends gives the harness no chance to tear down, and the bucket
+`cloudbitmaps-calib-<runId>` stays. `node bench/calibrate-aws.cjs --cleanup <runId>` removes it, but it needs the AWS SDK,
+which a fresh CloudShell clone does not have: the run installed it into a scratch folder, and CloudShell's `/tmp` does not
+survive the session. So in CloudShell the cleanup is a mode of the script, which installs what a run installs, into a new
+scratch folder, and runs the harness's `--cleanup` there. Run it in AWS CloudShell, from the clone, in the region the run used:
+
+```
+cd ~/cloudbitmaps
+CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh
+CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=batch bash bench/calibrate-cloudshell.sh
+```
+
+The second is for a bucket the batch suite made: without the suite, the cleanup's limits (3 delete passes, 10 listing pages)
+cannot reach its versions. The script then runs `node bench/calibrate-aws.cjs --suite batch --cleanup <runId>`. Any suite
+named in `CR_CALIBRATE_SUITE` is passed the same way. The harness's own LEFTOVERS line, and the line it prints on a second
+signal, name this command when it ran from the script, and name `--cleanup` when it ran from a developer checkout. The
+`<runId>` is on the run's first lines of output (`~/calibrate-*.log` if it was piped through `tee`).
+
+- **It is the one command that touches real AWS without a spend phrase** (a rehearsal needs none either, but it touches no
+  cloud account). It needs no spend phrase and no ceiling. It makes a few requests (a listing, deletes, the bucket's removal), runs no
+  workload and can delete only the bucket named for that run; the harness refuses a bucket holding any key it did not write.
+  The harness's own `--cleanup` asks for neither, and a recovery that wants a phrase typed first is a recovery that waits.
+  `CR_CALIBRATE_CONFIRM` and `CR_CALIBRATE_MAX_USD`, if set, are not read.
+- **It checks `CR_CALIBRATE_EXPECT_ACCOUNT` and the region as a run does.** The shell must export `AWS_REGION` (CloudShell
+  does), and a `CR_CALIBRATE_REGION` must be that region: a bucket is removed in the region the shell sits in.
+- **It runs the harness as the same kind of job.** A Ctrl-C, a closed tab or a `kill` reaches the harness once, and the
+  script waits for it, so a cleanup interrupted mid-delete finishes and reports what it left, as `--cleanup` does.
+- **It refuses before it installs anything, with exit status 2:**
+
+| what you did | what you see |
+|---|---|
+| gave an id that cannot name a bucket, or set `CR_CALIBRATE_CLEANUP` to nothing (the harness's rule: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with two hyphens, no two dots together, none of the suffixes S3 keeps) | `cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket: ...` |
+| also set `CR_CALIBRATE_CODEC`, `CR_CALIBRATE_RUN_ID` or `CR_CALIBRATE_MAX_SOCKETS`, which belong to a run | `cloudshell: <name> is set, but CR_CALIBRATE_CLEANUP removes a bucket and runs nothing; unset <name>, or unset CR_CALIBRATE_CLEANUP to run` |
+| also set `CR_CALIBRATE_REHEARSE=1`, which targets local MinIO | `cloudshell: CR_CALIBRATE_REHEARSE=1 targets local MinIO, and CR_CALIBRATE_CLEANUP removes a bucket in this region; ...` (a rehearsal's bucket is removed from a checkout: `node bench/calibrate-aws.cjs --rehearse --cleanup <runId>`) |
+| set a `CR_CALIBRATE_CODEC` that is not `native` or `typescript` (refused before the conflict above, by the codec's own check) | `cloudshell: CR_CALIBRATE_CODEC must be native or typescript, or unset, not "<value>"` |
+| set a `CR_CALIBRATE_SUITE` that is not a suite | `cloudshell: CR_CALIBRATE_SUITE must be default, large, batch, multi or billion, not "<value>"` |
+| set a `CR_CALIBRATE_REHEARSE` that is not unset, empty, `0` or `1` | `cloudshell: CR_CALIBRATE_REHEARSE must be 1 or unset, not "<value>"` |
+| ran it in a shell with no `AWS_REGION`, or a `CR_CALIBRATE_REGION` that is not the shell's | `cloudshell: this script is for CloudShell, which exports AWS_REGION; it is not set here` or `cloudshell: this shell runs in <region>; open CloudShell in <region>` |
+
+After the install, the harness's own refusals apply and are printed as it prints them: a bucket holding a key it did not
+write (nothing is touched), a mismatched account, or credentials that cannot be verified. A `CR_CALIBRATE_CLEANUP` that is set
+but empty is refused, not read as unset: a variable that came out empty after a dead session must not start a run. Unset it
+to run. `CR_CALIBRATE_PACKAGE_VERSION`
+works as it does for a run, since the install is the one a run makes.
+The script's id rule is a second copy of the harness's (its `--cleanup` argument check, then `checkCleanupId`), so that a typo
+is refused before the install, and it matches letters as ASCII whatever the shell's locale;
+`tests/bench/calibrate-cloudshell-cleanup.test.ts` runs a table of ids through both and holds them equal, and holds each
+message in the table above to what the script prints.
 
 ### What a run records, so its numbers cannot be misread
 
@@ -555,7 +606,7 @@ sample discarded part-way through an `*Into`'s upload is held to as well as one 
 the ceiling stays five cents. The per-sample ceiling check and the end-of-run `PROJECTION EXCEEDED` check work as they
 do for the default suite.
 
-**Rehearse it, then run it.** `node bench/calibrate-aws.cjs --suite large` prints the projection: the layouts, each
+**Rehearse it, then run it.** On a checkout with `pnpm install` and `pnpm build` done, `node bench/calibrate-aws.cjs --suite large` prints the projection: the layouts, each
 stage's bound and exact expected requests, and the bound priced. `node bench/calibrate-aws.cjs --rehearse --suite large`
 runs the suite against MinIO (about a minute), writes `calibrate-aws-rehearsal-large.json`, and holds every stage to its
 counts. A real run is the same command with `--run` and the guards above, or, from CloudShell,
@@ -688,10 +739,10 @@ figure, so a run that needs the room has no evidence to give. The end-of-run
 a versioned bucket, for an output the call refused), more than the thousand versions or fewer the other suites leave, which
 three delete passes and ten listing pages cover. Teardown's delete passes and listing pages are sized for the largest
 workload the suite accepts, a thousand versions a pass (`teardownLimits`), and the pre-flight refuses a workload past it;
-`--cleanup <runId> --suite batch` uses the same limits, and the hint a run prints for leftovers names `--suite batch`. The
+`--cleanup <runId> --suite batch` uses the same limits (in CloudShell, `CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=batch bash bench/calibrate-cloudshell.sh`), and the hint a run prints for leftovers names the batch suite. The
 rehearsal proves the bucket ends gone.
 
-**Rehearse it, then run it.** `node bench/calibrate-aws.cjs --suite batch` prints the projection;
+**Rehearse it, then run it.** On a checkout with `pnpm install` and `pnpm build` done, `node bench/calibrate-aws.cjs --suite batch` prints the projection;
 `node bench/calibrate-aws.cjs --rehearse --suite batch` runs the suite against MinIO and writes
 `calibrate-aws-rehearsal-batch.json`. `CR_CALIBRATE_BATCH_SAMPLES` sets the cold calls (at most 3 for the refresh shape, which a real run is; the small shape accepts more) and
 `CR_CALIBRATE_BATCH_SHAPE=small` (20 operands of 100,000 ids, 100 outputs) makes the rehearsal smaller;
@@ -792,7 +843,7 @@ ceiling's margin is beyond it; a run that exceeds the bound anyway is reported a
 (a non-negative integer; the other suites refuse it, as it refuses theirs). A release below `0.26.0`, the first with the
 count verbs, is refused before anything is created, as the large suite's is.
 
-**Rehearse it, then run it.** `node bench/calibrate-aws.cjs --suite multi` prints the projection (counting the five
+**Rehearse it, then run it.** On a checkout with `pnpm install` and `pnpm build` done, `node bench/calibrate-aws.cjs --suite multi` prints the projection (counting the five
 operand sets in memory took about 3 s on a laptop, measured once and not recorded, and takes longer on the two CPUs CloudShell has);
 `node bench/calibrate-aws.cjs --rehearse --suite multi` runs the suite against MinIO and writes
 `calibrate-aws-rehearsal-multi.json`; `tests/integration/calibrate-multi-rehearsal.test.ts` does it in CI. A real run, from
@@ -974,12 +1025,13 @@ load phase streams a chunk at a time, and its highest peaks are in the cold `int
 The same shapes run through the calibration harness as its `billion` suite, from AWS CloudShell, which the maintainer starts:
 
 ```
-node bench/calibrate-aws.cjs --suite billion
 CR_CALIBRATE_CONFIRM=yes-spend-money CR_CALIBRATE_MAX_USD=0.10 CR_CALIBRATE_SUITE=billion bash bench/calibrate-cloudshell.sh
 ```
 
-The first prints the projection and touches nothing. The second is the run, in the region CloudShell sits in, against the published
-packages. It has the harness's guards: the projection before anything is created, refused above `CR_CALIBRATE_MAX_USD`, teardown that
+This is the run, in the region CloudShell sits in, against the published packages. It prints the projection first, and refuses
+above `CR_CALIBRATE_MAX_USD` before it creates anything. (`node bench/calibrate-aws.cjs --suite billion` prints the same projection
+and touches nothing, but only on a checkout where `pnpm install` and `pnpm build` are done: in a fresh CloudShell clone it
+fails with `Cannot find package '@cloudbitmaps/tools'`.) It has the harness's guards: the projection before anything is created, refused above `CR_CALIBRATE_MAX_USD`, teardown that
 deletes every object it wrote, a run id and an evidence file at `bench/calibration/billion/<runId>.json`. Its settings:
 `CR_CALIBRATE_BILLION_IDS` (default 1,000,000,000), `CR_CALIBRATE_BILLION_SHAPES` (default `wide,dense,run`),
 `CR_CALIBRATE_BILLION_READS` (cold reads of each verb a shape, default 20) and `CR_CALIBRATE_BILLION_WIDE_CHUNKS`. A release below
@@ -1037,11 +1089,14 @@ includes every earlier stage.
 **A hard kill.** The run's teardown removes every object and aborts every incomplete multipart upload on a normal end, an error and
 SIGINT, SIGTERM or SIGHUP (the signal handler runs between event-loop turns, so a block holds it back by its own length: the longest the committed run recorded was
 1,226.8 ms). A SIGKILL, an out-of-memory kill or a closed CloudShell gives it no chance: the bucket `cloudbitmaps-calib-<runId>` stays,
-with whatever it held. Remove it with the run id from the run's first lines of output:
+with whatever it held. Remove it with the run id from the run's first lines of output. From CloudShell, where a fresh clone has no
+packages, that is the script's cleanup mode ([how it works](#cleaning-up-after-a-dead-session)):
 
 ```
-node bench/calibrate-aws.cjs --cleanup <runId>
+CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=billion bash bench/calibrate-cloudshell.sh
 ```
+
+On a developer checkout with the packages built, `node bench/calibrate-aws.cjs --suite billion --cleanup <runId>` does the same.
 
 **The projection at a billion ids** (derived from the engine's own object sizes and range rule, and held to the engine's counts at smoke
 size; nothing here was measured on a cloud):
@@ -1058,8 +1113,8 @@ about 1.3 GiB while they exist. Set the ceiling well above it (`CR_CALIBRATE_MAX
 **Keep CloudShell alive.** A run is expected to take 20 to 45 minutes (4 to 10 for each billion-id load), an estimate from the
 10,000,000-id loads at about half a second a side scaled by 100 to 200 for S3's part uploads, not a measurement; it is far longer than any committed run. CloudShell
 ends an idle session, which would stop the run part way: keep the tab open and active (type a key, or run `sleep 60` loops in a second
-tab) until it prints that teardown finished. If the session dies, start a new one and run `node bench/calibrate-aws.cjs --cleanup <runId>`
-with the same run id: it removes the bucket and everything in it.
+tab) until it prints that teardown finished. If the session dies, start a new one and run `CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=billion bash bench/calibrate-cloudshell.sh`
+from the clone, with the same run id: it removes the bucket and everything in it.
 
 ## `lib/`
 

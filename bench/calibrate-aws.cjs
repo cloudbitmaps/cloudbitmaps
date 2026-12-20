@@ -26,6 +26,8 @@
  *                                                            ids, in three shapes), in place of the default one
  *   bash bench/calibrate-cloudshell.sh                       --run from AWS CloudShell, against the PUBLISHED
  *                                                            packages — the only way latency means anything
+ *   CR_CALIBRATE_CLEANUP=<id> bash bench/calibrate-cloudshell.sh   --cleanup from AWS CloudShell, where a fresh clone
+ *                                                            has no packages to run the harness's own
  *
  * WHAT A RUN CAN AND CANNOT CLAIM. A request costs the same from anywhere, and the timed stores never re-read their
  * pointers on a timer, so the request count does too (on the default 2 s pointer refresh, a slow client re-reads
@@ -75,13 +77,14 @@ const {
   bucketIsGone,
   uploadIsGone,
   TEARDOWN_PUTS,
-  checkCleanupId,
   evidenceConflict,
   checkWorkload,
   STORE_PREFIX,
   foreignKeys,
   leftoversHint,
   batchBucketNote,
+  secondSignalNote,
+  checkCleanupArg,
   teardownLimits,
 } = require('./lib/calibrate-guards.cjs');
 const { planSpread, spreadIds } = require('./lib/calibrate-spread.cjs');
@@ -234,6 +237,12 @@ if (REHEARSE && argv.includes('--run')) {
   );
   process.exit(2);
 }
+/**
+ * Set by `bench/calibrate-cloudshell.sh` for the harness it starts. In CloudShell the scratch folder holding the
+ * installed packages is gone once the session ends, so the commands this harness prints for removing a run's bucket name
+ * the script's cleanup mode there, which installs them again. A developer checkout never sets it and keeps `--cleanup`.
+ */
+const VIA_CLOUDSHELL = process.env.CR_CALIBRATE_VIA_CLOUDSHELL === '1';
 const MODE = argv.includes('--cleanup')
   ? 'cleanup'
   : argv.includes('--run')
@@ -516,7 +525,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     interrupts += 1;
     if (interrupts > 1) {
       // A second signal during teardown must not kill the process mid-delete, leaking the bucket. Warn instead.
-      console.error('calibrate: already tearing down — if anything is left, use --cleanup <runId>');
+      console.error(
+        secondSignalNote({ rehearse: REHEARSE, suite: SUITE, cloudshell: VIA_CLOUDSHELL }),
+      );
       return;
     }
     console.error(`\ncalibrate: ${sig} — stopping`);
@@ -625,11 +636,8 @@ async function main() {
       ? argv[argv.indexOf('--cleanup') + 1]
       : (process.env.CR_CALIBRATE_RUN_ID ??
         `${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 5)}`);
-  if (MODE === 'cleanup' && (runId === undefined || runId.startsWith('--'))) {
-    refuse('--cleanup needs a run id: node bench/calibrate-aws.cjs --cleanup 2026-09-22-ab12e');
-  }
   try {
-    if (MODE === 'cleanup') checkCleanupId(runId);
+    if (MODE === 'cleanup') checkCleanupArg(runId);
     else checkRunId(runId);
   } catch (err) {
     refuse(err.message);
@@ -1132,7 +1140,12 @@ async function main() {
   // refuses or leaves says which command reaches them.
   const batchNote =
     MODE === 'cleanup'
-      ? batchBucketNote({ suite: SUITE, runId, maxVersions: BATCH_MAX_VERSIONS })
+      ? batchBucketNote({
+          suite: SUITE,
+          runId,
+          maxVersions: BATCH_MAX_VERSIONS,
+          cloudshell: VIA_CLOUDSHELL,
+        })
       : '';
 
   /**
@@ -1266,8 +1279,13 @@ async function main() {
         console.error('calibrate: LEFTOVERS — these still exist and may cost money:');
         for (const l of leftovers) console.error(`  ${l}`);
         console.error(
-          leftoversHint({ notOurs, rehearse: REHEARSE, runId, suite: SUITE }) +
-            (notOurs ? '' : batchNote),
+          leftoversHint({
+            notOurs,
+            rehearse: REHEARSE,
+            runId,
+            suite: SUITE,
+            cloudshell: VIA_CLOUDSHELL,
+          }) + (notOurs ? '' : batchNote),
         );
         process.exitCode = 1;
       }

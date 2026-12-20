@@ -36,6 +36,21 @@
 #           shapes), sized by CR_CALIBRATE_BILLION_IDS, CR_CALIBRATE_BILLION_SHAPES, CR_CALIBRATE_BILLION_READS and
 #           CR_CALIBRATE_BILLION_WIDE_CHUNKS, its evidence under bench/calibration/billion/; it takes 20 to 45 minutes, so keep
 #           the CloudShell session active (see bench/README.md). Any other suite name is refused by the harness, before anything is created.
+#
+# Cleanup, from the same clone, when a session died mid-run and left a bucket behind (CloudShell's /tmp does not survive
+# the session, so the packages the harness needs are gone, and a fresh clone has none):
+#   CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh
+#   CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=batch bash bench/calibrate-cloudshell.sh
+# It installs what a run installs, into a scratch folder, and runs `node bench/calibrate-aws.cjs --cleanup <runId>` there,
+# with `--suite <name>` when CR_CALIBRATE_SUITE is set: a bucket the batch suite made needs the batch suite's limits to be
+# emptied. It deletes only the bucket named for that run, and the harness refuses a bucket holding anything it did not
+# write, so it does NOT need CR_CALIBRATE_CONFIRM or CR_CALIBRATE_MAX_USD (a few requests, no workload, and the harness's
+# own --cleanup asks for neither); it is the one command in this script that touches real AWS without a spend phrase (a
+# rehearsal needs none either, but it touches no cloud account). The id is checked before anything is installed, by a copy of
+# the harness's rule (its --cleanup argument check and checkCleanupId, which a test holds equal on a table of ids). A cleanup
+# id that is set but empty is refused, not read as a run. CR_CALIBRATE_EXPECT_ACCOUNT and CR_CALIBRATE_REGION are honoured as for a
+# run. CR_CALIBRATE_CODEC, CR_CALIBRATE_RUN_ID, CR_CALIBRATE_MAX_SOCKETS and CR_CALIBRATE_REHEARSE=1 belong to a run, or
+# (a rehearsal) to local MinIO, and are refused alongside a cleanup rather than silently ignored.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -78,6 +93,38 @@ refuse_bad_codec() {
   esac
 }
 refuse_bad_codec
+
+# A cleanup removes the bucket of one run. The id is held to the harness's own rule for `--cleanup` (checkCleanupId in
+# bench/lib/calibrate-guards.cjs, behind the harness's check that the argument is not missing or the next flag; a test holds
+# the two equal): 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with
+# two hyphens, no two dots together, and none of the suffixes S3 keeps for its own kinds of bucket. A value that is set but
+# empty is refused too, not read as unset: a variable that came out empty after a dead session must not start a run. It is
+# refused here so a typo costs seconds, not an install. Settings that belong to a run, or to a rehearsal on local MinIO,
+# are refused beside it: the cleanup would ignore them, and a setting ignored is a setting that was meant.
+CLEANUP_ID="${CR_CALIBRATE_CLEANUP:-}"
+refuse_bad_cleanup() {
+  [ -n "${CR_CALIBRATE_CLEANUP+x}" ] || return 0
+  # Letters are the ASCII ones whatever the shell's locale: in some collations a range admits accented letters.
+  local LC_ALL=C
+  local id_rule='^[a-z0-9.-]{0,43}[a-z0-9]$'
+  if ! [[ "$CLEANUP_ID" =~ $id_rule ]] || [[ "$CLEANUP_ID" == --* ]] || [[ "$CLEANUP_ID" == *..* ]] ||
+    [[ "$CLEANUP_ID" =~ (-s3alias|--ol-s3|\.mrap|--x-s3|--table-s3)$ ]]; then
+    echo "cloudshell: CR_CALIBRATE_CLEANUP is \"${CLEANUP_ID}\", which cannot name a calibration bucket: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with two hyphens, with no two dots together and no suffix S3 reserves" >&2
+    exit 2
+  fi
+  local name
+  for name in CR_CALIBRATE_CODEC CR_CALIBRATE_RUN_ID CR_CALIBRATE_MAX_SOCKETS; do
+    if [ -n "${!name:-}" ]; then
+      echo "cloudshell: ${name} is set, but CR_CALIBRATE_CLEANUP removes a bucket and runs nothing; unset ${name}, or unset CR_CALIBRATE_CLEANUP to run" >&2
+      exit 2
+    fi
+  done
+  if [ "${CR_CALIBRATE_REHEARSE:-}" = "1" ]; then
+    echo "cloudshell: CR_CALIBRATE_REHEARSE=1 targets local MinIO, and CR_CALIBRATE_CLEANUP removes a bucket in this region; unset one of them (a rehearsal's bucket is removed with node bench/calibrate-aws.cjs --rehearse --cleanup <runId> from a checkout)" >&2
+    exit 2
+  fi
+}
+refuse_bad_cleanup
 
 # The workload client's socket limit, by the harness's own rule: digits, 1 to 1024 (beyond a process's usual
 # file-descriptor limit, 1,024 on Lambda for one, it cannot be held). Whitespace only is unset. Refused here, before
@@ -126,12 +173,23 @@ if [ -z "$PKG_VERSION" ]; then
   echo "cloudshell: could not read this clone's version from packages/roaring/package.json" >&2
   exit 2
 fi
-echo "cloudshell: measuring @cloudbitmaps/roaring and @cloudbitmaps/s3 at ${PKG_VERSION}"
-# The harness validates the number and records the limit it read back from the client; this line says what was asked.
-echo "cloudshell: the workload client's socket limit is ${MAX_SOCKETS_SHOWN}"
-MODE_FLAG="--run"
+# What the harness is asked to do, as an array so each word stays one word.
+HARNESS_ARGS=(--run)
+if [ -n "$CLEANUP_ID" ]; then
+  echo "cloudshell: removing the bucket of run ${CLEANUP_ID} with the harness from @cloudbitmaps/roaring and @cloudbitmaps/s3 at ${PKG_VERSION}"
+  HARNESS_ARGS=(--cleanup "$CLEANUP_ID")
+  # The harness takes the suite from the environment too, but naming it on the command line is what its own hint shows.
+  if [ -n "${CR_CALIBRATE_SUITE:-}" ]; then HARNESS_ARGS=(--suite "$CR_CALIBRATE_SUITE" "${HARNESS_ARGS[@]}"); fi
+else
+  echo "cloudshell: measuring @cloudbitmaps/roaring and @cloudbitmaps/s3 at ${PKG_VERSION}"
+  # The harness validates the number and records the limit it read back from the client; this line says what was asked.
+  echo "cloudshell: the workload client's socket limit is ${MAX_SOCKETS_SHOWN}"
+fi
+# Tells the harness it runs from here, so the commands it prints for removing a leftover bucket name this script, which a
+# fresh clone can run, and not the harness's own `--cleanup`, which needs the packages this script installs in a scratch folder.
+export CR_CALIBRATE_VIA_CLOUDSHELL=1
 if [ "${CR_CALIBRATE_REHEARSE:-}" = "1" ]; then
-  MODE_FLAG="--rehearse"
+  HARNESS_ARGS=(--rehearse)
 else
   refuse_foreign_region
   export CR_CALIBRATE_REGION="${CR_CALIBRATE_REGION:-$AWS_REGION}"
@@ -345,5 +403,5 @@ echo "cloudshell: installing the published packages at ${PKG_VERSION}"
 )
 
 rc=0
-run_harness node bench/calibrate-aws.cjs "$MODE_FLAG" || rc=$?
+run_harness node bench/calibrate-aws.cjs "${HARNESS_ARGS[@]}" || rc=$?
 exit "$rc"
