@@ -68,7 +68,7 @@ Every number above is turned into a **deterministic, build-breaking CI assertion
 - **The one-billion-id S3 figures are the committed evidence's** — [`tests/docs/billion-s3-figures.test.ts`](../tests/docs/billion-s3-figures.test.ts) reads
   `bench/calibration/billion/2026-12-20-b21fc.json` and fails when a figure of [that section](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) differs from it, or when the section
   states a number the test does not claim; when a figure the FAQ, the roadmap, the billion README or the changelog quotes differs from it; when the production
-  guide or a playbook stops linking the section; and when the production guide or the bench README quotes one of its distinctive figures.
+  guide or a playbook stops linking the section; and when the production guide quotes one of its distinctive figures, or the bench README quotes one other than the process high-water mark after the last stage.
 - **The one-billion-id figures are the committed record's** — [`tests/docs/billion-figures.test.ts`](../tests/docs/billion-figures.test.ts) reads
   `bench/billion-local-2026-12-06-eeaa7.json` and fails when a table cell of [that section](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), the
   S3 suite's memory floor and its process peak, the roadmap's figure or the production guide's row differs from it.
@@ -760,7 +760,7 @@ in a call was 64 for the wide and dense shapes and 2 for the run shape.
 each dense side (18 parts) and 2 PUT-class for each run side (one object). Together they uploaded 1,378,912,239 bytes. The median rate was 23.65 million ids a second
 over the four multipart loads and 33.72 million over the two single-part loads (**measured**, each the median of only four and of two loads).
 
-**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault: a connection reset (the recorded transport code is `ECONNRESET`), which the S3 driver raises as the library's `TransientError`, on the first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests). As the harness
+**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault: a connection reset (the recorded transport code is `ECONNRESET`), which the S3 driver raises as the library's `TransientError`. Each failed on its first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests. As the harness
 is designed, a sample that meets a transient fault is not retried inside its timing: it is discarded whole and run again on a fresh store,
 and the figures are those of the attempts that finished, 20 of them, all exact. The run's bound is three discards and two in a stage; this
 run used two, both in that one stage, so the stage was at its bound. Their 324 GET-class requests are billed and recorded
