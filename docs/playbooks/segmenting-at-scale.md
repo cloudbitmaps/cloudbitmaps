@@ -25,7 +25,7 @@ page of its own, and this page does not repeat them:
 
 ## Millions: what is measured
 
-These are the largest figures with published evidence on S3 and in memory. Nothing larger has been measured there; the one larger run, of a billion ids on local disk, is in [the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
+These are the largest figures with published evidence in the table below. The larger runs, of a billion ids a segment, are one [on S3, from AWS CloudShell in the same region](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and one [on local disk](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 | What | Largest | How we know |
 |---|---|---|
@@ -38,9 +38,9 @@ These are the largest figures with published evidence on S3 and in memory. Nothi
 The first two rows are the ones the roadmap's [validated envelope](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)
 calls "the largest with published evidence". The 10,000,000-id operands hold 1,374 chunks, and the widest object read on S3
 in the calibration runs holds 3,899 (the in-region run's cold intersect over 2,000 shared chunks), far from the 65,536 a
-segment can have. A 65,536-chunk object has been loaded and read only on local disk, never on S3. A segment of ten million ids is well inside what is
-measured. Past it, the rest of this page is arithmetic, not measurement, except where it says a local run measured it: [the benchmarks](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7)
-hold that run, which touched no S3.
+segment can have. A 65,536-chunk object has been loaded and read on S3 once, by the [billion-id run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc), which is not in the table because it is one session of one client. A segment of ten million ids is well inside what is
+measured many times over. Past it, the rest of this page is arithmetic, not measurement, except where it says a run measured it: [the benchmarks](../benchmarks.md) hold the
+[S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and the [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ## One billion ids per segment: what the format gives you
 
@@ -101,14 +101,12 @@ An encrypted segment reads its index with 1 more range read for each operand, be
 the row, so the same intersect makes 1,040 GETs. Its chunks are 8,236 bytes, still 127 to a range and 517 ranges, and the
 chunk bytes read are 1,079,508,992.
 
-All of it is **derived** from the planner's rule and the object's layout, not measured on S3 (the local run's call counts match them). The most a single combine has been
+All of it is **derived** from the planner's rule and the object's layout, and the [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) measured the same counts: each cold `intersect` of the wide pair and of the dense pair made the GET-class requests the table gives, read for read (the local run's call counts match them too). The most any other single combine has been
 measured to read is 22,555,584 bytes (a union of two 10,000,000-id operands), so an intersect at this size reads about 48
 times that. A `materializeMany` call over 100 operands has read up to 156,515,808 bytes of ranges at the defaults. The parsed index each
 reader holds is 20 bytes a chunk, 1.25 MiB at 65,536 chunks.
 
-**Load time, latency and peak memory at this size are measured on local disk, not on S3.** [The local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) holds them
-for a sorted load and for a cold `intersect` and `intersectCount` of each shape, on one machine's disk and CPU, so it says
-nothing about S3's latency, throughput or bill. No page gives an S3 figure for them, and this one does not either.
+**Latency, requests and the bill at this size are measured on S3; load time and peak memory per phase are measured on local disk.** [The S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) holds the cold `intersect` and `intersectCount` latency of each shape, the requests of each read and of the loads, and the bill, from one CloudShell session in the same region. [The local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) holds the load time and the per-phase peak memory, on one machine's disk and CPU, which says nothing about S3's latency, throughput or bill. This page quotes neither run's figures: it derives what the format gives you.
 
 ## Settings that matter at this size
 
@@ -290,8 +288,7 @@ is on [the roadmap](../ROADMAP.md) without a date. Until then, use the first two
 
 - Any segment above 12,582,912 ids on S3 for a load, or above 10,000,000 ids for a read or a combine.
 - Any segment above 3,899 chunks on S3, and any combine over more than ten operands.
-- A load, a read or an intersect at one billion ids on S3: time, latency, peak memory and the requests of the real call. The
-  figures above are derived. A [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured time, latency and peak memory on local disk, which says nothing about S3, and counted calls into the local storage wrapper, not requests.
+- A peak memory of a read, a load or an intersect at one billion ids on S3. The [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) measured the latency, the requests and the bill of the loads and the cold reads, and recorded only a whole-process high-water mark; the figures above are derived. A [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured peak memory on local disk, which says nothing about S3.
 - `iterate` over a wide segment on S3, and the sorted load's throughput on S3.
 - A `count()` over a segment above 2^31 ids. The summary tests round-trip a count of 2^32 through a row summary and the
   registry, but no run counts such a segment in a store.
@@ -311,7 +308,7 @@ is on [the roadmap](../ROADMAP.md) without a date. Until then, use the first two
 
 ## Limits
 
-- **Billions is the design ceiling, and measured only on local disk.** The format holds up to 4,294,967,296 ids in one segment; the largest
-  ever measured on S3 is in the table above, and [a local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) loaded, read and combined segments of a billion ids, not on S3.
+- **Billions is the design ceiling, measured in one run on S3 and one on local disk.** The format holds up to 4,294,967,296 ids in one segment; the largest
+  figures are in the table above, and [one run on S3](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and [one on local disk](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) loaded, read and combined segments of a billion ids. Neither measured a store of many such segments.
 - **This page ran on `MemoryStorage`**, so it says nothing about latency or cost. For those, see
   [the benchmarks](../benchmarks.md) and [the cost guide](../guide/cost.md).

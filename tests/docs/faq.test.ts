@@ -36,12 +36,17 @@ import { Ledger, scannedLines, tokensOf, tokensWithAt, type Line } from './limit
  *
  *   - RECORD: a figure of the local one-billion-id run, read from the committed record `bench/billion-local-2026-12-06-eeaa7.json`
  *     through the writer's `readCount` (the object's bytes, the sorted load's process peak, a cold `intersect`'s median).
+ *   - S3 RUN: a figure of the one-billion-id run on S3, read from its committed evidence
+ *     `bench/calibration/billion/2026-12-20-b21fc.json` (the wide pair's cold `intersect` median, its GET-class count, the
+ *     process high-water mark after the loads).
  *
  * WHAT ELSE IT HOLDS. The page keeps its promises about itself: each answer is two to five sentences and ends in a
  * link to a page that holds it, the questions are 12 to 20, and the things the page must never say as a measurement
- * (a billion-id time, latency or cost on S3; a run above the largest measured on S3) are absent. A billion-id figure
+ * (a billion-id figure that no committed run holds; a run above the largest measured) are absent. A billion-id figure
  * may be stated as measured only in a sentence that says "on local disk", does not mention S3, and holds only figures
- * of the committed record; the three billion-id answers each say it was measured on local disk and not on S3.
+ * of the committed record, or in a sentence that says "measured on S3", does not say "local disk", and holds only figures
+ * of the S3 run's evidence; the three billion-id answers each say what was measured on local disk and what is, or is not,
+ * measured on S3.
  *
  * KNOWN LIMITS. A claim binds the figures of an answer, not its words: an answer reworded around the same figures still
  * passes, and a sentence's truth beside a correct figure is read by a reviewer. A figure in a unit the tokenizer does
@@ -113,6 +118,16 @@ const loadPeakMiB = Math.max(
     (s) => (s.measured.find((m) => m.name === 'load') as { rssPeakMiB: number }).rssPeakMiB,
   ),
 );
+const s3Run = JSON.parse(readPath('bench/calibration/billion/2026-12-20-b21fc.json')) as {
+  phases: {
+    billionIntersect: { shapes: { shape: string; p50ms: number; medianGets: number }[] };
+    billionLoad: { peakRssMB: number };
+  };
+};
+const s3Wide = s3Run.phases.billionIntersect.shapes.find((s) => s.shape === 'wide') as {
+  p50ms: number;
+  medianGets: number;
+};
 const wideObjectBytes = readCount(wideShape.phases.load.objectBytes[0] as number | string);
 /** A latency as the benchmarks page prints it: whole milliseconds. */
 const ms = (x: number): string => `${fmt(Math.round(x))} ms`;
@@ -134,6 +149,16 @@ const RECORD_FIGURES: ReadonlySet<string> = new Set([
     (s) =>
       `${(s.measured.find((m) => m.name === 'load') as { rssPeakMiB: number }).rssPeakMiB.toFixed(1)} MiB`,
   ),
+]);
+
+/** The figures a sentence of the S3 run may state as measured: the evidence's, and nothing else. */
+const S3_FIGURES: ReadonlySet<string> = new Set([
+  'one billion',
+  WORD[2] as string,
+  WORD[3] as string,
+  `${fmt(Math.round(s3Wide.p50ms))} ms`,
+  `${fmt(s3Wide.medianGets)} GETs`,
+  `${s3Run.phases.billionLoad.peakRssMB} MiB`,
 ]);
 
 // ---- PAGE ----------------------------------------------------------------------------------------------------------
@@ -211,6 +236,7 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       ),
     );
     faq.claim('Measured on local disk, a load', T('one billion', `${loadPeakMiB.toFixed(1)} MiB`));
+    faq.claim('On S3 the run recorded only', T(`${s3Run.phases.billionLoad.peakRssMB} MiB`));
     faq.claim(
       'Derived, not measured: when both segments',
       T(
@@ -228,6 +254,15 @@ describe('the FAQ holds every figure to the code, the evidence or the page that 
       'Measured on local disk, a cold',
       T(WORD[2] as string, 'one billion', ms(widePeakMs)),
     );
+    faq.claim(
+      'Measured on S3 from AWS CloudShell',
+      T(u(s3Wide.medianGets, 'GETs'), ms(s3Wide.p50ms)),
+    );
+    faq.claim(
+      'A run on S3 from AWS CloudShell in the same region loaded',
+      T(WORD[3] as string, WORD[2] as string, ms(s3Wide.p50ms)),
+    );
+    expect(s3Wide.medianGets).toBe(1038);
     faq.claim('What would a cold intersect of', ['two']);
   });
 
@@ -368,6 +403,10 @@ const FORMAT_LIMITS: readonly number[] = [U32_MAX, U32_MAX + 1];
  */
 const NOT_LOCAL =
   /\b(?:s3|bucket|buckets|object storage|cloud|aws|gcs|azure|production|region|remote)\b/i;
+const measuredOnS3 = (sentence: string): boolean =>
+  /\bmeasured on S3\b/i.test(sentence) &&
+  !/\blocal disk\b/i.test(sentence) &&
+  tokensOf(sentence).every((token) => S3_FIGURES.has(token));
 const measuredLocally = (sentence: string): boolean =>
   /\bon local disk\b/i.test(sentence) &&
   !NOT_LOCAL.test(sentence) &&
@@ -386,7 +425,7 @@ function unmarked(answers: readonly Faq[]): string[] {
   for (const a of answers) {
     const billion = /billion/i.test(`${a.question} ${a.body.join(' ')}`);
     for (const sentence of a.body.flatMap(sentencesOf)) {
-      if (MARKED.test(sentence) || measuredLocally(sentence)) continue;
+      if (MARKED.test(sentence) || measuredLocally(sentence) || measuredOnS3(sentence)) continue;
       const tokens = tokensOf(sentence);
       const beyond = tokensWithAt(sentence).filter(({ text, at }) => {
         // "50 million bytes": the scale word is the figure's unit, so the noun after it says what is counted
@@ -445,7 +484,7 @@ describe('the FAQ page keeps its promises about itself', () => {
     expect(unmarked(questions)).toEqual([]);
   });
 
-  it('says in each billion-id answer that it was measured on local disk and is not measured on S3', () => {
+  it('says in each billion-id answer what was measured on local disk and what is, or is not, measured on S3', () => {
     const billionAnswers = questions.filter((q) => /billion/i.test(q.question));
     expect(billionAnswers).toHaveLength(3);
     for (const { question, body } of billionAnswers) {
@@ -456,9 +495,9 @@ describe('the FAQ page keeps its promises about itself', () => {
       ).toBe(true);
       expect(
         sentences.some(
-          (s) => /\bS3\b/.test(s) && /not (yet )?(been )?measured|has run on S3/.test(s),
+          (s) => /\bS3\b/.test(s) && (/not (yet )?(been )?measured/.test(s) || measuredOnS3(s)),
         ),
-        `"${question}" says what is not measured on S3`,
+        `"${question}" says what is, or is not, measured on S3`,
       ).toBe(true);
     }
   });
@@ -484,10 +523,7 @@ describe('the FAQ page keeps its promises about itself', () => {
     // a figure in a later paragraph of an answer is checked too
     expect(
       flaws(
-        mutate(
-          'Peak memory on S3 has not been measured.\n',
-          'Peak memory on S3 has not been measured.\n\nIt reads 12 MiB more.\n',
-        ),
+        mutate('has not been measured.\n', 'has not been measured.\n\nIt reads 12 MiB more.\n'),
       ),
     ).toHaveLength(1);
     // an id count above the largest measured, in a sentence that does not say it is derived
@@ -500,6 +536,26 @@ describe('the FAQ page keeps its promises about itself', () => {
       flaws(mutate('took 3,833 ms at the median', 'took 3,833 ms at the median on S3')),
     ).toHaveLength(1);
     expect(flaws(mutate('Measured on local disk, a cold', 'Measured, a cold'))).toHaveLength(1);
+    // an S3 figure passes only as the evidence holds it, in a sentence that says it was measured on S3
+    expect(
+      flaws(
+        mutate(
+          'took 11,506 ms at the median, measured on S3',
+          'took 11,507 ms at the median, measured on S3',
+        ),
+      ),
+    ).toHaveLength(1);
+    expect(
+      flaws(mutate('took 11,506 ms at the median, measured on S3', 'took 11,506 ms at the median')),
+    ).toHaveLength(1);
+    expect(
+      flaws(
+        mutate(
+          'Measured on S3 from AWS CloudShell in the same region, the same call',
+          'Measured on local disk and S3, the same call',
+        ),
+      ),
+    ).toHaveLength(1);
     expect(
       flaws(
         mutate(
