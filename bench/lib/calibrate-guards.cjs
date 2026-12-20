@@ -779,6 +779,28 @@ function batchBucketNote({ suite, runId, maxVersions, cloudshell = false }) {
 }
 
 /**
+ * The warning a second interrupt prints while teardown runs, which names how to remove what is left: the same command
+ * the LEFTOVERS line names, with the run's id left as a placeholder because the warning is written from a signal handler.
+ */
+function secondSignalNote({ rehearse, suite = 'default', cloudshell = false }) {
+  return `calibrate: already tearing down — if anything is left, use ${cleanupCommand({ rehearse, runId: '<runId>', suite, cloudshell })}`;
+}
+
+/**
+ * The run id `--cleanup` is given on the command line, by the harness's whole rule: one that is missing, or that is
+ * the next flag (`--cleanup --run`), is no id, and anything else must be an id {@link checkCleanupId} accepts.
+ * `bench/calibrate-cloudshell.sh` holds a copy of this rule so a typo is refused before its install; a test holds the two equal.
+ */
+function checkCleanupArg(arg) {
+  if (arg === undefined || (typeof arg === 'string' && arg.startsWith('--'))) {
+    throw new Error(
+      '--cleanup needs a run id: node bench/calibrate-aws.cjs --cleanup 2026-09-22-ab12e',
+    );
+  }
+  return checkCleanupId(arg);
+}
+
+/**
  * The one region this harness has prices for.
  *
  * It prices every run at `AWS_US_EAST_1_ONDEMAND`, so a run elsewhere would record the wrong bill and check its
@@ -863,6 +885,8 @@ module.exports = {
   cleanupCommand,
   leftoversHint,
   batchBucketNote,
+  secondSignalNote,
+  checkCleanupArg,
   ADMIN_TIMEOUTS,
   PRICED_REGION,
   checkRunRegion,

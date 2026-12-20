@@ -404,10 +404,9 @@ A SIGKILL, an out-of-memory kill or a session that ends gives the harness no cha
 `cloudbitmaps-calib-<runId>` stays. `node bench/calibrate-aws.cjs --cleanup <runId>` removes it, but it needs the AWS SDK,
 which a fresh CloudShell clone does not have: the run installed it into a scratch folder, and CloudShell's `/tmp` does not
 survive the session. So in CloudShell the cleanup is a mode of the script, which installs what a run installs, into a new
-scratch folder, and runs the harness's `--cleanup` there:
+scratch folder, and runs the harness's `--cleanup` there. Run it in AWS CloudShell, from the clone, in the region the run used:
 
 ```
-# in AWS CloudShell, from the clone, in the region the run used
 cd ~/cloudbitmaps
 CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh
 CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=batch bash bench/calibrate-cloudshell.sh
@@ -419,7 +418,8 @@ named in `CR_CALIBRATE_SUITE` is passed the same way. The harness's own LEFTOVER
 signal, name this command when it ran from the script, and name `--cleanup` when it ran from a developer checkout. The
 `<runId>` is on the run's first lines of output (`~/calibrate-*.log` if it was piped through `tee`).
 
-- **It needs no spend phrase and no ceiling.** It makes a few requests (a listing, deletes, the bucket's removal), runs no
+- **It is the one command that touches real AWS without a spend phrase** (a rehearsal needs none either, but it touches no
+  cloud account). It needs no spend phrase and no ceiling. It makes a few requests (a listing, deletes, the bucket's removal), runs no
   workload and can delete only the bucket named for that run; the harness refuses a bucket holding any key it did not write.
   The harness's own `--cleanup` asks for neither, and a recovery that wants a phrase typed first is a recovery that waits.
   `CR_CALIBRATE_CONFIRM` and `CR_CALIBRATE_MAX_USD`, if set, are not read.
@@ -431,18 +431,23 @@ signal, name this command when it ran from the script, and name `--cleanup` when
 
 | what you did | what you see |
 |---|---|
-| gave an id that cannot name a bucket (the harness's rule: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, no two dots together, none of the suffixes S3 keeps) | `cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket: ...` |
+| gave an id that cannot name a bucket, or set `CR_CALIBRATE_CLEANUP` to nothing (the harness's rule: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with two hyphens, no two dots together, none of the suffixes S3 keeps) | `cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket: ...` |
 | also set `CR_CALIBRATE_CODEC`, `CR_CALIBRATE_RUN_ID` or `CR_CALIBRATE_MAX_SOCKETS`, which belong to a run | `cloudshell: <name> is set, but CR_CALIBRATE_CLEANUP removes a bucket and runs nothing; unset <name>, or unset CR_CALIBRATE_CLEANUP to run` |
 | also set `CR_CALIBRATE_REHEARSE=1`, which targets local MinIO | `cloudshell: CR_CALIBRATE_REHEARSE=1 targets local MinIO, and CR_CALIBRATE_CLEANUP removes a bucket in this region; ...` (a rehearsal's bucket is removed from a checkout: `node bench/calibrate-aws.cjs --rehearse --cleanup <runId>`) |
-| set a `CR_CALIBRATE_SUITE` that is not a suite, or a `CR_CALIBRATE_REHEARSE` that is not unset, `0` or `1` | the refusals a run makes |
-| ran it in a shell with no `AWS_REGION`, or a `CR_CALIBRATE_REGION` that is not the shell's | `cloudshell: this script is for CloudShell...` or `cloudshell: this shell runs in <region>; open CloudShell in <region>` |
+| set a `CR_CALIBRATE_CODEC` that is not `native` or `typescript` (refused before the conflict above, by the codec's own check) | `cloudshell: CR_CALIBRATE_CODEC must be native or typescript, or unset, not "<value>"` |
+| set a `CR_CALIBRATE_SUITE` that is not a suite | `cloudshell: CR_CALIBRATE_SUITE must be default, large, batch, multi or billion, not "<value>"` |
+| set a `CR_CALIBRATE_REHEARSE` that is not unset, empty, `0` or `1` | `cloudshell: CR_CALIBRATE_REHEARSE must be 1 or unset, not "<value>"` |
+| ran it in a shell with no `AWS_REGION`, or a `CR_CALIBRATE_REGION` that is not the shell's | `cloudshell: this script is for CloudShell, which exports AWS_REGION; it is not set here` or `cloudshell: this shell runs in <region>; open CloudShell in <region>` |
 
 After the install, the harness's own refusals apply and are printed as it prints them: a bucket holding a key it did not
-write (nothing is touched), a mismatched account, or credentials that cannot be verified. An empty `CR_CALIBRATE_CLEANUP`
-is the same as unset, and the script goes on to a run, which still needs the phrase and the ceiling. `CR_CALIBRATE_PACKAGE_VERSION`
+write (nothing is touched), a mismatched account, or credentials that cannot be verified. A `CR_CALIBRATE_CLEANUP` that is set
+but empty is refused, not read as unset: a variable that came out empty after a dead session must not start a run. Unset it
+to run. `CR_CALIBRATE_PACKAGE_VERSION`
 works as it does for a run, since the install is the one a run makes.
-The script's id rule is a second copy of the harness's `checkCleanupId`, so that a typo is refused before the install;
-`tests/bench/calibrate-cloudshell-cleanup.test.ts` runs a table of ids through both and holds them equal.
+The script's id rule is a second copy of the harness's (its `--cleanup` argument check, then `checkCleanupId`), so that a typo
+is refused before the install, and it matches letters as ASCII whatever the shell's locale;
+`tests/bench/calibrate-cloudshell-cleanup.test.ts` runs a table of ids through both and holds them equal, and holds each
+message in the table above to what the script prints.
 
 ### What a run records, so its numbers cannot be misread
 

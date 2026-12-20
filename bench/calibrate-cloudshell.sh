@@ -45,8 +45,10 @@
 # with `--suite <name>` when CR_CALIBRATE_SUITE is set: a bucket the batch suite made needs the batch suite's limits to be
 # emptied. It deletes only the bucket named for that run, and the harness refuses a bucket holding anything it did not
 # write, so it does NOT need CR_CALIBRATE_CONFIRM or CR_CALIBRATE_MAX_USD (a few requests, no workload, and the harness's
-# own --cleanup asks for neither); it is the one command in this script that takes no spend phrase. The id is checked by the
-# harness's own rule before anything is installed. CR_CALIBRATE_EXPECT_ACCOUNT and CR_CALIBRATE_REGION are honoured as for a
+# own --cleanup asks for neither); it is the one command in this script that touches real AWS without a spend phrase (a
+# rehearsal needs none either, but it touches no cloud account). The id is checked before anything is installed, by a copy of
+# the harness's rule (its --cleanup argument check and checkCleanupId, which a test holds equal on a table of ids). A cleanup
+# id that is set but empty is refused, not read as a run. CR_CALIBRATE_EXPECT_ACCOUNT and CR_CALIBRATE_REGION are honoured as for a
 # run. CR_CALIBRATE_CODEC, CR_CALIBRATE_RUN_ID, CR_CALIBRATE_MAX_SOCKETS and CR_CALIBRATE_REHEARSE=1 belong to a run, or
 # (a rehearsal) to local MinIO, and are refused alongside a cleanup rather than silently ignored.
 set -euo pipefail
@@ -93,17 +95,21 @@ refuse_bad_codec() {
 refuse_bad_codec
 
 # A cleanup removes the bucket of one run. The id is held to the harness's own rule for `--cleanup` (checkCleanupId in
-# bench/lib/calibrate-guards.cjs; a test holds the two equal): 1 to 44 lowercase letters, digits, dots and hyphens, ending
-# with a letter or digit, no two dots together, and none of the suffixes S3 keeps for its own kinds of bucket. It is
+# bench/lib/calibrate-guards.cjs, behind the harness's check that the argument is not missing or the next flag; a test holds
+# the two equal): 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with
+# two hyphens, no two dots together, and none of the suffixes S3 keeps for its own kinds of bucket. A value that is set but
+# empty is refused too, not read as unset: a variable that came out empty after a dead session must not start a run. It is
 # refused here so a typo costs seconds, not an install. Settings that belong to a run, or to a rehearsal on local MinIO,
 # are refused beside it: the cleanup would ignore them, and a setting ignored is a setting that was meant.
 CLEANUP_ID="${CR_CALIBRATE_CLEANUP:-}"
 refuse_bad_cleanup() {
-  [ -n "$CLEANUP_ID" ] || return 0
+  [ -n "${CR_CALIBRATE_CLEANUP+x}" ] || return 0
+  # Letters are the ASCII ones whatever the shell's locale: in some collations a range admits accented letters.
+  local LC_ALL=C
   local id_rule='^[a-z0-9.-]{0,43}[a-z0-9]$'
-  if ! [[ "$CLEANUP_ID" =~ $id_rule ]] || [[ "$CLEANUP_ID" == *..* ]] ||
+  if ! [[ "$CLEANUP_ID" =~ $id_rule ]] || [[ "$CLEANUP_ID" == --* ]] || [[ "$CLEANUP_ID" == *..* ]] ||
     [[ "$CLEANUP_ID" =~ (-s3alias|--ol-s3|\.mrap|--x-s3|--table-s3)$ ]]; then
-    echo "cloudshell: CR_CALIBRATE_CLEANUP is \"${CLEANUP_ID}\", which cannot name a calibration bucket: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, with no two dots together and no suffix S3 reserves" >&2
+    echo "cloudshell: CR_CALIBRATE_CLEANUP is \"${CLEANUP_ID}\", which cannot name a calibration bucket: 1 to 44 lowercase letters, digits, dots and hyphens, ending with a letter or digit, not starting with two hyphens, with no two dots together and no suffix S3 reserves" >&2
     exit 2
   fi
   local name

@@ -24,6 +24,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require_ = createRequire(import.meta.url);
 const guards = require_(join(ROOT, 'bench', 'lib', 'calibrate-guards.cjs')) as {
   checkCleanupId: (id: unknown) => string;
+  checkCleanupArg: (arg: unknown) => string;
+  secondSignalNote: (i: { rehearse: boolean; suite?: string; cloudshell?: boolean }) => string;
   cleanupCommand: (i: {
     rehearse: boolean;
     runId: string;
@@ -45,6 +47,8 @@ const guards = require_(join(ROOT, 'bench', 'lib', 'calibrate-guards.cjs')) as {
   }) => string;
 };
 const script = readFileSync(join(ROOT, 'bench', 'calibrate-cloudshell.sh'), 'utf8');
+const harness = readFileSync(join(ROOT, 'bench', 'calibrate-aws.cjs'), 'utf8');
+const readme = readFileSync(join(ROOT, 'bench', 'README.md'), 'utf8');
 
 const scratch = mkdtempSync(join(tmpdir(), 'calib-cleanup-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -120,11 +124,9 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
   });
 
   it('leaves the account pin to the harness, which reads it from the environment it is given', () => {
-    const { calls } = runScript({
-      CR_CALIBRATE_CLEANUP: ID,
-      CR_CALIBRATE_EXPECT_ACCOUNT: '123456789012',
-    });
-    expect(calls).toContain('account: 123456789012');
+    const account = '7'.repeat(12);
+    const { calls } = runScript({ CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_EXPECT_ACCOUNT: account });
+    expect(calls).toContain(`account: ${account}`);
   });
 
   it('is still refused in a shell that is not CloudShell, and in another region than the one asked for', () => {
@@ -137,8 +139,9 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
     expect(other.calls.filter((c) => c.startsWith('npm:'))).toEqual([]);
   });
 
-  // The ids the harness accepts and refuses, as the harness itself says, run through the script's own check: the two
-  // rules are written twice, so this holds them equal.
+  // The ids the harness accepts and refuses, as the harness itself says (its argument check, then checkCleanupId, the
+  // path `--cleanup <id>` takes), run through the script's own check: the two rules are written twice, so this holds them
+  // equal. A missing argument has no shell counterpart: the script gives the harness an id or nothing.
   describe('refuses a malformed run id before anything is installed, by the harness’s own rule', () => {
     const fn = /^refuse_bad_cleanup\(\) \{[\s\S]*?^\}/m.exec(script)?.[0] ?? '';
     const ids = [
@@ -161,6 +164,15 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
       ' 2026-12-09-a',
       '2026-12-09-a ',
       '2026-12-09-a\n',
+      'ab\ncd',
+      '\nab',
+      '--run',
+      '--',
+      '--cleanup',
+      '--abc',
+      '-',
+      '-a',
+      'a--',
       '../x',
       'x/y',
       '2026-12-09-a-s3alias',
@@ -174,7 +186,7 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
     ];
     const harnessAccepts = (id: string): boolean => {
       try {
-        guards.checkCleanupId(id);
+        guards.checkCleanupArg(id);
         return true;
       } catch {
         return false;
@@ -182,29 +194,76 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
     };
     it('agrees with checkCleanupId on every id in a table of look-alikes', () => {
       expect(fn, 'the script no longer defines refuse_bad_cleanup').not.toBe('');
-      for (const id of ids) {
-        if (id === '') continue; // an empty value means no cleanup was asked for
-        const out = spawnSync(
-          'bash',
-          ['-c', `CLEANUP_ID="$ID"\n${fn}\nrefuse_bad_cleanup\necho ran`],
-          { env: { PATH: process.env.PATH ?? '', ID: id }, encoding: 'utf8' },
-        );
-        const accepted = out.stdout.includes('ran');
-        expect(accepted, JSON.stringify(id)).toBe(harnessAccepts(id));
-        if (!accepted) {
-          expect(out.status, JSON.stringify(id)).toBe(2);
-          expect(out.stderr).toMatch(/cannot name a calibration bucket/);
+      let compared = 0;
+      for (const bash of ['/bin/bash', 'bash']) {
+        for (const id of ids) {
+          // The script reads the variable itself and keeps its own copy in CLEANUP_ID; the id is set even when empty.
+          const out = spawnSync(
+            bash,
+            ['-c', `CLEANUP_ID="\${CR_CALIBRATE_CLEANUP:-}"\n${fn}\nrefuse_bad_cleanup\necho ran`],
+            {
+              env: {
+                PATH: process.env.PATH ?? '',
+                CR_CALIBRATE_CLEANUP: id,
+                LC_ALL: 'en_US.UTF-8',
+              },
+              encoding: 'utf8',
+            },
+          );
+          const accepted = out.stdout.includes('ran');
+          expect(accepted, `${bash} ${JSON.stringify(id)}`).toBe(harnessAccepts(id));
+          if (!accepted) {
+            expect(out.status, JSON.stringify(id)).toBe(2);
+            expect(out.stderr).toMatch(/cannot name a calibration bucket/);
+          }
+          compared += 1;
         }
       }
+      expect(compared).toBe(ids.length * 2);
+    });
+
+    it('is not fooled by a locale: letters are the ASCII ones', () => {
+      // A shell in a UTF-8 locale counts an accented letter as one character; the rule's range must not admit it.
+      for (const id of ['é-2026', 'aé', 'ä', 'éa']) {
+        const out = spawnSync(
+          '/bin/bash',
+          ['-c', `CLEANUP_ID="\${CR_CALIBRATE_CLEANUP:-}"\n${fn}\nrefuse_bad_cleanup\necho ran`],
+          {
+            env: { PATH: process.env.PATH ?? '', CR_CALIBRATE_CLEANUP: id, LC_ALL: 'en_US.UTF-8' },
+            encoding: 'utf8',
+          },
+        );
+        expect(out.stdout, id).not.toContain('ran');
+        expect(out.status, id).toBe(2);
+      }
+      expect(fn).toContain('local LC_ALL=C');
+    });
+
+    it('has no counterpart for a missing argument, which the harness refuses on its own', () => {
+      expect(() => guards.checkCleanupArg(undefined)).toThrow(/--cleanup needs a run id/);
+      expect(() => guards.checkCleanupArg('--run')).toThrow(/--cleanup needs a run id/);
     });
 
     it('stops the whole script before nvm, npm or a copy', () => {
-      for (const bad of ['ABC', 'ab..c', '2026-12-09-a-s3alias', 'x/y']) {
+      for (const bad of [
+        'ABC',
+        'ab..c',
+        '2026-12-09-a-s3alias',
+        'x/y',
+        '--run',
+        '--cleanup',
+        'ab\ncd',
+      ]) {
         const { res, calls } = runScript({ CR_CALIBRATE_CLEANUP: bad });
         expect(res.status, bad).toBe(2);
         expect(res.stderr).toContain(`CR_CALIBRATE_CLEANUP is "${bad}"`);
         expect(calls, bad).toEqual([]);
       }
+      // Set but empty, as a variable that came out empty after a dead session is: refused, never read as a run.
+      const empty = runScript({ CR_CALIBRATE_CLEANUP: '' });
+      expect(empty.res.status).toBe(2);
+      expect(empty.res.stderr).toContain('CR_CALIBRATE_CLEANUP is ""');
+      expect(empty.calls).toEqual([]);
       const at = script.indexOf('\nrefuse_bad_cleanup\n');
       for (const later of ['nvm install', 'npm i ', 'WORK="$(mktemp -d)"'])
         expect(at, later).toBeLessThan(script.indexOf(later));
@@ -234,11 +293,107 @@ describe('calibrate-cloudshell.sh cleanup mode', () => {
     expect(res.status, res.stderr).toBe(0);
   });
 
-  it('an empty cleanup id asks for no cleanup, so the script goes on to a run (whose spend phrase the harness checks)', () => {
-    const { res, calls } = runScript({ CR_CALIBRATE_CLEANUP: '' });
-    expect(res.status, res.stderr).toBe(0);
-    expect(calls).toContain('node: bench/calibrate-aws.cjs --run');
-    expect(calls.join('\n')).not.toContain('--cleanup');
+  it('leaves a run, and a rehearsal, as they were: the harness is asked for exactly what it was', () => {
+    const harnessCalls = (calls: string[]) => calls.filter((c) => c.startsWith('node: bench/'));
+    const run = runScript({});
+    expect(run.res.status, run.res.stderr).toBe(0);
+    expect(harnessCalls(run.calls)).toEqual(['node: bench/calibrate-aws.cjs --run']);
+    const rehearse = runScript({ CR_CALIBRATE_REHEARSE: '1' });
+    expect(rehearse.res.status, rehearse.res.stderr).toBe(0);
+    expect(harnessCalls(rehearse.calls)).toEqual(['node: bench/calibrate-aws.cjs --rehearse']);
+    // The harness reads the suite of a run from the environment, so none is put on its command line.
+    const batch = runScript({ CR_CALIBRATE_SUITE: 'batch' });
+    expect(batch.res.status, batch.res.stderr).toBe(0);
+    expect(harnessCalls(batch.calls)).toEqual(['node: bench/calibrate-aws.cjs --run']);
+  });
+
+  // The README's table of refusals, held to what the script says: each row's quoted message, or its stable prefix, is in
+  // the README and is what stderr shows for the setting the row names.
+  describe('the README’s refusals are the script’s own messages', () => {
+    const section = (() => {
+      const from = readme.indexOf('### Cleaning up after a dead session');
+      const to = readme.indexOf('\n### ', from + 1);
+      return readme.slice(from, to);
+    })();
+    const rows: { what: string; env: Record<string, string>; shown: string; readme: string }[] = [
+      {
+        what: 'a bad id',
+        env: { CR_CALIBRATE_CLEANUP: 'ABC' },
+        shown: 'cloudshell: CR_CALIBRATE_CLEANUP is "ABC", which cannot name a calibration bucket:',
+        readme:
+          'cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket:',
+      },
+      {
+        what: 'an empty id',
+        env: { CR_CALIBRATE_CLEANUP: '' },
+        shown: 'cloudshell: CR_CALIBRATE_CLEANUP is "", which cannot name a calibration bucket:',
+        readme:
+          'cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket:',
+      },
+      {
+        what: 'an id that is a flag',
+        env: { CR_CALIBRATE_CLEANUP: '--run' },
+        shown:
+          'cloudshell: CR_CALIBRATE_CLEANUP is "--run", which cannot name a calibration bucket:',
+        readme:
+          'cloudshell: CR_CALIBRATE_CLEANUP is "<id>", which cannot name a calibration bucket:',
+      },
+      ...['CR_CALIBRATE_CODEC', 'CR_CALIBRATE_RUN_ID', 'CR_CALIBRATE_MAX_SOCKETS'].map((name) => ({
+        what: name,
+        env: { CR_CALIBRATE_CLEANUP: ID, [name]: name === 'CR_CALIBRATE_CODEC' ? 'native' : '64' },
+        shown: `cloudshell: ${name} is set, but CR_CALIBRATE_CLEANUP removes a bucket and runs nothing; unset ${name}, or unset CR_CALIBRATE_CLEANUP to run`,
+        readme:
+          'cloudshell: <name> is set, but CR_CALIBRATE_CLEANUP removes a bucket and runs nothing; unset <name>, or unset CR_CALIBRATE_CLEANUP to run',
+      })),
+      {
+        what: 'a rehearsal',
+        env: { CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_REHEARSE: '1' },
+        shown:
+          'cloudshell: CR_CALIBRATE_REHEARSE=1 targets local MinIO, and CR_CALIBRATE_CLEANUP removes a bucket in this region;',
+        readme:
+          'cloudshell: CR_CALIBRATE_REHEARSE=1 targets local MinIO, and CR_CALIBRATE_CLEANUP removes a bucket in this region;',
+      },
+      {
+        what: 'an invalid codec',
+        env: { CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_CODEC: 'foo' },
+        shown: 'cloudshell: CR_CALIBRATE_CODEC must be native or typescript, or unset, not "foo"',
+        readme:
+          'cloudshell: CR_CALIBRATE_CODEC must be native or typescript, or unset, not "<value>"',
+      },
+      {
+        what: 'an invalid suite',
+        env: { CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_SUITE: 'foo' },
+        shown:
+          'cloudshell: CR_CALIBRATE_SUITE must be default, large, batch, multi or billion, not "foo"',
+        readme:
+          'cloudshell: CR_CALIBRATE_SUITE must be default, large, batch, multi or billion, not "<value>"',
+      },
+      {
+        what: 'an invalid rehearse',
+        env: { CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_REHEARSE: 'yes' },
+        shown: 'cloudshell: CR_CALIBRATE_REHEARSE must be 1 or unset, not "yes"',
+        readme: 'cloudshell: CR_CALIBRATE_REHEARSE must be 1 or unset, not "<value>"',
+      },
+      {
+        what: 'no region',
+        env: { CR_CALIBRATE_CLEANUP: ID, AWS_REGION: '' },
+        shown: 'cloudshell: this script is for CloudShell, which exports AWS_REGION',
+        readme: 'cloudshell: this script is for CloudShell, which exports AWS_REGION',
+      },
+      {
+        what: 'another region',
+        env: { CR_CALIBRATE_CLEANUP: ID, CR_CALIBRATE_REGION: 'eu-west-1' },
+        shown: 'cloudshell: this shell runs in us-east-1; open CloudShell in eu-west-1',
+        readme: 'cloudshell: this shell runs in <region>; open CloudShell in <region>',
+      },
+    ];
+    it.each(rows)('$what: stderr shows what the README quotes, with nothing installed', (row) => {
+      expect(section, row.what).toContain(row.readme);
+      const { res, calls } = runScript(row.env);
+      expect(res.status, row.what).toBe(2);
+      expect(res.stderr, row.what).toContain(row.shown);
+      expect(calls, row.what).toEqual([]);
+    });
   });
 
   it('runs the harness through the job and signal handling a run uses', () => {
@@ -283,6 +438,57 @@ describe('the commands the harness prints for removing a bucket', () => {
     );
   });
 
+  // Each of the three places the harness prints one is its own test, so reverting one fails by name: the helper behind
+  // it for each setting, and the call that hands it the environment's choice.
+  it('are each built through the shared command: the leftovers line', () => {
+    const base = { notOurs: false, runId: rid };
+    expect(guards.leftoversHint({ ...base, rehearse: false })).toBe(
+      `  remove them with: node bench/calibrate-aws.cjs --cleanup ${rid}`,
+    );
+    expect(guards.leftoversHint({ ...base, rehearse: false, cloudshell: true })).toBe(
+      `  remove them with: CR_CALIBRATE_CLEANUP=${rid} bash bench/calibrate-cloudshell.sh`,
+    );
+    expect(guards.leftoversHint({ ...base, rehearse: true, cloudshell: true })).toBe(
+      `  remove them with: node bench/calibrate-aws.cjs --rehearse --cleanup ${rid}`,
+    );
+    expect(harness).toMatch(
+      /leftoversHint\(\{\s*notOurs,\s*rehearse: REHEARSE,\s*runId,\s*suite: SUITE,\s*cloudshell: VIA_CLOUDSHELL,\s*\}\)/,
+    );
+  });
+
+  it('are each built through the shared command: the batch-bucket note', () => {
+    const note = (cloudshell: boolean) =>
+      guards.batchBucketNote({ suite: 'default', runId: rid, maxVersions: 15_200, cloudshell });
+    expect(note(false)).toContain(
+      `run node bench/calibrate-aws.cjs --suite batch --cleanup ${rid})`,
+    );
+    expect(note(true)).toContain(
+      `run CR_CALIBRATE_CLEANUP=${rid} CR_CALIBRATE_SUITE=batch bash bench/calibrate-cloudshell.sh)`,
+    );
+    expect(harness).toMatch(
+      /batchBucketNote\(\{\s*suite: SUITE,\s*runId,\s*maxVersions: BATCH_MAX_VERSIONS,\s*cloudshell: VIA_CLOUDSHELL,\s*\}\)/,
+    );
+  });
+
+  it('are each built through the shared command: the warning on a second interrupt', () => {
+    expect(guards.secondSignalNote({ rehearse: false })).toBe(
+      'calibrate: already tearing down — if anything is left, use node bench/calibrate-aws.cjs --cleanup <runId>',
+    );
+    expect(guards.secondSignalNote({ rehearse: false, cloudshell: true })).toBe(
+      'calibrate: already tearing down — if anything is left, use CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh',
+    );
+    expect(
+      guards.secondSignalNote({ rehearse: false, suite: 'batch', cloudshell: true }),
+    ).toContain('CR_CALIBRATE_CLEANUP=<runId> CR_CALIBRATE_SUITE=batch bash');
+    // A rehearsal's bucket is on MinIO, which the script's cleanup mode refuses: its warning keeps the harness form.
+    expect(guards.secondSignalNote({ rehearse: true, cloudshell: true })).toBe(
+      'calibrate: already tearing down — if anything is left, use node bench/calibrate-aws.cjs --rehearse --cleanup <runId>',
+    );
+    expect(harness).toMatch(
+      /secondSignalNote\(\{\s*rehearse: REHEARSE,\s*suite: SUITE,\s*cloudshell: VIA_CLOUDSHELL\s*\}\)/,
+    );
+  });
+
   it('keep the harness form for a rehearsal even from the script, which cannot clean MinIO', () => {
     expect(guards.cleanupCommand({ rehearse: true, runId: rid, cloudshell: true })).toBe(
       `node bench/calibrate-aws.cjs --rehearse --cleanup ${rid}`,
@@ -290,9 +496,7 @@ describe('the commands the harness prints for removing a bucket', () => {
   });
 
   it('are chosen by the environment the script sets, and by nothing else', () => {
-    const harness = readFileSync(join(ROOT, 'bench', 'calibrate-aws.cjs'), 'utf8');
     expect(harness).toContain("process.env.CR_CALIBRATE_VIA_CLOUDSHELL === '1'");
-    expect(harness).toContain('cloudshell: VIA_CLOUDSHELL');
     expect(script).toMatch(/^export CR_CALIBRATE_VIA_CLOUDSHELL=1$/m);
   });
 });

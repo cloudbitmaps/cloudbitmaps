@@ -77,13 +77,14 @@ const {
   bucketIsGone,
   uploadIsGone,
   TEARDOWN_PUTS,
-  checkCleanupId,
   evidenceConflict,
   checkWorkload,
   STORE_PREFIX,
   foreignKeys,
   leftoversHint,
   batchBucketNote,
+  secondSignalNote,
+  checkCleanupArg,
   teardownLimits,
 } = require('./lib/calibrate-guards.cjs');
 const { planSpread, spreadIds } = require('./lib/calibrate-spread.cjs');
@@ -525,11 +526,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     if (interrupts > 1) {
       // A second signal during teardown must not kill the process mid-delete, leaking the bucket. Warn instead.
       console.error(
-        `calibrate: already tearing down — if anything is left, use ${
-          VIA_CLOUDSHELL
-            ? 'CR_CALIBRATE_CLEANUP=<runId> bash bench/calibrate-cloudshell.sh'
-            : '--cleanup <runId>'
-        }`,
+        secondSignalNote({ rehearse: REHEARSE, suite: SUITE, cloudshell: VIA_CLOUDSHELL }),
       );
       return;
     }
@@ -639,11 +636,8 @@ async function main() {
       ? argv[argv.indexOf('--cleanup') + 1]
       : (process.env.CR_CALIBRATE_RUN_ID ??
         `${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 5)}`);
-  if (MODE === 'cleanup' && (runId === undefined || runId.startsWith('--'))) {
-    refuse('--cleanup needs a run id: node bench/calibrate-aws.cjs --cleanup 2026-09-22-ab12e');
-  }
   try {
-    if (MODE === 'cleanup') checkCleanupId(runId);
+    if (MODE === 'cleanup') checkCleanupArg(runId);
     else checkRunId(runId);
   } catch (err) {
     refuse(err.message);
