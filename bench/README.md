@@ -103,9 +103,10 @@ Both write every fractional number to nine decimals: below a nanosecond for a ti
 a dollar for a cost. A ratio's binary tail runs to 17 digits, and one of exactly 12 is a run the leak scan refuses.
 An id-range checksum is a whole number of any length, and a bare one of exactly 12 digits would be refused the same way, so
 it is written as a string of digits grouped by `_` every three from the right (`"122_497_550_000"`, `"9_000"`, `"0"`),
-whatever its size. A checksum is a `sum` field (the multi suite's workload) or the `hi` or `lo` of a billion-id shape's
-`{ count, hi, lo }`, its exact intersection (the billion suite's workload); any other `hi` or `lo` is written as a plain
-number. `groupSum` writes a checksum and `parseSum`, in `lib/calibrate-guards.cjs`, is the only reader, refusing a JSON
+whatever its size. A checksum is a `sum` field (the multi suite's workload) or the `hi` or `lo` of
+`workload.shapes[i].expected` in a results object whose `suite` is `billion` (a shape's exact intersection); the writer
+finds them by that place, not by the keys the holder has, so any other `hi` or `lo`, including a `{ count, hi, lo }` anywhere
+else, is written as a plain number. `groupSum` writes a checksum and `parseSum`, in `lib/calibrate-guards.cjs`, is the only reader, refusing a JSON
 number or any other form. A checksum that is not a whole number (none is written today) is written like any other
 number. If the results still hold a standalone 12-digit run
 anywhere, the file is written all the same, since the run has been paid for, and the run prints `calibrate: WARNING: the

@@ -254,17 +254,22 @@ function writeResultsFile({ file, fallback, text, overwrite = false }) {
   return fallback;
 }
 
-/** The keys of a billion-id shape's exact intersection, `{ count, hi, lo }`: the one holder whose `hi` and `lo` are checksums. */
-const BILLION_CHECKSUM_KEYS = ['count', 'hi', 'lo'];
-
-/** Whether `key` of `holder` is the `hi` or `lo` checksum of a billion-id shape's `{ count, hi, lo }`. */
-function isBillionChecksum(holder, key) {
-  if ((key !== 'hi' && key !== 'lo') || holder === null || typeof holder !== 'object') return false;
-  const keys = Object.keys(holder);
-  return (
-    keys.length === BILLION_CHECKSUM_KEYS.length &&
-    BILLION_CHECKSUM_KEYS.every((k) => keys.includes(k))
-  );
+/**
+ * The holders of a billion run's id-range checksums: the `expected` of each shape in `results.workload.shapes`, and
+ * only when `results.suite` is `'billion'`. The place is the one the billion suite writes them at, so another suite
+ * (or another object in a billion file) that happens to hold `{ count, hi, lo }` is not mistaken for one. A results
+ * object missing any of these parts has no holders.
+ */
+function billionChecksumHolders(results) {
+  const holders = new WeakSet();
+  const shapes = results?.suite === 'billion' ? results.workload?.shapes : undefined;
+  if (Array.isArray(shapes)) {
+    for (const shape of shapes) {
+      const expected = shape?.expected;
+      if (expected !== null && typeof expected === 'object') holders.add(expected);
+    }
+  }
+  return holders;
 }
 
 /**
@@ -275,14 +280,21 @@ function isBillionChecksum(holder, key) {
  * not be committed. Nine decimals is below a nanosecond for a time in milliseconds and a billionth of a dollar for a
  * cost, so nothing measured is lost. An id-range checksum is a whole number of any length, so it is written grouped by
  * `_` every three digits as a string (`groupSum`), whatever its size. A checksum is a `sum` field, or the `hi` or `lo`
- * of a billion-id shape's `{ count, hi, lo }` (its exact intersection); any other `hi` or `lo` is a plain number. A
+ * held by `workload.shapes[i].expected` of a results object whose `suite` is `billion` (the exact intersection of a
+ * billion-id shape), found by that place and not by the shape of the holder; any other `hi` or `lo` is a plain number. A
  * checksum that is anything else (negative, fractional, past 2^53) is not one and is written like any number, so a paid
  * run's file is never lost to a throw. A file that still holds a standalone twelve-digit run is written all the same,
  * with a warning that names where, since the leak scan will refuse it.
  */
 function resultsJson(results) {
+  const holders = billionChecksumHolders(results);
+  // Not an arrow: `this` is the holder of the key being written, which is how a billion checksum is told from any other `hi`.
   const write = function (key, v) {
-    if (Number.isSafeInteger(v) && v >= 0 && (key === 'sum' || isBillionChecksum(this, key))) {
+    if (
+      Number.isSafeInteger(v) &&
+      v >= 0 &&
+      (key === 'sum' || ((key === 'hi' || key === 'lo') && holders.has(this)))
+    ) {
       return groupSum(v);
     }
     return typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
