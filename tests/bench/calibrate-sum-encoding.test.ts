@@ -108,6 +108,109 @@ describe('a results file never holds a standalone 12-digit run', () => {
   });
 });
 
+describe('the billion suite’s checksums are written grouped too', () => {
+  const shapeOf = (expected: Record<string, unknown>) => ({ workload: { shapes: [{ expected }] } });
+  const expectedOf = (text: string) => JSON.parse(text).workload.shapes[0].expected;
+
+  it('writes the hi and lo of a shape’s exact intersection as grouped strings, at any size', () => {
+    const text = processLib.resultsJson(
+      shapeOf({ count: 99_942_400, hi: 3_274_862_592_000, lo: 304_624_435_200 }),
+    );
+    expect(expectedOf(text)).toEqual({
+      count: 99_942_400,
+      hi: '3_274_862_592_000',
+      lo: '304_624_435_200',
+    });
+    expect(guards.parseSum(expectedOf(text).lo)).toBe(304_624_435_200);
+    expect(processLib.resultsJson(shapeOf({ count: 1, hi: 5, lo: 0 }))).toContain('"hi": "5"');
+  });
+
+  it('leaves no standalone 12-digit run where a 12-digit lo sits, and accountIdPaths finds nothing', () => {
+    const results = shapeOf({ count: 7, hi: 100_000_000_000, lo: 304_624_435_200 });
+    // The control: written as bare numbers, both are runs the scan refuses.
+    expect(processLib.accountIdPaths(JSON.stringify(results))).toEqual([
+      'workload.shapes[0].expected.hi',
+      'workload.shapes[0].expected.lo',
+    ]);
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const text = processLib.resultsJson(results);
+      expect(text).not.toMatch(ACCOUNT_ID);
+      expect(processLib.accountIdPaths(text)).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('holds for the billion suite’s real shapes at a billion ids, whose wide lo is twelve digits', () => {
+    const { planShape } = require_(lib('billion-shapes.cjs')) as {
+      planShape: (
+        kind: string,
+        ids: number,
+      ) => { expected: { count: number; hi: number; lo: number } };
+    };
+    const shapes = ['wide', 'dense', 'run'].map((kind) => ({
+      kind,
+      expected: planShape(kind, 1_000_000_000).expected,
+    }));
+    // The control: the wide shape's lo is exactly twelve digits as a bare number.
+    expect(ACCOUNT_ID.test(JSON.stringify({ workload: { shapes } }))).toBe(true);
+    const text = processLib.resultsJson({ workload: { shapes } });
+    expect(text).not.toMatch(ACCOUNT_ID);
+    const back = JSON.parse(text).workload.shapes as { expected: Record<string, unknown> }[];
+    back.forEach((s, i) => {
+      expect(guards.parseSum(s.expected.hi, 'hi')).toBe(shapes[i]!.expected.hi);
+      expect(guards.parseSum(s.expected.lo, 'lo')).toBe(shapes[i]!.expected.lo);
+      expect(s.expected.count).toBe(shapes[i]!.expected.count);
+    });
+  });
+
+  it('changes no other hi or lo, and no checksum that is not a safe non-negative integer', () => {
+    const others = {
+      interval: { lo: 1_000_000_000_000, hi: 2_000_000_000_000 },
+      withExtra: { count: 1, hi: 5, lo: 6, extra: 1 },
+      missingLo: { count: 1, hi: 5 },
+      list: [{ hi: 1, lo: 2 }],
+      count: 3,
+    };
+    expect(JSON.parse(processLib.resultsJson(others))).toEqual(others);
+    expect(
+      JSON.parse(processLib.resultsJson(shapeOf({ count: 1, hi: -1, lo: 1.5 }))).workload.shapes[0]
+        .expected,
+    ).toEqual({ count: 1, hi: -1, lo: 1.5 });
+  });
+
+  it('writes the file back the same when its checksums are already grouped', () => {
+    const text = processLib.resultsJson(shapeOf({ count: 1, hi: 3_000, lo: 4_000_000 }));
+    expect(processLib.resultsJson(JSON.parse(text))).toBe(text);
+  });
+});
+
+describe('every committed results file outside the billion suite is written back byte for byte', () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory()
+        ? e.name === 'billion'
+          ? []
+          : files(join(dir, e.name))
+        : e.name.endsWith('.json')
+          ? [join(dir, e.name)]
+          : [],
+    );
+  // The first run's file was written before fractional numbers were rounded to nine decimals, so it keeps their binary tails.
+  const BEFORE_ROUNDING = join(ROOT, 'bench', 'calibration', '2026-09-23-94416.json');
+  const evidence = files(join(ROOT, 'bench', 'calibration')).filter((f) => f !== BEFORE_ROUNDING);
+
+  it('holds on every file, and there are files to hold it on', () => {
+    expect(evidence.length).toBeGreaterThan(10);
+    for (const f of evidence) {
+      const text = readFileSync(f, 'utf8');
+      expect(processLib.resultsJson(JSON.parse(text)), f).toBe(text);
+    }
+  });
+});
+
 describe('resultsJson on a file that cannot be made clean', () => {
   it('writes a sum that is not a checksum like any number, and never throws', () => {
     for (const bad of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
