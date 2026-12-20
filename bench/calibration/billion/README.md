@@ -26,7 +26,7 @@ other's figures.
 
 | evidence | when, and from where | what it established |
 |---|---|---|
-| [`2026-12-20-b21fc.json`](2026-12-20-b21fc.json) | 2026-12-20 (UTC), `us-east-1`, from AWS CloudShell in `us-east-1` (2 CPUs, 2,651 MiB of available memory; round-trip floor 5.21 ms, so in-region), against the published `1.0.0` packages, harness `e43ac16c`, Node v24.24.0 | The suite's first run on S3, the one [the benchmarks page](../../../docs/benchmarks.md) publishes: six objects loaded (182 PUT-class and 18 GET-class, as expected), then 20 cold `intersect` and 20 cold `intersectCount` of each shape, **all exact**, at the expected requests (**measured**). Two `intersect` samples of the `dense` shape were discarded for a transient S3 fault and run again, as the harness's design says, so the kept figures are the attempts that finished. The whole run made 186 PUT-class and 54,074 GET-class requests, $0.0225596, not partial, and its teardown removed the bucket. |
+| [`2026-12-20-b21fc.json`](2026-12-20-b21fc.json) | 2026-12-20 (UTC), `us-east-1`, from AWS CloudShell in `us-east-1` (2 CPUs, 2,651 MiB of available memory; round-trip floor 5.21 ms, so in-region), against the published `1.0.0` packages, harness `e43ac16c`, Node v24.24.0 | The suite's first run on S3, the one [the benchmarks page](../../../docs/benchmarks.md) publishes: six objects loaded (182 PUT-class and 18 GET-class, as expected), then 20 cold `intersect` and 20 cold `intersectCount` of each shape, **all exact**, at the expected requests (**measured**). Two `intersect` samples of the `dense` shape were discarded for a transient S3 fault and run again, as the harness's design says, so the kept figures are the attempts that finished. The whole run made 186 PUT-class and 54,074 GET-class requests, $0.0225596, not partial, and its log reported the bucket removed (the evidence records the one metered `DeleteBucketCommand` and no incomplete upload listed or aborted). |
 
 ## This file was re-spelled
 
@@ -34,7 +34,7 @@ The harness at `e43ac16c` wrote the six id-range checksums of the workload (`hi`
 JSON numbers, 13 or 14 digits each except one of exactly twelve (`workload.shapes[0].expected.lo`). A standalone twelve-digit
 run is what the leak scan refuses as a possible AWS account id, so the file the run wrote could not be committed. The harness
 now writes those six checksums grouped by `_` every three digits as strings (`"304_624_435_200"`), as it already did the
-multi suite's `sum`, and reads them back through `parseSum`.
+multi suite's `sum`; no harness code reads a billion checksum back, and the committed figures test reads them through `parseSum`.
 
 The file committed here is the fixed writer's output from the run's own parsed values. Nothing was re-run. The file as the
 run wrote it (downloaded from CloudShell, 77,883 bytes) has the SHA-256

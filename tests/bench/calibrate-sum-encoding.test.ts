@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -252,19 +253,30 @@ describe('every committed results file is written back byte for byte', () => {
   const onDisk = files(join(ROOT, 'bench', 'calibration'));
   const evidence = onDisk.filter((f) => f !== BEFORE_ROUNDING);
 
+  // What git tracks, found apart from the walk above, so a directory the walk skips or a file it misses shows as absent.
+  const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '--', 'bench/calibration'], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => join(ROOT, f));
+
   it('holds on every file, and none is skipped but the one stated exclusion', () => {
     // The control: the exclusion is a file that exists, so it cannot hide a rename.
     expect(onDisk).toContain(BEFORE_ROUNDING);
-    expect(evidence).toHaveLength(onDisk.length - 1);
-    const checked: string[] = [];
+    expect(tracked).toContain(BEFORE_ROUNDING);
+    for (const f of tracked) {
+      if (f !== BEFORE_ROUNDING) expect(evidence, `the walk reached ${f}`).toContain(f);
+    }
+    for (const dir of ['batch', 'billion', 'large', 'multi']) {
+      const under = evidence.filter((f) => f.includes(join('calibration', dir, '')));
+      expect(under.length, `files under calibration/${dir}`).toBeGreaterThan(0);
+    }
+    expect(evidence.some((f) => dirname(f) === join(ROOT, 'bench', 'calibration'))).toBe(true);
     for (const f of evidence) {
       const text = readFileSync(f, 'utf8');
       expect(processLib.resultsJson(JSON.parse(text)), f).toBe(text);
-      checked.push(f);
     }
-    // Every file under the directories, minus that one, was checked, the billion run's included.
-    expect(checked).toEqual(evidence);
-    expect(checked.some((f) => f.includes(`${join('calibration', 'billion')}`))).toBe(true);
   });
 });
 

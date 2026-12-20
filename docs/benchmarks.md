@@ -66,8 +66,9 @@ Every number above is turned into a **deterministic, build-breaking CI assertion
 `bench/results.json` to the same estimator — a regression or an overclaim fails the build:
 
 - **The one-billion-id S3 figures are the committed evidence's** — [`tests/docs/billion-s3-figures.test.ts`](../tests/docs/billion-s3-figures.test.ts) reads
-  `bench/calibration/billion/2026-12-20-b21fc.json` and fails when a table cell of [that section](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc), or the FAQ's,
-  the scale playbook's, the roadmap's or the production guide's quotation of it, differs from it.
+  `bench/calibration/billion/2026-12-20-b21fc.json` and fails when a figure of [that section](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) differs from it, or when the section
+  states a number the test does not claim; when a figure the FAQ, the roadmap, the billion README or the changelog quotes differs from it; when the production
+  guide or a playbook stops linking the section; and when the production guide or the bench README quotes one of its distinctive figures.
 - **The one-billion-id figures are the committed record's** — [`tests/docs/billion-figures.test.ts`](../tests/docs/billion-figures.test.ts) reads
   `bench/billion-local-2026-12-06-eeaa7.json` and fails when a table cell of [that section](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), the
   S3 suite's memory floor and its process peak, the roadmap's figure or the production guide's row differs from it.
@@ -337,8 +338,8 @@ measure nor confirm the 3,913, 1,768 and 8 the guide publishes. The call was `ma
 `publishConcurrency` 8 and `concurrency` 1. The evidence records the call's settings (`publishConcurrency`,
 `concurrency` and `maxBufferedBytes`, each null when not passed): all three are null, so this run is at the library's defaults.
 
-**One discarded sample.** The discarded attempt, the first at the first sample, failed: `materializeMany output 188 failed: transient S3 fault`, a timed-out
-connection (code `ECONNRESET`, 1 attempt), after about 45 seconds and after 1,916 PUT-class and 4,294
+**One discarded sample.** The discarded attempt, the first at the first sample, failed: `materializeMany output 188 failed: transient S3 fault`, a connection
+reset (the recorded transport code is `ECONNRESET`, 1 attempt), after about 45 seconds and after 1,916 PUT-class and 4,294
 GET-class requests. A transient fault discards the sample, so the harness ran it again on a fresh store (the run allows 3 such
 discards and a stage 2; this run had 1). The discarded attempt is in no latency figure below (the 45 seconds or so it ran before failing is not among the three calls), and the re-run of that sample, 51,368 ms, was the run's slowest kept call. The three samples below are the kept ones. The discarded attempt's requests were made
 and billed, so the stage's total and the run's bill include them, and the stage table says so (**measured**: the evidence's
@@ -718,7 +719,7 @@ its time grows with the ids in the result; an `intersectCount` returns a number.
 > [README](../bench/calibration/billion/README.md) says that its six checksums were re-spelled (the harness wrote them as bare numbers,
 > one of twelve digits, which the leak scan refuses). It has no report file; this section and the gate over it
 > (`tests/docs/billion-s3-figures.test.ts`) are its record. The run took 17.7 minutes (derived: 1,062,329 ms), was not partial, and its
-> teardown removed the bucket.
+> log reported the bucket removed (the evidence records the one metered `DeleteBucketCommand` and no incomplete upload listed or aborted).
 
 **What was run.** Three shapes, each two segments of a billion ids loaded `sorted: true` from a generator: `wide` (every chunk a
 bitset, 65,536 chunks a segment), `dense` (a billion ids in a 1.2 billion id space, 18,311 chunks a segment) and `run` (contiguous ids, 15,259 and 15,260 chunks a segment). The six
@@ -729,18 +730,17 @@ arithmetic gives (**measured**; the stage records nothing for an inexact read), 
 
 **Time, and what a read fetched.** Latency is per call, in milliseconds, as a median (p50) and a 99th percentile (p99); with 20 reads a
 shape the 99th percentile is the slowest read (**measured**). "Bytes read" is what a call fetched in all (pointer, tail and range reads),
-against the bytes of the two stored objects:
+against the bytes of the two stored objects (the sizes the loads recorded):
 
 | shape | `intersect` p50 / p99 | `intersectCount` p50 / p99 | median GET-class a call | bytes read, of the objects' bytes |
 | --- | --- | --- | --- | --- |
 | `wide` | 11,506.4 / 12,283.2 | 10,431.6 / 11,398.4 | 1,038 | 1,077,150,796 of 1,077,149,920 |
 | `dense` | 10,664.4 / 11,714.2 | 2,720.1 / 2,867.3 | 294 | 301,118,562 of 300,996,442 |
-| `run` | 4,579.6 / 5,002.5 | 154.8 / 177.6 | 6 | 754,076 of 763,200 |
+| `run` | 4,579.6 / 5,002.5 | 154.8 / 177.6 | 6 | 754,076 of 763,199 |
 
 These are the requests the engine's range rule gives, read for read (**measured**, each call equal to the expected count): two pointer reads, two
 tail reads (one a side) and the chunk ranges, which at a billion ids are 1,034 ranges for the wide shape and 290 for the dense. The wide and dense
-shapes fetch about all of both objects, since their chunks are shared throughout; the run shape fetches 754,076 bytes of 763,200, one
-range of 106,820 bytes an operand.
+shapes fetch about all of both objects, since their chunks are shared throughout; the run shape fetches 754,076 bytes of the 763,199 its two objects hold, 228,900 of them in two ranges.
 
 At the same median 294 GET-class requests, a dense `intersectCount` took 2,720.1 ms against 10,664.4 ms for the `intersect`; the wide
 shape's two verbs differ by 1,074.8 ms at the median, and the run shape's `intersectCount` took 154.8 ms against 4,579.6 ms. The run does
@@ -760,7 +760,7 @@ in a call was 64 for the wide and dense shapes and 2 for the run shape.
 each dense side (18 parts) and 2 PUT-class for each run side (one object). Together they uploaded 1,378,912,239 bytes. The median rate was 23.65 million ids a second
 over the four multipart loads and 33.72 million over the two single-part loads (**measured**, each the median of only four and of two loads).
 
-**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault (the harness's `TransientError`: a connection reset, whose recorded transport code is `ECONNRESET` and which the S3 driver reports as a transient fault; on the first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests). As the harness
+**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault: a connection reset (the recorded transport code is `ECONNRESET`), which the S3 driver raises as the library's `TransientError`, on the first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests). As the harness
 is designed, a sample that meets a transient fault is not retried inside its timing: it is discarded whole and run again on a fresh store,
 and the figures are those of the attempts that finished, 20 of them, all exact. The run's bound is three discards and two in a stage; this
 run used two, both in that one stage, so the stage was at its bound. Their 324 GET-class requests are billed and recorded

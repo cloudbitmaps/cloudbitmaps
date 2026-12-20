@@ -41,6 +41,7 @@ const { planShape } = require_(join(ROOT, 'bench/lib/billion-shapes.cjs')) as {
 interface Verb {
   shape: string;
   chunkReadsPerCall: number;
+  chunkBytesPerCall: number;
   medianPeakInFlight: number;
   p50ms: number;
   p99ms: number;
@@ -86,7 +87,7 @@ interface Evidence {
     billionLoad: {
       peakRssMB: number;
       requests: Requests & { bytesUp: number };
-      perLoad: { put: number; parts: number; kind: string }[];
+      perLoad: { segment: string; put: number; parts: number; kind: string; objectBytes: number }[];
       multipart: { medianIdsPerSec: number };
       singlePart: { medianIdsPerSec: number };
     };
@@ -210,8 +211,24 @@ describe('the benchmarks page’s section of the latest run', () => {
   const dense = shapeOf('dense');
   const run = shapeOf('run');
   const reads = e.workload.reads;
+  // Each step claims some figures of a fresh copy of the section; the last test runs them all on one copy, so it does not
+  // depend on the order tests run in or on a filter.
+  const steps: (() => void)[] = [];
+  const step = (name: string, fn: () => void): void => {
+    steps.push(fn);
+    it(name, () => {
+      work = section;
+      fn();
+    });
+  };
+  const loadSide = (kind: string) => load.perLoad.find((l) => l.segment === `billion-${kind}-0`)!;
+  // The bytes of an object as its load recorded them (measured), by shape.
+  const loadedBytes = (kind: string): number =>
+    load.perLoad
+      .filter((l) => l.segment.startsWith(`billion-${kind}-`))
+      .reduce((n, l) => n + l.objectBytes, 0);
 
-  it('exists and names the run, its date, versions, machine, floor, harness and length', () => {
+  step('exists and names the run, its date, versions, machine, floor, harness and length', () => {
     expect(section).not.toBe('');
     take(`## One billion ids per segment, S3 run \`${e.runId}\``);
     take(`against real S3 in \`${e.region}\` on ${day} (UTC)`);
@@ -229,7 +246,7 @@ describe('the benchmarks page’s section of the latest run', () => {
     );
   });
 
-  it('states what was run, shape by shape, per segment', () => {
+  step('states what was run, shape by shape, per segment', () => {
     const [r0, r1] = run.sides;
     // The dense shape's id space is 1.2 times its ids: its chunks of 65,536 ids hold the billion ids 83.3 percent full.
     expect((dense.sides[0]!.chunks * 65_536) / dense.ids).toBeCloseTo(1.2, 3);
@@ -239,13 +256,13 @@ describe('the benchmarks page’s section of the latest run', () => {
     expect(wide.sides.every((x) => x.chunks === wide.sides[0]!.chunks)).toBe(true);
     expect(dense.sides.every((x) => x.chunks === dense.sides[0]!.chunks)).toBe(true);
     take(
-      `multipart for the wide and dense sides: ${wide.sides[0]!.parts} and ${dense.sides[0]!.parts} parts`,
+      `multipart for the wide and dense sides: ${loadSide('wide').parts} and ${loadSide('dense').parts} parts`,
     );
     take(`${reads} \`intersect\` reads`);
     take(`${reads} \`intersectCount\` reads`);
   });
 
-  it('prints each shape’s latency, median GET-class and bytes read in one row', () => {
+  step('prints each shape’s latency, median GET-class and bytes read in one row', () => {
     take(`with ${reads} reads a shape the 99th percentile`);
     const rows = rowsAfter(section, '| shape | `intersect` p50 / p99 |');
     expect(rows.map((r) => r[0])).toEqual(['`wide`', '`dense`', '`run`']);
@@ -258,26 +275,27 @@ describe('the benchmarks page’s section of the latest run', () => {
         pair(a.p50ms, a.p99ms),
         pair(b.p50ms, b.p99ms),
         fmt(a.medianGets),
-        `${fmt(a.bytesReadPerCall)} of ${fmt(a.objectBytes)}`,
+        `${fmt(a.bytesReadPerCall)} of ${fmt(loadedBytes(name))}`,
       ]);
     }
     takeTable('| shape | `intersect` p50 / p99 |');
   });
 
-  it('states the ranges a call made, and the run shape’s bytes, from the evidence', () => {
+  step('states the ranges a call made, and the run shape’s bytes, from the evidence', () => {
     const wi = by(intersect.shapes, 'wide');
     const di = by(intersect.shapes, 'dense');
     const ri = by(intersect.shapes, 'run');
     take(
       `${fmt(wi.chunkReadsPerCall)} ranges for the wide shape and ${fmt(di.chunkReadsPerCall)} for the dense`,
     );
+    // Measured: the bytes a call fetched in all, and the chunk ranges' share of them; the objects' sizes are the loads'.
+    expect(ri.chunkReadsPerCall).toBe(2);
     take(
-      `the run shape fetches ${fmt(ri.bytesReadPerCall)} bytes of ${fmt(ri.objectBytes)}, one range of ${fmt(run.sides[0]!.rangeBytes)} bytes an operand`,
+      `the run shape fetches ${fmt(ri.bytesReadPerCall)} bytes of the ${fmt(loadedBytes('run'))} its two objects hold, ${fmt(ri.chunkBytesPerCall)} of them in ${WORDS[ri.chunkReadsPerCall]} ranges`,
     );
-    expect(run.sides[1]!.rangeBytes).toBe(run.sides[0]!.rangeBytes);
   });
 
-  it('compares the two verbs with figures that are the evidence’s differences', () => {
+  step('compares the two verbs with figures that are the evidence’s differences', () => {
     const wi = by(intersect.shapes, 'wide');
     const wc = by(count.shapes, 'wide');
     const di = by(intersect.shapes, 'dense');
@@ -296,7 +314,7 @@ describe('the benchmarks page’s section of the latest run', () => {
     );
   });
 
-  it('prints each shape’s point reads in one row, over the probes the evidence counts', () => {
+  step('prints each shape’s point reads in one row, over the probes the evidence counts', () => {
     const rows = rowsAfter(section, '| shape | `count()` |');
     expect(rows.map((r) => r[0])).toEqual(['`wide`', '`dense`', '`run`']);
     for (const row of rows) {
@@ -316,26 +334,29 @@ describe('the benchmarks page’s section of the latest run', () => {
     );
   });
 
-  it('states the load: its requests, its puts a side, its bytes up and its rates', () => {
+  step('states the load: its requests, its puts a side, its bytes up and its rates', () => {
     take(
       `written with ${fmt(load.requests.put)} PUT-class requests, ${fmt(load.requests.get)} GET-class requests`,
     );
-    const side = (kind: string) => load.perLoad.find((l) => l.kind === kind)!;
-    for (const [name, s] of [
-      ['wide', wide],
-      ['dense', dense],
-    ] as const) {
-      const one = e.workload.shapes.find((x) => x.kind === name)!;
-      take(`${fmt(one.loadPuts / 2)} PUT-class for each ${name} side (${s.sides[0]!.parts} parts)`);
+    // Measured: what each load recorded (its PUT-class requests and parts), both sides of a shape alike.
+    const sidesOf = (kind: string) =>
+      load.perLoad.filter((l) => l.segment.startsWith(`billion-${kind}-`));
+    for (const name of ['wide', 'dense', 'run']) {
+      const [x, y] = sidesOf(name);
+      expect([x!.put, x!.parts]).toEqual([y!.put, y!.parts]);
     }
-    take(`${fmt(run.loadPuts / 2)} PUT-class for each run side (one object)`);
-    expect(side('single').parts).toBe(0);
+    for (const name of ['wide', 'dense'] as const) {
+      const one = sidesOf(name)[0]!;
+      take(`${fmt(one.put)} PUT-class for each ${name} side (${one.parts} parts)`);
+    }
+    expect(sidesOf('run')[0]!.parts).toBe(0);
+    take(`${fmt(sidesOf('run')[0]!.put)} PUT-class for each run side (one object)`);
     take(`uploaded ${fmt(load.requests.bytesUp)} bytes`);
     take(`${(load.multipart.medianIdsPerSec / 1e6).toFixed(2)} million ids a second`);
     take(`${(load.singlePart.medianIdsPerSec / 1e6).toFixed(2)} million over the`);
   });
 
-  it('states the requests of each stage, the whole run, the bill and the projected bound', () => {
+  step('states the requests of each stage, the whole run, the bill and the projected bound', () => {
     const made = intersect.discarded.reduce((n, d) => n + d.requests.get, 0);
     take(
       `The \`intersect\` stage made ${fmt(intersect.requests.put)} PUT-class and ${fmt(intersect.requests.get)} GET-class, of which the kept reads made the expected ${fmt(intersect.requests.get - made)}`,
@@ -350,7 +371,7 @@ describe('the benchmarks page’s section of the latest run', () => {
     );
   });
 
-  it('states the process high-water marks and the machine they were taken on', () => {
+  step('states the process high-water marks and the machine they were taken on', () => {
     take(
       `${load.peakRssMB} MiB after the load, ${intersect.peakRssMB} MiB after the \`intersect\` stage and ${count.peakRssMB} MiB after the \`intersectCount\` and point stages`,
     );
@@ -360,7 +381,7 @@ describe('the benchmarks page’s section of the latest run', () => {
     take(`CloudShell session in one region, ${reads} reads a verb`);
   });
 
-  it('states the discarded samples plainly: which, why, and the requests they made', () => {
+  step('states the discarded samples plainly: which, why, and the requests they made', () => {
     expect(e.discards.count).toBe(intersect.discarded.length);
     expect(intersect.discarded.every((d) => d.requests.put === 0)).toBe(true);
     const [d0, d1] = intersect.discarded;
@@ -383,6 +404,8 @@ describe('the benchmarks page’s section of the latest run', () => {
   });
 
   it('claims every figure: nothing in the section is left unclaimed', () => {
+    work = section;
+    for (const fn of steps) fn();
     // A figure is a run of digits (thousands commas, an optional decimal part) not glued to a letter on the left (S3, p99,
     // a commit hash) or followed by "th" (99th); a link target is not read. The test above takes each one it holds.
     const left = work

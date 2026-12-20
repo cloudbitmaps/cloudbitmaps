@@ -25,7 +25,7 @@ page of its own, and this page does not repeat them:
 
 ## Millions: what is measured
 
-The table below holds the largest figures that more than one run measured, each run on a different release: operands of 10,000,000 ids read and combined on S3 in three runs, and segments of 12,582,912 ids loaded on S3 in eight. The larger runs, of a billion ids a segment, are single runs, one [on S3, from AWS CloudShell in the same region](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and one [on local disk](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), so they stand beside the table and not in it.
+The table below holds the largest figures that more than one run measured, each run on a different release: operands of 10,000,000 ids read and combined on S3 in three in-region runs, and segments of 12,582,912 ids loaded on S3 in eight in-region runs. The larger runs, of a billion ids a segment, are single runs, one [on S3, from AWS CloudShell in the same region](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and one [on local disk](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), so they stand beside the table and not in it.
 
 | What | Largest | How we know |
 |---|---|---|
@@ -38,8 +38,8 @@ The table below holds the largest figures that more than one run measured, each 
 The first two rows are the ones the roadmap's [validated envelope](../ROADMAP.md#the-validated-envelope--whats-proven-and-what-isnt)
 calls "the largest measured in more than one run". The 10,000,000-id operands hold 1,374 chunks, and the widest object read on S3
 in the runs the table rests on holds 3,899 (the in-region run's cold intersect over 2,000 shared chunks), far from the 65,536 a
-segment can have. A 65,536-chunk object has been loaded and read on S3 once, by the [billion-id run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc), which is not in the table because it is one session of one client. A segment of ten million ids is well inside what more than one run measured: three
-runs read operands of that size on S3, and eight loaded segments past it. Past it, the rest of this page is arithmetic, not measurement, except where it says a run measured it: [the benchmarks](../benchmarks.md) hold the
+segment can have. A 65,536-chunk object has been loaded and read on S3 in one run, by the [billion-id run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc), which is not in the table because it is one session of one client. A segment of ten million ids is well inside what more than one run measured: three
+in-region runs read operands of that size on S3, and eight in-region runs loaded segments past it. Past it, the rest of this page is arithmetic, not measurement, except where it says a run measured it: [the benchmarks](../benchmarks.md) hold the
 [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) and the [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7).
 
 ## One billion ids per segment: what the format gives you
@@ -286,10 +286,11 @@ is on [the roadmap](../ROADMAP.md) without a date. Until then, use the first two
 
 ## What is not measured yet
 
-- Any segment above 12,582,912 ids on S3 for a load, or above 10,000,000 ids for a read or a combine.
-- Any segment above 3,899 chunks on S3, and any combine over more than ten operands.
+- Any segment above 12,582,912 ids on S3 for a load, or above 10,000,000 ids for a read or a combine, in more than one run. One [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) loaded segments of a billion ids and read them cold, from one client in one session.
+- Any segment above 3,899 chunks on S3 in more than one run (that one run loaded and read objects of 65,536 chunks), and any combine over more than ten operands.
 - A peak memory of a read, a load or an intersect at one billion ids on S3. The [S3 run](../benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) measured the latency, the requests and the bill of the loads and the cold reads, and recorded only a whole-process high-water mark; the figures above are derived. A [local run](../benchmarks.md#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) measured peak memory on local disk, which says nothing about S3.
-- `iterate` over a wide segment on S3, and the sorted load's throughput on S3.
+- `iterate` over a wide segment on S3.
+- The sorted load's throughput on S3 beyond that one run's loads from a generator, which were of the wide, dense and run shapes only.
 - A `count()` over a segment above 2^31 ids. The summary tests round-trip a count of 2^32 through a row summary and the
   registry, but no run counts such a segment in a store.
 - A range-split audience, its router and its cost.

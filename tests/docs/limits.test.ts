@@ -1315,6 +1315,17 @@ describe('the playbook derives and quotes its figures', () => {
         WORD[largeLoadRuns] as string,
       ),
     );
+    // the counts are of in-region runs: the page says so beside each, and the roadmap's row does too
+    const page = flat(readPath('docs/playbooks/segmenting-at-scale.md'));
+    const roadmap = flat(readPath('docs/ROADMAP.md'));
+    for (const [n, what] of [
+      [largeOperandRuns, 'read and combined on S3 in'],
+      [largeLoadRuns, 'loaded on S3 in'],
+    ] as const) {
+      expect(page, what).toContain(`${what} ${WORD[n]} in-region runs`);
+    }
+    expect(roadmap).toContain(`(${WORD[largeOperandRuns]} in-region runs, the latest`);
+    expect(roadmap).toContain(`did not read (${WORD[largeLoadRuns]} in-region runs)`);
     // the counts the page states are the runs the evidence holds, and each is more than one
     expect(largeOperandRuns).toBeGreaterThan(1);
     expect(largeLoadRuns).toBeGreaterThan(1);
@@ -1596,8 +1607,12 @@ describe('the playbook derives and quotes its figures', () => {
     // "more than ten operands": the widest combine measured is the multi suite's widest shape, and the benchmarks
     // page states the range the suite measured ("three to ten operands"), so both ends are held to that evidence.
     playbook.claim(
-      'chunks on S3, and any combine',
-      T(u(widestS3, 'chunks'), u(WORD[widestMulti] as string, 'operands')),
+      'chunks on S3 in more than one run',
+      T(
+        u(widestS3, 'chunks'),
+        u(CHUNK_COUNT, 'chunks'),
+        u(WORD[widestMulti] as string, 'operands'),
+      ),
     );
     expect(read('docs', 'benchmarks.md').replace(/\s+/g, ' ')).toContain(
       `over ${WORD[narrowestMulti]} to ${WORD[widestMulti]} operands are [measured]`,
