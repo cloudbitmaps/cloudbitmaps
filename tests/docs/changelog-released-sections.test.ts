@@ -45,6 +45,12 @@ const CORRECTIONS: readonly Correction[] = [
     reason:
       "the public history starts at 0.10.0: the cycle's development log, under the release's own heading, was cut from the section, which keeps its summary",
   },
+  {
+    version: '1.0.0',
+    commit: '9a502e08cd6a688c06a99f49d8b5489fc94f2e8a',
+    reason:
+      'the note on the batch run called its discarded sample a timed-out connection, `ECONNRESET`; the recorded transport code is a connection reset, and the sentence now says so',
+  },
 ];
 
 const FETCH =
