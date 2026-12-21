@@ -30,6 +30,10 @@ so, and so do the module headers in the code.
 
 ### Fixed
 
+- **The `[1.0.0]` note on the batch run described its discarded sample wrongly.** It called the transient S3 fault a "timed-out
+  connection, `ECONNRESET`"; the recorded transport code `ECONNRESET` is a connection reset. The sentence now says so, as the benchmarks page does. Only the
+  wording changes: the figures and the run are as recorded.
+
 - **The `export-segments` command left a stray `.part` file when closing a segment's temp file failed.** The segment was recorded in
   `failed`, as it should be, but its temp file stayed in the output directory. The command now removes it and the segment's claim
   on its name, so a re-run or a later segment is not held back by it. The command writes no segment file over another's, so this
@@ -474,7 +478,7 @@ shred of the whole segment.
   had written, with `keep: 12` and the request budget lifted. `2026-11-19-cb5aa`, at the defaults (`publishConcurrency` 8 and
   `concurrency` 1), is the third run at the defaults, after `2026-11-03-78516` and `2026-11-08-b12e6`: every kept sample published 1,000 outputs
   in 8 groups with exactly 2,000 PUT-class and 4,449 GET-class requests, then 1,000 GET-class to read them back, as before. One
-  sample was discarded after a transient S3 fault (a timed-out connection, `ECONNRESET`) and run again by the harness on a fresh store;
+  sample was discarded after a transient S3 fault (a connection reset: the recorded transport code is `ECONNRESET`, which the S3 driver raises as the library's `TransientError`) and run again by the harness on a fresh store;
   its 1,916 PUT-class and 4,294 GET-class requests are in the stage, which made 7,916 PUT-class and 20,641 GET-class, and in the
   bill, $0.0490608. The median call took 46,971 ms (95th percentile 51,368 ms, 3 calls, 21.29 outputs a second); the discarded attempt is in no
   latency figure, and the re-run of its sample, 51,368 ms, was the slowest kept call. The two earlier runs, `2026-11-08-b12e6` and `2026-11-03-78516`, are from other sessions, with medians of 53,192 ms and
