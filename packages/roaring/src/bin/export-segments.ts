@@ -18,8 +18,9 @@
  * "manifest present" is *the run finished*, not "every segment succeeded". Re-running overwrites the segments it
  * re-exports but does **not** prune files for segments that have since disappeared — **export to a fresh directory**
  * for a clean dump. Within one run a file is never written over: a second segment whose name maps to a file this run
- * already wrote (by letter case on a filesystem that ignores it, or by a trailing dot or space Windows drops) lands in
- * `failed[]` and the first file stays byte for byte. The run tells the file apart by its device and inode, and where
+ * already wrote (names that differ only by letter case, on a filesystem that ignores it) lands in `failed[]` and the
+ * first file stays byte for byte. The name encoder escapes a space, a `:`, a Windows device name and a trailing dot, so
+ * only letter case can map two names to one file. The run tells the file apart by its device and inode, and where
  * the platform gives none it compares the names instead, folded the way Windows and macOS fold them (letter case,
  * Unicode normalization, trailing dots and spaces). It writes segment files only into namespace directories it made
  * (or an earlier run's, owner-only): a symlink, a directory of another user, or one open to group or others in its
@@ -157,11 +158,11 @@ async function ensureOwnDirectory(out: string, part: string, madeHere: Set<strin
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   }
   // The path exists. A directory of exactly this name is this run's or an earlier run's. When none is, the filesystem
-  // opened another namespace's folder for this name (letter case, a trailing dot or space), and the two would share it.
+  // opened another namespace's folder for this name (letter case), and the two would share it.
   if (!madeHere.has(part) && !(await readdir(out)).includes(part)) {
     throw new ValidationError(
       `the namespace folder for ${JSON.stringify(part)} is another namespace's folder on this filesystem ` +
-        '(names that differ only by letter case, or by a trailing dot or space, are one folder here): ' +
+        '(names that differ only by letter case are one folder here): ' +
         'its segments are refused rather than written into it',
     );
   }
@@ -244,7 +245,7 @@ const foldedPath = (path: string): string =>
  *
  * A namespace named `manifest.json`, in any letter case, is refused with a `ValidationError`, so each of its segments
  * lands in `failed`: its directory would take the manifest's path. A namespace whose folder is another namespace's on
- * this filesystem (a letter-case variant, a trailing dot or space) is refused the same way. Aborting a segment also
+ * this filesystem (a letter-case variant) is refused the same way. Aborting a segment also
  * removes its namespace directory when that leaves it empty.
  */
 export function fsSink(out: string): ExportSink {
@@ -301,7 +302,14 @@ export function fsSink(out: string): ExportSink {
           }
         },
         async close(): Promise<void> {
-          await handle.close();
+          try {
+            await handle.close();
+          } catch (err) {
+            // The caller records the fault and does not abort this segment, so nothing else removes the temp.
+            forget();
+            await rm(tmpPath, { force: true });
+            throw err;
+          }
           const commit = async (): Promise<void> => {
             let committed = false;
             try {
@@ -316,7 +324,7 @@ export function fsSink(out: string): ExportSink {
               if (sameFile) {
                 throw new ValidationError(
                   'another segment of this run is already at the path of this segment (names that differ only by ' +
-                    'letter case, or by a trailing dot or space, are one file on some filesystems): it is left as ' +
+                    'letter case are one file on some filesystems): it is left as ' +
                     'written, and this segment is refused rather than written over it',
                 );
               }
@@ -338,10 +346,16 @@ export function fsSink(out: string): ExportSink {
           await rm(tmpPath, { force: true });
           forget();
           // Only an empty directory goes; one holding files is left alone, and any other fault is the caller's to see.
-          await rmdir(dir).catch((err: NodeJS.ErrnoException) => {
-            if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST' && err.code !== 'ENOENT')
-              throw err;
-          });
+          // A folder removed is no longer this run's: the filesystem may give its name to another namespace's folder.
+          await rmdir(dir).then(
+            () => {
+              madeHere.delete(part);
+            },
+            (err: NodeJS.ErrnoException) => {
+              if (err.code === 'ENOENT') madeHere.delete(part);
+              else if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST') throw err;
+            },
+          );
         },
       };
     },

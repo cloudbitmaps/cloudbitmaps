@@ -131,6 +131,8 @@ function planWide(ids, chunks = MAX_CHUNKS) {
     sideChunks: [chunks, chunks],
     sharedChunks: chunks,
     idsPerChunk: Math.ceil(ids / chunks),
+    // Both sides hold every id of a chunk's count, so the last chunk holds the same number on each.
+    lastChunkIds: [wideCount(ids, chunks, chunks - 1), wideCount(ids, chunks, chunks - 1)],
     // Whether every chunk of both sides is a bitset (more than BITSET_MIN ids): below that the chunks are arrays, and the
     // shape is a smaller case of the wide one, not its worst case.
     bitsets: narrowest - Math.floor(narrowest / 10) > BITSET_MIN,
@@ -211,6 +213,7 @@ function planDense(ids) {
     sideChunks: [chunks, chunks],
     sharedChunks: chunks,
     idsPerChunk: DENSE_PER_CHUNK,
+    lastChunkIds: [lastCount, lastCount],
     idsOf,
     probes,
     expected: { count, hi, lo },
@@ -246,6 +249,11 @@ function planRun(ids) {
     sideChunks: [Math.ceil(ids / SPAN), chunks - Math.floor(shift / SPAN)],
     sharedChunks: Math.floor((ids - 1) / SPAN) - Math.floor(shift / SPAN) + 1,
     idsPerChunk: SPAN,
+    // Side 0's ids end at `ids` - 1 and side 1's at `shift + ids` - 1: each side's last chunk holds the ids up to its end.
+    lastChunkIds: [
+      ids - Math.floor((ids - 1) / SPAN) * SPAN,
+      shift + ids - Math.floor((shift + ids - 1) / SPAN) * SPAN,
+    ],
     idsOf,
     probes,
     expected: rangeSums(shift, ids),
