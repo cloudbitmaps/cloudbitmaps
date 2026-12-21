@@ -1,0 +1,2725 @@
+{
+  "note": "Written by bench/calibrate-aws.cjs. A real run's evidence is write-once: a new run gets a new id.",
+  "runId": "2026-12-20-b21fc",
+  "startedAt": "2026-12-20T03:00:11.306Z",
+  "mode": "run",
+  "target": "aws",
+  "region": "us-east-1",
+  "measured": {
+    "packageVersion": "1.0.0",
+    "harness": "e43ac16c",
+    "node": "v24.24.0",
+    "sdk": {
+      "clientS3": "3.1194.0",
+      "nodeHttpHandler": "4.14.2"
+    },
+    "maxSockets": 128,
+    "maxSocketsSource": "set by the harness to match the library's own client, read back from the client's agents after the run"
+  },
+  "pricing": "aws-us-east-1-ondemand",
+  "suite": "billion",
+  "resources": {
+    "memoryMB": 2651,
+    "memoryKind": "available",
+    "diskMB": 774,
+    "totalMemoryMB": 3819,
+    "cpus": 2
+  },
+  "workload": {
+    "reads": 20,
+    "idsPerSegment": 1000000000,
+    "shapes": [
+      {
+        "kind": "wide",
+        "letter": "A",
+        "ids": 1000000000,
+        "chunks": 65536,
+        "sharedChunks": 65536,
+        "sides": [
+          {
+            "segment": "billion-wide-0",
+            "chunks": 65536,
+            "chunkBytes": 8218,
+            "objectBytes": 538574960,
+            "parts": 65,
+            "ranges": 517,
+            "rangeBytes": 537853952
+          },
+          {
+            "segment": "billion-wide-1",
+            "chunks": 65536,
+            "chunkBytes": 8218,
+            "objectBytes": 538574960,
+            "parts": 65,
+            "ranges": 517,
+            "rangeBytes": 537853952
+          }
+        ],
+        "objectBytes": 1077149920,
+        "probeCount": 12,
+        "loadPuts": 136,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 1038,
+          "pointer": 2,
+          "tail": 2,
+          "range": 1034,
+          "rangeBytes": 1075707904
+        },
+        "expected": {
+          "count": 99942400,
+          "hi": "3_274_862_592_000",
+          "lo": "304_624_435_200"
+        }
+      },
+      {
+        "kind": "dense",
+        "letter": "B",
+        "ids": 1000000000,
+        "chunks": 18311,
+        "sharedChunks": 18311,
+        "sides": [
+          {
+            "segment": "billion-dense-0",
+            "chunks": 18311,
+            "chunkBytes": 8219,
+            "objectBytes": 150498221,
+            "parts": 18,
+            "ranges": 145,
+            "rangeBytes": 150296688
+          },
+          {
+            "segment": "billion-dense-1",
+            "chunks": 18311,
+            "chunkBytes": 8219,
+            "objectBytes": 150498221,
+            "parts": 18,
+            "ranges": 145,
+            "rangeBytes": 150296688
+          }
+        ],
+        "objectBytes": 300996442,
+        "probeCount": 8,
+        "loadPuts": 42,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 294,
+          "pointer": 2,
+          "tail": 2,
+          "range": 290,
+          "rangeBytes": 300593376
+        },
+        "expected": {
+          "count": 799992676,
+          "hi": "7_323_796_411_110",
+          "lo": "26_213_438_136_882"
+        }
+      },
+      {
+        "kind": "run",
+        "letter": "C",
+        "ids": 1000000000,
+        "chunks": 22889,
+        "sharedChunks": 7630,
+        "sides": [
+          {
+            "segment": "billion-run-0",
+            "chunks": 15259,
+            "chunkBytes": 25,
+            "objectBytes": 381587,
+            "parts": 0,
+            "ranges": 1,
+            "rangeBytes": 106820
+          },
+          {
+            "segment": "billion-run-1",
+            "chunks": 15260,
+            "chunkBytes": 25,
+            "objectBytes": 381613,
+            "parts": 0,
+            "ranges": 1,
+            "rangeBytes": 106820
+          }
+        ],
+        "objectBytes": 763200,
+        "probeCount": 7,
+        "loadPuts": 4,
+        "loadGets": 6,
+        "count": {
+          "gets": 1
+        },
+        "has": {
+          "gets": 3
+        },
+        "intersect": {
+          "gets": 6,
+          "pointer": 2,
+          "tail": 2,
+          "range": 2,
+          "rangeBytes": 213640
+        },
+        "expected": {
+          "count": 500000000,
+          "hi": "5_721_795_896_064",
+          "lo": "16_383_905_549_696"
+        }
+      }
+    ],
+    "expected": {
+      "billionLoad": {
+        "put": 182,
+        "get": 18
+      },
+      "billionIntersect": {
+        "put": 0,
+        "get": 26760
+      },
+      "billionCount": {
+        "put": 0,
+        "get": 26760
+      },
+      "billionPoint": {
+        "put": 0,
+        "get": 201
+      }
+    }
+  },
+  "projected": {
+    "put": 244,
+    "get": 57607
+  },
+  "projectedStages": {
+    "billionLoad": {
+      "put": 228,
+      "get": 242
+    },
+    "billionIntersect": {
+      "put": 0,
+      "get": 27000
+    },
+    "billionCount": {
+      "put": 0,
+      "get": 27000
+    },
+    "billionPoint": {
+      "put": 0,
+      "get": 228
+    }
+  },
+  "projectedDiscards": {
+    "put": 0,
+    "get": 3126,
+    "costliestSample": 1042
+  },
+  "partial": false,
+  "phases": {
+    "billionLoad": {
+      "via": "store.load({ sorted: true }) from a generator",
+      "singlePart": {
+        "runs": 2,
+        "medianIdsPerSec": 33717512.19013537,
+        "medianBytesPerSec": 12881.13489951,
+        "medianObjectBytes": 381612,
+        "medianUploadBytes": 382056
+      },
+      "multipart": {
+        "runs": 4,
+        "medianIdsPerSec": 23651296.635035418,
+        "medianBytesPerSec": 10901191.280947123,
+        "medianObjectBytes": 538574960,
+        "medianUploadBytes": 538575406
+      },
+      "perLoad": [
+        {
+          "segment": "billion-wide-0",
+          "kind": "multipart",
+          "put": 68,
+          "get": 3,
+          "parts": 65,
+          "objectBytes": 538574960,
+          "uploadBytes": 538575406
+        },
+        {
+          "segment": "billion-wide-1",
+          "kind": "multipart",
+          "put": 68,
+          "get": 3,
+          "parts": 65,
+          "objectBytes": 538574960,
+          "uploadBytes": 538575406
+        },
+        {
+          "segment": "billion-dense-0",
+          "kind": "multipart",
+          "put": 21,
+          "get": 3,
+          "parts": 18,
+          "objectBytes": 150498221,
+          "uploadBytes": 150498670
+        },
+        {
+          "segment": "billion-dense-1",
+          "kind": "multipart",
+          "put": 21,
+          "get": 3,
+          "parts": 18,
+          "objectBytes": 150498221,
+          "uploadBytes": 150498670
+        },
+        {
+          "segment": "billion-run-0",
+          "kind": "single",
+          "put": 2,
+          "get": 3,
+          "parts": 0,
+          "objectBytes": 381587,
+          "uploadBytes": 382031
+        },
+        {
+          "segment": "billion-run-1",
+          "kind": "single",
+          "put": 2,
+          "get": 3,
+          "parts": 0,
+          "objectBytes": 381612,
+          "uploadBytes": 382056
+        }
+      ],
+      "expected": {
+        "put": 182,
+        "get": 18
+      },
+      "peakRssMB": 258,
+      "requests": {
+        "put": 182,
+        "get": 18,
+        "bytesUp": 1378912239,
+        "bytesDown": 0,
+        "parts": 166,
+        "reads": {
+          "whole": {
+            "n": 0,
+            "bytes": 0
+          },
+          "suffix": {
+            "n": 0,
+            "bytes": 0
+          },
+          "range": {
+            "n": 0,
+            "bytes": 0
+          }
+        }
+      },
+      "discarded": [],
+      "expectedPuts": 182,
+      "expectedGets": 18
+    },
+    "billionIntersect": {
+      "shapes": [
+        {
+          "shape": "wide",
+          "ids": 1000000000,
+          "chunks": 65536,
+          "objectBytes": 1077149920,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 11506.398657,
+          "p95ms": 12283.178933,
+          "p99ms": 12283.178933,
+          "medianGets": 1038,
+          "expectedGets": 1038,
+          "offExpected": 0,
+          "chunkReadsPerCall": 1034,
+          "chunkBytesPerCall": 1075838976,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 64,
+          "medianMeanInFlight": 28.157197339,
+          "medianRounds": 36.954121016,
+          "tailBytesPerCall": 1310928,
+          "pointerBytesPerCall": 892,
+          "bytesReadPerCall": 1077150796,
+          "expectedRangeReads": 1034,
+          "expectedRangeBytes": 1075707904,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 11874.332215,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 40.514650138
+            },
+            {
+              "sample": 1,
+              "ms": 11559.782944,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.061438061
+            },
+            {
+              "sample": 2,
+              "ms": 11343.169975,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 28.442543703
+            },
+            {
+              "sample": 3,
+              "ms": 10948.729741,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 38.760399002
+            },
+            {
+              "sample": 4,
+              "ms": 11744.145231,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 34.303277895
+            },
+            {
+              "sample": 5,
+              "ms": 11480.166317,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 27.791691307
+            },
+            {
+              "sample": 6,
+              "ms": 11491.81007,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 27.177038046
+            },
+            {
+              "sample": 7,
+              "ms": 11384.09313,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.517370489
+            },
+            {
+              "sample": 8,
+              "ms": 11438.646763,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 31.014738653
+            },
+            {
+              "sample": 9,
+              "ms": 11891.733145,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 28.311581198
+            },
+            {
+              "sample": 10,
+              "ms": 12046.690163,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 28.157197339
+            },
+            {
+              "sample": 11,
+              "ms": 11506.398657,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 27.924186137
+            },
+            {
+              "sample": 12,
+              "ms": 11546.742687,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.70239028
+            },
+            {
+              "sample": 13,
+              "ms": 11222.005825,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 31.470385932
+            },
+            {
+              "sample": 14,
+              "ms": 12283.178933,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.075248375
+            },
+            {
+              "sample": 15,
+              "ms": 12150.289047,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.934797604
+            },
+            {
+              "sample": 16,
+              "ms": 11202.819257,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.577067051
+            },
+            {
+              "sample": 17,
+              "ms": 11357.565078,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 28.088883498
+            },
+            {
+              "sample": 18,
+              "ms": 11542.119234,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 26.252404604
+            },
+            {
+              "sample": 19,
+              "ms": 11411.434463,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.076281898
+            }
+          ]
+        },
+        {
+          "shape": "dense",
+          "ids": 1000000000,
+          "chunks": 18311,
+          "objectBytes": 300996442,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 10664.379809,
+          "p95ms": 11714.191508,
+          "p99ms": 11714.191508,
+          "medianGets": 294,
+          "expectedGets": 294,
+          "offExpected": 0,
+          "chunkReadsPerCall": 290,
+          "chunkBytesPerCall": 300593376,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 64,
+          "medianMeanInFlight": 30.253675231,
+          "medianRounds": 9.842023282,
+          "tailBytesPerCall": 524288,
+          "pointerBytesPerCall": 898,
+          "bytesReadPerCall": 301118562,
+          "expectedRangeReads": 290,
+          "expectedRangeBytes": 300593376,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 10650.053462,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 39.215049609
+            },
+            {
+              "sample": 1,
+              "ms": 10442.419943,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 34.304017752
+            },
+            {
+              "sample": 2,
+              "ms": 11464.29969,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 29.505645514
+            },
+            {
+              "sample": 3,
+              "ms": 11714.191508,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.711629877
+            },
+            {
+              "sample": 4,
+              "ms": 10350.771333,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 34.120538084
+            },
+            {
+              "sample": 5,
+              "ms": 10792.101605,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.253675231
+            },
+            {
+              "sample": 6,
+              "ms": 10712.097081,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.718825929
+            },
+            {
+              "sample": 7,
+              "ms": 10538.628336,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 34.35862249
+            },
+            {
+              "sample": 8,
+              "ms": 10381.293054,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 36.816568677
+            },
+            {
+              "sample": 9,
+              "ms": 10307.295263,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 31.734973442
+            },
+            {
+              "sample": 10,
+              "ms": 10771.021666,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 32.409728682
+            },
+            {
+              "sample": 11,
+              "ms": 10664.379809,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 29.616112186
+            },
+            {
+              "sample": 12,
+              "ms": 10727.540129,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 29.078850905
+            },
+            {
+              "sample": 13,
+              "ms": 10918.441173,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 29.570950909
+            },
+            {
+              "sample": 14,
+              "ms": 11061.526325,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 26.857158261
+            },
+            {
+              "sample": 15,
+              "ms": 10681.644092,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 28.990835389
+            },
+            {
+              "sample": 16,
+              "ms": 10652.375608,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 29.871906576
+            },
+            {
+              "sample": 17,
+              "ms": 10475.107115,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 26.716584911
+            },
+            {
+              "sample": 18,
+              "ms": 10362.261474,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.421315592
+            },
+            {
+              "sample": 19,
+              "ms": 10361.176771,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 34.768847917
+            }
+          ]
+        },
+        {
+          "shape": "run",
+          "ids": 1000000000,
+          "chunks": 22889,
+          "objectBytes": 763200,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 4579.561554,
+          "p95ms": 5002.455712,
+          "p99ms": 5002.455712,
+          "medianGets": 6,
+          "expectedGets": 6,
+          "offExpected": 0,
+          "chunkReadsPerCall": 2,
+          "chunkBytesPerCall": 228900,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 2,
+          "medianMeanInFlight": 0.039330394,
+          "medianRounds": 161.069171145,
+          "tailBytesPerCall": 524288,
+          "pointerBytesPerCall": 888,
+          "bytesReadPerCall": 754076,
+          "expectedRangeReads": 2,
+          "expectedRangeBytes": 213640,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 4417.424278,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.060160164
+            },
+            {
+              "sample": 1,
+              "ms": 4330.077673,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.040205107
+            },
+            {
+              "sample": 2,
+              "ms": 4349.589956,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.035455617
+            },
+            {
+              "sample": 3,
+              "ms": 4465.347735,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.045036993
+            },
+            {
+              "sample": 4,
+              "ms": 4597.621416,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.036311262
+            },
+            {
+              "sample": 5,
+              "ms": 4544.248976,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.031763738
+            },
+            {
+              "sample": 6,
+              "ms": 4637.713689,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.040004589
+            },
+            {
+              "sample": 7,
+              "ms": 4371.228585,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.041864597
+            },
+            {
+              "sample": 8,
+              "ms": 4579.561554,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.039330394
+            },
+            {
+              "sample": 9,
+              "ms": 4342.728157,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.042714523
+            },
+            {
+              "sample": 10,
+              "ms": 4389.845524,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.042403186
+            },
+            {
+              "sample": 11,
+              "ms": 4281.613921,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.047275681
+            },
+            {
+              "sample": 12,
+              "ms": 4291.399805,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.037251076
+            },
+            {
+              "sample": 13,
+              "ms": 4692.57287,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.032659301
+            },
+            {
+              "sample": 14,
+              "ms": 4660.642353,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.044316036
+            },
+            {
+              "sample": 15,
+              "ms": 4726.51078,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.034618864
+            },
+            {
+              "sample": 16,
+              "ms": 4795.172807,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.025672719
+            },
+            {
+              "sample": 17,
+              "ms": 5002.455712,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.035532557
+            },
+            {
+              "sample": 18,
+              "ms": 4799.502524,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.03123947
+            },
+            {
+              "sample": 19,
+              "ms": 4883.778854,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.030632341
+            }
+          ]
+        }
+      ],
+      "peakRssMB": 473,
+      "requests": {
+        "put": 0,
+        "get": 27084,
+        "bytesUp": 0,
+        "bytesDown": 27903625596,
+        "parts": 0,
+        "reads": {
+          "whole": {
+            "n": 124,
+            "bytes": 55356
+          },
+          "suffix": {
+            "n": 124,
+            "bytes": 48238656
+          },
+          "range": {
+            "n": 26829,
+            "bytes": 27855331584
+          }
+        }
+      },
+      "discarded": [
+        {
+          "of": "intersect of dense",
+          "sample": 5,
+          "name": "TransientError",
+          "cause": "TimeoutError",
+          "code": "ECONNRESET",
+          "attempts": 1,
+          "httpStatus": null,
+          "message": "transient S3 fault: TimeoutError",
+          "failedAfterMs": 3921.59159,
+          "requests": {
+            "put": 0,
+            "get": 164,
+            "bytesUp": 0,
+            "bytesDown": 165226914,
+            "parts": 0,
+            "reads": {
+              "whole": {
+                "n": 2,
+                "bytes": 898
+              },
+              "suffix": {
+                "n": 2,
+                "bytes": 524288
+              },
+              "range": {
+                "n": 158,
+                "bytes": 164701728
+              }
+            }
+          }
+        },
+        {
+          "of": "intersect of dense",
+          "sample": 6,
+          "name": "TransientError",
+          "cause": "TimeoutError",
+          "code": "ECONNRESET",
+          "attempts": 1,
+          "httpStatus": null,
+          "message": "transient S3 fault: TimeoutError",
+          "failedAfterMs": 3883.783252,
+          "requests": {
+            "put": 0,
+            "get": 160,
+            "bytesUp": 0,
+            "bytesDown": 157930002,
+            "parts": 0,
+            "reads": {
+              "whole": {
+                "n": 2,
+                "bytes": 898
+              },
+              "suffix": {
+                "n": 2,
+                "bytes": 524288
+              },
+              "range": {
+                "n": 151,
+                "bytes": 157404816
+              }
+            }
+          }
+        }
+      ],
+      "expectedPuts": 0,
+      "expectedGets": 26760
+    },
+    "billionCount": {
+      "shapes": [
+        {
+          "shape": "wide",
+          "ids": 1000000000,
+          "chunks": 65536,
+          "objectBytes": 1077149920,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 10431.576083,
+          "p95ms": 11398.380195,
+          "p99ms": 11398.380195,
+          "medianGets": 1038,
+          "expectedGets": 1038,
+          "offExpected": 0,
+          "chunkReadsPerCall": 1034,
+          "chunkBytesPerCall": 1075838976,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 64,
+          "medianMeanInFlight": 25.239989534,
+          "medianRounds": 41.553483445,
+          "tailBytesPerCall": 1310928,
+          "pointerBytesPerCall": 892,
+          "bytesReadPerCall": 1077150796,
+          "expectedRangeReads": 1034,
+          "expectedRangeBytes": 1075707904,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 10541.491499,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.607865105
+            },
+            {
+              "sample": 1,
+              "ms": 10388.26873,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.629906017
+            },
+            {
+              "sample": 2,
+              "ms": 11398.380195,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 22.743210201
+            },
+            {
+              "sample": 3,
+              "ms": 10427.773962,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 26.164080736
+            },
+            {
+              "sample": 4,
+              "ms": 10779.1834,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.239989534
+            },
+            {
+              "sample": 5,
+              "ms": 10558.015996,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.917580389
+            },
+            {
+              "sample": 6,
+              "ms": 10404.744167,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.90214147
+            },
+            {
+              "sample": 7,
+              "ms": 10088.407731,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 22.995223791
+            },
+            {
+              "sample": 8,
+              "ms": 10277.866955,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 27.110103307
+            },
+            {
+              "sample": 9,
+              "ms": 10342.117935,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.65596775
+            },
+            {
+              "sample": 10,
+              "ms": 10679.558378,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.494310712
+            },
+            {
+              "sample": 11,
+              "ms": 10436.291222,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 33.848592979
+            },
+            {
+              "sample": 12,
+              "ms": 10702.18028,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 21.413715415
+            },
+            {
+              "sample": 13,
+              "ms": 10255.739504,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 22.071154722
+            },
+            {
+              "sample": 14,
+              "ms": 10223.975814,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.948618618
+            },
+            {
+              "sample": 15,
+              "ms": 10605.883564,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 30.463184739
+            },
+            {
+              "sample": 16,
+              "ms": 10578.487773,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 25.85222315
+            },
+            {
+              "sample": 17,
+              "ms": 10431.576083,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.1617844
+            },
+            {
+              "sample": 18,
+              "ms": 10264.039787,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 24.979855212
+            },
+            {
+              "sample": 19,
+              "ms": 10156.527306,
+              "get": 1038,
+              "rangeReads": 1034,
+              "rangeBytes": 1075838976,
+              "tailReads": 2,
+              "tailBytes": 1310928,
+              "pointerReads": 2,
+              "pointerBytes": 892,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 21.720252023
+            }
+          ]
+        },
+        {
+          "shape": "dense",
+          "ids": 1000000000,
+          "chunks": 18311,
+          "objectBytes": 300996442,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 2720.062798,
+          "p95ms": 2867.300586,
+          "p99ms": 2867.300586,
+          "medianGets": 294,
+          "expectedGets": 294,
+          "offExpected": 0,
+          "chunkReadsPerCall": 290,
+          "chunkBytesPerCall": 300593376,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 64,
+          "medianMeanInFlight": 20.937490814,
+          "medianRounds": 14.500404889,
+          "tailBytesPerCall": 524288,
+          "pointerBytesPerCall": 898,
+          "bytesReadPerCall": 301118562,
+          "expectedRangeReads": 290,
+          "expectedRangeBytes": 300593376,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 2668.662733,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 19.642901705
+            },
+            {
+              "sample": 1,
+              "ms": 2603.446856,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 18.319692012
+            },
+            {
+              "sample": 2,
+              "ms": 2731.392496,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 32.511092094
+            },
+            {
+              "sample": 3,
+              "ms": 2560.68175,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 32.168905039
+            },
+            {
+              "sample": 4,
+              "ms": 2720.062798,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 63,
+              "meanInFlight": 28.249356343
+            },
+            {
+              "sample": 5,
+              "ms": 2682.471002,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.3554345
+            },
+            {
+              "sample": 6,
+              "ms": 2867.300586,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 21.424740329
+            },
+            {
+              "sample": 7,
+              "ms": 2729.71063,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 18.442771379
+            },
+            {
+              "sample": 8,
+              "ms": 2743.995478,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 62,
+              "meanInFlight": 17.486554627
+            },
+            {
+              "sample": 9,
+              "ms": 2648.545764,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 20.211322335
+            },
+            {
+              "sample": 10,
+              "ms": 2697.972923,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.721094818
+            },
+            {
+              "sample": 11,
+              "ms": 2684.781454,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 15.828309972
+            },
+            {
+              "sample": 12,
+              "ms": 2712.555018,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 14.702787157
+            },
+            {
+              "sample": 13,
+              "ms": 2724.051391,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 63,
+              "meanInFlight": 23.323453521
+            },
+            {
+              "sample": 14,
+              "ms": 2668.220484,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.546628132
+            },
+            {
+              "sample": 15,
+              "ms": 2800.08701,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 61,
+              "meanInFlight": 20.275295915
+            },
+            {
+              "sample": 16,
+              "ms": 2569.317431,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 58,
+              "meanInFlight": 20.937490814
+            },
+            {
+              "sample": 17,
+              "ms": 2841.713913,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 18.866843935
+            },
+            {
+              "sample": 18,
+              "ms": 2754.92738,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 23.552895994
+            },
+            {
+              "sample": 19,
+              "ms": 2730.961145,
+              "get": 294,
+              "rangeReads": 290,
+              "rangeBytes": 300593376,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 898,
+              "noObjectReads": 0,
+              "peakInFlight": 64,
+              "meanInFlight": 18.519773503
+            }
+          ]
+        },
+        {
+          "shape": "run",
+          "ids": 1000000000,
+          "chunks": 22889,
+          "objectBytes": 763200,
+          "runs": 20,
+          "cold": true,
+          "exact": true,
+          "n": 20,
+          "p50ms": 154.826502,
+          "p95ms": 177.571992,
+          "p99ms": 177.571992,
+          "medianGets": 6,
+          "expectedGets": 6,
+          "offExpected": 0,
+          "chunkReadsPerCall": 2,
+          "chunkBytesPerCall": 228900,
+          "tailReadsPerCall": 2,
+          "pointerReadsPerCall": 2,
+          "medianPeakInFlight": 2,
+          "medianMeanInFlight": 0.947413624,
+          "medianRounds": 6.338208827,
+          "tailBytesPerCall": 524288,
+          "pointerBytesPerCall": 888,
+          "bytesReadPerCall": 754076,
+          "expectedRangeReads": 2,
+          "expectedRangeBytes": 213640,
+          "perSample": [
+            {
+              "sample": 0,
+              "ms": 147.517854,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.993037887
+            },
+            {
+              "sample": 1,
+              "ms": 149.717504,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.82594975
+            },
+            {
+              "sample": 2,
+              "ms": 162.012175,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.912911712
+            },
+            {
+              "sample": 3,
+              "ms": 162.699852,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.971630085
+            },
+            {
+              "sample": 4,
+              "ms": 149.515135,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.91680762
+            },
+            {
+              "sample": 5,
+              "ms": 149.653298,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.950423912
+            },
+            {
+              "sample": 6,
+              "ms": 165.633959,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 1.034695669
+            },
+            {
+              "sample": 7,
+              "ms": 164.614927,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.949867554
+            },
+            {
+              "sample": 8,
+              "ms": 151.92667,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.922684819
+            },
+            {
+              "sample": 9,
+              "ms": 153.478101,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.946639684
+            },
+            {
+              "sample": 10,
+              "ms": 152.490905,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.947413624
+            },
+            {
+              "sample": 11,
+              "ms": 154.703105,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.944340749
+            },
+            {
+              "sample": 12,
+              "ms": 164.728604,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.928870186
+            },
+            {
+              "sample": 13,
+              "ms": 146.896457,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.936327722
+            },
+            {
+              "sample": 14,
+              "ms": 159.601329,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.978286077
+            },
+            {
+              "sample": 15,
+              "ms": 154.826502,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.956891037
+            },
+            {
+              "sample": 16,
+              "ms": 176.963647,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.990938354
+            },
+            {
+              "sample": 17,
+              "ms": 155.040766,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.922756483
+            },
+            {
+              "sample": 18,
+              "ms": 154.28499,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 1.048819733
+            },
+            {
+              "sample": 19,
+              "ms": 177.571992,
+              "get": 6,
+              "rangeReads": 2,
+              "rangeBytes": 228900,
+              "tailReads": 2,
+              "tailBytes": 524288,
+              "pointerReads": 2,
+              "pointerBytes": 888,
+              "noObjectReads": 0,
+              "peakInFlight": 2,
+              "meanInFlight": 0.913151208
+            }
+          ]
+        }
+      ],
+      "peakRssMB": 486,
+      "requests": {
+        "put": 0,
+        "get": 26760,
+        "bytesUp": 0,
+        "bytesDown": 27580468680,
+        "parts": 0,
+        "reads": {
+          "whole": {
+            "n": 120,
+            "bytes": 53560
+          },
+          "suffix": {
+            "n": 120,
+            "bytes": 47190080
+          },
+          "range": {
+            "n": 26520,
+            "bytes": 27533225040
+          }
+        }
+      },
+      "discarded": [],
+      "expectedPuts": 0,
+      "expectedGets": 26760
+    },
+    "billionPoint": {
+      "shapes": [
+        {
+          "shape": "wide",
+          "ids": 1000000000,
+          "count": {
+            "runs": 40,
+            "cold": true,
+            "exact": true,
+            "n": 40,
+            "p50ms": 23.639654,
+            "p95ms": 37.933463,
+            "p99ms": 69.10134,
+            "medianGets": 1,
+            "expectedGets": 1,
+            "offExpected": 0,
+            "chunkReadsPerCall": 0,
+            "chunkBytesPerCall": 0,
+            "tailReadsPerCall": 0,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.980226615,
+            "medianRounds": 1.020301417
+          },
+          "has": {
+            "runs": 12,
+            "cold": true,
+            "exact": true,
+            "n": 12,
+            "p50ms": 81.849595,
+            "p95ms": 113.006877,
+            "p99ms": 113.006877,
+            "medianGets": 3,
+            "expectedGets": 3,
+            "offExpected": 0,
+            "chunkReadsPerCall": 1,
+            "chunkBytesPerCall": 8208,
+            "tailReadsPerCall": 1,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.905373826,
+            "medianRounds": 3.357489626
+          },
+          "probes": [
+            {
+              "side": 0,
+              "id": 0,
+              "present": true,
+              "ms": 73.752515,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 1,
+              "present": false,
+              "ms": 75.781924,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 2147483648,
+              "present": true,
+              "ms": 84.61653,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 2147483649,
+              "present": false,
+              "ms": 79.077925,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 4294901760,
+              "present": true,
+              "ms": 94.723996,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 4294901761,
+              "present": false,
+              "ms": 81.849595,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 1,
+              "present": true,
+              "ms": 79.234533,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 2,
+              "present": false,
+              "ms": 85.128712,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 2147483649,
+              "present": true,
+              "ms": 77.790845,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 2147483650,
+              "present": false,
+              "ms": 113.006877,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 4294901761,
+              "present": true,
+              "ms": 79.128835,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 4294901762,
+              "present": false,
+              "ms": 86.856538,
+              "get": 3
+            }
+          ]
+        },
+        {
+          "shape": "dense",
+          "ids": 1000000000,
+          "count": {
+            "runs": 40,
+            "cold": true,
+            "exact": true,
+            "n": 40,
+            "p50ms": 24.968215,
+            "p95ms": 32.995887,
+            "p99ms": 42.470202,
+            "medianGets": 1,
+            "expectedGets": 1,
+            "offExpected": 0,
+            "chunkReadsPerCall": 0,
+            "chunkBytesPerCall": 0,
+            "tailReadsPerCall": 0,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.983702362,
+            "medianRounds": 1.016719461
+          },
+          "has": {
+            "runs": 8,
+            "cold": true,
+            "exact": true,
+            "n": 8,
+            "p50ms": 70.22989,
+            "p95ms": 89.783231,
+            "p99ms": 89.783231,
+            "medianGets": 3,
+            "expectedGets": 3,
+            "offExpected": 0,
+            "chunkReadsPerCall": 1,
+            "chunkBytesPerCall": 8208,
+            "tailReadsPerCall": 1,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.946198399,
+            "medianRounds": 3.175831644
+          },
+          "probes": [
+            {
+              "side": 0,
+              "id": 1,
+              "present": true,
+              "ms": 81.983914,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 0,
+              "present": false,
+              "ms": 70.22989,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 599982081,
+              "present": true,
+              "ms": 70.034361,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 599982080,
+              "present": false,
+              "ms": 89.783231,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 0,
+              "present": true,
+              "ms": 77.391615,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 3,
+              "present": false,
+              "ms": 65.434744,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 599982080,
+              "present": true,
+              "ms": 63.200907,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 599982083,
+              "present": false,
+              "ms": 59.854905,
+              "get": 3
+            }
+          ]
+        },
+        {
+          "shape": "run",
+          "ids": 1000000000,
+          "count": {
+            "runs": 40,
+            "cold": true,
+            "exact": true,
+            "n": 40,
+            "p50ms": 23.937432,
+            "p95ms": 32.924739,
+            "p99ms": 71.827469,
+            "medianGets": 1,
+            "expectedGets": 1,
+            "offExpected": 0,
+            "chunkReadsPerCall": 0,
+            "chunkBytesPerCall": 0,
+            "tailReadsPerCall": 0,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.981148266,
+            "medianRounds": 1.019332234
+          },
+          "has": {
+            "runs": 7,
+            "cold": true,
+            "exact": true,
+            "n": 7,
+            "p50ms": 73.205357,
+            "p95ms": 75.786936,
+            "p99ms": 75.786936,
+            "medianGets": 3,
+            "expectedGets": 3,
+            "offExpected": 0,
+            "chunkReadsPerCall": 1,
+            "chunkBytesPerCall": 15,
+            "tailReadsPerCall": 1,
+            "pointerReadsPerCall": 1,
+            "medianPeakInFlight": 1,
+            "medianMeanInFlight": 0.961694783,
+            "medianRounds": 3.119492852
+          },
+          "probes": [
+            {
+              "side": 0,
+              "id": 0,
+              "present": true,
+              "ms": 74.287476,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 999999999,
+              "present": true,
+              "ms": 57.315935,
+              "get": 3
+            },
+            {
+              "side": 0,
+              "id": 1000000000,
+              "present": false,
+              "ms": 75.786936,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 500000000,
+              "present": true,
+              "ms": 70.043748,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 1499999999,
+              "present": true,
+              "ms": 73.205357,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 1500000000,
+              "present": false,
+              "ms": 74.524946,
+              "get": 3
+            },
+            {
+              "side": 1,
+              "id": 499999999,
+              "present": false,
+              "ms": 69.476511,
+              "get": 3
+            }
+          ]
+        }
+      ],
+      "peakRssMB": 486,
+      "requests": {
+        "put": 0,
+        "get": 201,
+        "bytesUp": 0,
+        "bytesDown": 12027605,
+        "parts": 0,
+        "reads": {
+          "whole": {
+            "n": 147,
+            "bytes": 65612
+          },
+          "suffix": {
+            "n": 27,
+            "bytes": 11797728
+          },
+          "range": {
+            "n": 27,
+            "bytes": 164265
+          }
+        }
+      },
+      "discarded": [],
+      "expectedPuts": 0,
+      "expectedGets": 201
+    }
+  },
+  "network": {
+    "rttFloorMs": 5.205148,
+    "rttMedianMs": 6.314585,
+    "client": "in-region",
+    "inRegionThresholdMs": 30,
+    "clientRegion": "us-east-1"
+  },
+  "cost": {
+    "putUSD": 0.00093,
+    "getUSD": 0.0216296,
+    "totalUSD": 0.0225596,
+    "ops": {
+      "put": 186,
+      "get": 54074,
+      "free": 2,
+      "bytesUp": 1378912239,
+      "bytesDown": 55496121881,
+      "byCommand": {
+        "HeadBucketCommand": 11,
+        "CreateBucketCommand": 1,
+        "GetObjectCommand": 54057,
+        "HeadObjectCommand": 6,
+        "CreateMultipartUploadCommand": 4,
+        "UploadPartCommand": 166,
+        "CompleteMultipartUploadCommand": 4,
+        "PutObjectCommand": 8,
+        "ListMultipartUploadsCommand": 1,
+        "ListObjectVersionsCommand": 2,
+        "DeleteObjectsCommand": 1,
+        "DeleteBucketCommand": 1
+      },
+      "inFlight": 0,
+      "peakInFlight": 1,
+      "requestMs": 20152265.895410035,
+      "reads": {
+        "whole": {
+          "n": 391,
+          "bytes": 174528
+        },
+        "suffix": {
+          "n": 271,
+          "bytes": 107226464
+        },
+        "range": {
+          "n": 53376,
+          "bytes": 55388720889
+        }
+      },
+      "noObject": 36
+    }
+  },
+  "discards": {
+    "count": 2,
+    "perRun": 3,
+    "perStage": 2
+  },
+  "elapsedMs": 1062329,
+  "teardown": {
+    "uploadsListed": 0,
+    "uploadsAborted": 0
+  }
+}

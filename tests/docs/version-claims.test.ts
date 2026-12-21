@@ -201,6 +201,10 @@ const FOREIGN_VERSIONS = new Map<string, string>([
     '24.22.3',
     'the Node version the local billion-id run ran on, in the benchmarks page — a fact about the measurement, not a release',
   ],
+  [
+    '24.24.0',
+    'the Node version the billion-id run on S3 ran on, in the benchmarks page — a fact about the measurement, not a release',
+  ],
 ]);
 
 /**

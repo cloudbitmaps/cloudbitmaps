@@ -96,7 +96,7 @@ describe('the one-billion-id figures are the committed record', () => {
   });
 
   it('prints each shape’s chunks, intersection, object bytes, load, load ids a second and process peak', () => {
-    const rows = tableAfter(section, '| Shape | Chunks |');
+    const rows = tableAfter(section, '| Shape | Chunks (both sides together) |');
     expect(rows.map((r) => r[0]!.split(':')[0])).toEqual(['wide', 'dense', 'run']);
     for (const row of rows) {
       const s = shapes[row[0]!.split(':')[0]!]!;

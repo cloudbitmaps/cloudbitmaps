@@ -65,6 +65,10 @@ Every number above is turned into a **deterministic, build-breaking CI assertion
 [`tests/tools/cost.test.ts`](../tests/tools/cost.test.ts); `pnpm bench:check` holds the chart, the table and
 `bench/results.json` to the same estimator — a regression or an overclaim fails the build:
 
+- **The one-billion-id S3 figures are the committed evidence's** — [`tests/docs/billion-s3-figures.test.ts`](../tests/docs/billion-s3-figures.test.ts) reads
+  `bench/calibration/billion/2026-12-20-b21fc.json` and fails when a figure of [that section](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) differs from it, or when the section
+  states a number the test does not claim; when a figure the FAQ, the roadmap, the billion README or the changelog quotes differs from it; when the production
+  guide or a playbook stops linking the section; and when the production guide quotes one of its distinctive figures, or the bench README quotes one other than the process high-water mark after the last stage.
 - **The one-billion-id figures are the committed record's** — [`tests/docs/billion-figures.test.ts`](../tests/docs/billion-figures.test.ts) reads
   `bench/billion-local-2026-12-06-eeaa7.json` and fails when a table cell of [that section](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7), the
   S3 suite's memory floor and its process peak, the roadmap's figure or the production guide's row differs from it.
@@ -334,8 +338,8 @@ measure nor confirm the 3,913, 1,768 and 8 the guide publishes. The call was `ma
 `publishConcurrency` 8 and `concurrency` 1. The evidence records the call's settings (`publishConcurrency`,
 `concurrency` and `maxBufferedBytes`, each null when not passed): all three are null, so this run is at the library's defaults.
 
-**One discarded sample.** The discarded attempt, the first at the first sample, failed: `materializeMany output 188 failed: transient S3 fault`, a timed-out
-connection (code `ECONNRESET`, 1 attempt), after about 45 seconds and after 1,916 PUT-class and 4,294
+**One discarded sample.** The discarded attempt, the first at the first sample, failed: `materializeMany output 188 failed: transient S3 fault`, a connection
+reset (the recorded transport code is `ECONNRESET`, 1 attempt), after about 45 seconds and after 1,916 PUT-class and 4,294
 GET-class requests. A transient fault discards the sample, so the harness ran it again on a fresh store (the run allows 3 such
 discards and a stage 2; this run had 1). The discarded attempt is in no latency figure below (the 45 seconds or so it ran before failing is not among the three calls), and the re-run of that sample, 51,368 ms, was the run's slowest kept call. The three samples below are the kept ones. The discarded attempt's requests were made
 and billed, so the stage's total and the run's bill include them, and the stage table says so (**measured**: the evidence's
@@ -662,14 +666,13 @@ _Measured on Apple M3 Pro (arm64, node v24.22.1, commit df765485, 2026-11-18, lo
 
 **What this is not.** It is the **local disk through `LocalFs`**, with no network and no object store: its times are this
 machine's disk and CPU, and say nothing about S3's latency, throughput or bill. The real-bucket run of one billion ids per segment, the
-calibration harness's `billion` suite on S3, has **not been made** and is still open
-([what is still owed](#what-is-still-owed)).
+calibration harness's `billion` suite on S3, is [the next section](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc).
 
 Each shape is two segments of a billion ids loaded `sorted: true` from a generator (never an id array), a known intersection, and 20
 **cold** rounds of `intersect` and of `intersectCount`, a store that has read nothing for each. Every round returned exactly the count and both
 checksums the shape's arithmetic gives, and an `intersect` stream is also held to strictly ascending ([how the run stays exact](../bench/README.md#the-billion-id-run)).
 
-| Shape | Chunks | Ids in the intersection | Object bytes, each side | Load, each side | Load ids a second, each side | Process peak |
+| Shape | Chunks (both sides together) | Ids in the intersection | Object bytes, each side | Load, each side | Load ids a second, each side | Process peak |
 | --- | --- | --- | --- | --- | --- | --- |
 | wide: every chunk a bitset | 65,536 | 99,942,400 | 538,574,960 | 40.8 s and 42.1 s | 24.54 and 23.75 million | 589 MiB |
 | dense: a billion customers in a 1.2 billion id space | 18,311 | 799,992,676 | 150,498,221 | 38.7 s and 40.0 s | 25.81 and 25.00 million | 586 MiB |
@@ -704,6 +707,80 @@ its time grows with the ids in the result; an `intersectCount` returns a number.
   the cold `intersect` is the phase that peaks in each. The peaks are one run's, taken on a Mac; a Linux resident set can differ.
 - **Requests are the engine's, counted locally.** Each cold read made as many calls into the local storage wrapper as the projection's GETs for the shape (1,038 for the wide shape,
   294 for the dense, 6 for the run), the counts the engine's range rule gives on S3's shape; the local calls are not S3 requests.
+
+## One billion ids per segment, S3 run `2026-12-20-b21fc`
+
+> **Codec:** the TypeScript codec, the one the store uses in the release the run installed (named by the evidence's `packageVersion`).
+>
+> **Measured** against real S3 in `us-east-1` on 2026-12-20 (UTC), from AWS CloudShell in the same region (2 CPUs, 2,651 MiB of
+> available memory, a round-trip floor of 5.21 ms to the region, so in-region), on Node v24.24.0, through the published `1.0.0`
+> packages, by the harness at commit `e43ac16c` ([`bench/calibrate-aws.cjs --suite billion`](../bench/README.md#the-billion-id-run)).
+> The evidence is [`bench/calibration/billion/2026-12-20-b21fc.json`](../bench/calibration/billion/2026-12-20-b21fc.json), whose
+> [README](../bench/calibration/billion/README.md) says that its six checksums were re-spelled (the harness wrote them as bare numbers,
+> one of twelve digits, which the leak scan refuses). It has no report file; this section and the gate over it
+> (`tests/docs/billion-s3-figures.test.ts`) are its record. The run took 17.7 minutes (derived: 1,062,329 ms), was not partial, and its
+> log reported the bucket removed (the evidence records the one metered `DeleteBucketCommand` and no incomplete upload listed or aborted).
+
+**What was run.** Three shapes, each two segments of a billion ids loaded `sorted: true` from a generator: `wide` (every chunk a
+bitset, 65,536 chunks a segment), `dense` (a billion ids in a 1.2 billion id space, 18,311 chunks a segment) and `run` (contiguous ids, 15,259 and 15,260 chunks a segment). The six
+objects were loaded through `store.load()` (multipart for the wide and dense sides: 65 and 18 parts), then each shape was read
+cold, 20 `intersect` reads (streamed and drained, every id counted and checksummed) and 20 `intersectCount` reads, each on a store
+that had read nothing, and then point reads. Every kept read returned exactly the count (and, for `intersect`, the checksums) the shape's
+arithmetic gives (**measured**; the stage records nothing for an inexact read), and each made the requests the engine was expected to make.
+
+**Time, and what a read fetched.** Latency is per call, in milliseconds, as a median (p50) and a 99th percentile (p99); with 20 reads a
+shape the 99th percentile is the slowest read (**measured**). "Bytes read" is what a call fetched in all (pointer, tail and range reads),
+against the bytes of the two stored objects (the sizes the loads recorded):
+
+| shape | `intersect` p50 / p99 | `intersectCount` p50 / p99 | median GET-class a call | bytes read, of the objects' bytes |
+| --- | --- | --- | --- | --- |
+| `wide` | 11,506.4 / 12,283.2 | 10,431.6 / 11,398.4 | 1,038 | 1,077,150,796 of 1,077,149,920 |
+| `dense` | 10,664.4 / 11,714.2 | 2,720.1 / 2,867.3 | 294 | 301,118,562 of 300,996,442 |
+| `run` | 4,579.6 / 5,002.5 | 154.8 / 177.6 | 6 | 754,076 of 763,199 |
+
+These are the requests the engine's range rule gives, read for read (**measured**, each call equal to the expected count): two pointer reads, two
+tail reads (one a side) and the chunk ranges, which at a billion ids are 1,034 ranges for the wide shape and 290 for the dense. The wide and dense
+shapes fetch about all of both objects, since their chunks are shared throughout; the run shape fetches 754,076 bytes of the 763,199 its two objects hold, 228,900 of them in two ranges.
+
+At the same median 294 GET-class requests, a dense `intersectCount` took 2,720.1 ms against 10,664.4 ms for the `intersect`; the wide
+shape's two verbs differ by 1,074.8 ms at the median, and the run shape's `intersectCount` took 154.8 ms against 4,579.6 ms. The run does
+not say why a verb that returns a number is faster here; the `intersect` drains and checksums every id, so its time is plausibly
+dominated by work on the client that grows with the result, which is an inference and not a measurement. The median peak of requests in flight
+in a call was 64 for the wide and dense shapes and 2 for the run shape.
+
+**Point reads** (cold, `count()` and `has()`, **measured**), p50 / p99 in milliseconds, over 40 `count()` reads and 12, 8 and 7 `has()` probes:
+
+| shape | `count()` | median GET-class | `has()` | median GET-class |
+| --- | --- | --- | --- | --- |
+| `wide` | 23.6 / 69.1 | 1 | 81.8 / 113.0 | 3 |
+| `dense` | 25.0 / 42.5 | 1 | 70.2 / 89.8 | 3 |
+| `run` | 23.9 / 71.8 | 1 | 73.2 / 75.8 | 3 |
+
+**Writing the six objects.** They were written with 182 PUT-class requests, 18 GET-class requests, exactly the expected: 68 PUT-class for each wide side (65 parts), 21 PUT-class for
+each dense side (18 parts) and 2 PUT-class for each run side (one object). Together they uploaded 1,378,912,239 bytes. The median rate was 23.65 million ids a second
+over the four multipart loads and 33.72 million over the two single-part loads (**measured**, each the median of only four and of two loads).
+
+**Two samples were discarded.** Samples 5 and 6 of the dense shape's cold `intersect` each met a transient S3 fault: a connection reset (the recorded transport code is `ECONNRESET`), which the S3 driver raises as the library's `TransientError`. Each failed on its first attempt, after 3,921.6 ms and 3,883.8 ms, having made 164 and 160 GET-class requests. As the harness
+is designed, a sample that meets a transient fault is not retried inside its timing: it is discarded whole and run again on a fresh store,
+and the figures are those of the attempts that finished, 20 of them, all exact. The run's bound is three discards and two in a stage; this
+run used two, both in that one stage, so the stage was at its bound. Their 324 GET-class requests are billed and recorded
+(27,084 GET-class in the `intersect` stage against the 26,760 of the 20 kept reads a shape), and the figures above come from the kept samples only.
+
+**Requests and the bill.** The `intersect` stage made 0 PUT-class and 27,084 GET-class, of which the kept reads made the expected 26,760; the
+`intersectCount` stage 0 and 26,760, the point stage 0 and 201 (each equal to the expected count). The whole run made 186 PUT-class and 54,074
+GET-class, 55,496,121,881 bytes downloaded, and the bill at the `aws-us-east-1-ondemand` list prices was 0.0225596 USD (`cost` in the file), against a
+projected upper bound of 244 PUT-class and 57,607 GET-class requests (**derived** from the counts before the run).
+
+**Memory.** The harness records the process's high-water resident set after each stage (`process.resourceUsage().maxRSS`): 258 MiB after the
+load, 473 MiB after the `intersect` stage and 486 MiB after the `intersectCount` and point stages (**measured**, one process on a
+CloudShell machine of 2 CPUs). It is a whole-process figure that does not separate the engine from the harness, and it is not the
+[local run's](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) per-phase peak, which was taken on a different machine in a different way; the
+two are not compared here.
+
+**What these figures are not.** Two segments of a billion ids in three shapes, read cold by one client with 2 CPUs in one CloudShell
+session in one region, 20 reads a verb. Not measured: a store of many such segments, other sessions or regions (the latencies of
+different CloudShell sessions are not comparable), more than two operands at this size, `union` and `andNot`, and a peak memory per read. The local run's
+latencies and this run's are different measurements of different things, and no difference between them is called a network cost.
 
 ## What RSS is, and why it is the number we bound
 
@@ -1062,7 +1139,7 @@ throughput on S3. These are not published yet:
   in seven shapes. Not measured: a `union` over k operands, an `andNot` of other shapes than the in-region run's one against ten, run-encoded containers, operands of unequal sizes, other
   overlaps than those shapes' and the sweep's, and a comparison with a pairwise fold, against a real object store.
 - **A steady `store.load()` at another `keep`.** The run above measured `keep: 12`; the requests at a `keep` of 1, or of 64, are counted by the engine and not measured on S3.
-- **One billion ids per segment on S3.** The [local run](#one-billion-ids-per-segment-local-run-2026-12-06-eeaa7) read and loaded segments of a billion ids from the local disk; the same shapes against a real bucket (the calibration harness's `billion` suite, run from inside the region) have not been run, so no S3 latency, throughput or bill is published for a segment of that size.
+- **One billion ids per segment, beyond the one S3 run.** The [S3 run](#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) measured three shapes of two segments each, at 20 cold reads a verb, from one CloudShell session. Not measured: a store of many such segments, a second session or region, more than two operands, `union` and `andNot` at that size, and a peak memory per read (the run records only the process's high-water mark after each stage).
 - **GCS and Azure Blob in-region runs** — the run measured S3 only.
 
 **The harness is built, and has run for real from inside the region.** [`bench/calibrate-aws.cjs`](../bench/calibrate-aws.cjs)

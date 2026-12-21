@@ -13,6 +13,31 @@ so, and so do the module headers in the code.
 
 ## [Unreleased]
 
+### Added
+
+- **The billion suite has run on S3: three shapes of two segments of a billion ids, loaded and read cold.** This is the suite's first
+  committed run, `2026-12-20-b21fc`, from AWS CloudShell in `us-east-1` (round-trip floor 5.21 ms, so in-region) against the published
+  `1.0.0` packages: 20 cold `intersect` and 20 cold `intersectCount` reads of each shape, every kept read exact, each at the requests
+  the engine was expected to make. The median cold `intersect` of the wide pair took 11,506.4 ms in 1,038 GET-class requests, and of
+  the dense pair 10,664.4 ms in 294; the dense `intersectCount` took 2,720.1 ms at the same 294 (**measured**). Two samples of the dense
+  `intersect` met a transient S3 fault and were discarded and run again, as the harness is designed, so the figures are the attempts
+  that finished. The run made 186 PUT-class and 54,074 GET-class requests and cost $0.0225596. The evidence is
+  `bench/calibration/billion/2026-12-20-b21fc.json`, re-spelled by the fixed writer from the run's own values (its README says how and gives the
+  download's SHA-256); [the benchmarks page](docs/benchmarks.md#one-billion-ids-per-segment-s3-run-2026-12-20-b21fc) publishes every shape,
+  and `tests/docs/billion-s3-figures.test.ts` holds its figures to the file. Not measured: a store of many such segments, a second
+  session or region, and a peak memory per read. The FAQ, the scale playbook, the production guide and the roadmap no longer say that a
+  billion ids was measured only on local disk. No library code, package or version changes.
+
+### Fixed
+
+- **A calibration results file writes the billion suite's `hi` and `lo` checksums grouped, as it writes `sum`.** The billion suite
+  records the sum of the chunk keys (`hi`) and of the low 16 bits (`lo`) of each shape's exact intersection, and the writer
+  wrote them as bare JSON numbers, one of which was a run of exactly twelve digits, which the leak scan refuses as a possible account id, so
+  the first run on S3 could not be committed as written. They are now written as strings of digits grouped by `_` every three from the
+  right, whatever their size, and the writer finds them by their place, `workload.shapes[i].expected` in a results file whose suite is `billion`, not by the keys a
+  holder has. Every other `hi` or `lo`, and every other suite's results file, is written exactly as before. A checksum that is not a whole number is still written like any number. No committed
+  results file held one. No library change.
+
 ## [1.0.0] — 2026-12-09
 
 ### Breaking changes since 0.10.0

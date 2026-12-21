@@ -14,6 +14,7 @@ bench/calibration/*.json
 bench/calibration/large/*.json
 bench/calibration/batch/*.json
 bench/calibration/multi/*.json
+bench/calibration/billion/*.json
 tests/bench/fixtures/calibration-rehearsal*.json
 tests/bench/fixtures/calibration-large-rehearsal.json
 

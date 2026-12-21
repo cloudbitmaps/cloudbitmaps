@@ -46,6 +46,7 @@ take a run's numbers from one derivation, and hold them to it with one matcher.
 | [`large/`](large/) | The evidence of the large suite (`--suite large`), which measures combines on operands of about a million to ten million ids. It has [its own README](large/README.md). The figures and report gates above list this directory without descending into it, so nothing in `large/` is a run of theirs. |
 | [`batch/`](batch/) | The evidence of the batch suite (`--suite batch`), which measures one refresh-shaped `materializeMany` call. It has [its own README](batch/README.md). The figures and report gates above list this directory without descending into it, so nothing in `batch/` is a run of theirs. |
 | [`multi/`](multi/) | The evidence of the multi suite (`--suite multi`), which measures an `intersect` over three to ten operands. It has [its own README](multi/README.md). The figures and report gates above list this directory without descending into it, so nothing in `multi/` is a run of theirs. |
+| [`billion/`](billion/) | The evidence of the billion suite (`--suite billion`), which measures a billion-id segment pair in three shapes on S3. It has [its own README](billion/README.md). The figures and report gates above list this directory without descending into it, so nothing in `billion/` is a run of theirs. |
 
 ## Adding a run
 

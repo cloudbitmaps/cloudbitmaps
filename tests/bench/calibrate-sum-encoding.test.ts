@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -105,6 +106,177 @@ describe('a results file never holds a standalone 12-digit run', () => {
     const text = processLib.resultsJson(run);
     expect(text).not.toMatch(ACCOUNT_ID);
     expect(JSON.parse(text).workload.pools[0].expected.sum).toBe('122_497_550_000');
+  });
+});
+
+describe('the billion suite’s checksums are written grouped too', () => {
+  const shapeOf = (expected: Record<string, unknown>) => ({
+    suite: 'billion',
+    workload: { shapes: [{ expected }] },
+  });
+  const expectedOf = (text: string) => JSON.parse(text).workload.shapes[0].expected;
+
+  it('writes the hi and lo of a shape’s exact intersection as grouped strings, at any size', () => {
+    const text = processLib.resultsJson(
+      shapeOf({ count: 99_942_400, hi: 3_274_862_592_000, lo: 304_624_435_200 }),
+    );
+    expect(expectedOf(text)).toEqual({
+      count: 99_942_400,
+      hi: '3_274_862_592_000',
+      lo: '304_624_435_200',
+    });
+    expect(guards.parseSum(expectedOf(text).lo)).toBe(304_624_435_200);
+    expect(processLib.resultsJson(shapeOf({ count: 1, hi: 5, lo: 0 }))).toContain('"hi": "5"');
+  });
+
+  it('leaves no standalone 12-digit run where a 12-digit lo sits, and accountIdPaths finds nothing', () => {
+    const results = shapeOf({ count: 7, hi: 100_000_000_000, lo: 304_624_435_200 });
+    // The control: written as bare numbers, both are runs the scan refuses.
+    expect(processLib.accountIdPaths(JSON.stringify(results))).toEqual([
+      'workload.shapes[0].expected.hi',
+      'workload.shapes[0].expected.lo',
+    ]);
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const text = processLib.resultsJson(results);
+      expect(text).not.toMatch(ACCOUNT_ID);
+      expect(processLib.accountIdPaths(text)).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('holds for the billion suite’s real shapes at a billion ids, whose wide lo is twelve digits', () => {
+    const { planShape } = require_(lib('billion-shapes.cjs')) as {
+      planShape: (
+        kind: string,
+        ids: number,
+      ) => { expected: { count: number; hi: number; lo: number } };
+    };
+    const shapes = ['wide', 'dense', 'run'].map((kind) => ({
+      kind,
+      expected: planShape(kind, 1_000_000_000).expected,
+    }));
+    // The control: the wide shape's lo is exactly twelve digits as a bare number.
+    expect(ACCOUNT_ID.test(JSON.stringify({ workload: { shapes } }))).toBe(true);
+    const text = processLib.resultsJson({ suite: 'billion', workload: { shapes } });
+    expect(text).not.toMatch(ACCOUNT_ID);
+    const back = JSON.parse(text).workload.shapes as { expected: Record<string, unknown> }[];
+    back.forEach((s, i) => {
+      expect(guards.parseSum(s.expected.hi, 'hi')).toBe(shapes[i]!.expected.hi);
+      expect(guards.parseSum(s.expected.lo, 'lo')).toBe(shapes[i]!.expected.lo);
+      expect(s.expected.count).toBe(shapes[i]!.expected.count);
+    });
+  });
+
+  it('changes no other hi or lo, and no checksum that is not a safe non-negative integer', () => {
+    const others = {
+      interval: { lo: 1_000_000_000_000, hi: 2_000_000_000_000 },
+      withExtra: { count: 1, hi: 5, lo: 6, extra: 1 },
+      missingLo: { count: 1, hi: 5 },
+      list: [{ hi: 1, lo: 2 }],
+      count: 3,
+    };
+    expect(JSON.parse(processLib.resultsJson(others))).toEqual(others);
+    expect(JSON.parse(processLib.resultsJson({ suite: 'billion', ...others }))).toEqual({
+      suite: 'billion',
+      ...others,
+    });
+    expect(
+      JSON.parse(processLib.resultsJson(shapeOf({ count: 1, hi: -1, lo: 1.5 }))).workload.shapes[0]
+        .expected,
+    ).toEqual({ count: 1, hi: -1, lo: 1.5 });
+  });
+
+  it('groups a `{ count, hi, lo }` only at a billion shape’s expected, not anywhere else', () => {
+    const lookalike = { count: 1, hi: 5, lo: TWELVE };
+    // Another suite's results, with the billion suite's shape of results.
+    for (const suite of ['multi', 'batch', 'large', undefined]) {
+      const text = processLib.resultsJson({
+        suite,
+        workload: { shapes: [{ expected: lookalike }] },
+      });
+      expect(expectedOf(text), String(suite)).toEqual(lookalike);
+    }
+    // Elsewhere inside billion results: a shape's other fields, a pool, a top-level holder, a side.
+    const text = processLib.resultsJson({
+      suite: 'billion',
+      other: lookalike,
+      workload: {
+        pools: [{ expected: lookalike }],
+        shapes: [{ expected: { count: 1, hi: 5, lo: 6 }, sides: [lookalike], actual: lookalike }],
+      },
+    });
+    const back = JSON.parse(text);
+    expect(back.other).toEqual(lookalike);
+    expect(back.workload.pools[0].expected).toEqual(lookalike);
+    expect(back.workload.shapes[0].sides[0]).toEqual(lookalike);
+    expect(back.workload.shapes[0].actual).toEqual(lookalike);
+    expect(back.workload.shapes[0].expected).toEqual({ count: 1, hi: '5', lo: '6' });
+  });
+
+  it('still writes a billion results object that is missing its workload, shapes or expected', () => {
+    const parts: unknown[] = [
+      { suite: 'billion' },
+      { suite: 'billion', workload: null },
+      { suite: 'billion', workload: {} },
+      { suite: 'billion', workload: { shapes: null } },
+      { suite: 'billion', workload: { shapes: {} } },
+      {
+        suite: 'billion',
+        workload: { shapes: [null, 3, {}, { expected: null }, { expected: 7 }] },
+      },
+    ];
+    for (const results of parts) {
+      expect(JSON.parse(processLib.resultsJson(results)), JSON.stringify(results)).toEqual(results);
+    }
+  });
+
+  it('writes the file back the same when its checksums are already grouped', () => {
+    const text = processLib.resultsJson(shapeOf({ count: 1, hi: 3_000, lo: 4_000_000 }));
+    expect(processLib.resultsJson(JSON.parse(text))).toBe(text);
+  });
+});
+
+describe('every committed results file is written back byte for byte', () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory()
+        ? files(join(dir, e.name))
+        : e.name.endsWith('.json')
+          ? [join(dir, e.name)]
+          : [],
+    );
+  // The first run's file was written before fractional numbers were rounded to nine decimals, so it keeps their binary tails.
+  const BEFORE_ROUNDING = join(ROOT, 'bench', 'calibration', '2026-09-23-94416.json');
+  const onDisk = files(join(ROOT, 'bench', 'calibration'));
+  const evidence = onDisk.filter((f) => f !== BEFORE_ROUNDING);
+
+  // What git tracks, found apart from the walk above, so a directory the walk skips or a file it misses shows as absent.
+  const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '--', 'bench/calibration'], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => join(ROOT, f));
+
+  it('holds on every file, and none is skipped but the one stated exclusion', () => {
+    // The control: the exclusion is a file that exists, so it cannot hide a rename.
+    expect(onDisk).toContain(BEFORE_ROUNDING);
+    expect(tracked).toContain(BEFORE_ROUNDING);
+    for (const f of tracked) {
+      if (f !== BEFORE_ROUNDING) expect(evidence, `the walk reached ${f}`).toContain(f);
+    }
+    for (const dir of ['batch', 'billion', 'large', 'multi']) {
+      const under = evidence.filter((f) => f.includes(join('calibration', dir, '')));
+      expect(under.length, `files under calibration/${dir}`).toBeGreaterThan(0);
+    }
+    expect(evidence.some((f) => dirname(f) === join(ROOT, 'bench', 'calibration'))).toBe(true);
+    for (const f of evidence) {
+      const text = readFileSync(f, 'utf8');
+      expect(processLib.resultsJson(JSON.parse(text)), f).toBe(text);
+    }
   });
 });
 
