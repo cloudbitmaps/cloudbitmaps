@@ -30,6 +30,33 @@ so, and so do the module headers in the code.
 
 ### Fixed
 
+- **The `[1.0.0]` note on the batch run's discarded sample, made precise.** It calls the transient S3 fault "a timed-out
+  connection, `ECONNRESET`". The run's record (`bench/calibration/batch/2026-11-19-cb5aa.json`) names the fault both ways: the AWS SDK
+  reported a `TimeoutError` whose transport code was `ECONNRESET`, a connection reset, which the S3 driver raises as the library's
+  `TransientError`. The released section stays as it shipped; the figures and the run are as recorded.
+
+- **The `export-segments` command left a stray `.part` file when closing a segment's temp file failed.** The segment was recorded in
+  `failed`, as it should be, but its temp file stayed in the output directory. The command now removes it. The command writes no segment file over another's, so this
+  cost no data.
+
+- **The `export-segments` command's refusal of a namespace whose folder is another's could be skipped after an aborted segment.**
+  On a filesystem that ignores letter case, when a segment of `Acme` was discarded (its empty folder removed) and a segment of
+  `acme` then made the folder, a later segment of `Acme` was written into `acme`'s folder, not refused. A file of one namespace's
+  could never overwrite another's (the per-file check still refused a clash), but the two namespaces shared a folder. The command now
+  forgets a folder it removed, so the later segment is refused as the guide says.
+
+- **The export guide and the `export-segments` header no longer say that a trailing dot or space makes two names one file.** The
+  command writes each name percent-encoded, which already escapes a space, a `:`, a Windows device name and a trailing dot, so only
+  a letter-case difference can map two names to one file; the guide, the command's header and its refusal messages now say that. The
+  guide's example sink, which uses `encodeURIComponent`, still names a trailing dot, which that function does not escape.
+
+- **The billion-id plan's byte figures now equal what the runs stored and read.** The plan counted an index entry as 11 bytes for every
+  chunk, the most an entry of these shapes' chunks takes. A chunk of about 15,259 ids has a 2-byte cardinality, so its entry is 10 bytes: the wide
+  pair's `expectedRangeBytes` was 1,075,707,904 where the S3 run read 1,075,838,976, the run shape's range bytes were 213,640 where the S3 run
+  read 228,900 (now equal), and the run shape's second segment was planned one
+  byte over what was stored, because its last chunk holds 12,032 ids and its entry is a byte shorter. The plan now takes each size from the
+  format's entry layout. No library code changes.
+
 - **A calibration results file writes the billion suite's `hi` and `lo` checksums grouped, as it writes `sum`.** The billion suite
   records the sum of the chunk keys (`hi`) and of the low 16 bits (`lo`) of each shape's exact intersection, and the writer
   wrote them as bare JSON numbers, one of which was a run of exactly twelve digits, which the leak scan refuses as a possible account id, so

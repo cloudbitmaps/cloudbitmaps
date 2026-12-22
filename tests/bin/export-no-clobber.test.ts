@@ -9,7 +9,12 @@ import { LocalFsStorageDriver } from '@/drivers/localfs/storage';
 import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 
 // Switches the filesystem calls the sink makes to report what some platforms report: no usable inode, or a fault.
-const stubs = vi.hoisted(() => ({ zeroIno: false, statThrows: false, openHandles: 0 }));
+const stubs = vi.hoisted(() => ({
+  zeroIno: false,
+  statThrows: false,
+  closeThrows: false,
+  openHandles: 0,
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const noIno = (st: BigIntStats): BigIntStats =>
@@ -36,6 +41,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
             return async () => {
               await target.close();
               stubs.openHandles--;
+              if (stubs.closeThrows) throw new Error('close failed');
             };
           }
           const value = Reflect.get(target, prop) as unknown;
@@ -56,6 +62,7 @@ describe('export-segments: a file is never written over', () => {
   beforeEach(async () => {
     stubs.zeroIno = false;
     stubs.statThrows = false;
+    stubs.closeThrows = false;
     stubs.openHandles = 0;
     out = await mkdtemp(join(tmpdir(), 'crbm-noclobber-'));
   });
@@ -72,6 +79,16 @@ describe('export-segments: a file is never written over', () => {
     const writer = await sink.open(ref, '.ndjson');
     await writer.write(text(data));
     await writer.close();
+  };
+
+  /** Skips a case-folding test on a case-sensitive filesystem, or fails it where CI says the filesystem must fold case. */
+  const skipUnlessExpectedToFold = (ctx: { skip: () => never }): never => {
+    if (process.env.CB_EXPECT_CASE_INSENSITIVE === '1') {
+      throw new Error(
+        'CB_EXPECT_CASE_INSENSITIVE=1 but this temp root keeps letter case apart: the case-folding tests would not run',
+      );
+    }
+    return ctx.skip();
   };
 
   /** Whether `out` folds letter case, measured the way the tool meets it: two names, one file. */
@@ -184,7 +201,7 @@ describe('export-segments: a file is never written over', () => {
 
   it('refuses a segment whose name differs only by case on a filesystem that ignores case', async (ctx) => {
     if (!(await foldsCase())) {
-      ctx.skip(); // this filesystem keeps TenantA and tenanta apart, so there is no collision to refuse
+      skipUnlessExpectedToFold(ctx); // this filesystem keeps TenantA and tenanta apart, so there is no collision to refuse
     }
     const sink = fsSink(out);
     await write({ segment: 'TenantA' }, 'A\n', sink);
@@ -197,7 +214,7 @@ describe('export-segments: a file is never written over', () => {
 
   it("refuses a namespace whose folder is another namespace's on a filesystem that ignores case", async (ctx) => {
     if (!(await foldsCase())) {
-      ctx.skip(); // two folders, not one, here
+      skipUnlessExpectedToFold(ctx); // two folders, not one, here
     }
     const sink = fsSink(out);
     await write({ namespace: 'Acme', segment: 's' }, 'A\n', sink);
@@ -209,6 +226,32 @@ describe('export-segments: a file is never written over', () => {
     // The namespace that made the folder still writes into it.
     await write({ namespace: 'Acme', segment: 't' }, 'C\n', sink);
     expect((await readdir(join(out, 'Acme'))).sort()).toEqual(['s.ndjson', 't.ndjson']);
+  });
+
+  it("still refuses a namespace whose folder is another's after an aborted segment removed an empty folder", async (ctx) => {
+    if (!(await foldsCase())) {
+      skipUnlessExpectedToFold(ctx); // two folders, not one, here
+    }
+    const sink = fsSink(out);
+    const first = await sink.open({ namespace: 'Acme', segment: 's' }, '.ndjson');
+    await first.abort?.(); // the empty folder Acme goes, and with it the run's claim to the name
+    await write({ namespace: 'acme', segment: 's' }, 'A\n', sink); // the filesystem now holds `acme`
+    await expect(write({ namespace: 'Acme', segment: 't' }, 'B\n', sink)).rejects.toThrow(
+      /another namespace's folder/,
+    );
+    expect(await readdir(out)).toEqual(['acme']);
+    expect(await readdir(join(out, 'acme'))).toEqual(['s.ndjson']);
+  });
+
+  it('leaves no temp file when closing the temp file throws', async () => {
+    const sink = fsSink(out);
+    const writer = await sink.open({ segment: 'seg' }, '.ndjson');
+    await writer.write(text('A\n'));
+    stubs.closeThrows = true;
+    await expect(writer.close()).rejects.toThrow('close failed');
+    stubs.closeThrows = false;
+    expect(await readdir(join(out, '_default'))).toEqual([]);
+    expect(stubs.openHandles).toBe(0);
   });
 
   it('keeps a folder an earlier run made under exactly this name usable', async () => {
@@ -237,6 +280,33 @@ describe('export-segments: a file is never written over', () => {
       expect(again.segments).toHaveLength(1);
       expect(await readFile(join(out, '_default', 'a.ndjson'), 'utf8')).toBe('1\n2\n');
       await noTemps(join(out, '_default'));
+    });
+
+    it('records the second of two colliding segments in failed and leaves the first file as written', async (ctx) => {
+      // The store being exported must hold both names, which a filesystem that ignores letter case cannot. The export
+      // then folds the names itself, where the stub gives no inode.
+      if (await foldsCase()) ctx.skip();
+      stubs.zeroIno = true;
+      const storage = new LocalFsStorageDriver(join(root, 'storage'));
+      const registry = new LocalFsRegistryDriver(join(root, 'registry'));
+      await bulkLoadCrbmGeneration(storage, { segment: 'TenantA', generation: 0 }, [1], {
+        registry,
+      });
+      await bulkLoadCrbmGeneration(storage, { segment: 'tenanta', generation: 0 }, [2], {
+        registry,
+      });
+      const manifest = await main(
+        { CR_EXPORT_ROOT: root, CR_EXPORT_OUT: out, CR_EXPORT_FORMAT: 'ndjson' },
+        () => 0,
+      );
+      expect(manifest.failed).toHaveLength(1);
+      expect(manifest.failed[0]?.error).toMatch(/another segment of this run/);
+      expect(manifest.segments).toHaveLength(2); // the seeded `a` and the winner of the pair
+      const files = (await readdir(join(out, '_default'))).filter((f) => f !== 'a.ndjson');
+      expect(files).toHaveLength(1);
+      await noTemps(join(out, '_default'));
+      const written = await readFile(join(out, '_default', files[0] as string), 'utf8');
+      expect(['1\n', '2\n']).toContain(written);
     });
   });
 });

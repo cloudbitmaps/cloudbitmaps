@@ -8,14 +8,48 @@
  * read of chunks that sit side by side is one range request for each 1 MiB of them, whatever the object's size). `tests/bench/billion-plan.test.ts` holds each formula to a count of the engine's own requests on
  * the smoke shapes, which are the same shapes at a smaller size.
  *
+ * An index entry's size follows its varints (`indexEntryBytes`), so the bytes a read takes and the size of an object are those the
+ * format writes, not an upper bound: a chunk of about 15,259 ids takes a 10-byte entry, not 11.
+ *
  * The prices are the harness's list prices (`priceOf` takes the `{ put, get }` of a request tally and the price table).
  */
 const { firstChunksOf, segmentName } = require('./billion-shapes.cjs');
 const { PART_BYTES, MAX_COALESCED_READ_BYTES, partsOf } = require('./calibrate-large-stages.cjs');
 const { firstLoadRequests } = require('./calibrate-stages.cjs');
 
-/** The bytes an index entry takes in an object, at most (`docs/format.md`): the chunk's payload is the rest. */
-const INDEX_ENTRY_BYTES = 11;
+/** The bytes of `value` as an unsigned LEB128 varint, the shortest form (`docs/format.md`, section 1). */
+function varintBytes(value) {
+  let bytes = 1;
+  for (let rest = value; rest >= 128; rest = Math.floor(rest / 128)) bytes += 1;
+  return bytes;
+}
+
+/**
+ * The bytes of the index entry of a full chunk after the first (`docs/format.md`, section 5): four varints and a 4-byte
+ * checksum. `keyDelta` is 1 (the chunks sit side by side) and `gap` 0, so each takes a byte; the payload's `length`
+ * and the chunk's `cardinality` take as many as their values need. `chunkBytes` is the entry and the payload together, so
+ * the entry is the one size whose payload, `chunkBytes` less the entry, has a length varint that makes the entry that size.
+ * Limits: a chunk after the first is taken to have `keyDelta` 1 and `gap` 0, and the cardinality varint is sized from the
+ * shape's ids per chunk. With the last-chunk handling in `describeShape`, a last chunk's payload is taken to equal a full
+ * chunk's, which holds for a bitset chunk and a single-run chunk but not for an array container (4,096 ids or fewer).
+ * Nor do full chunks of an array-container shape all weigh the same: they hold n or n + 1 ids, so their payloads differ by
+ * two bytes and the plan can overstate by up to two bytes a chunk. Every committed shape uses bitset or run chunks.
+ */
+function indexEntryBytes(chunkBytes, cardinality) {
+  const sizes = [];
+  for (let entry = 8; entry <= 24; entry += 1) {
+    const payload = chunkBytes - entry;
+    if (payload > 0 && 1 + 1 + varintBytes(payload) + varintBytes(cardinality) + 4 === entry) {
+      sizes.push(entry);
+    }
+  }
+  if (sizes.length !== 1) {
+    throw new Error(
+      `a chunk of ${cardinality} ids and ${chunkBytes} bytes with its index entry has ${sizes.length} possible entry sizes, not one`,
+    );
+  }
+  return sizes[0];
+}
 
 /**
  * The object's bytes from the engine: load the first one and three chunks of `side` into memory and read the size each
@@ -42,10 +76,9 @@ async function calibrateObject(engine, plan, side) {
   return { fixedBytes: one - chunkBytes, chunkBytes };
 }
 
-/** The range requests that read `shared` side-by-side chunks of `chunkBytes` each (index entry included) from an object. */
-function rangesFor(shared, chunkBytes) {
+/** The range requests that read `shared` side-by-side chunks of `payload` bytes each from an object. */
+function rangesFor(shared, payload) {
   if (shared === 0) return 0;
-  const payload = Math.max(1, chunkBytes - INDEX_ENTRY_BYTES);
   const perRange = Math.max(1, Math.floor(MAX_COALESCED_READ_BYTES / payload));
   return Math.ceil(shared / perRange);
 }
@@ -57,15 +90,24 @@ function rangesFor(shared, chunkBytes) {
 function describeShape(plan, calibrations) {
   const sides = [0, 1].map((side) => {
     const c = calibrations[side];
-    const objectBytes = c.fixedBytes + plan.sideChunks[side] * c.chunkBytes;
+    // Each full chunk takes the entry its cardinality and length need. The side's last chunk may hold fewer ids, and its
+    // cardinality may then need a shorter varint: `lastChunkEntryDelta` is the last chunk's entry size minus a full
+    // chunk's, zero or negative (its payload is taken as a full chunk's, which
+    // holds for a bitset and for a single run). A side of one chunk has no later chunk to differ from the first.
+    const entry = indexEntryBytes(c.chunkBytes, plan.idsPerChunk);
+    const last = plan.lastChunkIds[side];
+    const lastChunkEntryDelta =
+      plan.sideChunks[side] > 1 ? varintBytes(last) - varintBytes(plan.idsPerChunk) : 0;
+    const objectBytes = c.fixedBytes + plan.sideChunks[side] * c.chunkBytes + lastChunkEntryDelta;
+    const payload = c.chunkBytes - entry;
     return {
       segment: segmentName(plan.kind, side),
       chunks: plan.sideChunks[side],
       chunkBytes: c.chunkBytes,
       objectBytes,
       parts: partsOf(objectBytes),
-      ranges: rangesFor(plan.sharedChunks, c.chunkBytes),
-      rangeBytes: plan.sharedChunks * (c.chunkBytes - INDEX_ENTRY_BYTES),
+      ranges: rangesFor(plan.sharedChunks, payload),
+      rangeBytes: plan.sharedChunks * payload,
     };
   });
   const operands = sides.length;
@@ -161,6 +203,7 @@ function projectionLines({ shapes, rounds, prices, ceiling }) {
 module.exports = {
   PART_BYTES,
   calibrateObject,
+  indexEntryBytes,
   rangesFor,
   describeShape,
   requestsOf,

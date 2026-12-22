@@ -407,11 +407,12 @@ jobs:
       - run: pnpm install --frozen-lockfile # resolves the workspace
       - run: pnpm build
       - run: node scripts/smoke.cjs # loads the built packages + round-trips under ESM + CJS on this OS
-      # The default macOS volume is case-insensitive, which is what LocalFs's exact-case checks are for. The variable
-      # makes the test fail, not skip, if this runner's temp root is case-sensitive.
-      - name: LocalFs exact-case checks on a case-insensitive filesystem
+      # The default macOS volume is case-insensitive, which is what LocalFs's exact-case checks and the export command's
+      # case-fold collision tests are for. The variable makes both files fail, not skip, if this runner's temp root is
+      # case-sensitive.
+      - name: LocalFs exact-case and export case-fold checks on a case-insensitive filesystem
         if: runner.os == 'macOS'
-        run: pnpm exec vitest run tests/drivers/localfs/exact-case.test.ts
+        run: pnpm exec vitest run tests/drivers/localfs/exact-case.test.ts tests/bin/export-no-clobber.test.ts
         env:
           CB_EXPECT_CASE_INSENSITIVE: '1'
 

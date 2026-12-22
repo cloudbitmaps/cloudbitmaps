@@ -1,8 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ValidationError } from '@/index';
 import { answerArgs, parseConfig, USAGE } from '@/bin/export-segments';
+import { LocalFsRegistryDriver } from '@/drivers/localfs/registry';
+import { LocalFsStorageDriver } from '@/drivers/localfs/storage';
+import { bulkLoadCrbmGeneration } from '../helpers/bulk-load';
 
 const BIN = fileURLToPath(
   new URL('../../packages/roaring/dist/bin/export-segments.js', import.meta.url),
@@ -143,6 +149,42 @@ describe('export-segments command line', () => {
       expect(r.stderr).toContain('CR_EXPORT_ROOT');
       expect(r.stderr).toContain('CR_EXPORT_OUT');
       expect(r.stderr.trimEnd().endsWith('run export-segments --help')).toBe(true);
+    });
+    it('exits 1 when a segment lands in failed, after exporting the others and writing the manifest', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'crbm-cli-src-'));
+      const out = await mkdtemp(join(tmpdir(), 'crbm-cli-out-'));
+      try {
+        const storage = new LocalFsStorageDriver(join(root, 'storage'));
+        const registry = new LocalFsRegistryDriver(join(root, 'registry'));
+        for (const segment of ['good', 'bad']) {
+          await bulkLoadCrbmGeneration(storage, { segment, generation: 0 }, [1, 2, 3], {
+            registry,
+          });
+        }
+        // Flip one byte of `bad`'s object, so its read fails the checksum and the segment cannot be exported.
+        const dir = join(root, 'storage');
+        const object = (await readdir(dir, { recursive: true })).find(
+          (f) => f.includes('bad') && f.endsWith('.crbm'),
+        );
+        expect(object).toBeDefined();
+        const file = join(dir, object as string);
+        const bytes = await readFile(file);
+        const middle = Math.floor(bytes.length / 2);
+        bytes[middle] = (bytes[middle] ?? 0) ^ 0xff;
+        await writeFile(file, bytes);
+        const r = run([], { CR_EXPORT_ROOT: root, CR_EXPORT_OUT: out, CR_EXPORT_FORMAT: 'ndjson' });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain('1 segment(s) failed to export; see manifest.json "failed"');
+        const manifest = JSON.parse(await readFile(join(out, 'manifest.json'), 'utf8')) as {
+          failed: Array<{ segment: string }>;
+          segments: Array<{ segment: string }>;
+        };
+        expect(manifest.failed.map((f) => f.segment)).toEqual(['bad']);
+        expect(manifest.segments.map((f) => f.segment)).toEqual(['good']);
+        expect((await readdir(join(out, '_default'))).sort()).toEqual(['good.ndjson']);
+      } finally {
+        await Promise.all([root, out].map((d) => rm(d, { recursive: true, force: true })));
+      }
     });
   });
 });
