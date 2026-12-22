@@ -581,7 +581,7 @@ describe('release workflow shape', () => {
     });
 
     /** Run the step's shell with a fake `curl` that writes `bytes`, and a fake `npm` that records its calls. */
-    function runStep(bytes: string, integrity: string) {
+    function runStep(bytes: string, integrity: string, shimVersion?: string) {
       const dir = mkdtempSync(join(tmpdir(), 'cbm-npm-pin-'));
       dirs.push(dir);
       const bin = join(dir, 'bin');
@@ -592,7 +592,7 @@ describe('release workflow shape', () => {
       );
       writeFileSync(
         join(bin, 'npm'),
-        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "$NPM_VERSION"; exit 0; fi\necho "$@" >> "$NPM_LOG"\n',
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${SHIM_NPM_VERSION:-$NPM_VERSION}"; exit 0; fi\necho "$@" >> "$NPM_LOG"\n',
       );
       for (const f of ['curl', 'npm']) chmodSync(join(bin, f), 0o755);
       const log = join(dir, 'npm.log');
@@ -605,6 +605,7 @@ describe('release workflow shape', () => {
           NPM_INTEGRITY: integrity,
           PIN_BYTES: bytes,
           NPM_LOG: log,
+          ...(shimVersion === undefined ? {} : { SHIM_NPM_VERSION: shimVersion }),
         },
       });
       return { status: r.status, out: r.out, installs: readFileSync(log, 'utf8'), dir };
@@ -617,6 +618,12 @@ describe('release workflow shape', () => {
       expect(r.installs).toContain(
         `install -g --ignore-scripts ${r.dir}/npm-${envOf('NPM_VERSION')}.tgz`,
       );
+    });
+
+    it('fails with the found and the expected version when the installed npm reports another', () => {
+      const r = runStep('the reviewed tarball', sri('the reviewed tarball'), '0.0.1');
+      expect(r.status).not.toBe(0);
+      expect(r.out).toContain(`::error::npm is 0.0.1, not ${envOf('NPM_VERSION')}`);
     });
 
     it('refuses a tarball that does not hash to the pin, and runs no install', () => {

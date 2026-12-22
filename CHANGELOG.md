@@ -40,7 +40,7 @@ so, and so do the module headers in the code.
   family is there at the released version, as that tarball, with a provenance attestation, waiting out a registry that is slow to
   show it under one shared 12-minute deadline (a version whose attestation is not listed yet is waited out the same way); the
   GitHub Release is created only after it. `pack` also refuses a tarball whose `bin` file is not executable. A dependency that runs in `verify` can still
-  change the `dist/` it builds, which the docs state as the remaining limit. The pipeline is first exercised by the next release. No
+  change the `dist/` it builds, which the docs state as the remaining limit. The release that carries this entry is the first this pipeline publishes; a dry run on `main` runs `verify`, `pack` and `leak-scan` before it. No
   library code, package or version changes.
 
 ### Fixed

@@ -168,7 +168,13 @@ describe('link-workspace-packages', () => {
   });
 
   describe('with the real pnpm and no install', () => {
-    const hasPnpm = spawnSync('pnpm', ['--version'], { encoding: 'utf8' }).status === 0;
+    // These run the very tool the release runs, so they run only under the pnpm the root manifest pins (CI
+    // installs that one); another pnpm on PATH would test a different resolver.
+    const pinned = (
+      JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { packageManager: string }
+    ).packageManager.replace(/^pnpm@/, '');
+    const found = spawnSync('pnpm', ['--version'], { encoding: 'utf8' });
+    const hasPnpm = found.status === 0 && found.stdout.trim() === pinned;
     // The flags the release's pack step gives `pnpm pack`, read from the workflow so this runs what the release runs.
     const workflow = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
     const packFlags = /pnpm pack ((?:--config\.\S+ )+)--pack-destination/
@@ -176,8 +182,14 @@ describe('link-workspace-packages', () => {
       ?.trim()
       .split(' ');
 
-    /** A two-package workspace (`b` depends on `a` by `workspace:*`, and has a `prepack`), linked by the script. */
-    function packB(withWorkspaceFile: boolean): {
+    /**
+     * A two-package workspace (`b` depends on `a` by `workspace:*`, and has a `prepack`), linked by the script
+     * unless `link` is false.
+     */
+    function packB(
+      withWorkspaceFile: boolean,
+      link = true,
+    ): {
       status: number | null;
       out: string;
       root: string;
@@ -211,8 +223,10 @@ describe('link-workspace-packages', () => {
         COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
         LINK_WORKSPACE_ROOT: root,
       };
-      const link = spawnSync('node', [SCRIPT], { encoding: 'utf8', env });
-      expect(link.status, link.stderr).toBe(0);
+      if (link) {
+        const linked = spawnSync('node', [SCRIPT], { encoding: 'utf8', env });
+        expect(linked.status, linked.stderr).toBe(0);
+      }
       const dest = join(root, 'out');
       mkdirSync(dest);
       const pack = spawnSync('pnpm', ['pack', ...(packFlags ?? []), '--pack-destination', dest], {
@@ -235,7 +249,7 @@ describe('link-workspace-packages', () => {
       expect(packFlags).toContain('--config.ignore-scripts=true');
     });
 
-    // CI has pnpm; a machine without it on PATH skips these, because they run the very tool the release runs.
+    // Skipped unless `pnpm --version` equals the pinned `packageManager` version (reason above).
     it.skipIf(!hasPnpm)(
       'packs a package whose dependency is a workspace range at the exact version, running no script',
       () => {
@@ -248,9 +262,30 @@ describe('link-workspace-packages', () => {
     );
 
     it.skipIf(!hasPnpm)(
-      'needs nothing but the links to resolve the range: with no workspace file the link is what lets it pack',
+      'with no workspace file, the links are what let the range resolve and the package pack',
       () => {
         const r = packB(false);
+        expect(r.status, r.out).toBe(0);
+        expect(r.dependencies).toEqual({ a: '2.3.4' });
+      },
+      60_000,
+    );
+
+    it.skipIf(!hasPnpm)(
+      'with no workspace file and no links, the pack fails: the links are needed',
+      () => {
+        const r = packB(false, false);
+        expect(r.status, r.out).not.toBe(0);
+        expect(r.out).toContain('ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL');
+      },
+      60_000,
+    );
+
+    // Observed under the pinned pnpm: a workspace file alone resolves the range without the links.
+    it.skipIf(!hasPnpm)(
+      'with the workspace file present, the pack succeeds even with no links',
+      () => {
+        const r = packB(true, false);
         expect(r.status, r.out).toBe(0);
         expect(r.dependencies).toEqual({ a: '2.3.4' });
       },

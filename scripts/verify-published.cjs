@@ -257,7 +257,9 @@ async function verifyPublished({
         doc.__attestationPending
           ? `${entry.name}@${entry.version} is on the registry, but its provenance attestation did not appear ` +
               `within ${minutes} minutes. If the publish job ran with \`id-token: write\` on a GitHub-hosted ` +
-              'runner, the registry may list it later: re-run only this job. If it still does not appear, ' +
+              'runner, the registry may list it later: re-run only this job. If it still does not appear, open the ' +
+              "version's dist.attestations.url or its Provenance panel on npmjs.com: if the attestation is there, " +
+              'the read-back is what is wrong (create the GitHub Release by hand and fix it); if not, ' +
               'the version was published without provenance.'
           : `${entry.name}@${entry.version} is NOT resolvable on the registry (${doc.__error}) after ` +
               `${minutes} minutes`,

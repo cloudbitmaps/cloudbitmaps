@@ -373,8 +373,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
-          # manifest names a package manager.
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -530,8 +530,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
-          # manifest names a package manager.
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -679,7 +679,11 @@ jobs:
             exit 1
           fi
           npm install -g --ignore-scripts "$file"
-          [ "$(npm --version)" = "$NPM_VERSION" ]
+          found="$(npm --version)"
+          if [ "$found" != "$NPM_VERSION" ]; then
+            echo "::error::npm is ${found}, not ${NPM_VERSION}"
+            exit 1
+          fi
 
       # Read the tarballs themselves, since they are what will be published: the set is exactly
       # EXPECTED_PACKAGES, one per name, every package at one version (the tag's, on a tag ref), none private.
@@ -883,8 +887,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
-          # manifest names a package manager.
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
           package-manager-cache: false
       - name: Verify the release landed on the registry
         env:
