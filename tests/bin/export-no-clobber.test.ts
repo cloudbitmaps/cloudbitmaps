@@ -81,6 +81,16 @@ describe('export-segments: a file is never written over', () => {
     await writer.close();
   };
 
+  /** Skips a case-folding test on a case-sensitive filesystem, or fails it where CI says the filesystem must fold case. */
+  const skipUnlessExpectedToFold = (ctx: { skip: () => never }): never => {
+    if (process.env.CB_EXPECT_CASE_INSENSITIVE === '1') {
+      throw new Error(
+        'CB_EXPECT_CASE_INSENSITIVE=1 but this temp root keeps letter case apart: the case-folding tests would not run',
+      );
+    }
+    return ctx.skip();
+  };
+
   /** Whether `out` folds letter case, measured the way the tool meets it: two names, one file. */
   const foldsCase = async (): Promise<boolean> => {
     const probe = await mkdtemp(join(tmpdir(), 'crbm-fold-'));
@@ -191,7 +201,7 @@ describe('export-segments: a file is never written over', () => {
 
   it('refuses a segment whose name differs only by case on a filesystem that ignores case', async (ctx) => {
     if (!(await foldsCase())) {
-      ctx.skip(); // this filesystem keeps TenantA and tenanta apart, so there is no collision to refuse
+      skipUnlessExpectedToFold(ctx); // this filesystem keeps TenantA and tenanta apart, so there is no collision to refuse
     }
     const sink = fsSink(out);
     await write({ segment: 'TenantA' }, 'A\n', sink);
@@ -204,7 +214,7 @@ describe('export-segments: a file is never written over', () => {
 
   it("refuses a namespace whose folder is another namespace's on a filesystem that ignores case", async (ctx) => {
     if (!(await foldsCase())) {
-      ctx.skip(); // two folders, not one, here
+      skipUnlessExpectedToFold(ctx); // two folders, not one, here
     }
     const sink = fsSink(out);
     await write({ namespace: 'Acme', segment: 's' }, 'A\n', sink);
@@ -220,7 +230,7 @@ describe('export-segments: a file is never written over', () => {
 
   it("still refuses a namespace whose folder is another's after an aborted segment removed an empty folder", async (ctx) => {
     if (!(await foldsCase())) {
-      ctx.skip(); // two folders, not one, here
+      skipUnlessExpectedToFold(ctx); // two folders, not one, here
     }
     const sink = fsSink(out);
     const first = await sink.open({ namespace: 'Acme', segment: 's' }, '.ndjson');

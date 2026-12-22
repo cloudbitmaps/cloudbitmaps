@@ -62,7 +62,8 @@ const manifest = await store.exportSegments(sink, {
 
 A name may be any non-empty string, so the example sink above refuses a name that would step out of `dump` (`.`, `..`)
 or that Windows keeps for a device (`con`, `nul`, `com1`), and writes each file with `wx`: a second segment that maps to
-the same file, by letter case on a filesystem that ignores it or by a trailing dot Windows drops from a directory name,
+the same file, by letter case on a filesystem that ignores it or by a trailing dot Windows drops from a directory name
+(the example sink's limit: it uses `encodeURIComponent`, which keeps a trailing dot, and the command below escapes it),
 is recorded in `failed` rather than written over the first. That sink also refuses a file an earlier run left, so point
 it at a fresh directory. (The `export-segments` command below behaves differently on a re-run: it overwrites the files
 of an earlier run and refuses only a collision within one run.)
@@ -99,7 +100,8 @@ its segments. A name's characters Windows would drop or change never reach the p
 percent-encoded (a space, a `:`, a device name such as `con` and a trailing dot are escaped), so only letter case
 can make two names one file. The check compares the device and inode of the files this run created; where the platform
 gives no usable inode, it compares the names instead, folded the way Windows and macOS fold them (letter case, Unicode
-normalization, trailing dots and spaces dropped). It does not see another process writing the same directory at the same
+normalization, trailing dots and spaces dropped); the folding of the last three is defence in depth for the output path, not a case
+encoded names reach. It does not see another process writing the same directory at the same
 moment.
 The command writes a self-describing `manifest.json` last, also atomically, so a directory with a `manifest.json`
 means the run finished. A re-run removes the last run's `manifest.json` before it writes anything, so a crash leaves

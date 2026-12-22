@@ -138,7 +138,6 @@ describe('the plan equals the bytes the billion runs recorded', () => {
       objectBytes: number;
     }[];
     expect(perLoad.map((x) => x.objectBytes)).toEqual(stored);
-    if (kind === 'run') return; // the run shape's cold reads are not sampled
     const samples = s3.phases.billionIntersect.shapes[at].perSample as { rangeBytes: number }[];
     expect(samples).toHaveLength(20);
     for (const sample of samples) expect(described.intersect.rangeBytes).toBe(sample.rangeBytes);
@@ -147,9 +146,9 @@ describe('the plan equals the bytes the billion runs recorded', () => {
     );
   });
 
-  it('sizes an index entry from the format: a chunk of 15,260 ids is 10 bytes, of 54,613 is 11, of 65,536 is 10', () => {
+  it('sizes an index entry from the format: a chunk of 15,259 ids is 10 bytes, of 54,613 is 11, of 65,536 is 10', () => {
     // keyDelta 1, gap 0, then the varints of the payload length and the cardinality, then the 4-byte CRC.
-    expect(planning.indexEntryBytes(8_218, 15_260)).toBe(10);
+    expect(planning.indexEntryBytes(8_218, 15_259)).toBe(10);
     expect(planning.indexEntryBytes(8_219, 54_613)).toBe(11);
     expect(planning.indexEntryBytes(25, 65_536)).toBe(10);
   });

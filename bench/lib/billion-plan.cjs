@@ -29,6 +29,9 @@ function varintBytes(value) {
  * checksum. `keyDelta` is 1 (the chunks sit side by side) and `gap` 0, so each takes a byte; the payload's `length`
  * and the chunk's `cardinality` take as many as their values need. `chunkBytes` is the entry and the payload together, so
  * the entry is the one size whose payload, `chunkBytes` less the entry, has a length varint that makes the entry that size.
+ * Limits: a chunk after the first is taken to have `keyDelta` 1 and `gap` 0, and the cardinality varint is sized from the
+ * shape's ids per chunk. With the last-chunk handling in `describeShape`, a last chunk's payload is taken to equal a full
+ * chunk's, which holds for a bitset chunk and a single-run chunk but not for an array container (4,096 ids or fewer).
  */
 function indexEntryBytes(chunkBytes, cardinality) {
   const sizes = [];
@@ -86,13 +89,14 @@ function describeShape(plan, calibrations) {
   const sides = [0, 1].map((side) => {
     const c = calibrations[side];
     // Each full chunk takes the entry its cardinality and length need. The side's last chunk may hold fewer ids, and its
-    // cardinality may then need a shorter varint: one byte less an entry (its payload is taken as a full chunk's, which
+    // cardinality may then need a shorter varint: `lastChunkEntryDelta` is the last chunk's entry size minus a full
+    // chunk's, zero or negative (its payload is taken as a full chunk's, which
     // holds for a bitset and for a single run). A side of one chunk has no later chunk to differ from the first.
     const entry = indexEntryBytes(c.chunkBytes, plan.idsPerChunk);
     const last = plan.lastChunkIds[side];
-    const lastEntry =
+    const lastChunkEntryDelta =
       plan.sideChunks[side] > 1 ? varintBytes(last) - varintBytes(plan.idsPerChunk) : 0;
-    const objectBytes = c.fixedBytes + plan.sideChunks[side] * c.chunkBytes + lastEntry;
+    const objectBytes = c.fixedBytes + plan.sideChunks[side] * c.chunkBytes + lastChunkEntryDelta;
     const payload = c.chunkBytes - entry;
     return {
       segment: segmentName(plan.kind, side),

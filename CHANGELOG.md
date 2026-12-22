@@ -53,7 +53,8 @@ so, and so do the module headers in the code.
 
 - **The billion-id plan's byte figures now equal what the runs stored and read.** The plan counted an index entry as 11 bytes for every
   chunk, which is the most an entry takes. A chunk of about 15,259 ids has a 2-byte cardinality, so its entry is 10 bytes: the wide
-  pair's `expectedRangeBytes` was 1,075,707,904 where the S3 run read 1,075,838,976, and the run shape's second segment was planned one
+  pair's `expectedRangeBytes` was 1,075,707,904 where the S3 run read 1,075,838,976, the run shape's range bytes were 213,640 where the S3 run
+  read 228,900 (now equal), and the run shape's second segment was planned one
   byte over what was stored, because its last chunk holds 12,032 ids and its entry is a byte shorter. The plan now takes each size from the
   format's entry layout. No library code changes.
 
