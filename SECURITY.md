@@ -78,7 +78,7 @@ fixes**, together with `main`; a fix lands on `main` and ships in the next relea
 | **The key store** | Holds your key-encryption keys and unwraps data keys. It is the root of trust of encryption, so it is not an adversary here; a mistake in running it is |
 | **A pull-request author** | Changes workflow files, scripts and tests that CI runs |
 | **A compromised dependency** | Runs code at install or import time in a developer machine, in CI or in a consumer's install |
-| **The release runner** | Code running in the publish job after approval, able to ask for the token that npm Trusted Publishing accepts. That job runs no code from the repo's dependencies; the job that does (`verify`) holds no such token |
+| **The release runner** | Code running in the publish job after approval, able to ask for the token that npm Trusted Publishing accepts. That job runs no code from the repo's dependencies; the job that does (`verify`) holds no such token and no secret |
 
 **Where the trust boundaries are.**
 
@@ -325,10 +325,13 @@ produced the package they installed**. In short:
 | --- | --- |
 | **npm Trusted Publishing, no token** | No long-lived npm credential exists to steal: the release workflow authenticates with a short-lived identity token bound to this repository, workflow and environment |
 | **Provenance on every package** | A signed attestation links each tarball to the workflow, repository and commit that built it; verify with `npm audit signatures` or the "Provenance" panel on the package's npm page |
-| **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify job has passed, and nothing publishes before that approval. An administrator cannot skip it: the environment's administrator bypass is off |
+| **A required reviewer on the `release` environment** | The publish job pauses until the maintainer approves it, after the verify, pack and leak-scan jobs have passed, and nothing publishes before that approval. An administrator cannot skip it: the environment's administrator bypass is off |
 | **The approval gate is checked on every run** | A small job that installs nothing reads the `release` environment before `verify` starts and refuses unless it has a required reviewer, lets no administrator bypass that reviewer, and admits deployments from the `v*.*.*` tag pattern alone; a missing, loosened or unreadable environment stops the run |
 | **A release is cut from the default branch, with no pending changeset** | Before any dependency code runs, the run refuses a tagged commit that is not on the default branch and a tree that still holds a changeset |
-| **What publishes is what `verify` summed after its scan** | `verify` hands the SHA-256 of the checksums file to `publish` as a job output; `publish` recomputes it first and refuses on a mismatch. This does not prove `verify`'s own environment was clean: that job runs dependency code |
+| **What publishes is what was packed, summed and scanned** | `pack` hands the SHA-256 of the checksums file to `leak-scan` and `publish` as a job output; each recomputes it first and refuses on a mismatch, so the files scanned are the files published. This does not prove the `dist/` that `verify` built was clean: that job runs dependency code |
+| **The jobs that pack and scan run no dependency code** | `pack` and `leak-scan` install nothing and restore no cache. `pack` runs only Node and the pinned package manager, with lifecycle scripts off, over the built `dist/` folders `verify` uploaded; `leak-scan` is the one job with the leak-scan secret, and runs only Node and repository scripts that import nothing but Node's own modules, a rule a test holds |
+| **The registry is read back after the publish** | Before the GitHub Release is created, a job that installs nothing and holds no publish identity asks the registry itself whether every package is there at the released version, as the tarball `publish` uploaded, with a provenance attestation, and waits out a registry that is slow to show it |
+| **The npm that publishes is pinned by hash** | The publish job installs one exact npm version from a tarball it checks against an integrity pinned in the workflow, so a different tarball is refused before it runs |
 | **The release scan needs its private needles** | The release run refuses, instead of scanning in the less strict mode, when the needle list is missing |
 | **Every CI action pinned to a full commit SHA** | A moved or hijacked tag cannot inject code into the build |
 | **Frozen installs** | `pnpm install --frozen-lockfile` in CI and release; build scripts of dependencies are limited to an allowlist |
@@ -336,7 +339,7 @@ produced the package they installed**. In short:
 | **CodeQL** | Static analysis on every pull request, every push to `main` and weekly |
 | **Fuzzing** | Coverage-guided fuzz targets run nightly, with a longer weekly soak |
 | **Least-privilege workflows** | Read-only repository access by default; the publish job cannot write to the repository, and only it can mint the publish token |
-| **The publish job runs no dependency code** | The release is split: `verify` installs and tests with no publish identity, and `publish` runs only pinned actions, one exact npm and inline shell, publishing the tarballs `verify` packed and scanned |
+| **The publish job runs no dependency code** | The release is split: `verify` installs and tests with no publish identity, and `publish` runs only pinned actions, one exact npm and inline shell, publishing the tarballs `pack` packed and `leak-scan` scanned |
 
 **The S3 driver's SDK range.** `@cloudbitmaps/s3` depends on `@aws-sdk/client-s3` at `>=3.700.0 <4`, so a fresh install
 can resolve to the newest 3.x release, unless a lockfile pins it. Install from a lockfile, run `npm audit signatures` after
@@ -407,7 +410,7 @@ The controls in full:
   (it restores none and saves none), so nothing it ran can become an entry another job restores; the other two restore
   the pnpm cache and save the container-image cache, and a container escape from either is the risk this section accepts.
 - **The published tarball is scanned, not just the source.** Before publishing, the release workflow packs each
-  package once, unpacks the `.tgz` and scans **what actually ships**, then publishes those same files
+  package once (in a job that runs no dependency code), and a second such job unpacks the `.tgz` and scans **what actually ships**, then publishes those same files
   ([`scripts/leak-scan-tarballs.cjs`](scripts/leak-scan-tarballs.cjs)) for credentials, private keys, real email
   addresses, absolute local machine paths, AWS account ids and ARNs. This is deliberately a different surface from scanning the repo:
   `dist/` is gitignored, so a source-tree or git-history scan cannot see the majority of the published bytes —
@@ -437,14 +440,16 @@ attestation, by design; with `dryRun: false` it publishes only when dispatched o
 manual run creates no GitHub Release.
 
 **One limit, stated as it is.** The release workflow's `verify` job runs `pnpm install --frozen-lockfile` and the gate,
-so a malicious locked dependency could run there: not only one whose build script is on the allowlist, but any locked dependency, development or runtime, that a step of the gate imports. It holds no `id-token` and no
-write scope, so it cannot ask for the publish token or publish, but it can change the tarballs it packs and uploads.
-Three things stand against that: the frozen lockfile and the allowlist, the leak scan of the very files that are
-published, and the reviewer's approval, which comes after `verify` and before anything is published. The `publish`
-job first checks that the downloaded `SHA256SUMS` hashes to the value `verify` recorded after its scan and handed over
-as a job output, then checks the tarballs against those sums. That proves `publish` uploads exactly the files `verify`
-summed after its scan, so a swap or damage between the two jobs is caught. It does not prove that `verify`'s own
-environment was clean. None of the three would notice code a dependency injects into a tarball in `verify`. Any publish through the workflow needs the `release`
+so a malicious locked dependency could run there: not only one whose build script is on the allowlist, but any locked dependency, development or runtime, that a step of the gate imports. It holds no `id-token`, no secret and no
+write scope, so it cannot ask for the publish token, publish or read the leak-scan secret, but it builds the `dist/` folders the tarballs are made from, so it can change
+what they contain. It cannot change how they are made: the `pack` job, which installs nothing and runs no dependency's code, copies those folders
+into a fresh checkout of the tagged commit and packs them with the package manager's lifecycle scripts off, and the `leak-scan` job, which also installs nothing, checks that the files it
+scans are the files `pack` summed. The `publish` job checks the same sums against a hash `pack` handed over outside the artifact, so what is scanned is what is published.
+That proves the tarballs' manifests, licences and file lists are the tagged commit's and that no step after `pack` altered them. It does not prove the `dist/` that `verify` built was clean: a dependency that
+runs in `verify` can change the built output before anything else sees it. Two things stand against that: the frozen lockfile and the allowlist, and the leak scan of the very files that are
+published, which finds a leaked string but not a planted behaviour; and the reviewer's approval, which comes after the build, the pack and the scan and before anything is published. A second build in another job
+would not narrow the limit, because it would run the same locked dependencies. After the publish, a job that installs nothing reads the registry back and fails unless each package carries the sha512 of the file `publish` uploaded and a
+provenance attestation; that shows the registry holds what the run uploaded, not that what was built was clean. Any publish through the workflow needs the `release`
 environment's reviewer, and the Trusted Publisher is bound to the workflow and environment. The two hand-run paths above
 (a new name's bootstrap and the break-glass release) need no reviewer: only the maintainer can perform them, on the
 npm account's own protections (its login and two-factor authentication).
