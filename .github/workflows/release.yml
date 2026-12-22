@@ -556,13 +556,14 @@ jobs:
             exit 1
           fi
           cd "$RUNNER_TEMP/release-tarballs"
-          sha256sum --check --strict SHA256SUMS
+          # The set first, so an empty or partial SHA256SUMS is named here whatever sha256sum would print for it.
           listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
           present="$(ls -A | grep -vx 'SHA256SUMS' | sort)"
           if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
             echo "::error::the artifact is not exactly the tarballs listed in SHA256SUMS. Listed: $listed. Present: $present"
             exit 1
           fi
+          sha256sum --check --strict SHA256SUMS
 
       # Scan what actually ships. The tracked-file and history modes cannot see `dist/` (gitignored), which is
       # most of the published bytes and carries every `src` comment through the sourcemaps' `sourcesContent`.
@@ -638,13 +639,14 @@ jobs:
       - name: Check the tarball checksums
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
-          sha256sum --check --strict SHA256SUMS
+          # The set first, so an empty or partial SHA256SUMS is named here whatever sha256sum would print for it.
           listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
           present="$(ls -A | grep -vx 'SHA256SUMS' | sort)"
           if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
             echo "::error::the artifact is not exactly the tarballs listed in SHA256SUMS. Listed: $listed. Present: $present"
             exit 1
           fi
+          sha256sum --check --strict SHA256SUMS
 
       # This job has no checkout, so it cannot read `.nvmrc`; it installs the exact version `release-gate` (which installs nothing) resolved from it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
