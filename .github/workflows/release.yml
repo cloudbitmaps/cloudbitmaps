@@ -3,25 +3,38 @@
 # A tag push publishes for real; a manual run defaults to **dry-run** (pack + `npm publish --dry-run`, no
 # upload), so the pipeline can be exercised without pushing a version. A manual run publishes for real
 # (`dryRun=false`) only when it is dispatched on a version tag; on a branch it fails before `verify` does any work.
-# A dry run on a branch runs `release-gate` and `verify`, then reaches the `publish` job, where the `release`
-# environment (which admits only version tags) refuses it before any step runs.
+# A dry run on a branch runs `release-gate`, `verify`, `pack` and `leak-scan`, then reaches the `publish` job, where
+# the `release` environment (which admits only version tags) refuses it before any step runs.
 #
-# Four jobs, so that no dependency code runs beside the publish identity or beside a token that can read settings:
+# Seven jobs, so that no dependency code runs beside the publish identity, beside a token that can read settings,
+# beside the leak-scan secret or in the job that packs the tarballs:
 #
 #   release-gate  Installs nothing. Reads the `release` environment and its deployment policies with the run's
 #            token (`actions: read`) and refuses unless the environment is an approval gate for version tags and
 #            nothing else. It runs on every run, a dry run on a branch included, so a dry run proves the check
-#            against the real settings. `verify` needs it, and `verify` holds no `actions` scope.
+#            against the real settings. `pack` needs it, and `verify` holds no `actions` scope.
 #   verify   Runs everything that executes code from the repo's dependencies, with `contents: read` and NO
 #            `id-token` (so nothing in it can mint an OIDC token, and it has no environment). It installs, runs
-#            the whole gate, packs each package to a tarball the way a publish would, scans those tarballs and
-#            uploads them, with a SHA256SUMS, as one artifact.
-#   publish  Needs `verify`, so the reviewer on the `release` environment approves a build that has already
-#            passed. It holds `id-token: write` and runs no code from the repo: no checkout, no `pnpm install`,
-#            no repo script. It downloads the artifact, checks that the sums file is the one `verify` hashed and
-#            then the tarballs against it, installs one exact npm, probes the registry and publishes the tarballs
-#            with `npm publish <file> --provenance`.
-#   github-release  Needs `publish`; the one job with `contents: write`. See below.
+#            the whole gate and builds, then uploads the built `dist/` folders of the packages, and nothing else.
+#   pack     Needs `verify`. Runs NO dependency code: a fresh checkout, the pinned package manager and Node, and no
+#            install (it links the workspace packages to each other by hand, which is all `pnpm pack` reads from
+#            `node_modules`). It downloads the built `dist/` folders, packs each package to a tarball with the package
+#            manager's lifecycle scripts off (so no build runs), writes a SHA256SUMS over the tarballs and uploads
+#            them as one artifact. It hands the SHA-256 of the SHA256SUMS file to the later jobs as a job output,
+#            apart from the artifact.
+#   leak-scan  Needs `pack`. Runs NO dependency code and is the only job that holds the leak-scan secret: a fresh
+#            checkout, Node, no install. It checks the downloaded sums file against `pack`'s output, then the
+#            tarballs against the sums, then scans those very tarballs.
+#   publish  Needs `pack` and `leak-scan`, so the reviewer on the `release` environment approves a build that has
+#            already been packed and scanned. It holds `id-token: write` and runs no code from the repo: no
+#            checkout, no `pnpm install`, no repo script. It downloads the artifact, checks that the sums file is
+#            the one `pack` hashed and then the tarballs against it, installs one exact npm (fetched and checked
+#            against a pinned integrity), probes the registry and publishes the tarballs with
+#            `npm publish <file> --provenance`. It reports what it published, with each tarball's integrity.
+#   read-back  Needs `publish`. Installs nothing, holds no publish identity: reads the registry itself and fails
+#            unless every package of the family resolves at the released version, as the tarball `publish`
+#            uploaded, with a provenance attestation. It waits out "not visible yet" under one shared deadline.
+#   github-release  Needs `read-back`; the one job with `contents: write`. See below.
 #
 # Supply-chain guarantees this pipeline enforces:
 #   - **Tokenless auth (npm Trusted Publishing)**: there is **NO long-lived `NPM_TOKEN`**. npm authenticates
@@ -33,32 +46,42 @@
 #     which the publish job keeps.
 #   - **Human gate**: the publish job runs in the protected `release` environment, whose required reviewer is
 #     the approval prompt. Nothing reaches npm without a person clicking approve, and the prompt comes after
-#     `verify` has passed.
+#     `verify`, `pack` and `leak-scan` have passed.
 #   - **The identity never sits beside dependency code**: the only job with `id-token: write` is `publish`, and
 #     it runs nothing from the repo's dependency tree (the workflow's top level grants no `id-token`). A
-#     dependency that runs in `verify` can change the tarballs it uploads, which is why the reviewer approves
-#     after a verified build and the leak scan covers those very files (neither would notice code a dependency
-#     injects into a tarball there); it cannot ask for a publish token.
+#     dependency that runs in `verify` can change the built `dist/` it uploads, which is why the reviewer
+#     approves after a verified, packed and scanned build and the leak scan reads the packed bytes (neither
+#     would notice code a dependency injects into `dist/` there); it cannot ask for a publish token, and it
+#     cannot change how the tarballs are made (`pack`), summed, scanned (`leak-scan`) or published.
+#   - **The jobs that pack and scan run no dependency code**: `pack` and `leak-scan` install nothing, restore no
+#     cache and run only Node, the pinned package manager (with lifecycle scripts off) and repository scripts
+#     that import nothing but Node's own modules. The leak-scan secret enters the one job that scans, never one
+#     that installs.
+#   - **The registry is asked, not the log**: after the publish, `read-back` reads registry.npmjs.org itself
+#     (not `npm view`'s lagging replica) and fails unless every package resolves at the released version, as the
+#     tarball `publish` uploaded, with a provenance attestation. The GitHub Release is created only after it.
 #   - **Provenance**: `NPM_CONFIG_PROVENANCE=true` records a signed, verifiable link from the published tarball
 #     back to THIS workflow + commit (SLSA build provenance via GitHub OIDC; the statement names the tarball's
 #     sha512 and the workflow run, so it is the same for a tarball as for a directory). Requires
 #     `id-token: write` and a GitHub-hosted runner, so `runs-on` is pinned to `ubuntu-latest`. A self-hosted
 #     runner has no OIDC identity to attest to and would silently cost the attestation.
-#   - **Exact tooling in the publishing job**: npm is installed at one exact version there. A new npm is a
-#     reviewed edit (see the step).
+#   - **Exact tooling in the publishing job**: npm is installed at one exact version there, from a tarball
+#     checked against a pinned integrity. A new npm is a reviewed edit of the version and the integrity together
+#     (see the step).
 #   - **Frozen, reproducible install**: `pnpm install --frozen-lockfile` (fails if the lockfile is stale).
 #   - **Publish only a fully-verified tree**: the gate that governs the artifact (lint · lint:arch ·
 #     format:check · typecheck · test · audit · build · smoke) runs in `verify` again before the tarballs are
-#     created — a green `main` is necessary but not sufficient; the exact commit being published is
+#     packed — a green `main` is necessary but not sufficient; the exact commit being published is
 #     re-verified. It is not every check CI runs: CI's site, benchmark-page and tracked-tree checks and its
 #     other jobs stay there, and RELEASING.md "What the automation does" says why.
-#   - **What was scanned is what is published**: the tarballs are packed once, scanned once, summed once, and
-#     published from the artifact. `verify` hands the SHA-256 of the SHA256SUMS file to `publish` as a job
-#     output, apart from the artifact; `publish` recomputes it first thing and refuses on any mismatch, then
-#     checks every tarball against the sums and their count against `EXPECTED_PACKAGES`, and that every one
-#     carries the same version (the tag's, on a tag ref). That proves `publish` uploads exactly the files
-#     `verify` summed after its scan. It does not prove `verify`'s own environment was clean: that job runs
-#     every dependency's code, which is why the approval comes after it and the scan reads the packed bytes.
+#   - **What was scanned is what is published**: the tarballs are packed once, summed once, scanned and
+#     published from the artifact. `pack` hands the SHA-256 of the SHA256SUMS file to `leak-scan` and `publish`
+#     as a job output, apart from the artifact; each recomputes it first thing and refuses on any mismatch, then
+#     checks every tarball against the sums. `publish` also checks their count against `EXPECTED_PACKAGES`, and
+#     that every one carries the same version (the tag's, on a tag ref). That proves the files scanned and the
+#     files published are exactly the ones `pack` summed. It does not prove the `dist/` that `verify` built was
+#     clean: that job runs every dependency's code, which is why the approval comes after the scan of the packed
+#     bytes.
 #   - **The approval gate is checked, not assumed**: the `release-gate` job refuses unless the `release`
 #     environment has a required reviewer, lets no administrator bypass it, and admits deployments from the
 #     `v*.*.*` tag pattern only. Naming an environment is not a gate: GitHub creates a missing one with no rules.
@@ -156,14 +179,10 @@ jobs:
         run: node scripts/check-release.cjs --environment
 
   verify:
-    name: verify (gate, pack, scan)
+    name: verify (gate, build)
     needs: release-gate
     runs-on: ubuntu-latest
-    # The hash of the SHA256SUMS file, for `publish` to check the downloaded sums against. It is a job output
-    # and not a file in the artifact, so a changed artifact cannot carry its own matching hash.
-    outputs:
-      sums-sha256: ${{ steps.sums.outputs.sha256 }}
-    # 60 — the job's work is the whole gate, a build and a pack, about 10-15 minutes. It has no environment, so
+    # 60 — the job's work is the whole gate and a build, about 10-15 minutes. It has no environment, so
     # no reviewer wait: a bound a few times the real duration is the right one, and a hung step fails in an hour
     # rather than six. (`publish` is the job with the long bound.)
     timeout-minutes: 60
@@ -188,6 +207,9 @@ jobs:
           # history out of git. On a shallow checkout it cannot, and it fails loudly rather than passing
           # vacuously, so this job, which re-runs the complete gate, needs the history too.
           fetch-depth: 0
+          # No token stays in the repository's git config: this job runs every dependency's code. The history is
+          # fetched by this step itself, and no later step of the job talks to the remote.
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         id: node
@@ -289,15 +311,122 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: node scripts/changelog-section.cjs "${GITHUB_REF_NAME}" > /dev/null
 
-      # Pack every package to a tarball the way a publish does: `pnpm pack` runs the package's `prepack` (a
-      # build) and rewrites each `workspace:*` dependency to the exact version, so the tarball's `package.json`
-      # is the one npm will publish. These files are what the next steps scan, checksum and upload, and what
-      # the `publish` job publishes.
-      - name: Pack every package to a tarball
+      # The only thing this job hands on is what its build wrote: the `dist/` folder of each package, copied
+      # under the name of the package's folder (so the next job needs no glob over a tree it did not build).
+      # Everything else a tarball holds (the manifest, README, licences) is read by `pack` from its own
+      # checkout of this commit, never from this job. The `:?` guard matters: with the variable unset,
+      # `[ 5 -lt "" ]` is a bash error that an `if` swallows, so the count check would silently pass.
+      - name: Stage the built output of every package
         run: |
           shopt -s nullglob # see the tag-match step above: an unmatched glob would otherwise loop once on a literal
-          # The `:?` guard matters: with the variable unset, `[ 5 -lt "" ]` is a bash error that an `if` swallows,
-          # so the count check would silently pass.
+          : "${EXPECTED_PACKAGES:?EXPECTED_PACKAGES must be set at the workflow level}"
+          pkgs=(packages/*/package.json)
+          if [ "${#pkgs[@]}" -lt "$EXPECTED_PACKAGES" ]; then
+            echo "::error::expected $EXPECTED_PACKAGES publishable package manifests, matched ${#pkgs[@]} — refusing to release"
+            exit 1
+          fi
+          dest="$RUNNER_TEMP/built-dist"
+          mkdir -p "$dest"
+          for pkg in "${pkgs[@]}"; do
+            dir="$(dirname "$pkg")"
+            if [ ! -d "$dir/dist" ]; then
+              echo "::error::$dir has no dist/ after the build"
+              exit 1
+            fi
+            mkdir -p "$dest/$(basename "$dir")"
+            cp -R "$dir/dist" "$dest/$(basename "$dir")/dist"
+          done
+
+      # Short retention: the artifact only has to outlive the run. `overwrite: true` so "Re-run all jobs" replaces
+      # the artifact instead of failing on the name.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built-dist
+          path: ${{ runner.temp }}/built-dist
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
+  # Packs the tarballs. It runs NO dependency code: there is no install, so no `node_modules` and nothing
+  # a dependency could run. It has a fresh checkout of the tagged commit (the manifests, READMEs and licences each
+  # tarball holds), the built `dist/` folders `verify` uploaded, Node and the pinned package manager. The package
+  # manager runs with lifecycle scripts off, because a package's `prepack` is a build that would run the
+  # dependencies. What a hostile dependency in `verify` can still change is the content of `dist/`; it can no
+  # longer change what is packed around it, the sums, or the scan.
+  pack:
+    name: pack (no dependency code)
+    needs: [release-gate, verify]
+    runs-on: ubuntu-latest
+    # The hash of the SHA256SUMS file, for `leak-scan` and `publish` to check the downloaded sums against. It is
+    # a job output and not a file in the artifact, so a changed artifact cannot carry its own matching hash.
+    outputs:
+      sums-sha256: ${{ steps.sums.outputs.sha256 }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the pnpm the manifest's `packageManager` names; no cache, so nothing is restored and run.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built-dist
+          path: ${{ runner.temp }}/built-dist
+
+      # The downloaded folders are copied into the checkout: exactly one per package, each holding a `dist/`
+      # that is a plain tree of files and directories (a symlink in it would make the copy, or the pack, read or
+      # write outside the tree).
+      - name: Place the built output in each package
+        run: |
+          shopt -s nullglob # see the tag-match step in verify: an unmatched glob would otherwise loop once on a literal
+          : "${EXPECTED_PACKAGES:?EXPECTED_PACKAGES must be set at the workflow level}"
+          pkgs=(packages/*/package.json)
+          if [ "${#pkgs[@]}" -lt "$EXPECTED_PACKAGES" ]; then
+            echo "::error::expected $EXPECTED_PACKAGES publishable package manifests, matched ${#pkgs[@]} — refusing to release"
+            exit 1
+          fi
+          built="$RUNNER_TEMP/built-dist"
+          held=("$built"/*)
+          if [ "${#held[@]}" -ne "${#pkgs[@]}" ]; then
+            echo "::error::the artifact holds ${#held[@]} package folders for ${#pkgs[@]} packages"
+            exit 1
+          fi
+          if [ -n "$(find "$built" ! -type f ! -type d -print -quit)" ]; then
+            echo "::error::the built output holds something that is neither a file nor a directory (a link, say)"
+            exit 1
+          fi
+          for pkg in "${pkgs[@]}"; do
+            dir="$(dirname "$pkg")"
+            if [ ! -d "$built/$(basename "$dir")/dist" ] || [ -e "$dir/dist" ]; then
+              echo "::error::$dir: the artifact has no dist/ for it, or the checkout already holds one"
+              exit 1
+            fi
+            cp -R "$built/$(basename "$dir")/dist" "$dir/dist"
+          done
+
+      # `pnpm pack` finds the exact version it writes in place of a `workspace:*` dependency by following that
+      # dependency's link in the package's `node_modules`, and stops without one. An install would make the links
+      # and fetch every dependency of the repository, so this makes only the links (a symbolic link to each
+      # workspace package a manifest names), with a repository script that imports nothing but Node's own modules.
+      - name: Link the workspace packages to each other
+        run: node scripts/link-workspace-packages.cjs
+
+      # Pack every package to a tarball the way a publish does, minus the build: `pnpm pack` rewrites each
+      # `workspace:*` dependency to the exact version, so the tarball's `package.json` is the one npm will
+      # publish. Lifecycle scripts are off (`pnpm pack` takes no `--ignore-scripts` flag; the setting does the
+      # same): the package's `prepack` is a build, which would run the dependencies, and it needs none, because the
+      # built `dist/` is already in place. These files are what the next jobs scan, checksum and publish.
+      - name: Pack every package to a tarball
+        run: |
+          shopt -s nullglob # see the tag-match step in verify: an unmatched glob would otherwise loop once on a literal
           : "${EXPECTED_PACKAGES:?EXPECTED_PACKAGES must be set at the workflow level}"
           pkgs=(packages/*/package.json)
           if [ "${#pkgs[@]}" -lt "$EXPECTED_PACKAGES" ]; then
@@ -307,7 +436,7 @@ jobs:
           dest="$RUNNER_TEMP/release-tarballs"
           mkdir -p "$dest"
           for pkg in "${pkgs[@]}"; do
-            (cd "$(dirname "$pkg")" && pnpm pack --pack-destination "$dest")
+            (cd "$(dirname "$pkg")" && pnpm pack --config.ignore-scripts=true --pack-destination "$dest")
           done
           packed=("$dest"/*.tgz)
           if [ "${#packed[@]}" -ne "${#pkgs[@]}" ]; then
@@ -315,24 +444,48 @@ jobs:
             exit 1
           fi
 
-      # Scan what actually ships. The tracked-file and history modes cannot see `dist/` (gitignored), which is
-      # most of the published bytes and carries every `src` comment through the sourcemaps' `sourcesContent`.
-      # See scripts/leak-scan-tarballs.cjs. `--from` scans the tarballs packed above, the very files that are
-      # uploaded and published, and fails if one is missing or extra. Runs on dry-runs too — a dry run whose
-      # whole job is to prove the pipeline should exercise the gates, not skip them.
-      - name: Leak-scan the packed tarballs
-        env:
-          # Required. The repo secret holds the private needles (the strings no public rule can name); with them the
-          # scan runs in the strict SNAPSHOT mode. `--require-extra` makes the run refuse when the secret is empty
-          # or missing, instead of scanning in the less strict mode and going green. (The pull-request scan in
-          # `ci.yml` does not pass the flag: a pull request from a fork has no secrets.)
-          LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
-        run: node scripts/leak-scan-tarballs.cjs --require-extra --from "$RUNNER_TEMP/release-tarballs"
+      # A `bin` file must keep its executable mode, and file modes do not survive the artifact hand-off, so the
+      # mode is read here, from each tarball's own listing and without unpacking anything into the checkout: every
+      # `bin` entry of every packed manifest must be in its tarball and executable by its owner.
+      - name: Check every packed bin is executable
+        run: |
+          node - <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const { readdirSync } = require('node:fs');
+          const { join } = require('node:path');
+          const dir = join(process.env.RUNNER_TEMP, 'release-tarballs');
+          const files = readdirSync(dir).filter((f) => f.endsWith('.tgz'));
+          if (files.length === 0) {
+            console.error('::error::no tarball to check');
+            process.exit(1);
+          }
+          let bad = false;
+          for (const file of files) {
+            const tarball = join(dir, file);
+            const manifest = JSON.parse(
+              execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
+            );
+            const bin = typeof manifest.bin === 'string' ? { [manifest.name]: manifest.bin } : (manifest.bin ?? {});
+            const listing = execFileSync('tar', ['-tvzf', tarball], { encoding: 'utf8' }).split('\n');
+            for (const [command, target] of Object.entries(bin)) {
+              const entry = `package/${String(target).replace(/^\.\//, '')}`;
+              const line = listing.find((l) => l.endsWith(` ${entry}`));
+              if (line === undefined) {
+                console.error(`::error::${file}: the bin "${command}" names ${entry}, which the tarball does not hold`);
+                bad = true;
+              } else if (!/^-.{2}[xs]/.test(line.trim().split(/\s+/)[0])) {
+                console.error(`::error::${file}: the bin "${command}" (${entry}) is not executable in the tarball`);
+                bad = true;
+              }
+            }
+          }
+          if (bad) process.exit(1);
+          EOF
 
-      # The sums are written after the scan, over the scanned files, and the SHA-256 of the sums file itself is
-      # taken here and handed to `publish` as a job output. `publish` recomputes it on the downloaded file before
-      # it does anything else, so the sums file, and through it every tarball, is the one written here, after
-      # the scan. A checksum stored only beside the files could be replaced along with them.
+      # The sums are written over the packed files, and the SHA-256 of the sums file itself is taken here and
+      # handed to `leak-scan` and `publish` as a job output. Each recomputes it on the downloaded file before it
+      # does anything else, so the sums file, and through it every tarball, is the one written here. A checksum
+      # stored only beside the files could be replaced along with them.
       - name: Record the tarball checksums
         id: sums
         run: |
@@ -360,9 +513,79 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # Scans the packed tarballs. It runs NO dependency code and is the only job that holds the leak-scan secret:
+  # a fresh checkout (for the scan scripts, which import nothing but Node's own modules), Node, no install and no
+  # cache. The secret is on the one step that scans, after the checks that the files are the ones `pack` summed.
+  leak-scan:
+    name: leak-scan (no dependency code)
+    needs: [release-gate, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+
+      # What is scanned must be what `pack` packed, and so what `publish` will publish: the sums file must be the
+      # one `pack` hashed, and the directory must be the tarballs it lists and nothing else. An empty or
+      # malformed expected value is a refusal, not a pass.
+      - name: Check the downloaded tarballs are the ones pack recorded
+        env:
+          EXPECTED_SUMS_SHA256: ${{ needs.pack.outputs.sums-sha256 }}
+        run: |
+          if ! printf '%s' "$EXPECTED_SUMS_SHA256" | grep -Eqx '[0-9a-f]{64}'; then
+            echo "::error::pack did not hand over a SHA-256 for SHA256SUMS (got '${EXPECTED_SUMS_SHA256}'), so the downloaded sums cannot be tied to what pack recorded. Re-run the release."
+            exit 1
+          fi
+          actual=''
+          actual="$(sha256sum "$RUNNER_TEMP/release-tarballs/SHA256SUMS" | cut -d' ' -f1)" || true
+          if [ "$actual" != "$EXPECTED_SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS in the artifact hashes to '${actual}', but pack recorded ${EXPECTED_SUMS_SHA256}. The artifact is not the one pack built; refusing to scan it."
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/release-tarballs"
+          # The set first, so an empty or partial SHA256SUMS is named here whatever sha256sum would print for it.
+          listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
+          present="$(ls -A | grep -vx 'SHA256SUMS' | sort)"
+          if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
+            echo "::error::the artifact is not exactly the tarballs listed in SHA256SUMS. Listed: $listed. Present: $present"
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS
+
+      # Scan what actually ships. The tracked-file and history modes cannot see `dist/` (gitignored), which is
+      # most of the published bytes and carries every `src` comment through the sourcemaps' `sourcesContent`.
+      # See scripts/leak-scan-tarballs.cjs. `--from` scans the tarballs downloaded above, the very files that
+      # are published, and fails if one is missing or extra. Runs on dry-runs too — a dry run whose whole job is
+      # to prove the pipeline should exercise the gates, not skip them.
+      - name: Leak-scan the packed tarballs
+        env:
+          # Required. The repo secret holds the private needles (the strings no public rule can name); with them the
+          # scan runs in the strict SNAPSHOT mode. `--require-extra` makes the run refuse when the secret is empty
+          # or missing, instead of scanning in the less strict mode and going green. (The pull-request scan in
+          # `ci.yml` does not pass the flag: a pull request from a fork has no secrets.)
+          LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
+        run: node scripts/leak-scan-tarballs.cjs --require-extra --from "$RUNNER_TEMP/release-tarballs"
+
   publish:
     name: publish (tokenless, provenance)
-    needs: [verify, release-gate]
+    needs: [release-gate, pack, leak-scan]
+    # What it reports about what it published, one entry per package with the sha512 of the tarball it uploaded,
+    # for `read-back` to hold the registry to. It is set only by a real publish.
+    outputs:
+      published: ${{ steps.report.outputs.published }}
     runs-on: ubuntu-latest # provenance needs a GitHub-hosted runner's OIDC identity — never a self-hosted one
     # 360 — GitHub's default, but set EXPLICITLY so it reads as a decision rather than an omission.
     #
@@ -385,28 +608,29 @@ jobs:
       id-token: write
       contents: read
     steps:
-      # The tarballs `verify` packed and scanned, and their checksums. Pinned to the commit of the upstream v8.0.2 tag.
+      # The tarballs `pack` packed and `leak-scan` scanned, and their checksums. Pinned to the commit of the upstream v8.0.2 tag.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-tarballs
           path: ${{ runner.temp }}/release-tarballs
 
-      # First, before anything reads the files: the sums file must be the one `verify` hashed after its scan.
-      # `verify`'s job output reaches this job outside the artifact, so a replaced artifact cannot bring a hash
-      # that matches its own replacement. It proves `publish` uploads the files `verify` summed; it does not prove
-      # `verify`'s environment was clean. An empty or malformed expected value is a refusal, not a pass.
-      - name: Check the checksums file is the one verify recorded
+      # First, before anything reads the files: the sums file must be the one `pack` hashed.
+      # `pack`'s job output reaches this job outside the artifact, so a replaced artifact cannot bring a hash
+      # that matches its own replacement. It proves `publish` uploads the files `pack` summed (and `leak-scan`
+      # scanned, which checked the same hash); it does not prove the `dist/` `verify` built was clean. An empty or
+      # malformed expected value is a refusal, not a pass.
+      - name: Check the checksums file is the one pack recorded
         env:
-          EXPECTED_SUMS_SHA256: ${{ needs.verify.outputs.sums-sha256 }}
+          EXPECTED_SUMS_SHA256: ${{ needs.pack.outputs.sums-sha256 }}
         run: |
           if ! printf '%s' "$EXPECTED_SUMS_SHA256" | grep -Eqx '[0-9a-f]{64}'; then
-            echo "::error::verify did not hand over a SHA-256 for SHA256SUMS (got '${EXPECTED_SUMS_SHA256}'), so the downloaded sums cannot be tied to what verify recorded. Re-run the release."
+            echo "::error::pack did not hand over a SHA-256 for SHA256SUMS (got '${EXPECTED_SUMS_SHA256}'), so the downloaded sums cannot be tied to what pack recorded. Re-run the release."
             exit 1
           fi
           actual=''
           actual="$(sha256sum "$RUNNER_TEMP/release-tarballs/SHA256SUMS" | cut -d' ' -f1)" || true
           if [ "$actual" != "$EXPECTED_SUMS_SHA256" ]; then
-            echo "::error::SHA256SUMS in the artifact hashes to '${actual}', but verify recorded ${EXPECTED_SUMS_SHA256}. The artifact is not the one verify built; refusing to publish."
+            echo "::error::SHA256SUMS in the artifact hashes to '${actual}', but pack recorded ${EXPECTED_SUMS_SHA256}. The artifact is not the one pack built; refusing to publish."
             exit 1
           fi
 
@@ -415,13 +639,14 @@ jobs:
       - name: Check the tarball checksums
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
-          sha256sum --check --strict SHA256SUMS
+          # The set first, so an empty or partial SHA256SUMS is named here whatever sha256sum would print for it.
           listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
           present="$(ls -A | grep -vx 'SHA256SUMS' | sort)"
           if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
             echo "::error::the artifact is not exactly the tarballs listed in SHA256SUMS. Listed: $listed. Present: $present"
             exit 1
           fi
+          sha256sum --check --strict SHA256SUMS
 
       # This job has no checkout, so it cannot read `.nvmrc`; it installs the exact version `release-gate` (which installs nothing) resolved from it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -435,12 +660,32 @@ jobs:
       # is code with that identity. A range such as `^11.5.1` resolves at run time to
       # whatever npm 11 shipped that morning: nothing in our diff would say which npm published, and a bad or
       # hostile release would run with the token on the next tag. So a new npm is a deliberate, reviewed edit of
-      # this one line. Dependabot does not bump it (the version sits in a shell string, not a manifest): to bump it,
-      # read the version the last release published with from the registry (`npm view @cloudbitmaps/core@<version>
-      # _npmVersion`), pick the new one from `npm view npm versions`, check its changelog, and edit this line in
-      # a pull request (RELEASING.md, "Bumping npm").
+      # the two values below.
+      #
+      # And the exact bytes of that version: the registry's tarball is fetched, its sha512 is checked against the
+      # integrity pinned here, and npm is installed from the checked file, so a tarball the registry serves in
+      # place of the reviewed one (or a mirror in the path) is refused before any of it runs. The pin is read from
+      # the registry's `dist.integrity` for the version, in the same pull request that changes the version
+      # (RELEASING.md, "Bumping npm"). Dependabot does not bump either: they sit in this file, not a manifest.
+      # `--ignore-scripts`: the install runs none of the package's own lifecycle scripts.
       - name: Install the exact npm for Trusted Publishing
-        run: npm install -g npm@11.21.1
+        env:
+          NPM_VERSION: 11.21.1
+          NPM_INTEGRITY: sha512-YTzL6QBEJXyHcTu0JiUc7RKMp+mzlJtl7rGLmERaXUQeFHIMc9atdr6G9M9C8vDWbv40epoTQAzNL2/PtZVDhQ==
+        run: |
+          file="$RUNNER_TEMP/npm-${NPM_VERSION}.tgz"
+          curl --fail --silent --show-error --location --retry 3 --output "$file" "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"
+          actual="sha512-$(openssl dgst -sha512 -binary "$file" | base64 | tr -d '\n')"
+          if [ "$actual" != "$NPM_INTEGRITY" ]; then
+            echo "::error::the npm ${NPM_VERSION} tarball hashes to ${actual}, not the pinned ${NPM_INTEGRITY}. Refusing to install it."
+            exit 1
+          fi
+          npm install -g --ignore-scripts "$file"
+          found="$(npm --version)"
+          if [ "$found" != "$NPM_VERSION" ]; then
+            echo "::error::npm is ${found}, not ${NPM_VERSION}"
+            exit 1
+          fi
 
       # Read the tarballs themselves, since they are what will be published: the set is exactly
       # EXPECTED_PACKAGES, one per name, every package at one version (the tag's, on a tag ref), none private.
@@ -452,7 +697,8 @@ jobs:
           : "${EXPECTED_PACKAGES:?EXPECTED_PACKAGES must be set at the workflow level}"
           node - <<'EOF'
           const { execFileSync } = require('node:child_process');
-          const { readdirSync, writeFileSync } = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const { readFileSync, readdirSync, writeFileSync } = require('node:fs');
           const { join } = require('node:path');
           const dir = join(process.env.RUNNER_TEMP, 'release-tarballs');
           const expected = Number(process.env.EXPECTED_PACKAGES);
@@ -471,7 +717,10 @@ jobs:
                 encoding: 'utf8',
               }),
             );
-            return { file, name: manifest.name, version: manifest.version, manifest };
+            const integrity = `sha512-${createHash('sha512')
+              .update(readFileSync(join(dir, file)))
+              .digest('base64')}`;
+            return { file, name: manifest.name, version: manifest.version, integrity, manifest };
           });
           const names = new Set(pkgs.map((p) => p.name));
           if (names.size !== pkgs.length) fail('two tarballs carry the same package name');
@@ -505,6 +754,12 @@ jobs:
           writeFileSync(
             join(process.env.RUNNER_TEMP, 'publish-order.tsv'),
             ordered.map((p) => `${p.name}\t${p.version}\t${p.file}\n`).join(''),
+          );
+          // What `read-back` holds the registry to: each package, its version and the sha512 of the tarball
+          // that is uploaded (the integrity the registry records for a published tarball).
+          writeFileSync(
+            join(process.env.RUNNER_TEMP, 'published.json'),
+            JSON.stringify(ordered.map((p) => ({ name: p.name, version: p.version, integrity: p.integrity }))),
           );
           console.log(ordered.map((p) => `${p.name}@${p.version}`).join('\n'));
           EOF
@@ -599,6 +854,49 @@ jobs:
           # "require 2FA and disallow tokens" setting.
           NPM_CONFIG_PROVENANCE: true
 
+      # Runs only when every package above published: what `read-back` holds the registry to, and the only output
+      # of this job. It is the file the set check wrote from the tarballs themselves.
+      - name: Report what was published
+        id: report
+        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || !inputs.dryRun)
+        run: |
+          published="$(cat "$RUNNER_TEMP/published.json")"
+          echo "$published" # in the log, so an operator can compare it with the registry
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
+  # Reads the release back from the registry itself, after the publish and before the GitHub Release is created.
+  #
+  # A green publish step is not proof that the registry now serves the family: this job asks it, for every package
+  # (`scripts/verify-published.cjs`): resolvable at the released version, the sha512 of the tarball `publish`
+  # uploaded, and a provenance attestation. A version that is not visible yet is waited out, under one shared
+  # deadline of 12 minutes, and only then is it a failure; the job's timeout is later than that. The set it checks
+  # is the packages the checked-out tree declares, held to `EXPECTED_PACKAGES`, and an empty list fails.
+  #
+  # It installs nothing and holds no publish identity: `contents: read`, no `id-token`, no secret, no environment.
+  # It runs when a real publish ran, a manual one on a tag included (a manual run creates no GitHub Release).
+  read-back:
+    name: read back from the registry
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || !inputs.dryRun)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25 # above verify-published's 12-minute wait for the registry to serve every package
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # Set to false explicitly, so no cache is restored whatever the manifest names (setup-node turns the
+          # cache on by itself when it names npm).
+          package-manager-cache: false
+      - name: Verify the release landed on the registry
+        env:
+          PUBLISHED: ${{ needs.publish.outputs.published }}
+        run: node scripts/verify-published.cjs
+
   # Cut the GitHub Release from the same tag, with notes lifted verbatim from CHANGELOG.md.
   #
   # A SEPARATE job, deliberately. Creating a release needs `contents: write`, and SECURITY.md's hardening
@@ -607,12 +905,12 @@ jobs:
   # do this inside the publish job, with `contents: write`, is simpler, and it widens the blast radius of the one
   # job an attacker would most want to influence.)
   #
-  # `needs: publish` + the tag condition mean a release object only ever appears for a version that really
-  # published. Nothing here is approval-gated a second time: the human already approved the publish, and this
-  # job cannot ship code.
+  # `needs: read-back` + the tag condition mean a release object only ever appears for a version that really
+  # published and that the registry serves, with its provenance. Nothing here is approval-gated a second time: the
+  # human already approved the publish, and this job cannot ship code.
   github-release:
     name: github release (notes from CHANGELOG)
-    needs: publish
+    needs: [publish, read-back]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15

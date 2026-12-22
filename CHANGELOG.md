@@ -28,6 +28,21 @@ so, and so do the module headers in the code.
   session or region, and a peak memory per read. The FAQ, the scale playbook, the production guide and the roadmap no longer say that a
   billion ids was measured only on local disk. No library code, package or version changes.
 
+### Changed
+
+- **The release pipeline packs and scans with no dependency code, reads the registry back after a publish, and pins the npm it publishes with.**
+  The `verify` job still installs, runs the whole gate and builds, but it now hands on only the built `dist/` folders. A new `pack` job
+  (no install, no cache, the package manager's lifecycle scripts off) packs the tarballs from them in a fresh checkout and writes the
+  checksums, and a new `leak-scan` job (no install; the only job with the leak-scan secret) checks its files against those checksums and
+  scans them, so a locked dependency that runs in `verify` can no longer change how the tarballs are made or sit beside the secret.
+  The `publish` job installs its npm from a tarball it checks against an integrity pinned beside the version, and reports the sha512
+  of each tarball it uploads. A new `read-back` job then reads `registry.npmjs.org` itself and fails unless every package of the
+  family is there at the released version, as that tarball, with a provenance attestation, waiting out a registry that is slow to
+  show it under one shared 12-minute deadline (a version whose attestation is not listed yet is waited out the same way); the
+  GitHub Release is created only after it. `pack` also refuses a tarball whose `bin` file is not executable. A dependency that runs in `verify` can still
+  change the `dist/` it builds, which the docs state as the remaining limit. The release that carries this entry is the first this pipeline publishes; a dry run on `main` runs `verify`, `pack` and `leak-scan` before it. No
+  library code, package or version changes.
+
 ### Fixed
 
 - **A calibration results file writes the billion suite's `hi` and `lo` checksums grouped, as it writes `sum`.** The billion suite
