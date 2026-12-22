@@ -281,15 +281,8 @@ describe('link-workspace-packages', () => {
       60_000,
     );
 
-    // Observed under the pinned pnpm: a workspace file alone resolves the range without the links.
-    it.skipIf(!hasPnpm)(
-      'with the workspace file present, the pack succeeds even with no links',
-      () => {
-        const r = packB(true, false);
-        expect(r.status, r.out).toBe(0);
-        expect(r.dependencies).toEqual({ a: '2.3.4' });
-      },
-      60_000,
-    );
+    // This two-package workspace is not the repository: a clean copy of the repository, workspace file included,
+    // fails to pack `@cloudbitmaps/roaring` without the links under the pinned pnpm, with the error above, so the
+    // release links whether or not a workspace file is present.
   });
 });
