@@ -87,7 +87,7 @@ the run. The publish step is the one that cannot be taken back, and `read-back` 
 Walk this list on the commit the tag will go on, before step 5 above. Each line is a thing to look at, not a gate that
 runs for you, except where a line says what the run already checks.
 
-- [ ] **Dependency audit clean.** `node scripts/audit.cjs` (the release job runs it again and refuses what it refuses).
+- [ ] **Dependency audit clean.** `node scripts/audit.cjs` (`verify` runs it again and refuses what it refuses).
 - [ ] **CodeQL clean on `main`.** Read the default branch's code-scanning alerts: a pull request's check shows only the
       lines it changed.
 - [ ] **The nightly fuzz is green on the release code.** The latest scheduled `fuzz-nightly` run on `main` ran on a
@@ -97,8 +97,12 @@ runs for you, except where a line says what the run already checks.
       throwaway folder, regenerated the golden files byte for byte, and cross-checked the codec against it. The same
       workflow also starts on the tag push, beside the release workflow and never as a step of it: it cannot hold or
       change a publish, so a red run there is a reason to look, not a gate.
-- [ ] **The leak scan is clean,** on the tracked tree (`pnpm leak-scan`) and on the packed tarballs (the release job scans
+- [ ] **The leak scan is clean,** on the tracked tree (`pnpm leak-scan`) and on the packed tarballs (the `leak-scan` job scans
       them too).
+- [ ] **The first release after the pipeline change was rehearsed.** Before tagging the first release after this change,
+      dispatch a dry run of `release.yml` on `main` and read the `verify`, `pack` and `leak-scan` logs (`publish` is
+      refused by the `release` environment on a dry run, and `read-back` follows a real publish, so the first real run is
+      their first exercise).
 - [ ] **No new `api-surface/allowed.json` row is unexplained.** Every row the release adds names the change and why it
       was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
@@ -257,6 +261,15 @@ checkout already holds one`, `… neither a file nor a directory`).
   packs each package: the packages' own `prepack` (a build) does not run, because the built `dist/` is already in place
   and a build is code from the dependencies. (`pnpm pack` has no `--ignore-scripts` flag; the setting does the same.) The
   packed `package.json` carries the exact versions of the family. A count other than six refuses the run.
+- **Checks every packed `bin` is executable.** File modes do not survive the artifact hand-off, so the step reads each
+  tarball's own listing (nothing is unpacked into the checkout) and refuses a `bin` entry of a packed manifest that is
+  missing from its tarball or not executable there (`the bin "<name>" (package/…) is not executable in the tarball`).
+- **What `pack` proves.** The tarballs' manifests and licences are the tagged commit's, and the exact family versions
+  are in each packed manifest. The contents of each `dist/` are `verify`'s build, and hidden files and file modes do not
+  survive the artifact hand-off (a bin's mode is set by `pnpm pack` and checked in the step above). `pack` runs Node,
+  pnpm at the version `packageManager` names (installed by `pnpm/action-setup`, not pinned by hash), the hand-link script,
+  `sha256sum` and shell, and trusts them as it trusts the runner image; the npm in `publish` is pinned by hash because it
+  runs with the publish identity.
 - **Writes a `SHA256SUMS` over them, and hands its SHA-256 to the later jobs** as a job output, which reaches them
   outside the artifact. It lists each tarball's name and sum on the run's summary page, so the reviewer can read what
   `publish` will upload before approving, and uploads the tarballs and the sums as the `release-tarballs` artifact with a
@@ -279,6 +292,10 @@ job that holds the `LEAK_SCAN_EXTRA` secret, and the secret is on the one step t
   --require-extra, but no needles were supplied` instead of falling back to the less strict mode, where only
   credentials, private keys, real email addresses and absolute local paths fail. Set the secret and re-run. The
   pull-request scan in `ci.yml` does not pass the flag, because a pull request from a fork has no secrets.
+- **Its limits.** The scan reads the packed bytes, but it skips some files by name and extension (its skip lists hold
+  the lockfile and binary-looking extensions such as images, `.wasm`, `.node`, `.gz` and `.crbm`), so a hostile `dist/`
+  could hide a string from it by how it names a file. A dispatch on a branch runs that branch's own copy of the scan
+  scripts in `leak-scan`, with the secret, as it did before the scan moved to its own job.
 
 `publish` then runs, after the approval. It checks out nothing and installs no dependency, so no code from the
 repo's dependency tree runs in the one job that can mint the publish token:
@@ -331,9 +348,12 @@ view`, which reads a replica that lags for minutes. For every package it require
    many as `EXPECTED_PACKAGES`, each at the version its manifest carries, and the tag's on a tag ref;
 2. the version resolves on the registry;
 3. its `dist.integrity` is the sha512 of the tarball `publish` uploaded (the 1.0.0 release is the evidence that the registry stores the uploaded bytes: it was published with `npm publish <tarball>`, and the provenance attestation's subject digest, which the npm client computes from the file it publishes, equals the registry's `dist.integrity`); and
-4. it carries a provenance attestation (an attestation URL and a `https://slsa.dev/provenance/` predicate).
+4. it carries a provenance attestation (an attestation URL and a `https://slsa.dev/provenance/` predicate). This checks
+   that an attestation exists with the SLSA provenance predicate; it does not read the attestation's subject or its
+   workflow identity, and npm accepts provenance only from the package's Trusted Publisher.
 
-A version that is not visible yet (a 404, a 5xx, a timed-out request) is waited out, polling every 20 seconds, under
+A version that is not visible yet (a 404, a 5xx, a timed-out request, an answer that is not a JSON object, or a document
+that does not list its attestation yet) is waited out, polling every 20 seconds, under
 **one deadline of 12 minutes shared by all six packages**, and only then is it a failure; the job's timeout is 25
 minutes, later than that. An empty declared list, an empty report and a malformed `EXPECTED_PACKAGES` fail: asked to
 prove nothing, it does not pass. It reads a version's metadata and not its tarball, because the `.tgz` URL can still
@@ -342,15 +362,19 @@ Every problem is reported, one line per package, each starting `verify-published
 
 | Message | What it means, and what to do |
 | --- | --- |
-| `<name>@<version> is NOT resolvable on the registry (HTTP 404) after 12 minutes` | The registry never served that version. Check npmjs.com and the `publish` log: if the package did publish, use "Re-run failed jobs" on the run (the read-back runs again; the publish job is not repeated); if it did not, treat it as a [partial release](#troubleshooting). |
-| `<name>@<version>: the registry holds a tarball of integrity …, not the … the publish job uploaded` | The publish itself succeeded: the version is on the registry and cannot be replaced, and the check says the registry's tarball is not the file the run uploaded. Do not announce the release. Compare the registry's `dist.integrity` (`npm view <name>@<version> dist.integrity`, or the registry URL) with the integrity the `publish` job printed in its `Report what was published` step, and read the `publish` log for that package; treat it as a security incident until explained. |
-| `<name>@<version> was published WITHOUT a provenance attestation` | Check that `publish` still has `id-token: write` and runs on a GitHub-hosted runner. The version is on the registry without its attestation and cannot be republished: cut a new patch release. |
+| `<name>@<version> is NOT resolvable on the registry (<reason>) after 12 minutes` | The registry never served that version in time. The reason in the parentheses varies: an HTTP status (`HTTP 404`), a socket error, the timeout text, or `the answer was not a JSON object`. Check npmjs.com and the `publish` log: if the package did publish, re-run only the failed job with "Re-run failed jobs" on the run (the read-back runs again and keeps `publish`'s output; the publish job is not repeated); if it did not, treat it as a [partial release](#troubleshooting). |
+| `<name>@<version> is on the registry, but its provenance attestation did not appear within 12 minutes` | The registry serves the version but does not list its attestation yet. Re-running only `read-back` ("Re-run failed jobs") helps if the registry was slow, and keeps `publish`'s output. If it fails again, or the `publish` log shows no provenance was signed, the version was published without provenance: it cannot be republished, so cut a new patch release. |
+| `<name>@<version>: the registry holds a tarball of integrity …, not the … the publish job uploaded` | The publish itself succeeded: the version is on the registry and cannot be replaced, and the check says the registry's tarball is not the file the run uploaded. Do not announce the release. Compare the registry's `dist.integrity` (`npm view <name>@<version> dist.integrity`, or the registry URL) with the integrity the `publish` job printed in its `Report what was published` step, and read the `publish` log for that package; treat it as a security incident until explained. Re-running `read-back` does not help: it reads the same registry and fails the same way, so investigate and settle it before announcing anything. |
+| `<name>@<version> was published WITHOUT a provenance attestation` (printed beside another problem for the same version) | The document the registry served is also wrong in another way, so the check did not wait for the attestation; settle the other problem first (an integrity mismatch is the row above). Check that `publish` still has `id-token: write` and runs on a GitHub-hosted runner. A version published without provenance cannot be republished: cut a new patch release. |
 | `<name> is declared by the tree but was not reported published`, `… was reported published but the tree does not declare it`, `… the tree declares version … but … was published` | The set or a version `publish` reported is not what the tagged tree declares. Read the `publish` log; the run did not publish what the tree says. |
 | `the tag is v… but the tree declares …` | The tag and a manifest disagree, which `verify` should have refused; read the run. |
 | `the expected package list is empty`, `the publish job reported no published package`, `PUBLISHED was not JSON`, `EXPECTED_PACKAGES is not a count` | The list that should have reached the job did not. Not evidence either way, so it refuses. Re-run the failed job; if it persists, read the `publish` job's `Report what was published` step. |
 
-A failed `read-back` leaves the packages on npm and creates no GitHub Release. Fix what it names, then use **"Re-run
-failed jobs"**, which runs `read-back` again and then `github-release`.
+A failed `read-back` leaves the packages on npm and creates no GitHub Release. Re-running only `read-back` ("Re-run failed
+jobs", which then runs `github-release` too) helps when a version was not visible in time or its attestation did not
+appear in time; it does not help for an integrity mismatch or a version published without provenance. An integrity
+mismatch is an incident to investigate before anything is announced; a version without provenance is fixed by cutting a
+new patch release. Never re-publish a version that is already on the registry.
 
 **The ordering is the design, not an accident.** Everything before the publish is recoverable; the publish is
 not — an npm tarball is immutable outside a 72-hour unpublish window. So every check that can still be *fixed*
@@ -604,7 +628,7 @@ automated flow. This exists so a broken pipeline never blocks a critical securit
 | The tarball scan says `--require-extra, but no needles were supplied` | The `LEAK_SCAN_EXTRA` secret is empty or missing. Set it and re-run: "Re-run failed jobs" runs `leak-scan` again. |
 | `read-back` fails | The registry does not show a package as `publish` uploaded it, with provenance. The packages are on npm and no GitHub Release was made. See the table under `read-back` in [What the automation does](#what-the-automation-does) for each message; once fixed, "Re-run failed jobs" runs it again and then creates the Release. |
 | The run never pauses for approval | The `release` environment has no required reviewer — the gate is the reviewer, not the environment. |
-| Provenance missing on the published package | `id-token: write` was dropped from the `publish` job, or the job ran on a self-hosted runner. Provenance needs a GitHub-hosted runner's OIDC identity. `read-back` reports it as `was published WITHOUT a provenance attestation`. |
+| Provenance missing on the published package | `id-token: write` was dropped from the `publish` job, or the job ran on a self-hosted runner. Provenance needs a GitHub-hosted runner's OIDC identity. `read-back` reports it as `its provenance attestation did not appear within 12 minutes`. Re-run `read-back` once ("Re-run failed jobs"): that helps only if the registry was slow. If it fails again the version has no provenance and cannot be republished: cut a new patch release. |
 | A publish failed PART-WAY through the family | Some packages are on the registry at this version, immutably, and the rest are not. **Do not re-run the workflow**, whether "Re-run all jobs" or "Re-run failed jobs": the registry probe refuses, correctly, because those packages' version now exists, so a re-run publishes nothing more. Nor can the stragglers ship alone at the next patch: the workflow refuses a tag any manifest disagrees with, and the `fixed` group moves all six together. Recovery is a **patch release of the whole family**: fix what failed first (the log names the package), then a patch changeset and the [TL;DR](#tldr--cutting-a-release) at `X.Y.Z+1`, with a changelog section that says why. Every package publishes at the new version, and the partial one stays on the registry beside it. Expensive and untidy; not fatal. |
 | `publish` fails at the download, or at the sums-file, checksum or tarball-set check | The artifact expired before the approval (it is kept 7 days), it does not hold exactly the six tarballs and their `SHA256SUMS`, or its `SHA256SUMS` is not the file `pack` hashed. Nothing was published: use "Re-run all jobs", which re-verifies, packs again and replaces the artifact. |
 | `gh release create` failed after a successful publish | Use GitHub's **"Re-run failed jobs"**, which skips the already-green `verify`, `pack`, `leak-scan`, `publish` and `read-back` jobs. A full re-run cannot work: it stops at the already-on-the-registry guard, by design. |

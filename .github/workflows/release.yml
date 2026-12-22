@@ -207,6 +207,9 @@ jobs:
           # history out of git. On a shallow checkout it cannot, and it fails loudly rather than passing
           # vacuously, so this job, which re-runs the complete gate, needs the history too.
           fetch-depth: 0
+          # No token stays in the repository's git config: this job runs every dependency's code. The history is
+          # fetched by this step itself, and no later step of the job talks to the remote.
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         id: node
@@ -370,6 +373,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
+          # manifest names a package manager.
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: built-dist
@@ -438,6 +444,44 @@ jobs:
             exit 1
           fi
 
+      # A `bin` file must keep its executable mode, and file modes do not survive the artifact hand-off, so the
+      # mode is read here, from each tarball's own listing and without unpacking anything into the checkout: every
+      # `bin` entry of every packed manifest must be in its tarball and executable by its owner.
+      - name: Check every packed bin is executable
+        run: |
+          node - <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const { readdirSync } = require('node:fs');
+          const { join } = require('node:path');
+          const dir = join(process.env.RUNNER_TEMP, 'release-tarballs');
+          const files = readdirSync(dir).filter((f) => f.endsWith('.tgz'));
+          if (files.length === 0) {
+            console.error('::error::no tarball to check');
+            process.exit(1);
+          }
+          let bad = false;
+          for (const file of files) {
+            const tarball = join(dir, file);
+            const manifest = JSON.parse(
+              execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
+            );
+            const bin = typeof manifest.bin === 'string' ? { [manifest.name]: manifest.bin } : (manifest.bin ?? {});
+            const listing = execFileSync('tar', ['-tvzf', tarball], { encoding: 'utf8' }).split('\n');
+            for (const [command, target] of Object.entries(bin)) {
+              const entry = `package/${String(target).replace(/^\.\//, '')}`;
+              const line = listing.find((l) => l.endsWith(` ${entry}`));
+              if (line === undefined) {
+                console.error(`::error::${file}: the bin "${command}" names ${entry}, which the tarball does not hold`);
+                bad = true;
+              } else if (!/^-.{2}[xs]/.test(line.trim().split(/\s+/)[0])) {
+                console.error(`::error::${file}: the bin "${command}" (${entry}) is not executable in the tarball`);
+                bad = true;
+              }
+            }
+          }
+          if (bad) process.exit(1);
+          EOF
+
       # The sums are written over the packed files, and the SHA-256 of the sums file itself is taken here and
       # handed to `leak-scan` and `publish` as a job output. Each recomputes it on the downloaded file before it
       # does anything else, so the sums file, and through it every tarball, is the one written here. A checksum
@@ -486,6 +530,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
+          # manifest names a package manager.
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-tarballs
@@ -836,6 +883,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          # Explicit: with the input absent, setup-node turns the package-manager cache on by itself when the
+          # manifest names a package manager.
+          package-manager-cache: false
       - name: Verify the release landed on the registry
         env:
           PUBLISHED: ${{ needs.publish.outputs.published }}

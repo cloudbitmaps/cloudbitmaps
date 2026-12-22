@@ -19,7 +19,9 @@
 // It reads `registry.npmjs.org` directly and not `npm view`, which reads a replica that can lag for minutes after
 // a publish and would report a good release as missing. Even on the primary a new version can take minutes to
 // appear, so every package shares one deadline, REGISTRY_WAIT_MS from the start of the run, before "not visible
-// yet" becomes a failure; the job that runs this must time out later than that. It reads a version's metadata
+// yet" becomes a failure (a document that does not list its attestation yet counts as not visible yet, since the
+// registry can serve a version a moment before it lists the attestation; a wrong name, version or tarball fails
+// at once); the job that runs this must time out later than that. It reads a version's metadata
 // and not its tarball: right after publish the `.tgz` URL can still answer 404.
 //
 // It imports only Node's own modules and runs in a job that installs nothing and holds no publish identity. A
@@ -115,17 +117,45 @@ function versionUrl(name, version) {
   return `https://registry.npmjs.org/${name.replaceAll('/', '%2f')}/${version}`;
 }
 
+/** True when a version's document lists a provenance attestation (a URL and an SLSA provenance predicate). */
+function hasAttestation(doc) {
+  const attestations = doc.dist?.attestations;
+  const predicate = attestations?.provenance?.predicateType;
+  return (
+    typeof attestations?.url === 'string' &&
+    typeof predicate === 'string' &&
+    predicate.startsWith('https://slsa.dev/provenance/')
+  );
+}
+
+/**
+ * True when a document's identity is wrong for what was published: another name or version, or (when `integrity`
+ * is given) another tarball. Such a document is a failure at once; waiting does not change it.
+ */
+function isMismatch(name, version, integrity, doc) {
+  return (
+    doc.name !== name ||
+    doc.version !== version ||
+    (integrity !== undefined && doc.dist?.integrity !== integrity)
+  );
+}
+
 /**
  * Poll the registry for one exact version until it answers or `deadline` (a `now()` time) passes. Returns the
- * version's document, or `{ __error }` naming the last failure. A 404 is almost always a version npm is still
- * processing; a 5xx, a refused or timed-out request and an answer that is not JSON are worth another try too.
- * `fetch`, `sleep` and `now` are injectable so a test runs the wait on a fake clock.
+ * version's document, or `{ __error }` naming the last failure (with `__attestationPending: true` when the last
+ * thing seen was a document that does not list its attestation yet). A 404 is almost always a version npm is still
+ * processing; a 5xx, a refused or timed-out request, an answer that is not a JSON object and a document that does
+ * not list its provenance attestation yet are worth another try too, because the registry can serve a version's
+ * document a moment before it lists the attestation. A document with the wrong name, version or (given
+ * `integrity`) tarball is returned at once. `fetch`, `sleep` and `now` are injectable so a test runs the wait on a
+ * fake clock.
  */
 async function resolveVersion(
   name,
   version,
   {
     deadline,
+    integrity,
     pollMs = POLL_MS,
     fetch: get = globalThis.fetch,
     sleep = (ms) => delay(ms),
@@ -136,17 +166,30 @@ async function resolveVersion(
   const url = versionUrl(name, version);
   let last;
   for (;;) {
+    let attestationPending = false;
     try {
       const res = await get(url, {
         headers: { accept: 'application/json' },
         signal: globalThis.AbortSignal.timeout(timeoutMs),
       });
-      if (res.ok) return await res.json();
-      last = `HTTP ${res.status}`;
+      if (res.ok) {
+        const doc = await res.json();
+        if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
+          last = 'the answer was not a JSON object';
+        } else if (hasAttestation(doc) || isMismatch(name, version, integrity, doc)) {
+          return doc;
+        } else {
+          last = 'the document lists no provenance attestation yet';
+          attestationPending = true;
+        }
+      } else {
+        last = `HTTP ${res.status}`;
+      }
     } catch (err) {
       last = err instanceof Error ? err.message : String(err);
     }
-    if (now() + pollMs > deadline) return { __error: last };
+    if (now() + pollMs > deadline)
+      return { __error: last, __attestationPending: attestationPending };
     await sleep(pollMs);
   }
 }
@@ -170,13 +213,7 @@ function checkDocument(entry, doc) {
         '"Report what was published" step, and read the publish log for this package.',
     );
   }
-  const attestations = doc.dist?.attestations;
-  const predicate = attestations?.provenance?.predicateType;
-  if (
-    typeof attestations?.url !== 'string' ||
-    typeof predicate !== 'string' ||
-    !predicate.startsWith('https://slsa.dev/provenance/')
-  ) {
+  if (!hasAttestation(doc)) {
     problems.push(
       `${label} was published WITHOUT a provenance attestation. Check that the publish job still has ` +
         '`id-token: write` and ran on a GitHub-hosted runner: a self-hosted runner has no OIDC identity to ' +
@@ -208,15 +245,22 @@ async function verifyPublished({
   for (const entry of published) {
     const doc = await resolveVersion(entry.name, entry.version, {
       deadline,
+      integrity: entry.integrity,
       pollMs,
       fetch: get,
       sleep,
       now,
     });
     if (doc.__error !== undefined) {
+      const minutes = Math.round(waitMs / 60_000);
       problems.push(
-        `${entry.name}@${entry.version} is NOT resolvable on the registry (${doc.__error}) after ` +
-          `${Math.round(waitMs / 60_000)} minutes`,
+        doc.__attestationPending
+          ? `${entry.name}@${entry.version} is on the registry, but its provenance attestation did not appear ` +
+              `within ${minutes} minutes. If the publish job ran with \`id-token: write\` on a GitHub-hosted ` +
+              'runner, the registry may list it later: re-run only this job. If it still does not appear, ' +
+              'the version was published without provenance.'
+          : `${entry.name}@${entry.version} is NOT resolvable on the registry (${doc.__error}) after ` +
+              `${minutes} minutes`,
       );
       continue;
     }
@@ -272,6 +316,7 @@ module.exports = {
   REGISTRY_WAIT_MS,
   checkDocument,
   compareSets,
+  hasAttestation,
   readFamily,
   resolveVersion,
   verifyPublished,

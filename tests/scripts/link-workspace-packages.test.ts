@@ -82,14 +82,17 @@ describe('link-workspace-packages', () => {
   });
 
   it('refuses a workspace range that names no package of the workspace, and links nothing', () => {
+    // `b` lists a good range before the bad one, so a script that linked as it went would have made `b`'s link
+    // before it reached the ghost, whatever order the folders are read in.
     const root = tree({
       core: { name: '@x/core' },
       a: { name: 'a', dependencies: { '@x/core': 'workspace:*' } },
-      b: { name: 'b', dependencies: { ghost: 'workspace:*' } },
+      b: { name: 'b', dependencies: { '@x/core': 'workspace:*', ghost: 'workspace:*' } },
     });
     expect(() => linkWorkspacePackages(root)).toThrow(
       /b: dependencies\.ghost is "workspace:\*", but no package/,
     );
+    expect(existsSync(join(root, 'packages', 'b', 'node_modules'))).toBe(false);
     expect(existsSync(join(root, 'packages', 'a', 'node_modules'))).toBe(false);
   });
 
@@ -141,8 +144,117 @@ describe('link-workspace-packages', () => {
       );
     }
     const made = linkWorkspacePackages(root);
-    // Five packages depend on core, and none on another.
-    expect(made).toHaveLength(5);
+    // One link per workspace dependency the manifests declare, and each is to core.
+    const declared = readdirSync(join(root, 'packages')).flatMap((d) => {
+      const manifest = JSON.parse(
+        readFileSync(join(root, 'packages', d, 'package.json'), 'utf8'),
+      ) as Record<string, Record<string, string> | undefined>;
+      const found: string[] = [];
+      for (const field of [
+        'dependencies',
+        'devDependencies',
+        'peerDependencies',
+        'optionalDependencies',
+      ]) {
+        for (const [name, range] of Object.entries(manifest[field] ?? {}))
+          if (range.startsWith('workspace:')) found.push(`${d}:${name}`);
+      }
+      return found;
+    });
+    expect(declared.length).toBeGreaterThan(1);
+    expect(declared.every((d) => d.endsWith(':@cloudbitmaps/core'))).toBe(true);
+    expect(made).toHaveLength(declared.length);
     for (const line of made) expect(line).toMatch(/@cloudbitmaps\/core -> \.\.\/\.\.\/\.\.\/core$/);
+  });
+
+  describe('with the real pnpm and no install', () => {
+    const hasPnpm = spawnSync('pnpm', ['--version'], { encoding: 'utf8' }).status === 0;
+    // The flags the release's pack step gives `pnpm pack`, read from the workflow so this runs what the release runs.
+    const workflow = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
+    const packFlags = /pnpm pack ((?:--config\.\S+ )+)--pack-destination/
+      .exec(workflow)?.[1]
+      ?.trim()
+      .split(' ');
+
+    /** A two-package workspace (`b` depends on `a` by `workspace:*`, and has a `prepack`), linked by the script. */
+    function packB(withWorkspaceFile: boolean): {
+      status: number | null;
+      out: string;
+      root: string;
+      dependencies?: Record<string, string>;
+    } {
+      const root = mkdtempSync(join(tmpdir(), 'cbm-link-pack-'));
+      dirs.push(root);
+      if (withWorkspaceFile) {
+        writeFileSync(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n");
+      }
+      const write = (name: string, manifest: Record<string, unknown>) => {
+        mkdirSync(join(root, 'packages', name, 'dist'), { recursive: true });
+        writeFileSync(
+          join(root, 'packages', name, 'dist', 'index.js'),
+          `module.exports = '${name}';\n`,
+        );
+        writeFileSync(
+          join(root, 'packages', name, 'package.json'),
+          JSON.stringify({ name, version: '2.3.4', files: ['dist'], ...manifest }),
+        );
+      };
+      write('a', {});
+      write('b', {
+        dependencies: { a: 'workspace:*' },
+        // A build that would run the dependencies: with scripts off it must not run.
+        scripts: { prepack: "node -e \"require('fs').writeFileSync('prepack-ran', 'yes')\"" },
+      });
+      const env = {
+        PATH: process.env.PATH ?? '',
+        HOME: process.env.HOME ?? tmpdir(),
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
+        LINK_WORKSPACE_ROOT: root,
+      };
+      const link = spawnSync('node', [SCRIPT], { encoding: 'utf8', env });
+      expect(link.status, link.stderr).toBe(0);
+      const dest = join(root, 'out');
+      mkdirSync(dest);
+      const pack = spawnSync('pnpm', ['pack', ...(packFlags ?? []), '--pack-destination', dest], {
+        encoding: 'utf8',
+        env,
+        cwd: join(root, 'packages', 'b'),
+      });
+      const out = `${pack.stdout}${pack.stderr}`;
+      const [tarball] = readdirSync(dest);
+      if (pack.status !== 0 || tarball === undefined) return { status: pack.status, out, root };
+      const manifest = JSON.parse(
+        spawnSync('tar', ['-xzOf', join(dest, tarball), 'package/package.json'], {
+          encoding: 'utf8',
+        }).stdout,
+      ) as { dependencies: Record<string, string> };
+      return { status: pack.status, out, root, dependencies: manifest.dependencies };
+    }
+
+    it('reads the pack flags from the release workflow', () => {
+      expect(packFlags).toContain('--config.ignore-scripts=true');
+    });
+
+    // CI has pnpm; a machine without it on PATH skips these, because they run the very tool the release runs.
+    it.skipIf(!hasPnpm)(
+      'packs a package whose dependency is a workspace range at the exact version, running no script',
+      () => {
+        const r = packB(true);
+        expect(r.status, r.out).toBe(0);
+        expect(r.dependencies).toEqual({ a: '2.3.4' });
+        expect(existsSync(join(r.root, 'packages', 'b', 'prepack-ran'))).toBe(false);
+      },
+      60_000,
+    );
+
+    it.skipIf(!hasPnpm)(
+      'needs nothing but the links to resolve the range: with no workspace file the link is what lets it pack',
+      () => {
+        const r = packB(false);
+        expect(r.status, r.out).toBe(0);
+        expect(r.dependencies).toEqual({ a: '2.3.4' });
+      },
+      60_000,
+    );
   });
 });

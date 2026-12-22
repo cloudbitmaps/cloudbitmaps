@@ -38,7 +38,8 @@ so, and so do the module headers in the code.
   The `publish` job installs its npm from a tarball it checks against an integrity pinned beside the version, and reports the sha512
   of each tarball it uploads. A new `read-back` job then reads `registry.npmjs.org` itself and fails unless every package of the
   family is there at the released version, as that tarball, with a provenance attestation, waiting out a registry that is slow to
-  show it under one shared 12-minute deadline; the GitHub Release is created only after it. A dependency that runs in `verify` can still
+  show it under one shared 12-minute deadline (a version whose attestation is not listed yet is waited out the same way); the
+  GitHub Release is created only after it. `pack` also refuses a tarball whose `bin` file is not executable. A dependency that runs in `verify` can still
   change the `dist/` it builds, which the docs state as the remaining limit. The pipeline is first exercised by the next release. No
   library code, package or version changes.
 

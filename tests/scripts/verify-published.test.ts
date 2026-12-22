@@ -39,7 +39,7 @@ const lib = createRequire(import.meta.url)(SCRIPT) as {
     name: string,
     version: string,
     options: Record<string, unknown>,
-  ) => Promise<Doc & { __error?: string }>;
+  ) => Promise<Doc & { __error?: string; __attestationPending?: boolean }>;
   verifyPublished: (options: Record<string, unknown>) => Promise<Outcome>;
   versionUrl: (name: string, version: string) => string;
 };
@@ -189,19 +189,33 @@ describe('verify-published: checkDocument', () => {
   it('refuses a tarball that is not the one the publish job uploaded', () => {
     const doc = goodDoc(e);
     (doc.dist as { integrity: string }).integrity = sri('q');
-    expect(lib.checkDocument(e, doc).join('\n')).toMatch(/not the .* the publish job uploaded/);
-    // An irreversible publish is never reported as a failed one without saying it succeeded.
-    expect(lib.checkDocument(e, doc).join('\n')).toMatch(/The publish itself succeeded/);
-  });
-
-  it('refuses a document with no dist at all', () => {
-    expect(lib.checkDocument(e, { name: e.name, version: e.version }).length).toBeGreaterThan(0);
-  });
-
-  it('refuses an answer for another name or version', () => {
-    expect(lib.checkDocument(e, { ...goodDoc(e), version: '9.9.9' }).join('\n')).toMatch(
-      /answered for/,
+    const problems = lib.checkDocument(e, doc);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(
+      `holds a tarball of integrity ${sri('q')}, not the ${e.integrity}`,
     );
+    // An irreversible publish is never reported as a failed one without saying it succeeded.
+    expect(problems[0]).toMatch(/The publish itself succeeded/);
+  });
+
+  it('refuses a document with no dist at all, for both the tarball and the attestation', () => {
+    const problems = lib.checkDocument(e, { name: e.name, version: e.version });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(
+      /the registry holds a tarball of integrity undefined, not the sha512-/,
+    );
+    expect(problems[1]).toMatch(/was published WITHOUT a provenance attestation/);
+  });
+
+  it('refuses an answer for another version, and one for another name at the same version', () => {
+    const otherVersion = lib.checkDocument(e, { ...goodDoc(e), version: '9.9.9' });
+    expect(otherVersion).toEqual([
+      `${e.name}@${e.version}: the registry answered for ${e.name}@9.9.9`,
+    ]);
+    const otherName = lib.checkDocument(e, { ...goodDoc(e), name: 'evil' });
+    expect(otherName).toEqual([
+      `${e.name}@${e.version}: the registry answered for evil@${e.version}`,
+    ]);
   });
 });
 
@@ -268,6 +282,112 @@ describe('verify-published: resolveVersion, the registry wait', () => {
     expect(reg.clock()).toBeLessThanOrEqual(60_000);
   });
 
+  it('waits out an answer that is JSON but not an object, as it waits out one that is not JSON', async () => {
+    for (const body of [null, [], 'text', 7]) {
+      const reg = fakeRegistry({
+        [url(e)]: [
+          { status: 200, body },
+          { status: 200, body: goodDoc(e) },
+        ],
+      });
+      const doc = await lib.resolveVersion(e.name, e.version, { ...reg.options, deadline: 60_000 });
+      expect(doc.name, JSON.stringify(body)).toBe(e.name);
+      expect(reg.calls).toHaveLength(2);
+    }
+    const never = fakeRegistry({ [url(e)]: [{ status: 200, body: null }] });
+    const out = await lib.resolveVersion(e.name, e.version, {
+      ...never.options,
+      deadline: 60_000,
+    });
+    expect(out.__error).toBe('the answer was not a JSON object');
+  });
+
+  it('waits out a document that does not list its attestation yet, then returns the one that does', async () => {
+    const bare = goodDoc(e);
+    delete (bare.dist as { attestations?: unknown }).attestations;
+    const reg = fakeRegistry({
+      [url(e)]: [
+        { status: 200, body: bare },
+        { status: 200, body: bare },
+        { status: 200, body: goodDoc(e) },
+      ],
+    });
+    const doc = await lib.resolveVersion(e.name, e.version, {
+      ...reg.options,
+      integrity: e.integrity,
+      deadline: lib.REGISTRY_WAIT_MS,
+    });
+    expect(doc.__error).toBeUndefined();
+    expect(doc.dist?.attestations?.url).toBeDefined();
+    expect(reg.calls).toHaveLength(3);
+    expect(reg.clock()).toBe(2 * lib.POLL_MS);
+  });
+
+  it('gives up on a missing attestation only at the deadline, and says it was the attestation', async () => {
+    const bare = goodDoc(e);
+    delete (bare.dist as { attestations?: unknown }).attestations;
+    const reg = fakeRegistry({ [url(e)]: [{ status: 200, body: bare }] });
+    const out = await lib.resolveVersion(e.name, e.version, {
+      ...reg.options,
+      integrity: e.integrity,
+      deadline: 60_000,
+      pollMs: 20_000,
+    });
+    expect(out.__attestationPending).toBe(true);
+    expect(out.__error).toBe('the document lists no provenance attestation yet');
+    expect(reg.calls).toHaveLength(4);
+  });
+
+  it('does not wait on a document that is wrong: another name, version or tarball is returned at once', async () => {
+    // None lists an attestation, so only its being wrong can end the wait.
+    const bare = (): Doc => {
+      const doc = goodDoc(e);
+      delete (doc.dist as { attestations?: unknown }).attestations;
+      return doc;
+    };
+    const otherTarball = bare();
+    (otherTarball.dist as { integrity: string }).integrity = sri('q');
+    for (const body of [
+      { ...bare(), name: 'evil' },
+      { ...bare(), version: '9.9.9' },
+      otherTarball,
+    ]) {
+      const reg = fakeRegistry({ [url(e)]: [{ status: 200, body }] });
+      const doc = await lib.resolveVersion(e.name, e.version, {
+        ...reg.options,
+        integrity: e.integrity,
+        deadline: lib.REGISTRY_WAIT_MS,
+      });
+      expect(doc.__error).toBeUndefined();
+      expect(reg.calls).toHaveLength(1);
+      expect(reg.clock()).toBe(0);
+    }
+  });
+
+  it('cuts off a request that gets no answer, retries it, and fails with the timeout at the deadline', async () => {
+    const calls: number[] = [];
+    // A fetch that settles only when its signal aborts: without a per-request timeout it hangs for ever.
+    const hanging = (_url: string, init: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        calls.push(calls.length);
+        init.signal.addEventListener('abort', () => reject(init.signal.reason));
+      });
+    let t = 0;
+    const doc = await lib.resolveVersion(e.name, e.version, {
+      fetch: hanging,
+      now: () => t,
+      sleep: (ms: number) => {
+        t += ms;
+        return Promise.resolve();
+      },
+      timeoutMs: 5,
+      pollMs: 20_000,
+      deadline: 30_000,
+    });
+    expect(calls).toHaveLength(2);
+    expect(doc.__error).toMatch(/timeout/i);
+  }, 10_000);
+
   it('asks the primary registry for the exact version, with a scoped name escaped', () => {
     expect(lib.versionUrl('@cloudbitmaps/core', '1.0.1')).toBe(
       'https://registry.npmjs.org/@cloudbitmaps%2fcore/1.0.1',
@@ -332,20 +452,66 @@ describe('verify-published: verifyPublished', () => {
     expect(out.problems.join('\n')).toMatch(/answered for @cloudbitmaps\/core@1\.0\.0/);
   });
 
-  it('fails for a missing attestation', async () => {
+  it('fails for an attestation that never appears, after the wait', async () => {
     const replies = allGood();
     const e = published[2] as Entry;
     const doc = goodDoc(e);
     delete (doc.dist as { attestations?: unknown }).attestations;
     replies[url(e)] = [{ status: 200, body: doc }];
+    const reg = fakeRegistry(replies);
+    const out = await lib.verifyPublished({ published, expected, ...reg.options });
+    expect(out.problems).toHaveLength(1);
+    expect(out.problems[0]).toMatch(
+      /^@cloudbitmaps\/s3@1\.0\.1 is on the registry, but its provenance attestation did not appear within 12 minutes/,
+    );
+    expect(out.ok).toEqual(['@cloudbitmaps/core@1.0.1', '@cloudbitmaps/roaring@1.0.1']);
+    expect(reg.clock()).toBeGreaterThanOrEqual(lib.REGISTRY_WAIT_MS - lib.POLL_MS);
+    expect(reg.clock()).toBeLessThanOrEqual(lib.REGISTRY_WAIT_MS);
+  });
+
+  it('passes when the attestation appears while the wait is still running', async () => {
+    const replies = allGood();
+    const e = published[2] as Entry;
+    const bare = goodDoc(e);
+    delete (bare.dist as { attestations?: unknown }).attestations;
+    replies[url(e)] = [
+      { status: 200, body: bare },
+      { status: 200, body: goodDoc(e) },
+    ];
     const out = await lib.verifyPublished({
       published,
       expected,
       ...fakeRegistry(replies).options,
     });
+    expect(out.problems).toEqual([]);
+  });
+
+  it('fails a wrong tarball at once, without waiting for an attestation', async () => {
+    const replies = allGood();
+    const e = published[0] as Entry;
+    const doc = goodDoc(e);
+    (doc.dist as { integrity: string }).integrity = sri('q');
+    delete (doc.dist as { attestations?: unknown }).attestations;
+    replies[url(e)] = [{ status: 200, body: doc }];
+    const reg = fakeRegistry(replies);
+    const out = await lib.verifyPublished({ published, expected, ...reg.options });
     expect(out.problems.join('\n')).toMatch(
-      /s3@1\.0\.1 was published WITHOUT a provenance attestation/,
+      /core@1\.0\.1: the registry holds a tarball of integrity/,
     );
+    expect(reg.clock()).toBe(0);
+  });
+
+  it('treats a 200 with a null body as not visible yet, and fails it at the deadline', async () => {
+    const replies = allGood();
+    replies[url(published[0] as Entry)] = [{ status: 200, body: null }];
+    const out = await lib.verifyPublished({
+      published,
+      expected,
+      ...fakeRegistry(replies).options,
+    });
+    expect(out.problems).toEqual([
+      '@cloudbitmaps/core@1.0.1 is NOT resolvable on the registry (the answer was not a JSON object) after 12 minutes',
+    ]);
   });
 
   it('asks the registry nothing when the declared list is empty, and fails', async () => {
@@ -362,7 +528,9 @@ describe('verify-published: verifyPublished', () => {
       expected,
       ...reg.options,
     });
-    expect(out.problems.length).toBeGreaterThan(0);
+    expect(out.problems).toEqual([
+      '@cloudbitmaps/core is declared by the tree but was not reported published',
+    ]);
     expect(reg.calls).toEqual([]);
   });
 });
@@ -424,10 +592,15 @@ describe('verify-published: the command', () => {
     expect(r.out).toMatch(/declares 2 publishable package\(s\), the workflow expects 6/);
   });
 
-  it('refuses a tree that declares nothing, even when the count and the report agree on nothing', () => {
+  it('refuses a tree that declares no package, an empty report included', () => {
     const empty = tree({});
     const r = run({ VERIFY_PUBLISHED_ROOT: empty, EXPECTED_PACKAGES: '1', PUBLISHED: '[]' });
     expect(r.status).toBe(1);
+    expect(r.out).toMatch(/declares 0 publishable package\(s\), the workflow expects 1/);
+    // A count of nothing is refused too, so an empty declared list cannot meet an expected count of zero.
+    const zero = run({ VERIFY_PUBLISHED_ROOT: empty, EXPECTED_PACKAGES: '0', PUBLISHED: '[]' });
+    expect(zero.status).toBe(1);
+    expect(zero.out).toMatch(/EXPECTED_PACKAGES is not a count/);
   });
 
   it('refuses a report that does not match the tree, before asking the registry anything', () => {
