@@ -32,6 +32,8 @@ function varintBytes(value) {
  * Limits: a chunk after the first is taken to have `keyDelta` 1 and `gap` 0, and the cardinality varint is sized from the
  * shape's ids per chunk. With the last-chunk handling in `describeShape`, a last chunk's payload is taken to equal a full
  * chunk's, which holds for a bitset chunk and a single-run chunk but not for an array container (4,096 ids or fewer).
+ * Nor do full chunks of an array-container shape all weigh the same: they hold n or n + 1 ids, so their payloads differ by
+ * two bytes and the plan can overstate by up to two bytes a chunk. Every committed shape uses bitset or run chunks.
  */
 function indexEntryBytes(chunkBytes, cardinality) {
   const sizes = [];

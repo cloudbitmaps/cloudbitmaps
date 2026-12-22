@@ -100,8 +100,8 @@ its segments. A name's characters Windows would drop or change never reach the p
 percent-encoded (a space, a `:`, a device name such as `con` and a trailing dot are escaped), so only letter case
 can make two names one file. The check compares the device and inode of the files this run created; where the platform
 gives no usable inode, it compares the names instead, folded the way Windows and macOS fold them (letter case, Unicode
-normalization, trailing dots and spaces dropped); the folding of the last three is defence in depth for the output path, not a case
-encoded names reach. It does not see another process writing the same directory at the same
+normalization, trailing dots and spaces dropped); folding Unicode normalization and trailing dots and spaces is defence in
+depth, since no two encoded names differ only that way. It does not see another process writing the same directory at the same
 moment.
 The command writes a self-describing `manifest.json` last, also atomically, so a directory with a `manifest.json`
 means the run finished. A re-run removes the last run's `manifest.json` before it writes anything, so a crash leaves

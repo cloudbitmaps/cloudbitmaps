@@ -22,8 +22,8 @@
  * first file stays byte for byte. The name encoder escapes a space, a `:`, a Windows device name and a trailing dot, so
  * only letter case can map two names to one file. The run tells the file apart by its device and inode, and where
  * the platform gives none it compares the names instead, folded the way Windows and macOS fold them (letter case,
- * Unicode normalization, trailing dots and spaces); the folding of the last three is defence in depth for the output
- * path, not a case encoded names reach. It writes segment files only into namespace directories it made
+ * Unicode normalization, trailing dots and spaces); folding Unicode normalization and trailing dots and spaces is defence
+ * in depth, since no two encoded names differ only that way. It writes segment files only into namespace directories it made
  * (or an earlier run's, owner-only): a symlink, a directory of another user, or one open to group or others in its
  * place is refused. The output directory itself is refused when it is a symlink or not a directory; its mode and
  * owner are not checked. Artifacts are owner-only (decrypted **cleartext** — protect it).

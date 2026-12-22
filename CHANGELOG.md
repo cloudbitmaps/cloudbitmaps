@@ -36,8 +36,7 @@ so, and so do the module headers in the code.
   `TransientError`. The released section stays as it shipped; the figures and the run are as recorded.
 
 - **The `export-segments` command left a stray `.part` file when closing a segment's temp file failed.** The segment was recorded in
-  `failed`, as it should be, but its temp file stayed in the output directory. The command now removes it and the segment's claim
-  on its name, so a re-run or a later segment is not held back by it. The command writes no segment file over another's, so this
+  `failed`, as it should be, but its temp file stayed in the output directory. The command now removes it. The command writes no segment file over another's, so this
   cost no data.
 
 - **The `export-segments` command's refusal of a namespace whose folder is another's could be skipped after an aborted segment.**
@@ -52,7 +51,7 @@ so, and so do the module headers in the code.
   guide's example sink, which uses `encodeURIComponent`, still names a trailing dot, which that function does not escape.
 
 - **The billion-id plan's byte figures now equal what the runs stored and read.** The plan counted an index entry as 11 bytes for every
-  chunk, which is the most an entry takes. A chunk of about 15,259 ids has a 2-byte cardinality, so its entry is 10 bytes: the wide
+  chunk, the most an entry of these shapes' chunks takes. A chunk of about 15,259 ids has a 2-byte cardinality, so its entry is 10 bytes: the wide
   pair's `expectedRangeBytes` was 1,075,707,904 where the S3 run read 1,075,838,976, the run shape's range bytes were 213,640 where the S3 run
   read 228,900 (now equal), and the run shape's second segment was planned one
   byte over what was stored, because its last chunk holds 12,032 ids and its entry is a byte shorter. The plan now takes each size from the
